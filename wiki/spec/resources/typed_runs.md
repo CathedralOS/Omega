@@ -1,61 +1,59 @@
 # Dense owned runs
 
-Named decision: `typed-run-custody`, ratified 2026-11-02.
-Cell-transfer surface: `typed-run-cell-transfer-surface`, ratified 2026-11-07.
-
-A growable collection must own a runtime number of values without inserting a
-tag beside every element. `Run<P, T>` supplies that storage contract: contiguous
-cells containing established values, with their ownership obligations retained.
-`Vec<T>` remains ordinary library code over a live run and adjacent vacant spare
-backing. Allocation strategy and growth policy are not compiler primitives.
+A growable collection needs to own a runtime number of values without storing a
+tag beside every element. `Run<P, T>` provides that contract: contiguous cells
+holding established values with all ownership obligations intact. `Vec<T>` is
+ordinary library code built from a live run plus adjacent vacant spare backing;
+allocation strategy and growth policy are not compiler primitives.
 
 ## Carrier and establishment
 
-`Run<P, T>` is a linear core carrier with compiler-understood custody semantics,
-not a keyword or a special case for Vec. Its descriptor retains granted backing
-and an explicit `u64` element count. Its protected `Live<P, T>` qualification means
-each occupied cell holds an established `T` and the run owns that value's complete
-obligations, including non-runtime fields and contained loans.
+`Run<P, T>` is a linear core carrier with compiler-understood custody rules,
+not a keyword or a special case for Vec. Its descriptor holds granted backing
+and an explicit `u64` element count. Its protected `Live<P, T>` qualification
+means every occupied cell holds an established `T` and the run owns that
+value's complete obligations, including non-runtime fields and contained loans.
 
 As in [resident custody](access.md#establishment-and-retirement), `P` is the
-exact domain-qualified type. A singleton transfer keeps the same `P` across
-`Extent::Resident<P, T>`, `Run<P, T>` and `Live<P, T>`. The independently
-selected validated layout and its correspondence remain in occurrence evidence. A policy contains no layout. The cell footprint comes from
-that established placement, not an unconditional `size_of::<T>()` calculation.
-Ordinary placement uses the native array stride for `T`. Checked mathematical
-arithmetic establishes that count times footprint equals the run's occupied byte
-length, together with alignment and backing compatibility. Spare capacity is not
-part of that occupied range.
+canonical domain-qualified type. A singleton transfer keeps the same `P` across
+`Extent::Resident<P, T>`, `Run<P, T>`, and `Live<P, T>`. Occurrence evidence
+carries the independently selected validated layout and its correspondence,
+since an access policy contains no layout. Cell footprint comes from that
+established placement rather than an unconditional `size_of::<T>()` calculation;
+ordinary placement uses the native array stride for `T`. Checked mathematical
+arithmetic proves that count times footprint equals the run's occupied byte
+length, along with alignment and backing compatibility. Spare capacity lies
+outside that occupied range.
 
-Zero-footprint cells still have an explicit count and real obligations. Their
-positions are logical indexes even though their byte boundaries coincide. Empty
-storage or increasing a count cannot establish additional values. An empty run
-owns no cells; it can be formed from an authorized empty partition without
-creating backing authority or content.
+Zero-footprint cells still carry an explicit count and real obligations; their
+positions are logical indexes even though all byte boundaries coincide. Empty
+storage or incrementing a count cannot create values. An empty run owns zero
+cells and may be formed from an authorized empty partition without minting
+backing authority or content.
 
-`Live` declares its authorized routes through ordinary domain access policy.
-It cannot be freely established, cast away, or inferred from valid-looking bytes
-and a count. `Granted` supplies backing authority; the allocation contract, not
-`Granted` itself, determines who must receive returned storage. `Vacant` states
-absence of live content, not zero initialization.
+`Live` declares its authorized routes through an ordinary domain access policy.
+Code cannot freely establish `Live`, cast it away, or infer it from valid bytes
+and a count. `Granted` supplies backing authority, while the allocation
+contract—not `Granted`—determines who receives returned storage. `Vacant` means
+no live content is present, not zero initialization.
 
 ## Retained custody and transformations
 
-A run retains opaque custody of each occupied cell. Its public contract exposes
-no individual issuance identity. Extraction transfers the actual selected value
-and its obligations; it never issues replacement authority from type and count.
-Different cells may hold different resources despite having the same type.
-Hiding identity from callers is not permission to discard it from custody.
+A run holds opaque custody of each occupied cell without exposing individual
+issuance identities in its public contract. Extraction transfers the actual
+selected value and its obligations; it never mints replacement authority from a
+type and count. Different cells may own distinct resources even with the same
+type, and hiding identity from callers never permits dropping it from custody.
 
-The cells’ contained loans retain their lenders and lifetimes conservatively. Forgetting permission
-never forgets the associated obligation. Calls and control-flow joins preserve
-this custody summary without enumerating the runtime count.
+Contained loans keep their lenders and lifetimes conservatively: forgetting
+permission never drops the associated obligation. Calls and control-flow joins
+carry this custody summary symbolically without enumerating the runtime count.
 
-A run does not project its cells' content as an aggregate content sum. For example,
-a run of granted extents holds those claims internally until extraction or an
-authorized disposition. Insertion is not a custody exit. Hiding the aggregate
-projection neither permits duplicate extraction nor lets backing become vacant
-while live elements remain.
+A run does not project its cells' content as an aggregate sum. For instance, a
+run of granted extents holds those claims inside until extraction or authorized
+disposition—insertion is not a custody exit. Omitting an aggregate projection
+neither allows duplicate extraction nor lets backing become vacant while live
+elements remain.
 
 The checked transformations are:
 
@@ -67,50 +65,49 @@ The checked transformations are:
 | Merge | Concatenate compatible ordered runs with adjacent backing, retaining all custody. |
 | Relocate | Transfer the cells and their obligations into compatible vacant backing, leaving the source vacant. |
 
-Initialize, extract, split, merge and relocate have compiler-realized custody
-semantics. The exact core declarations supply the cell-transfer rules; callers
-prove their ordinary contracts. Byte conservation, count equations and per-child
-geometry remain necessary but do not alone prove custody preservation. Zero-sized
-splits partition logical positions and counts, even when all byte boundaries
-coincide. Each actual cell keeps its obligations. Live loans prevent consuming
-transformations that would invalidate them.
+The compiler realizes custody for initialize, extract, split, merge, and
+relocate. Exact core declarations define these cell-transfer rules, and callers
+prove their ordinary preconditions. Byte conservation, count equations, and
+per-child geometry are necessary, but do not prove custody preservation on
+their own. Zero-sized splits partition logical positions and counts even when
+byte boundaries match, keeping every cell's obligations intact. Live loans
+block any consuming transformation that would invalidate them.
 
-Rejection/failure paths account for every input and every established output;
-failed initialization cannot lose the input value or its backing. A partial
-operation must expose its actual retained custody rather than report vacancy.
-Crash and abandonment follow the existing survivor rules, not invented rollback.
+Failure and rejection paths must account for every input and established output:
+failed initialization cannot lose the input value or backing, and a partial
+operation must expose its actual retained custody instead of claiming vacancy.
+Crash and abandonment follow existing survivor rules, never invented rollback.
 
 Relocation is a semantic move, not an unrestricted byte copy. For compatible
-ordinary RAM with movable elements and a valid disjoint destination it may lower
-to a bulk memory copy, with no element cleanup during the move. Other placements
-need permitted element operations; a policy does not promise that movement is
-available. Pinned elements cannot gain mobility by entering a run.
+ordinary RAM with movable elements and a valid disjoint destination, it may
+lower to a bulk memory copy without running element cleanup during the move.
+Other placements require permitted element operations; an access policy does
+not promise mobility, and entering a run never makes pinned elements movable.
 
 ## Split and merge contracts
 
 `core/run.omg` declares `split<P, T>` and `merge<P, T>` as public, bodyless
-[file-level machines](../language/machines.md#static-declarations-and-explicit-state).
-The compiler supplies both machines. Callers select them as
-`|run|::split` and `|run|::merge`. The [sealed catalog](../language/machines.md#supply)
-identifies each by its exact declaration and signature.
-Matching a helper's name or adding it to `established by` grants no primitive
-semantics. `Run::Live<P, T>` includes those same two declarations among its authorized
-establishment routes, alongside its existing empty, initialization and relocation
-routes.
+[file-level machines](../language/machines.md#static-declarations-and-explicit-state)
+supplied by the compiler. Callers invoke them as `|run|::split` and
+`|run|::merge`. The [sealed catalog](../language/machines.md#supply) identifies
+each by exact declaration and signature; matching a helper's name or listing it
+as an issuance route confers no primitive semantics. `Run::Live<P, T>` includes
+both declarations among its authorized establishment routes alongside its empty,
+initialization, and relocation routes.
 
 | Primitive | Caller obligations | Custody result |
 | --- | --- | --- |
 | `split::<P, T>(run, cut)` | Own a live run and prove `cut <= run.count`, with the backing partition and outstanding loans valid. | Consume `run`; return `RunParts<P, T>` with live `left` and `right` fields owning exactly its prefix and suffix. Their counts are `cut` and the input count minus `cut`. |
 | `merge::<P, T>(left, right)` | Own both live runs; prove compatible placement and backing, valid backing adjacency, and that the combined count fits `u64`. | Consume both inputs; return one live run containing the actual left cells followed by the actual right cells, with their combined count and backing. |
 
-Both operations are total when their preconditions hold. Bounds, adjacency and
-compatibility are `requires` obligations; a caller with runtime inputs can branch
-to establish them. Neither operation has a rejection outcome, a `Role` parameter,
-a resource-profile argument or a provider lookup. They partition or join existing
-ownership without accessing payloads, allocating storage or relocating elements.
-They need no supply-selecting wrapper.
+Both operations are total once their `requires` preconditions hold; a caller
+with runtime inputs can branch to establish bounds, adjacency, and
+compatibility. Neither operation takes a `Role` parameter, resource-profile
+argument, or provider lookup, and neither has a rejection outcome. They split
+or join existing ownership without touching payloads, allocating storage, or
+moving elements, so they need no supply-selecting wrapper.
 
-For example, splitting and rejoining transfers the original ownership throughout:
+Splitting and rejoining transfers original ownership straight through:
 
 ```omega
 let parts: |run|::RunParts<P, T> = |run|::split::<P, T>(run, cut);
@@ -118,73 +115,73 @@ let whole: |run|::Run<P, T> in |run|::Run::Live<P, T> =
     |run|::merge::<P, T>(parts.left, parts.right);
 ```
 
-At each call, the consumed inputs become unavailable. The compiler tracks the
-resulting cell ranges and retained obligations symbolically through ordinary
-ownership flow, call contracts and joins. It does not enumerate the runtime
-count or maintain a runtime registry of runs.
+Each call consumes its inputs. The compiler tracks the resulting cell ranges
+and retained obligations symbolically across ownership flow, calls, and joins—it
+never enumerates the runtime count or keeps a runtime registry of runs.
 
-Cuts at zero and at the full count produce an authorized empty partition and
-the unchanged occupied subsequence. Empty means zero cells. A zero-byte run with
-a positive count remains occupied: merging it preserves argument order and every
-cell's custody, and releasing its backing still requires disposition of those
-cells. Equal addresses never substitute for this ordered transfer.
+Cutting at zero or at the full count yields an authorized empty partition plus
+the unchanged occupied subsequence. Empty means zero cells. A zero-byte run
+with a positive count is still occupied: merging preserves argument order and
+every cell's custody, and releasing its backing still requires disposing of
+those cells. Equal addresses never replace this ordered transfer.
 
 ## Views, mutation and release
 
-Ordinary native placement over suitable Stable RAM admits `@[T]` and `@mutable [T]`
-over the live cells, with the same bounds, authority and loan obligations as
-array views. Encoded, device or otherwise incompatible placement instead uses
-its permitted per-cell access operations; it cannot fabricate a native slice.
+Ordinary native placement over suitable Stable RAM supports `@[T]` and
+`@mutable [T]` views over live cells with the same bounds, authority, and loan
+rules as array views. Encoded, device, or incompatible placements must use
+their permitted per-cell operations and cannot fabricate native slices.
 
-Element mutation follows ordinary loan and restoration rules. Replacement and
-swap transfer actual values and their obligations. Taking a value through an
-exclusive view opens the existing restoration window; the owner cannot escape
-with an unaccounted hole. Dense `remove`/`swap_remove` repair the live prefix and
-reduce its count. Persistent holes require an explicit representation such as
-`Optional<T>`, not hidden run liveness flags.
+Element mutation follows ordinary loan and restoration rules: replacement and
+swap transfer actual values and their obligations, while taking a value through
+an exclusive view opens a restoration window so the owner cannot escape with an
+unaccounted hole. Dense `remove` and `swap_remove` close the gap and decrement
+the count. Persistent holes require an explicit wrapper such as `Optional<T>`,
+never hidden run liveness flags.
 
-A shared view `@[f32 in Km]` may be read as `@[f32]` under the existing recast
-rules. The removal is written, not implied; its spelling for a domain on the
-element type is [left open](../../drafts/designs/named_domain_casts.md#left-open).
-A mutable view may omit only element domains the lender could add again under
-[mutable views](../language/domains.md#mutable-views), and must preserve
-or restore the original domain predicates before its loan ends. Nominal units with no value
-predicate need no extra value test; arbitrary predicate domains do. Access and authority restrictions cannot be cast away, even inside a window.
+Given a shared view `samples: @[f32 in Km]`, the
+[slice element cast](../language/domains.md#slice-element-domain-casts)
+`samples as [-Km]` lends the same cells as `@[f32]`. A mutable view may drop
+only element domains the lender can re-establish under
+[mutable views](../language/domains.md#mutable-views), and must keep or restore
+original domain predicates before the loan ends. Nominal units without value
+predicates need no extra check; predicate domains do. Access and authority
+restrictions can never be cast away, even inside a window.
 
-Release consumes or legitimately disposes every live value before returning
-vacant backing under the allocation contract. A length assignment is not a
-disposition. A library may supply affine cleanup only when its complete element
-and backing disposition meets the existing drop contract; a linear element is
-not made automatically droppable by putting it in a collection.
+Release must consume or legitimately dispose of every live value before
+returning vacant backing under the allocation contract; assigning a new length
+is not disposition. A library may define affine cleanup only when full element
+and backing disposal satisfies the drop contract—storing a linear element in a
+collection never makes it automatically droppable.
 
 ## Cost and compiler boundary
 
-The payload is dense: no per-element tag, runtime custody table, occupancy bitmap
-or hidden ownership update is required. Custody evidence is erased. Descriptor
-storage does not grow with the element count. Actual payload data, counters,
-allocator metadata and cleanup effects retain their ordinary costs.
+Run payloads are dense: they require no per-element tag, runtime custody table,
+occupancy bitmap, or hidden ownership update. Custody evidence is erased, and
+descriptor size does not grow with element count. Payload data, counters,
+allocator metadata, and cleanup effects keep their ordinary costs.
 
-Each split or merge performs constant runtime work independent of element count:
-descriptor arithmetic only, with no per-element access or custody walk in native
-emission or the interpreter. This also applies to each split used by a consuming
-traversal. Required cleanup of `n` elements may take `n` cleanup calls; splitting
-off each next cell must not add a scan of the remaining run.
+Every split and merge runs in constant time independent of element count—pure
+descriptor arithmetic with no per-element access or custody walk in either
+native code or the interpreter. This holds for splits inside consuming
+traversals too: cleaning up `n` elements may take `n` cleanup calls, but
+peeling off each cell must not scan the remaining run.
 
-An authored disposal traversal may consume one cell and retain a smaller run at
-each iteration. The compiler checks that transition and its loop invariant
-symbolically, not once for every possible runtime element. A cursor or remaining
-count is ordinary runtime state. Swapping needs only the data movement; popping
-transfers the element and adjusts the descriptor; cleanup visits live elements
-when their actual cleanup requires it. This does not promise constant compiler
-cost for arbitrary proofs, nor remove the work performed by destructors.
+An authored disposal loop may consume one cell per iteration and keep a smaller
+run. The compiler verifies that step and its loop invariant symbolically rather
+than per runtime element. A cursor or remaining count is ordinary runtime
+state. Swapping moves only data, popping transfers the element and updates the
+descriptor, and cleanup visits elements only when their cleanup requires it.
+This guarantees neither constant compile time for arbitrary proofs nor zero
+destructor cost.
 
-This is general dense-storage ownership support in checking, Terminal Psi and
-native realization, not a spelling recognized only around Vec calls. One contract
-covers trivial scalars, qualified values, sums, non-copy values and zero-sized
-obligations; trivial custody operations may optimize away.
+This mechanism is general dense-storage ownership across checking, Terminal
+Psi, and native code—not a special case recognized around Vec calls. One
+contract covers scalars, qualified values, sums, non-copy values, and
+zero-sized obligations, and trivial custody steps may optimize away.
 
-`Resident<P, T>` remains the single-value contract. Checked conversion to and from
-a one-cell run must preserve field-level partial moves, non-runtime custody,
-loans, layout/footprint and any excess backing. Folding the two carriers into one
-implementation is valid only after those semantics agree; it cannot silently
-change existing resident placement or retirement contracts.
+`Resident<P, T>` stays the single-value contract. Any checked conversion
+between a resident and a one-cell run must preserve field-level partial moves,
+non-runtime custody, loans, layout/footprint, and excess backing. Merging the
+two implementations is allowed only after those semantics match exactly,
+without altering existing resident placement or retirement contracts.

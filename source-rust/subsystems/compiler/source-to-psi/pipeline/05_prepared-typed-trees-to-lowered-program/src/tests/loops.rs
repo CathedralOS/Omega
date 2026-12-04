@@ -367,6 +367,14 @@ fn what_the_lane_does_not_serve_yet_on_a_cycle_is_refused_by_name() {
         );
         refusal.detail
     };
+    let violated = |machines| {
+        let refusal = elaborate(machines).unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Violation
+        );
+        refusal.detail
+    };
     // machine f(n: u32) -> u32 { 1 + f(n) }: the call's result is used.
     let nested = Body {
         assembly_target_requirement: Default::default(),
@@ -406,8 +414,8 @@ fn what_the_lane_does_not_serve_yet_on_a_cycle_is_refused_by_name() {
     let mut promised = plain();
     promised.termination = Termination::Promised;
     assert_eq!(
-        refused(vec![countdown(promised)]),
-        "contract termination promise over a call cycle"
+        violated(vec![countdown(promised)]),
+        "recursive machine-call cycle has no ordinary termination proof"
     );
     let mut guarded_route = plain();
     guarded_route.crashes = CrashCeiling::Authored(vec![CrashRouteBucket {
@@ -435,8 +443,8 @@ fn what_the_lane_does_not_serve_yet_on_a_cycle_is_refused_by_name() {
         returns(integer(0)),
     ];
     assert_eq!(
-        refused(vec![(caller, outer), looping]),
-        "contract termination promise over a call cycle"
+        violated(vec![(caller, outer), looping]),
+        "recursive machine-call cycle has no ordinary termination proof"
     );
 }
 
@@ -609,7 +617,7 @@ fn a_promise_over_a_ranked_loop_is_served_and_over_an_unranked_one_refused() {
     };
     assert_eq!(
         refusal.detail,
-        "contract termination promise over a call cycle"
+        "recursive machine-call cycle has no ordinary termination proof"
     );
 }
 

@@ -67,6 +67,13 @@ pub(crate) fn access_field_leaf(
                 };
                 accessor = *view_element;
             }
+            (
+                StructuralTypeShape::Record { .. } | StructuralTypeShape::Sum { .. },
+                StructuralTypeShape::Record {
+                    storage: terminal_psi::StructuralRecordStorage::Accessor(_),
+                    fields,
+                },
+            ) if fields.is_empty() => return Ok((value, accessor)),
             _ => return Err(AccessViewPlanError::SchemaFieldMismatch),
         }
     }
@@ -266,23 +273,35 @@ pub(crate) fn validate_access_view_catalog(
                     return Err(AccessViewPlanError::CarrierStorageMismatch);
                 }
             }
-            let expected_size = if region.is_some() {
-                u64::from(
-                    crate::reference_storage_byte_width(
-                        value_leaf
-                            .scalar_type()
+            let expected_size = if let Some(region) = region {
+                let (size, transfer_size) = if let Some(scalar) = value_leaf.scalar_type() {
+                    let size = u64::from(
+                        crate::reference_storage_byte_width(scalar)
                             .ok_or(AccessViewPlanError::SchemaFieldMismatch)?,
-                    )
-                    .ok_or(AccessViewPlanError::SchemaFieldMismatch)?,
-                )
+                    );
+                    (size, size)
+                } else {
+                    if region.observation() != access_vocabulary::ObservationModel::Stable {
+                        return Err(AccessViewPlanError::SchemaFieldMismatch);
+                    }
+                    let leaf = value_leaf
+                        .as_structural()
+                        .ok_or(AccessViewPlanError::SchemaFieldMismatch)?;
+                    let (size, alignment) =
+                        crate::reference_storage_layout(declarations.iter(), leaf)
+                            .ok_or(AccessViewPlanError::CarrierStorageMismatch)?;
+                    (size, alignment.min(8))
+                };
+                if u64::from(region.transfer_width_bits()) != transfer_size * 8 {
+                    return Err(AccessViewPlanError::SchemaFieldMismatch);
+                }
+                size
             } else {
+                if value_leaf.scalar_type().is_none() {
+                    return Err(AccessViewPlanError::SchemaFieldMismatch);
+                }
                 descriptor.map_or(0, |descriptor| descriptor.effect_footprint().length_bytes())
             };
-            if region
-                .is_some_and(|region| u64::from(region.transfer_width_bits()) != expected_size * 8)
-            {
-                return Err(AccessViewPlanError::SchemaFieldMismatch);
-            }
             let expected_storage = descriptor
                 .map(|descriptor| AuthoredFieldStorage::Direct {
                     byte_offset: descriptor.container_byte_offset(),
@@ -299,8 +318,9 @@ pub(crate) fn validate_access_view_catalog(
             {
                 return Err(AccessViewPlanError::CarrierStorageMismatch);
             }
+            let mut kinds = BTreeSet::new();
             for operation in &field.operations {
-                if !seen_boundaries.insert(operation.boundary) {
+                if !seen_boundaries.insert(operation.boundary) || !kinds.insert(operation.kind) {
                     return Err(AccessViewPlanError::DuplicateBoundary);
                 }
                 let boundary = boundaries
@@ -311,6 +331,7 @@ pub(crate) fn validate_access_view_catalog(
                     TerminalAccessorKind::Read => "read",
                     TerminalAccessorKind::Take => "take",
                     TerminalAccessorKind::Write => "write",
+                    TerminalAccessorKind::Swap => "swap",
                 };
                 if !access.access().operation_names().contains(&name) {
                     return Err(AccessViewPlanError::OperationNotAdmitted);
@@ -327,36 +348,8 @@ pub(crate) fn validate_access_view_catalog(
                 {
                     return Err(AccessViewPlanError::BoundaryCarrierMismatch);
                 }
-                let signature_matches = if let Some(scalar) = value_leaf.scalar_type() {
-                    match operation.kind {
-                        TerminalAccessorKind::Read | TerminalAccessorKind::Take => {
-                            boundary.structural_parameters.len() == 1
-                                && boundary.scalar_parameters.is_empty()
-                                && boundary.result == BoundaryMachineResult::Scalar(scalar.into())
-                        }
-                        TerminalAccessorKind::Write => {
-                            boundary.structural_parameters.len() == 1
-                                && boundary.scalar_parameters == [scalar]
-                                && boundary.result == BoundaryMachineResult::Unit
-                        }
-                    }
-                } else if let Some(structural) = schema_field.field_type.as_structural() {
-                    match operation.kind {
-                        TerminalAccessorKind::Read | TerminalAccessorKind::Take => {
-                            boundary.structural_parameters.len() == 1
-                                && boundary.scalar_parameters.is_empty()
-                                && matches!(&boundary.result,BoundaryMachineResult::Structural(result) if result.structural_type==structural)
-                        }
-                        TerminalAccessorKind::Write => {
-                            boundary.structural_parameters.len() == 2
-                                && boundary.structural_parameters[1].structural_type == structural
-                                && boundary.scalar_parameters.is_empty()
-                                && boundary.result == BoundaryMachineResult::Unit
-                        }
-                    }
-                } else {
-                    false
-                };
+                let signature_matches =
+                    accessor_signature_matches(declarations, boundary, operation.kind, &value_leaf);
                 if !signature_matches {
                     return Err(AccessViewPlanError::OperationSignatureMismatch);
                 }
@@ -379,6 +372,82 @@ pub(crate) fn validate_access_view_catalog(
         }
     }
     Ok(())
+}
+
+fn accessor_signature_matches(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+    kind: TerminalAccessorKind,
+    leaf: &StructuralFieldType,
+) -> bool {
+    use terminal_psi::BoundaryParameterKind::{Scalar, Structural};
+    if boundary.role != terminal_psi::BoundaryDeclarationRole::Callable
+        || boundary.completion != semantic_vocabulary::BoundaryCompletion::NormalReturn
+    {
+        return false;
+    }
+    let consumes = matches!(
+        kind,
+        TerminalAccessorKind::Write | TerminalAccessorKind::Swap
+    );
+    let returns = kind != TerminalAccessorKind::Write;
+    if let Some(scalar) = leaf.scalar_type() {
+        let expected_params: &[_] = if consumes {
+            &[Structural, Scalar]
+        } else {
+            &[Structural]
+        };
+        return boundary.parameter_order == expected_params
+            && boundary.structural_parameters.len() == 1
+            && boundary.scalar_parameters.as_slice()
+                == if consumes {
+                    std::slice::from_ref(&scalar)
+                } else {
+                    &[]
+                }
+            && boundary.result
+                == if returns {
+                    BoundaryMachineResult::Scalar(scalar.into())
+                } else {
+                    BoundaryMachineResult::Unit
+                };
+    }
+    let Some(value) = leaf
+        .as_structural()
+        .and_then(|id| declarations.iter().find(|row| row.id == id))
+    else {
+        return false;
+    };
+    if kind == TerminalAccessorKind::Read && !value.is_copyable() {
+        return false;
+    }
+    let expected_params: &[_] = if consumes {
+        &[Structural, Structural]
+    } else {
+        &[Structural]
+    };
+    if boundary.parameter_order != expected_params
+        || !boundary.scalar_parameters.is_empty()
+        || boundary.structural_parameters.len() != expected_params.len()
+    {
+        return false;
+    }
+    if consumes {
+        let argument = &boundary.structural_parameters[1];
+        if argument.structural_type != value.id
+            || argument.access != StructuralAccess::Owned
+            || argument.multiplicity != value.multiplicity
+        {
+            return false;
+        }
+    }
+    if returns {
+        matches!(&boundary.result, BoundaryMachineResult::Structural(result)
+            if result.structural_type == value.id && result.multiplicity == value.multiplicity
+            && result.qualifications.is_empty() && result.projected_qualifications.is_empty())
+    } else {
+        boundary.result == BoundaryMachineResult::Unit
+    }
 }
 
 pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessViewPlanError> {

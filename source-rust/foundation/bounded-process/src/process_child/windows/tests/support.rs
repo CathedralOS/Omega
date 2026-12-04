@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::super::lifecycle::WindowsJobChild;
+use super::super::WindowsJobChild;
 use super::super::limits::WindowsJobLimits;
 use crate::ProcessLimit;
 

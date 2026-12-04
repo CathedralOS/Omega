@@ -1,0 +1,2 @@
+machine difference(high:u32,low:u32)->u32  {high - low}
+        machine main()->u8 { match difference(0,1) == 42 {true->42,_->7} }

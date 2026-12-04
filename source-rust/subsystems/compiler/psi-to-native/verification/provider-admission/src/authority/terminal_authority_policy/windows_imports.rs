@@ -55,6 +55,7 @@ fn reviewed_imports() -> &'static [ReviewedImport] {
             (b"kernel32.dll", b"CreateThread", &[]),
             (b"kernel32.dll", b"WaitForSingleObject", &[]),
             (b"kernel32.dll", b"GetSystemInfo", &[]),
+            (b"kernel32.dll", b"GetLogicalProcessorInformation", &[]),
             (b"api-ms-win-core-synch-l1-2-0.dll", b"WaitOnAddress", &[]),
             (
                 b"api-ms-win-core-synch-l1-2-0.dll",
@@ -288,6 +289,7 @@ mod tests {
             (b"kernel32.dll".as_slice(), b"CreateThread".as_slice()),
             (b"kernel32.dll", b"WaitForSingleObject"),
             (b"kernel32.dll", b"GetSystemInfo"),
+            (b"kernel32.dll", b"GetLogicalProcessorInformation"),
             (b"api-ms-win-core-synch-l1-2-0.dll", b"WaitOnAddress"),
             (b"api-ms-win-core-synch-l1-2-0.dll", b"WakeByAddressSingle"),
             (b"api-ms-win-core-synch-l1-2-0.dll", b"WakeByAddressAll"),

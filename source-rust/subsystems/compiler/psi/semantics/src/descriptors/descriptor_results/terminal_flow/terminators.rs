@@ -142,8 +142,8 @@ impl FlowAdapter<'_> {
             let subject = match &location {
                 Some(location) => DescriptorFlowSource::Location(location.clone()),
                 None => DescriptorFlowSource::Contents(
-                    super::super::contents::descriptor_contents_query_with(
-                        &self.module.types.structural_types,
+                    super::super::contents::descriptor_contents_query_with_indexed(
+                        self.zeroed_cases.types(),
                         *source,
                         *self.graph.place_types.get(source)?,
                         path,
@@ -301,8 +301,8 @@ impl FlowAdapter<'_> {
                     } else {
                         DescriptorFlowSource::from_query(
                             argument.place,
-                            descriptor_contents_query(
-                                &self.module.types.structural_types,
+                            super::super::contents::descriptor_contents_query_indexed(
+                                self.zeroed_cases.types(),
                                 argument.place,
                                 *self.graph.place_types.get(&argument.place).ok_or(
                                     "descriptor arrival structural source has no declared type",
@@ -314,7 +314,11 @@ impl FlowAdapter<'_> {
                     };
                 step.inputs.push((Some(source.observation()), None));
                 if parameter.access == StructuralAccess::Owned
-                    && parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                    && (parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                        || terminal_psi::structural_type_contains_reference_by(
+                            |id| self.module.structural_type(id),
+                            parameter.structural_type,
+                        ))
                 {
                     definitions.push(source.observation());
                 }
@@ -363,7 +367,11 @@ impl FlowAdapter<'_> {
                             if *element == parameter.structural_type
                     ) && self
                         .slot_kind
-                        .owned_inventory(types, parameter.place, parameter.structural_type)
+                        .owned_inventory_indexed(
+                            self.zeroed_cases.types(),
+                            parameter.place,
+                            parameter.structural_type,
+                        )
                         .is_some();
                     step.may_escape |= !tracked_element;
                 }
@@ -534,7 +542,7 @@ impl FlowAdapter<'_> {
                     *self.failure_detail =
                         Some("descriptor terminal cleanup subject has no exact projected type");
                     if crate::runtime_structural_path_tip(
-                        self.module.types.structural_types.iter(),
+                        self.zeroed_cases.types(),
                         root,
                         &cleanup.subject.path,
                     )?
@@ -640,8 +648,8 @@ impl FlowAdapter<'_> {
             ) {
                 *self.failure_detail =
                     Some("descriptor normal exit has no complete borrowed parameter slots");
-                let inventory = self.slot_kind.inventory(
-                    &self.module.types.structural_types,
+                let inventory = self.slot_kind.inventory_indexed(
+                    self.zeroed_cases.types(),
                     parameter.place,
                     parameter.structural_type,
                 )?;

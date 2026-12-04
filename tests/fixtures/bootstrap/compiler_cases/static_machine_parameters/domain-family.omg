@@ -1,0 +1,1 @@
+public domain<T> T::Rank requires true;machine main()->u8 {42}

@@ -1,0 +1,82 @@
+/// Two eight-lane arrays supply the signed lanes for arithmetic or a constant shuffle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackedIntegerBinaryOperation {
+    WrappingAddI16x8,
+    WrappingSubI16x8,
+    ShuffleI16x8 { lanes: [u8; 8] },
+    WrappingAddU8x16,
+    MinI16x8,
+    CmpGtI16x8,
+    BitAndI16x8,
+    BitAndNotI16x8,
+    WrappingAddU32x4,
+    UdotU8x16ToU32x4,
+    BitXorU64x2,
+    ClmulStepU64x2,
+    AbsDiffI16x8,
+    WrappingMulI16x8,
+    ShuffleBytesU8x16,
+    BitOrU8x16,
+    WrappingAddI32x4,
+    WrappingMulI32x4,
+    WrappingSubI32x4,
+    PackI32x4PairToI16x8Saturating,
+    ConcatU8x8,
+    NarrowPairI16x8ToU8x16Saturating,
+    CmpEqU8x16,
+    CmpGtI8x16,
+    BitAndU8x16,
+    BitAndU32x4,
+    BitAndNotU32x4,
+    BitXorU32x4,
+    BitOrU32x4,
+    UnpackLowDoublewordsU32x4,
+    UnpackHighDoublewordsU32x4,
+    UnpackLowQuadwordsU32x4,
+    UnpackHighQuadwordsU32x4,
+}
+
+/// One read-only packed array produces a fresh fixed array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackedIntegerUnaryOperation {
+    ShiftRightArithmeticI16x8 { count: u8 },
+    WidenU8x8ToI16x8,
+    NarrowI16x8ToU8x8Saturating,
+    LoadI16x4ZeroExtend,
+    WidenU8x4ToI16x8,
+    NarrowI16x8ToU8x4Saturating,
+    AbsI16x8,
+    ShiftRightArithmeticI32x4 { count: u8 },
+    WidenI16x4ToI32x4,
+    NarrowI32x4ToI16x4Saturating,
+    Deinterleave3U8x16,
+    Interleave3U8x16,
+    Deinterleave4U8x16,
+    Interleave4U8x16,
+    Interleave4U8x8,
+    WidenDupU8x4ToI16x8,
+    RoundingShiftRightArithmeticI32x4 { count: u8 },
+    WidenLowI16x8ToI32x4,
+    WidenHighI16x8ToI32x4,
+    MovemaskU8x16,
+    ShiftLeftU32x4 { count: u8 },
+    ShiftRightLogicalU32x4 { count: u8 },
+    LoadLeU32x4,
+}
+
+/// Binary packed IEEE-754 binary32 operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackedFloatBinaryOperation {
+    AddF32x4,
+    SubF32x4,
+    MulF32x4,
+    Dot1F32x8,
+}
+
+/// Ternary packed IEEE-754 binary32 operations (FMA and offset/strided dot products).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackedFloatTernaryOperation {
+    FmaF32x4,
+    Dot1F32x64,
+    Dot4F32x1024x2048,
+}

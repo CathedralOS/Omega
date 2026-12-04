@@ -73,6 +73,11 @@ pub(crate) fn lower(
         {
             Protocol::Select
         }
+        (BuildSelectionRequest::Declaration(binding), 1)
+            if binding.operation == BuildOperation::ServiceDescription =>
+        {
+            Protocol::DescribeService
+        }
         (BuildSelectionRequest::Declaration(binding), 2)
             if binding.operation == BuildOperation::ProviderSelection =>
         {
@@ -141,7 +146,7 @@ pub(crate) fn lower(
     };
     let describes = matches!(
         operation,
-        Protocol::DescribeParameter | Protocol::DescribeField
+        Protocol::DescribeParameter | Protocol::DescribeField | Protocol::DescribeCase
     );
     let preparation = (!describes).then(|| find(preparing)).transpose()?;
     let commit = find(operation)?;

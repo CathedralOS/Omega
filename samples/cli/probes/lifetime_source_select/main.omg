@@ -35,7 +35,7 @@ machine exercise(main: @mutable Main) {
     let mutable first: i32 = 0;
     let second: i32 = 9;
     let mutable selected: View = select(@mutable first, @second);
-    selected.body = 7;
+    $selected.body = 7;
     let kept: i32 = second;
     transition first == 7 && kept == 9 {
         true -> pass(main),

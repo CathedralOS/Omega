@@ -9,9 +9,7 @@ use semantic_vocabulary::{
     Proposition, PropositionContext, ScalarTerm,
 };
 use terminal_check_tables::{Checked, Construct, RefusalReason};
-use terminal_psi::{
-    MachineContract, StructuralAccess, StructuralTypeDeclaration, TerminalModule, ValueDeclaration,
-};
+use terminal_psi::{StructuralAccess, StructuralTypeDeclaration, TerminalModule, ValueDeclaration};
 use terminal_semantics::CanonicalScalarGoal;
 use terminal_semantics::content_transformations::declarations as content_guarantees;
 use terminal_semantics::substitution::clauses::substitute_clause;
@@ -19,12 +17,49 @@ use terminal_semantics::substitution::clauses::substitute_clause;
 use super::content_projections;
 use super::scope::{Facts, Root, Scope};
 
+fn borrows_indexed_input(clause: &Proposition) -> bool {
+    let mut pending = Vec::new();
+    let mut first = Some(clause);
+    while let Some(clause) = first.take().or_else(|| pending.pop()) {
+        match clause {
+            Proposition::DeclarationIdentity(identity) => {
+                if identity.values.iter().any(|value| {
+                    matches!(
+                        value.operand,
+                        semantic_vocabulary::ClauseOperand::ProjectedInput(_)
+                    )
+                }) {
+                    return true;
+                }
+            }
+            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                pending.extend(parts)
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                pending.extend([premise.as_ref(), conclusion.as_ref()]);
+            }
+            Proposition::IsMere(inner)
+            | Proposition::Squash(inner)
+            | Proposition::Boxed(inner)
+            | Proposition::Universal { body: inner, .. } => pending.push(inner),
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(super) fn owes(
     clauses: impl IntoIterator<Item = impl std::borrow::Borrow<Proposition>>,
 ) -> bool {
     let mut owes = false;
     for clause in clauses {
         let clause = clause.borrow();
+        if borrows_indexed_input(clause) {
+            return true;
+        }
         clause.visit_scalar_terms(|term| {
             // A total byte observation still owes its exact carrier and path.
             // Every declaration entrance must form it, even under Falsehood.
@@ -52,12 +87,14 @@ pub(super) fn roots(parameters: &[terminal_psi::StructuralParameterDeclaration])
             ty: formal.structural_type,
             access: formal.access,
             result: false,
-            has_entry: true,
+            parameter_position: Some(formal.position),
         })
         .collect()
 }
 
-fn crash_clauses(routes: &[terminal_psi::CrashRouteBucket]) -> impl Iterator<Item = &Proposition> {
+pub(super) fn crash_clauses(
+    routes: &[terminal_psi::CrashRouteBucket],
+) -> impl Iterator<Item = &Proposition> {
     routes
         .iter()
         .flat_map(|route| &route.alternatives)
@@ -65,119 +102,6 @@ fn crash_clauses(routes: &[terminal_psi::CrashRouteBucket]) -> impl Iterator<Ite
             terminal_psi::CrashRouteGuard::Truth => None,
             terminal_psi::CrashRouteGuard::Predicate(predicate) => Some(predicate.proposition()),
         })
-}
-
-pub(crate) fn contract(
-    module: &TerminalModule,
-    diagnostic: MachineId,
-    contract: &MachineContract,
-    activity: &mut crate::ProofSearchActivity,
-) -> Checked<()> {
-    content_guarantees::contract(module, contract).map_err(|detail| {
-        crate::refusal(
-            RefusalReason::ForeignIdentity,
-            diagnostic,
-            Construct::Machine,
-            detail,
-        )
-    })?;
-    let guards: Vec<_> = crash_clauses(&contract.crash_routes)
-        .chain(
-            contract
-                .declared_crash_routes
-                .iter()
-                .flat_map(|routes| crash_clauses(routes)),
-        )
-        .collect();
-    if !owes(
-        contract
-            .requires
-            .iter()
-            .chain(&contract.source_checked_requires)
-            .chain(contract.ensures.iter().map(|clause| &clause.proposition))
-            .chain(
-                contract
-                    .outcome_specific_ensures
-                    .iter()
-                    .map(|clause| &clause.proposition),
-            )
-            .chain(guards.iter().copied()),
-    ) {
-        return Ok(());
-    }
-    let mut scope = Scope::for_signature(
-        module,
-        diagnostic,
-        contract
-            .parameters
-            .iter()
-            .chain(&contract.erased_scalar_formals)
-            .copied()
-            .collect(),
-        &contract.structural_parameters,
-        &contract.result,
-        activity,
-    );
-    let ensures_clauses: Vec<Proposition> = contract
-        .ensures
-        .iter()
-        .map(|clause| clause.proposition.clone())
-        .collect();
-    let all_clauses: Vec<Proposition> = contract
-        .requires
-        .iter()
-        .chain(&contract.source_checked_requires)
-        .chain(&ensures_clauses)
-        .chain(
-            contract
-                .outcome_specific_ensures
-                .iter()
-                .map(|clause| &clause.proposition),
-        )
-        .chain(guards.iter().copied())
-        .cloned()
-        .collect();
-    let ordered = OnceCell::new();
-    for root_index in 0..scope.roots.len() {
-        let root = scope.roots[root_index];
-        if !root.result && root.access != StructuralAccess::WriteOnlyBorrow {
-            add_contract_root_defaults(&mut scope, &ordered, root_index, &all_clauses)?;
-        }
-    }
-    scope.clauses(&contract.requires, "callable requires")?;
-    // Source-checked contracts are independently retained interfaces, not an
-    // additional premise that can establish the executable input contract.
-    let entry = scope.facts.clone();
-    scope.clauses(&contract.source_checked_requires, "source requires")?;
-    scope.facts = entry.clone();
-    for guard in guards {
-        scope.clauses(std::slice::from_ref(guard), "crash guard")?;
-        scope.facts = entry.clone();
-    }
-    scope.completion = true;
-    let completion_clauses: Vec<Proposition> = ensures_clauses
-        .iter()
-        .chain(
-            contract
-                .outcome_specific_ensures
-                .iter()
-                .map(|clause| &clause.proposition),
-        )
-        .cloned()
-        .collect();
-    for root_index in 0..scope.roots.len() {
-        let root = scope.roots[root_index];
-        if root.result || root.access != StructuralAccess::Owned {
-            add_contract_root_defaults(&mut scope, &ordered, root_index, &completion_clauses)?;
-        }
-    }
-    scope.clauses(&ensures_clauses, "normal ensures")?;
-    let normal = scope.facts.clone();
-    for clause in &contract.outcome_specific_ensures {
-        scope.clauses(std::slice::from_ref(&clause.proposition), "outcome ensures")?;
-        scope.facts = normal.clone();
-    }
-    Ok(())
 }
 
 /// Reconstruct from each real declaration namespace, including interfaces
@@ -260,6 +184,7 @@ pub(crate) fn module(
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
+            connective_premises: false,
             facts: Facts::default(),
             activity: &mut *activity,
         };
@@ -276,10 +201,10 @@ pub(crate) fn module(
         })?;
     }
     for machine in &module.machines {
-        contract(module, machine.id, &machine.contract, activity)?;
+        super::contract(module, machine.id, &machine.contract, activity)?;
     }
     for declared in &module.execution.declaration_contracts {
-        contract(module, diagnostic, declared, activity)?;
+        super::contract(module, diagnostic, declared, activity)?;
     }
     for boundary in &module.interfaces.boundary_machines {
         content_guarantees::boundary(module, boundary).map_err(|detail| {
@@ -316,6 +241,7 @@ pub(crate) fn module(
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
+            connective_premises: true,
             facts: Facts::default(),
             activity: &mut *activity,
         };
@@ -325,7 +251,7 @@ pub(crate) fn module(
                 ty,
                 access: StructuralAccess::Owned,
                 result: true,
-                has_entry: false,
+                parameter_position: None,
             });
         }
         scope.clauses(&boundary.scalar_requires, "boundary requires")?;
@@ -356,6 +282,7 @@ pub(crate) fn module(
                 subject_root: None,
                 subject_prefix: Vec::new(),
                 completion: false,
+                connective_premises: true,
                 facts: Facts::default(),
                 activity: &mut *activity,
             };
@@ -371,7 +298,7 @@ pub(crate) fn module(
 /// Seed the declared default-domain invariants of a machine contract's
 /// structural root (and any nested inline carriers observed in the contract or
 /// its invariants) before checking `requires`/`ensures` totality.
-fn add_contract_root_defaults<'types>(
+pub(super) fn add_contract_root_defaults<'types>(
     scope: &mut Scope<'types, '_>,
     ordered: &OnceCell<Vec<&'types StructuralTypeDeclaration>>,
     root_index: usize,

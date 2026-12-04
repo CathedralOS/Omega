@@ -208,6 +208,7 @@ impl TerminalExecution<'_> {
             PrimitiveStorageEndpoint::OwnedArrayElement { .. } => "OwnedArrayElement",
             PrimitiveStorageEndpoint::RepresentationByte(_) => "RepresentationByte",
             PrimitiveStorageEndpoint::ViewByte { .. } => "ViewByte",
+            PrimitiveStorageEndpoint::CaseTagByte { .. } => "CaseTagByte",
             PrimitiveStorageEndpoint::Scalar(_) => "Scalar",
             PrimitiveStorageEndpoint::ScalarField(_) => "ScalarField",
         };
@@ -393,7 +394,9 @@ impl TerminalExecution<'_> {
                     }
                     *index = start;
                 }
-                PrimitiveStorageEndpoint::Scalar(_) | PrimitiveStorageEndpoint::ScalarField(_) => {
+                PrimitiveStorageEndpoint::Scalar(_)
+                | PrimitiveStorageEndpoint::ScalarField(_)
+                | PrimitiveStorageEndpoint::CaseTagByte { .. } => {
                     phase = "scalar endpoint has no stored byte width";
                     let source_width = usize::from(
                         reference_storage_byte_width(loan.scalar_type).ok_or(malformed())?,
@@ -625,7 +628,9 @@ pub(crate) fn shifted_byte_endpoint(
                 index: index.checked_add(byte_offset).ok_or(malformed())?,
             })
         }
-        PrimitiveStorageEndpoint::Scalar(_) | PrimitiveStorageEndpoint::ScalarField(_)
+        PrimitiveStorageEndpoint::Scalar(_)
+        | PrimitiveStorageEndpoint::ScalarField(_)
+        | PrimitiveStorageEndpoint::CaseTagByte { .. }
             if byte_offset == 0 =>
         {
             Ok(endpoint.clone())
@@ -700,12 +705,23 @@ pub(crate) fn convert_scalar(
     })
 }
 
+/// Bit length of a scalar value carried by the interpreter's u128 bit codec.
+/// A fragment can expose some bits without making its scalar byte-addressable.
+pub(super) fn encoded_bit_width(stored: ScalarType) -> Option<u16> {
+    match stored {
+        ScalarType::Integer(integer) if !integer.is_address() => {
+            integer.bits().filter(|bits| *bits <= 128)
+        }
+        _ => reference_storage_byte_width(stored).map(|bytes| u16::from(bytes) * 8),
+    }
+}
+
 pub(crate) fn encode(
     stored: ScalarType,
     scalar: TerminalScalarValue,
 ) -> Result<u128, TerminalInterpretError> {
     let scalar = convert_scalar(scalar, stored)?;
-    let width = reference_storage_byte_width(stored).ok_or(malformed())?;
+    let bit_count = usize::from(encoded_bit_width(stored).ok_or(malformed())?);
     let bits = match scalar {
         TerminalScalarValue::Callable { descriptor, .. } => u128::from(descriptor.get()),
         // Byte storage would drop the address's host provenance.
@@ -728,10 +744,10 @@ pub(crate) fn encode(
         TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(bits)) => u128::from(bits),
         TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(bits)) => u128::from(bits),
     };
-    let mask = if width == 16 {
+    let mask = if bit_count == 128 {
         u128::MAX
     } else {
-        (1_u128 << (usize::from(width) * 8)) - 1
+        (1_u128 << bit_count) - 1
     };
     Ok(bits & mask)
 }
@@ -740,7 +756,7 @@ pub(crate) fn decode(
     stored: ScalarType,
     bits: u128,
 ) -> Result<TerminalScalarValue, TerminalInterpretError> {
-    let width = reference_storage_byte_width(stored).ok_or(malformed())?;
+    let bit_count = usize::from(encoded_bit_width(stored).ok_or(malformed())?);
     let result = match stored {
         ScalarType::Callable(contract) => TerminalScalarValue::Callable {
             contract,
@@ -754,7 +770,6 @@ pub(crate) fn decode(
             let value = match integer.sign() {
                 IntegerSign::Unsigned => IntegerValue::Unsigned(bits),
                 IntegerSign::Signed => {
-                    let bit_count = usize::from(width) * 8;
                     let signed = if bit_count == 128 || bits & (1_u128 << (bit_count - 1)) == 0 {
                         bits as i128
                     } else {
@@ -798,6 +813,29 @@ mod tests {
 
     fn integer(sign: IntegerSign, bits: u16) -> IntegerType {
         IntegerType::new(sign, bits).expect("test integer carrier")
+    }
+
+    #[test]
+    fn packed_signed_and_unsigned_scalars_round_trip_at_their_own_bit_width() {
+        for (sign, value) in [
+            (IntegerSign::Signed, IntegerValue::Signed(-3)),
+            (IntegerSign::Unsigned, IntegerValue::Unsigned(5)),
+        ] {
+            let integer = integer(sign, 3);
+            let scalar = TerminalScalarValue::Integer {
+                scalar_type: integer,
+                value,
+            };
+            assert_eq!(
+                encode(ScalarType::Integer(integer), scalar.clone()).unwrap(),
+                5
+            );
+            assert_eq!(decode(ScalarType::Integer(integer), 5).unwrap(), scalar);
+            assert_eq!(
+                terminal_semantics::reference_storage_byte_width(ScalarType::Integer(integer)),
+                None
+            );
+        }
     }
 
     #[test]

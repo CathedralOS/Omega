@@ -8,8 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use terminal_check_tables::{Checked, Construct, MachineTables};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 use terminal_semantics::descriptor_lifetimes::{
-    DescriptorLocation, DescriptorPathSegment, DescriptorPosition, descriptor_location_type,
-    descriptor_path,
+    DescriptorLocation, DescriptorPathSegment, DescriptorPosition, descriptor_path,
 };
 use terminal_semantics::descriptor_results::{
     DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin, UnknownDescriptorContents,
@@ -103,7 +102,8 @@ impl<'a> Storage<'a> {
                         }
                         let affected = regions
                             .into_iter()
-                            .map(|region| {
+                            .map(|write| {
+                                let region = write.region;
                                 let root = region.root.ok_or_else(|| {
                                     self.foreign(
                                         concerns,
@@ -139,19 +139,22 @@ impl<'a> Storage<'a> {
                                 position,
                                 concerns,
                             )?;
-                            if affected
-                                .iter()
-                                .any(|region| super::super::overlap(region, &home))
-                            {
+                            if affected.iter().any(|region| {
+                                crate::places::overlap(&self.field_overlaps, region, &home)
+                            }) {
                                 descriptors.push(descriptor);
                                 continue;
                             }
                             let backing =
                                 self.payload_backings(references, &descriptor, at, concerns)?;
                             if affected.iter().any(|region| {
-                                backing
-                                    .iter()
-                                    .any(|source| super::super::overlap(region, source.place()))
+                                backing.iter().any(|source| {
+                                    crate::places::overlap(
+                                        &self.field_overlaps,
+                                        region,
+                                        source.place(),
+                                    )
+                                })
                             }) {
                                 descriptors.push(descriptor);
                             }
@@ -166,18 +169,17 @@ impl<'a> Storage<'a> {
                                 position,
                                 concerns,
                             )?;
-                            if affected
-                                .iter()
-                                .any(|region| super::super::overlap(region, &carrier))
-                            {
+                            if affected.iter().any(|region| {
+                                crate::places::overlap(&self.field_overlaps, region, &carrier)
+                            }) {
                                 written.push(pending);
                             }
                         }
                         inventory.unknown_contents = written;
                         inventory.descriptors.retain(|descriptor| {
-                            affected
-                                .iter()
-                                .any(|region| super::super::overlap(region, descriptor))
+                            affected.iter().any(|region| {
+                                crate::places::overlap(&self.field_overlaps, region, descriptor)
+                            })
                         });
                     }
                 } else {
@@ -255,7 +257,14 @@ impl<'a> Storage<'a> {
                     });
                 }
             }
-            for descriptor in write.inventory.descriptors {
+            // A view whose elements hold views of their own, such as
+            // `partitions` holding each partition's `records`, lends the
+            // callee those inner views too: each joins this list once its
+            // element's inline backing is known.
+            let mut descriptors = write.inventory.descriptors;
+            let mut followed = 0;
+            while let Some(descriptor) = descriptors.get(followed).cloned() {
+                followed += 1;
                 let carries_referents = write.carried_view_referents
                     && self.element_view_carries_writable_referents(
                         &descriptor,
@@ -305,8 +314,18 @@ impl<'a> Storage<'a> {
                                         });
                                     }
                                 }
-                                if !carried.element_views.is_empty() {
-                                    fallback_aliases = true;
+                                for view in carried.element_views {
+                                    let mut full = base.path.clone();
+                                    full.extend(view);
+                                    let Some(path) = descriptor_path(self.types, root_type, &full)
+                                    else {
+                                        fallback_aliases = true;
+                                        continue;
+                                    };
+                                    let inner = self.stored_at(base.root, &path, concerns)?;
+                                    if !descriptors.contains(&inner) {
+                                        descriptors.push(inner);
+                                    }
                                 }
                             } else {
                                 fallback_aliases = true;
@@ -382,7 +401,11 @@ impl<'a> Storage<'a> {
                 incoming.push(self.stored_at(parameter.place, &[], concerns)?);
             }
             let inventory = DescriptorSlotKind::References
-                .owned_inventory(self.types, parameter.place, parameter.structural_type)
+                .owned_inventory_indexed(
+                    self.type_index,
+                    parameter.place,
+                    parameter.structural_type,
+                )
                 .ok_or_else(|| {
                     self.unsupported(
                         concerns,
@@ -390,8 +413,9 @@ impl<'a> Storage<'a> {
                     )
                 })?;
             for mut slot in inventory.slots {
-                let Some(ty) =
-                    descriptor_location_type(self.types, parameter.structural_type, &slot.path)
+                let Some(ty) = self
+                    .type_index
+                    .descriptor_location_type(parameter.structural_type, &slot.path)
                 else {
                     continue;
                 };
@@ -402,7 +426,9 @@ impl<'a> Storage<'a> {
                     continue;
                 }
                 slot.path.push(DescriptorPathSegment::Referent);
-                let path = descriptor_path(self.types, parameter.structural_type, &slot.path)
+                let path = self
+                    .type_index
+                    .descriptor_path(parameter.structural_type, &slot.path)
                     .ok_or_else(|| {
                         self.unsupported(
                             concerns,
@@ -483,9 +509,12 @@ impl<'a> Storage<'a> {
                     continue;
                 }
                 let root = self.root_type(input.root, concerns)?;
-                let path = descriptor_path(self.types, root, &input.path).ok_or_else(|| {
-                    self.unsupported(concerns, "escaping input has no exact storage path")
-                })?;
+                let path = self
+                    .type_index
+                    .descriptor_path(root, &input.path)
+                    .ok_or_else(|| {
+                        self.unsupported(concerns, "escaping input has no exact storage path")
+                    })?;
                 let raw = self.stored_at(input.root, &path, concerns)?;
                 let is_pointer = match self.shape(&raw, concerns)? {
                     Shape::View => true,
@@ -498,9 +527,9 @@ impl<'a> Storage<'a> {
                 if is_pointer || !step.invocation_addresses.contains(input) {
                     carriers.push((input.clone(), is_pointer));
                 }
-                if let Some(ty) = descriptor_location_type(self.types, root, &input.path) {
+                if let Some(ty) = self.type_index.descriptor_location_type(root, &input.path) {
                     let inventory = DescriptorSlotKind::BorrowedStorage
-                        .owned_inventory(self.types, input.root, ty)
+                        .owned_inventory_indexed(self.type_index, input.root, ty)
                         .ok_or_else(|| {
                             self.unsupported(
                                 concerns,
@@ -635,7 +664,7 @@ impl<'a> Storage<'a> {
     ) -> Checked<PayloadInventory> {
         let inventory = match self.shape(region, concerns)? {
             Shape::Typed(row) => DescriptorSlotKind::Views
-                .inventory(self.types, region.root, row)
+                .inventory_indexed(self.type_index, region.root, row)
                 .ok_or_else(|| {
                     self.unsupported(
                         concerns,

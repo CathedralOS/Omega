@@ -21,10 +21,10 @@ without altering its published requirement commitment.
 */
 
 /*
-Start in `plans.rs` for the calling-plan, machine-state, and entry-evidence
+Start in `plans/plans.rs` for the calling-plan, machine-state, and entry-evidence
 contracts, `boundary_values.rs` and `structural_shapes.rs` for recursive ABI
 value classification, and `aggregate_layout.rs` plus `terminal_layout.rs` for
-record and conventional sum storage geometry. Read `boundary_application.rs`
+record and conventional sum storage geometry. Read `boundary_application/boundary_application.rs`
 and `callback_materializations.rs` for native parameter telescopes, callback
 slot commitments, and registrar binder joins, and `host_operations.rs` for our
 host capability and operation catalog, external binding rows, Darwin and
@@ -35,11 +35,13 @@ pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;
 mod aggregate_layout;
 mod borrowed_storage;
+#[path = "boundary_application/boundary_application.rs"]
 mod boundary_application;
 mod boundary_values;
 mod callback_materializations;
 pub mod frame_unwind;
 mod host_operations;
+#[path = "plans/plans.rs"]
 mod plans;
 pub mod process_entry;
 mod structural_shapes;

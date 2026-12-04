@@ -6,10 +6,10 @@ use machine_code::layout::evidence::relaxation_identity::{
 };
 use machine_code::layout::relaxation_policy::{
     OptimizedX86BranchRelaxationError, ResolvedLayoutOptimizationError, ensure_x86_target,
-    validate_roots, x86_rel8_selected,
+    validate_roots,
 };
 use machine_code::layout::{X86BranchRelaxationAudit, X86BranchRelaxationRecord};
-use optimization_selections::{OptimizationExecutionPhase, OptimizationPhaseSelections};
+use optimization_selections::OptimizationPhaseSelections;
 use register_model::ValidatedPhysicalRegisterModel;
 use target::NativeTarget;
 pub fn validate_optimized_x86_branch_relaxation(
@@ -55,7 +55,7 @@ fn validate_current_x86_branch_relaxation<'a>(
     if artifact.machine != source.machine
         || artifact.pre_layout != source.pre_layout
         || artifact.target != target
-        || artifact.policy != X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8V1
+        || artifact.policy != X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8
         || !artifact.usage.within(artifact.budget)
     {
         return Err(OptimizedX86BranchRelaxationError::ArtifactMismatch);
@@ -89,73 +89,51 @@ pub fn validate_resolved_layout_optimization(
     selections: &OptimizationPhaseSelections,
     current: &machine_code::OptimizedMachineLayout,
 ) -> Result<(), ResolvedLayoutOptimizationError> {
-    let relaxation = current.relaxation.as_deref();
+    current.validate_receipts()?;
     if &current.selections != selections {
         return Err(ResolvedLayoutOptimizationError::SelectionMismatch);
     }
-    if current.baseline != baseline.roots() {
-        return Err(ResolvedLayoutOptimizationError::CurrentProgramMismatch);
-    }
-    let enabled = x86_rel8_selected(selections, baseline.target().architecture)
-        .map_err(ResolvedLayoutOptimizationError::Catalog)?;
-    match (enabled, relaxation) {
-        (false, None) => {
-            if current.layout() != baseline {
-                return Err(ResolvedLayoutOptimizationError::CurrentProgramMismatch);
-            }
-        }
-        (true, Some(relaxation)) => {
-            validate_optimized_x86_branch_relaxation(physical, baseline, relaxation)
-                .map_err(ResolvedLayoutOptimizationError::Relaxation)?;
-            if current.budget != relaxation.budget() || current.layout() != relaxation.layout() {
-                return Err(ResolvedLayoutOptimizationError::CurrentProgramMismatch);
-            }
-        }
-        _ => return Err(ResolvedLayoutOptimizationError::SelectionMismatch),
-    }
-    Ok(())
-}
-
-/// Check phase, budget and result custody from the current form and its
-/// relaxation trace alone. Earlier layout rows are required only by
-/// `validate_resolved_layout_optimization`.
-pub fn validate_current_layout_optimization(
-    current: &machine_code::OptimizedMachineLayout,
-) -> Result<(), ResolvedLayoutOptimizationError> {
-    let relaxation = current.relaxation.as_deref();
-    let program = &current.program;
-    let facts = &program.context.publication;
-    let selections = facts
-        .selections()
-        .project_phase(OptimizationExecutionPhase::FunctionRelativeLayout);
-    if current.selections != selections
-        || current.budget != facts.budget()
-        || current.baseline.machine != program.context.plan
-        || !current.baseline.pre_layout.names(&program.encoding)
+    let needs_intermediate =
+        current.threading.is_some() && (current.relaxation.is_some() || current.elision.is_some());
+    if current.baseline != baseline.roots()
+        || current.threaded_for_replay.is_some() != needs_intermediate
     {
         return Err(ResolvedLayoutOptimizationError::CurrentProgramMismatch);
     }
-    let enabled = x86_rel8_selected(&selections, program.context.target.architecture)
-        .map_err(ResolvedLayoutOptimizationError::Catalog)?;
-    match (enabled, relaxation) {
-        // Without relaxation the current layout is the baseline, so it keeps
-        // the baseline's roots.
-        (false, None) if current.layout().roots() == current.baseline => Ok(()),
-        (true, Some(relaxation)) => {
-            validate_current_x86_branch_relaxation(
-                program.context.physical(),
-                &current.baseline,
-                program.context.target,
-                relaxation,
-            )
+    let controls = &current.program.control_alternatives;
+    let mut previous = baseline;
+    if let Some(usage) = current.threading {
+        let threaded = current
+            .threaded_for_replay
+            .as_deref()
+            .unwrap_or(current.layout());
+        super::jump_threading::validate(previous, threaded, controls, current.budget, usage)
             .map_err(ResolvedLayoutOptimizationError::Relaxation)?;
-            if relaxation.layout() != current.layout() || relaxation.budget() != current.budget {
-                return Err(ResolvedLayoutOptimizationError::CurrentProgramMismatch);
-            }
-            Ok(())
-        }
-        _ => Err(ResolvedLayoutOptimizationError::SelectionMismatch),
+        previous = threaded;
     }
+    if let Some(relaxation) = &current.relaxation {
+        let machine_code::layout::X86BranchRelaxationRun::Retained(record) = relaxation else {
+            return Err(ResolvedLayoutOptimizationError::CurrentProgramMismatch);
+        };
+        validate_optimized_x86_branch_relaxation(physical, previous, record)
+            .map_err(ResolvedLayoutOptimizationError::Relaxation)?;
+        validate_layout_transition(previous, record.layout(), controls)
+            .map_err(ResolvedLayoutOptimizationError::Relaxation)?;
+        previous = record.layout();
+    }
+    if let Some(usage) = current.elision {
+        super::x86_fallthrough::validate(
+            previous,
+            current.layout(),
+            controls,
+            current.budget,
+            usage,
+        )
+        .map_err(ResolvedLayoutOptimizationError::Relaxation)?;
+    } else if previous != current.layout() {
+        return Err(ResolvedLayoutOptimizationError::CurrentProgramMismatch);
+    }
+    Ok(())
 }
 
 /// A relaxation may shorten a conditional and move instruction addresses.
@@ -165,8 +143,18 @@ pub fn validate_layout_transition(
     output: &ResolvedMachineLayout,
     controls: &[machine_code::EncodedControlIndex],
 ) -> Result<(), OptimizedX86BranchRelaxationError> {
+    validate_transition(baseline, output, controls, false)
+}
+
+pub(super) fn validate_transition(
+    baseline: &ResolvedMachineLayout,
+    output: &ResolvedMachineLayout,
+    controls: &[machine_code::EncodedControlIndex],
+    elide_fallthrough: bool,
+) -> Result<(), OptimizedX86BranchRelaxationError> {
     let mismatch = OptimizedX86BranchRelaxationError::ArtifactMismatch;
-    if output.machine != baseline.machine
+    if output.selected != baseline.selected
+        || output.machine != baseline.machine
         || output.pre_layout != baseline.pre_layout
         || output.policy != baseline.policy
         || output.target != baseline.target
@@ -191,7 +179,7 @@ pub fn validate_layout_transition(
             .map(|block| (block.block, block.offset))
             .collect();
         let mut offset = 0_u64;
-        for (original, block) in before.blocks.iter().zip(&after.blocks) {
+        for (index, (original, block)) in before.blocks.iter().zip(&after.blocks).enumerate() {
             if original.block != block.block
                 || block.offset != offset
                 || original.instructions.len() != block.instructions.len()
@@ -214,19 +202,36 @@ pub fn validate_layout_transition(
                     (None, None)
                         if row.bytes == source.bytes && row.alternative == source.alternative => {}
                     (Some(previous), Some(current)) => {
+                        if elide_fallthrough
+                            && matches!(previous, machine_code::ResolvedBranchEvidence::Jump(jump)
+                                if before.blocks.get(index + 1).is_some_and(|next| next.block == jump.target_block))
+                            && original
+                                .instructions
+                                .last()
+                                .is_some_and(|last| last.instruction == source.instruction)
+                        {
+                            if !super::x86_fallthrough::preserves_jump(source, row, &offsets, forms)
+                            {
+                                return Err(mismatch);
+                            }
+                            offset = end;
+                            continue;
+                        }
                         let options = forms.get(row.instruction).ok_or(mismatch.clone())?;
                         let form = options
                             .matching(row.alternative, row.bytes.len())
                             .ok_or(mismatch.clone())?;
                         let unchanged_form = row.alternative == source.alternative
                             && row.bytes.len() == source.bytes.len();
-                        let shortened_conditional = matches!(
-                            current,
-                            machine_code::ResolvedBranchEvidence::Conditional(_)
-                        ) && options
-                            .shortened
-                            .as_ref()
-                            .is_some_and(|short| std::ptr::eq(short, form))
+                        let shortened_conditional = !elide_fallthrough
+                            && matches!(
+                                current,
+                                machine_code::ResolvedBranchEvidence::Conditional(_)
+                            )
+                            && options
+                                .shortened
+                                .as_ref()
+                                .is_some_and(|short| std::ptr::eq(short, form))
                             && row.bytes.len() < source.bytes.len();
                         if !(unchanged_form || shortened_conditional)
                             || !branch_preserves_edge(previous, current, form, row, end, &offsets)

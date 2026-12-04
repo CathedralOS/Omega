@@ -24,9 +24,7 @@ impl CapturedLocalSource {
         let covers_member = selection
             .entries()
             .any(|(path, _)| std::str::from_utf8(path).is_ok_and(|path| member.starts_with(path)));
-        if !covers_member
-            || super::operations::selection_identity(selection) != self.selection_identity
-        {
+        if !covers_member || super::selection_identity(selection) != self.selection_identity {
             return Err(SourceResolveError::Io {
                 path: root,
                 message: "checking a workspace member requires its complete directory in the catalog's captured inventory".into(),
@@ -100,7 +98,7 @@ impl CapturedLocalSource {
                 content_identity,
             },
             tree: Arc::new(tree),
-            selection_identity: super::operations::selection_identity(
+            selection_identity: super::selection_identity(
                 &crate::selection::SourceCaptureRequest::entire_tree(),
             ),
         })
@@ -110,7 +108,7 @@ impl CapturedLocalSource {
 #[cfg(test)]
 mod tests {
     use crate::LocalSourceLimits;
-    use crate::local::operations::capture_local_source_input;
+    use crate::local::capture_local_source_input;
     use std::fs;
     use std::path::Path;
 

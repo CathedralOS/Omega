@@ -586,12 +586,18 @@ fn exact_cast_representability_proposition(
             },
         );
     }
-    let ScalarTerm::Value { id, .. } = operand else {
-        return Err(OperationSemanticError::ExactCastRequiresValueOrLiteralOperand);
-    };
-    let value = IntegerMathTerm::MathValue {
-        source_type,
-        value: *id,
+    // A clause can cast a computed operand, as a result summary
+    // `result == (count * 2) as u16` does. Its range is stated over the
+    // operand's embedding; each nested partial operation still owes its own
+    // formation condition.
+    let value = match operand {
+        ScalarTerm::Value { id, .. } => IntegerMathTerm::MathValue {
+            source_type,
+            value: *id,
+        },
+        _ => integer_math_operand(source_type, operand, |_| {
+            OperationSemanticError::ExactCastRequiresValueOrLiteralOperand
+        })?,
     };
     let source_minimum = source_type.minimum_big();
     let source_maximum = source_type.maximum_big();

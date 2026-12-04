@@ -1,0 +1,8 @@
+machine see(value: @u64) -> u64 { $value }
+machine write(value: @mutable u64) { $value = 0x8000000000000042u64; }
+machine update(value: @mutable u64) -> u64 { write(value); see(value) }
+machine main() -> u8 {
+    let mutable value: u64 = 7u64;
+    let copy: u64 = update(@mutable value);
+    match copy == 0x8000000000000042u64 && value == copy { true -> 42, _ -> 7 }
+}

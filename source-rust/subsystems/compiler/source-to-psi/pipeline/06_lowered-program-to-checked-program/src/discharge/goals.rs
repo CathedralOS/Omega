@@ -1,4 +1,4 @@
-//! Obligation goal formation, proof/identity/case dispatch and verified arrival reuse.
+//! Builds proof goals, dispatches identity and case checks, and caches verified arrivals.
 
 use super::knowledge_index::{KnowledgeIndex, NarrowedKnowledge, connected, search_certificate};
 use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
@@ -22,7 +22,7 @@ use terminal_check_tables::{
 };
 use terminal_psi::{TerminalMachine, TerminalModule};
 
-/// The goal of one obligation, over this machine's values.
+/// Builds the concrete proof goal for one obligation in this machine.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn goal<'a>(
     module: &TerminalModule,
@@ -66,14 +66,10 @@ pub(crate) fn unproved_conservation(
     )
 }
 
-/// Refuses a proposition that names a value of a type parameter.
+/// Refuses any proposition that mentions a value of a rigid type parameter.
 ///
-/// A generic check form declares such a value with a stand-in type
-/// (`RigidType::DECLARED_AS`), because the lowered form has no other way to
-/// declare one. Nothing may be proved about it from that declaration, and no
-/// proof rule is yet marked as holding at every type, so a goal or a
-/// hypothesis over such a value is refused as outside the route: every goal
-/// passes here from `goal`, and every hypothesis from `hypotheses`.
+/// Generic check forms give those values a stand-in type (`RigidType::DECLARED_AS`),
+/// so no proof rule may inspect them. Both `goal` and `hypotheses` enforce this.
 pub(super) fn concrete(
     tables: &MachineTables,
     id: MachineId,
@@ -97,9 +93,8 @@ pub(super) fn concrete(
     Ok(())
 }
 
-/// Whether proving `clause` directly entails `target` by structural identity
-/// or conjunction elimination (including trivial `Truth`), matching
-/// `discharge::project_proof`.
+/// True if `clause` directly implies `target` by equality or conjunction
+/// elimination (including `Truth`), matching `discharge::project_proof`.
 pub(crate) fn contract_covers_goal(clause: &Proposition, target: &Proposition) -> bool {
     if clause == target || *target == Proposition::Truth {
         return true;
@@ -164,7 +159,7 @@ pub(crate) fn stated_goal<'a>(
                     RefusalReason::ForeignIdentity,
                     id,
                     concerns,
-                    "record index compatibility obligation is not an equality proposition",
+                    "internal compiler error: record index compatibility check is not an equality proposition",
                 ));
             }
             Ok(goal.clone())
@@ -198,7 +193,7 @@ pub(crate) fn stated_goal<'a>(
                         RefusalReason::ForeignIdentity,
                         id,
                         concerns,
-                        "collection requirement owns a terminal obligation with no canonical bound",
+                        "internal compiler error: collection requirement has a proof check with no resolved bound",
                     ));
                 };
                 if !contract_covers_goal(&goal, &bound) {
@@ -273,7 +268,7 @@ pub(crate) fn stated_goal<'a>(
             RefusalReason::Unsupported,
             id,
             concerns,
-            "a published clause is decided from its exits, not proved",
+            "internal compiler error: exported clause must be decided from its exits, not proved",
         )),
         ObligationKind::ArrivalInvariant { edge } => joins::arrival_goal(
             lowered,
@@ -315,13 +310,13 @@ pub(crate) fn stated_goal<'a>(
             RefusalReason::Unsupported,
             id,
             concerns,
-            "obligation kind outside this route",
+            "internal compiler error: unexpected proof requirement kind for this route",
         )),
     }
 }
 
-/// Proves `goal` from the knowledge available at `point` and has the kernel
-/// decide the certificate.
+/// Proves `goal` from facts available at `point` and verifies the proof in the
+/// kernel.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn decide(
     context: &PropositionContext,
@@ -335,9 +330,8 @@ pub(crate) fn decide(
     activity: &mut ProofSearchActivity,
 ) -> Checked<Evidence> {
     let hypotheses = hypotheses(graph, tables, id, obligation, point)?;
-    // Search and the kernel first see only the facts connected to the goal
-    // (`connected`); the full set is tried only when that search fails, so
-    // the narrowing never refuses an obligation the full set proves.
+    // Try only facts connected to `goal` first (`connected`), falling back to
+    // the full hypothesis set on failure so narrowing never hides a proof.
     let narrowed = connected(&goal, &hypotheses);
     if let Some(narrowed) = narrowed
         && let Ok(certificate) = search_certificate(
@@ -372,10 +366,8 @@ pub(crate) fn decide(
     verify(context, id, obligation, goal, hypotheses, certificate)
 }
 
-/// A portable identity over scalar values may follow from the alternatives
-/// in a premise. The bounded prover checks that inference against the exact
-/// obligation. Place-dependent identities still need the storage checks in
-/// the mathematical equality prover.
+/// Checks a declaration identity: tries `certify` first for integer subjects,
+/// or falls back to `certify` on portable value-only identities after `derive`.
 pub(crate) fn decide_identity<T>(
     clause: &ClauseIdentity,
     mut certify: impl FnMut(Proposition) -> Checked<T>,
@@ -399,7 +391,7 @@ pub(crate) fn decide_identity<T>(
         return Err(refused);
     }
     let goal = Proposition::DeclarationIdentity(clause.clone());
-    // The value walk is incomplete if any operand depends directly on storage.
+    // Bail out if any operand depends directly on storage.
     if !goal.visit_value_ids(|_| {}) {
         return Err(refused);
     }
@@ -418,6 +410,48 @@ pub(crate) fn decide_identity<T>(
     }
 }
 
+pub(crate) fn is_non_integer_declaration_identity(clause: &ClauseIdentity) -> bool {
+    !clause.is_float_meaning() && clause.integer_subjects().is_none()
+}
+
+pub(crate) fn contains_non_integer_declaration_identity(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::DeclarationIdentity(clause) => is_non_integer_declaration_identity(clause),
+        Proposition::Conjunction(parts) => {
+            parts.iter().any(contains_non_integer_declaration_identity)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn split_mixed_identity_conjunction(
+    proposition: &Proposition,
+) -> (Vec<&ClauseIdentity>, Vec<Proposition>) {
+    fn collect<'a>(
+        proposition: &'a Proposition,
+        identities: &mut Vec<&'a ClauseIdentity>,
+        others: &mut Vec<Proposition>,
+    ) {
+        match proposition {
+            Proposition::Conjunction(parts) => {
+                for part in parts {
+                    collect(part, identities, others);
+                }
+            }
+            Proposition::DeclarationIdentity(clause)
+                if is_non_integer_declaration_identity(clause) =>
+            {
+                identities.push(clause);
+            }
+            other => others.push(other.clone()),
+        }
+    }
+    let mut identities = Vec::new();
+    let mut others = Vec::new();
+    collect(proposition, &mut identities, &mut others);
+    (identities, others)
+}
+
 pub(crate) struct VerifiedArrivalEvidence {
     used_assumptions: Vec<Proposition>,
     used_axioms: Vec<Proposition>,
@@ -425,22 +459,22 @@ pub(crate) struct VerifiedArrivalEvidence {
     fact: AcceptedFact,
 }
 
-/// How the caller of `decide_indexed_with_arrivals` wants the verified join
-/// arrival returned and cached.
+/// Controls how `decide_indexed_with_arrivals` returns and caches a verified
+/// join arrival.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArrivalDisposition {
-    /// Store the verified certificate in `verified_arrivals[slot]` by move and
-    /// return only the matched premise row indices (`decided.is_none()`).
+    /// Move the proof into `verified_arrivals[slot]` and return only its
+    /// matched premise row indices.
     CacheOnly,
-    /// Return full `Evidence` and also keep a copy in `verified_arrivals[slot]`
-    /// in case another weakening wave re-checks this slot.
+    /// Return full `Evidence` and keep a copy in `verified_arrivals[slot]`
+    /// for later weakening passes.
     ReturnAndCache,
-    /// Return full `Evidence` directly without copying it back into
-    /// `verified_arrivals[slot]`, taking any cached hit by move.
+    /// Return full `Evidence` without caching it back, moving out any cached
+    /// hit.
     ReturnOnce,
 }
 
-/// Result of discharging a join arrival obligation.
+/// Result of proving a join arrival check.
 pub(crate) enum ArrivalOutcome {
     Evidence(Evidence),
     Cached {
@@ -602,7 +636,8 @@ pub(crate) fn decide_indexed_with_arrivals(
             if let Some(outcome) = lookup(&goal, &narrowed) {
                 return Ok(outcome);
             }
-            if let Ok(certificate) = search_certificate(
+            let mut narrowed_activity = activity.continuation();
+            let narrowed_result = search_certificate(
                 context,
                 &tables.values,
                 id,
@@ -611,10 +646,12 @@ pub(crate) fn decide_indexed_with_arrivals(
                 &narrowed.assumptions,
                 &narrowed.axioms_for(&goal),
                 unreached,
-                activity,
+                &mut narrowed_activity,
                 None,
                 false,
-            ) {
+            );
+            activity.record_continuation_work(&mut narrowed_activity);
+            if let Ok(certificate) = narrowed_result {
                 let (evidence, used_assumptions, used_axioms) =
                     verify_compacted(context, id, obligation, goal, narrowed, certificate)?;
                 return Ok(finish(evidence, used_assumptions, used_axioms));
@@ -681,7 +718,8 @@ pub(crate) fn decide_indexed(
     let concerns = Construct::Obligation(obligation);
     match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
         NarrowedKnowledge::Narrowed(narrowed) => {
-            if let Ok(certificate) = search_certificate(
+            let mut narrowed_activity = activity.continuation();
+            let narrowed_result = search_certificate(
                 context,
                 &tables.values,
                 id,
@@ -690,10 +728,12 @@ pub(crate) fn decide_indexed(
                 &narrowed.assumptions,
                 &narrowed.axioms_for(&goal),
                 unreached,
-                activity,
+                &mut narrowed_activity,
                 None,
                 false,
-            ) {
+            );
+            activity.record_continuation_work(&mut narrowed_activity);
+            if let Ok(certificate) = narrowed_result {
                 return verify(context, id, obligation, goal, narrowed, certificate);
             }
             let full = knowledge.full(graph, tables, id, concerns, point)?;
@@ -731,11 +771,8 @@ pub(crate) fn decide_indexed(
     }
 }
 
-/// Whether every case name a payload access rests on is proved true where
-/// the access stands (`places::CaseGoal`). The proof is searched and
-/// accepted by the kernel from the knowledge available there, as an
-/// obligation's is; the access is a storage use, not an obligation row, so
-/// no certificate is kept. `Err` is a defect of the tables, not the program.
+/// Proves every case-tag flag required by a payload access (`places::CaseGoal`)
+/// via the kernel without keeping a certificate. `Err` signals a table defect.
 pub(crate) fn decide_case_goal(
     context: &PropositionContext,
     graph: &Graph,
@@ -745,13 +782,41 @@ pub(crate) fn decide_case_goal(
     goal: &places::CaseGoal,
     activity: &mut ProofSearchActivity,
 ) -> Checked<bool> {
-    let mut accepted = |hypotheses: &Hypotheses, statement: &Proposition| {
+    for name in &goal.names {
+        let statement = Proposition::Equal(
+            ScalarTerm::value(*name, ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        );
+        let proved = decide_storage_predicate(
+            context, graph, tables, knowledge, id, goal.at, goal.point, &statement, activity,
+        )?;
+        if !proved {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Proves a storage relation with the kernel from facts available at `point`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn decide_storage_predicate(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex<'_>,
+    id: MachineId,
+    at: Construct,
+    point: ProgramPoint,
+    statement: &Proposition,
+    activity: &mut ProofSearchActivity,
+) -> Checked<bool> {
+    let accepted = |hypotheses: &Hypotheses, search_activity: &mut ProofSearchActivity| {
         prove::Prover::new(
             context,
             &hypotheses.assumptions,
             &hypotheses.axioms,
             &tables.values,
-            activity,
+            search_activity,
         )
         .prove(statement)
         .is_ok_and(|proof| {
@@ -765,24 +830,113 @@ pub(crate) fn decide_case_goal(
             .is_ok()
         })
     };
-    for name in &goal.names {
-        let statement = Proposition::Equal(
-            ScalarTerm::value(*name, ScalarType::Boolean),
-            ScalarTerm::Boolean(true),
-        );
-        let proved =
-            match knowledge.narrowed_or_full(graph, tables, id, goal.at, goal.point, &statement)? {
-                NarrowedKnowledge::Narrowed(narrowed) => {
-                    accepted(&narrowed, &statement) || {
-                        let full = knowledge.full(graph, tables, id, goal.at, goal.point)?;
-                        accepted(&full, &statement)
-                    }
+    Ok(
+        match knowledge.narrowed_or_full(graph, tables, id, at, point, statement)? {
+            NarrowedKnowledge::Narrowed(narrowed) => {
+                let mut narrowed_activity = activity.continuation();
+                let hit = accepted(&narrowed, &mut narrowed_activity);
+                activity.record_continuation_work(&mut narrowed_activity);
+                hit || {
+                    let full = knowledge.full(graph, tables, id, at, point)?;
+                    accepted(&full, activity)
                 }
-                NarrowedKnowledge::All(hypotheses) => accepted(&hypotheses, &statement),
-            };
-        if !proved {
-            return Ok(false);
+            }
+            NarrowedKnowledge::All(hypotheses) => accepted(&hypotheses, activity),
+        },
+    )
+}
+
+/// Converts an index selector to a `ScalarTerm` only if its SSA value cannot
+/// be re-executed (parameters, fixed indices, and values defined outside loops).
+pub(super) fn captured_index_term(
+    tables: &MachineTables,
+    graph: &Graph,
+    selector: terminal_semantics::plain_affine::IndexSelector,
+) -> Checked<Option<ScalarTerm>> {
+    use terminal_check_tables::values::ValueOrigin;
+    use terminal_semantics::plain_affine::IndexSelector;
+    let value = match selector {
+        IndexSelector::Fixed(index) => {
+            let ty = semantic_vocabulary::IntegerType::new(
+                semantic_vocabulary::IntegerSign::Unsigned,
+                64,
+            )
+            .expect("u64 is a supported carrier");
+            return Ok(ScalarTerm::integer(
+                ty,
+                semantic_vocabulary::IntegerValue::Unsigned(u128::from(index)),
+            )
+            .ok());
         }
+        IndexSelector::Runtime(value) => value,
+    };
+    let Some(row) = tables.values.get(value) else {
+        return Ok(None);
+    };
+    if row.rigid.is_some() || !matches!(row.scalar_type, ScalarType::Integer(_)) {
+        return Ok(None);
     }
-    Ok(true)
+    let definition = match row.origin {
+        ValueOrigin::MachineParameter { .. } => None,
+        ValueOrigin::BlockParameter { block, .. } => Some(block),
+        ValueOrigin::Operation(op) => Some(graph.locate(ProgramPoint::AfterOperation(op))?.0),
+        _ => return Ok(None),
+    };
+    if let Some(block) = definition
+        && graph.in_cycle(block)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(ScalarTerm::value(value, row.scalar_type)))
+}
+
+/// Builds `left == right` at the current operation's prestate; unlike
+/// `captured_index_term`, loop-defined values stay usable at the same point.
+pub(super) fn equal_index_proposition(
+    tables: &MachineTables,
+    left: terminal_semantics::plain_affine::IndexSelector,
+    right: terminal_semantics::plain_affine::IndexSelector,
+) -> Option<Proposition> {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+    use terminal_semantics::plain_affine::IndexSelector;
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a supported carrier");
+    let fixed_term = |ty: IntegerType, index: u64| {
+        let value = match ty.sign() {
+            IntegerSign::Unsigned => IntegerValue::Unsigned(u128::from(index)),
+            IntegerSign::Signed => IntegerValue::Signed(i128::from(index)),
+        };
+        ScalarTerm::integer(ty, value).ok()
+    };
+    let runtime_term = |value: ValueId| {
+        let row = tables.values.get(value)?;
+        if row.rigid.is_some() {
+            return None;
+        }
+        let ScalarType::Integer(ty) = row.scalar_type else {
+            return None;
+        };
+        Some((ty, ScalarTerm::value(value, row.scalar_type)))
+    };
+    let (a, b) = match (left, right) {
+        (IndexSelector::Fixed(a), IndexSelector::Fixed(b)) => {
+            (fixed_term(u64_ty, a)?, fixed_term(u64_ty, b)?)
+        }
+        (IndexSelector::Runtime(v), IndexSelector::Fixed(k)) => {
+            let (ty, a) = runtime_term(v)?;
+            (a, fixed_term(ty, k)?)
+        }
+        (IndexSelector::Fixed(k), IndexSelector::Runtime(v)) => {
+            let (ty, b) = runtime_term(v)?;
+            (fixed_term(ty, k)?, b)
+        }
+        (IndexSelector::Runtime(l), IndexSelector::Runtime(r)) => {
+            let (lty, a) = runtime_term(l)?;
+            let (rty, b) = runtime_term(r)?;
+            if lty != rty {
+                return None;
+            }
+            (a, b)
+        }
+    };
+    Some(Proposition::Equal(a, b))
 }

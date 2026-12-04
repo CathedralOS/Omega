@@ -56,10 +56,11 @@ pub use crate::layouts::native_layouts::{
     NativeLayoutCatalog, NativeLayoutFieldIdentity, NativeLayoutRealization, NativeRecordLayout,
 };
 pub use crate::layouts::target_layouts::{
-    LayoutApplicationId, StructuralRecordStorage, TargetLayoutApplication,
-    TargetLayoutFieldLayoutSource, TargetLayoutFieldStorage, TargetLayoutInput,
-    TargetLayoutRealization, TargetLayoutSchemaArgument, TargetLayoutSchemaField,
-    TargetLayoutSchemaFieldKind,
+    LayoutApplicationId, OverlappingFields, StructuralRecordStorage, StructuralSumStorage,
+    TargetLayoutApplication, TargetLayoutFieldLayoutSource, TargetLayoutFieldStorage,
+    TargetLayoutInput, TargetLayoutRealization, TargetLayoutSchemaArgument,
+    TargetLayoutSchemaField, TargetLayoutSchemaFieldKind, TargetOverlayMember, TargetSumCase,
+    TargetTaggedLayout,
 };
 pub use crate::layouts::{LayoutDeclarations, native_layouts};
 pub use crate::machines as control_flow;
@@ -125,10 +126,11 @@ pub use crate::types::{
     ZeroSentinelSumInfo, field_by_identity, find_structural_case, find_structural_type, live_field,
     live_field_by_id, live_field_by_identity, live_field_entry, structural_case_by_identity,
     structural_case_initializer_path, structural_case_position, structural_children,
-    structural_type_by_identity, structural_type_contains_concrete_reference_by,
-    structural_type_contains_reference, structural_type_contains_reference_by,
-    structural_type_has_borrowed_storage_by, sum_uses_zero_sentinel, sum_zero_sentinel_info,
-    sum_zero_sentinel_total_integer, unique_structural_declaration,
+    structural_initializer_declarations, structural_initializer_path, structural_type_by_identity,
+    structural_type_contains_concrete_reference_by, structural_type_contains_reference,
+    structural_type_contains_reference_by, structural_type_has_borrowed_storage_by,
+    sum_uses_zero_sentinel, sum_zero_sentinel_info, sum_zero_sentinel_total_integer,
+    uninitialized_constructor_member, unique_structural_declaration,
 };
 pub use crate::types::{
     OpaqueStorageShapes, TypeDeclarations, quotients, structural_path_encoding, values,

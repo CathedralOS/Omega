@@ -39,62 +39,157 @@ impl<'a> Lowering<'a> {
         Ok(root)
     }
 
-    /// `R { a: x, b: y }`: the operands in authored order, then one
-    /// `EstablishRecord` whose roster is in declaration order
-    /// (structural_access.md: "a complete roster of declaration-identified
-    /// field operands"), then one write per field of the fresh root.
+    /// Evaluate written operands in source order and retain each operand in
+    /// its declared slot. A missing slot in a mutable omission literal has
+    /// no producer, including when the field's machine representation is a pointer.
+    fn literal_operands(
+        &mut self,
+        declared: &[RecordField],
+        fields: &[(usize, Expression)],
+    ) -> Evaluation<Vec<Option<Operand>>> {
+        let mut operands = vec![None; declared.len()];
+        for (position, expression) in fields {
+            let field = declared
+                .get(*position)
+                .ok_or_else(|| self.internal("a literal names a field past its declaration"))?;
+            let operand = match field.value_type {
+                ValueType::Rigid(_) => return Err(self.internal("a field of a rigid type")),
+                ValueType::Scalar(..) => Operand::Scalar(continuing!(self.scalar(expression))),
+                ValueType::Record(..) => Operand::Record(continuing!(self.record(expression))),
+            };
+            if operands[*position].replace(operand).is_some() {
+                return Err(self.internal("a literal names a field twice"));
+            }
+        }
+        Ok(Reached::Value(operands))
+    }
+
+    fn field_initializers(
+        &self,
+        declared: &[RecordField],
+        operands: &[Option<Operand>],
+        defaults: Option<&[(usize, Expression)]>,
+    ) -> Checked<Vec<RecordFieldInitializer>> {
+        let mut initializers: Vec<_> = declared
+            .iter()
+            .zip(operands)
+            .map(|(field, operand)| {
+                let value = match *operand {
+                    Some(Operand::Scalar(value)) => RecordFieldValue::Scalar {
+                        value,
+                        range_obligation: None,
+                    },
+                    Some(Operand::Record(root)) => RecordFieldValue::Structural(
+                        StructuralArgument::whole(root, StructuralAccess::Owned),
+                    ),
+                    None if defaults.is_some() => RecordFieldValue::Uninitialized,
+                    None => return Err(self.internal("a literal misses a field")),
+                };
+                Ok(RecordFieldInitializer {
+                    field: field.id,
+                    value,
+                })
+            })
+            .collect::<Checked<_>>()?;
+        for (position, operand) in defaults.into_iter().flatten() {
+            if let Some(ValueType::Scalar(_, qualification)) = operand.result
+                && qualification.domains.is_empty()
+                && !declared[*position]
+                    .value_type
+                    .qualification()
+                    .domains
+                    .is_empty()
+                && let RecordFieldValue::Scalar { value, .. } = initializers[*position].value
+            {
+                initializers[*position].value = RecordFieldValue::PendingScalar { value };
+            }
+        }
+        Ok(initializers)
+    }
+
+    fn record_omitted_fields(
+        &mut self,
+        operation: OperationId,
+        defaults: &[(usize, Expression)],
+        declared: &[RecordField],
+        operands: &[Option<Operand>],
+    ) -> Checked<()> {
+        self.tables.mutable_omission_constructions.push(operation);
+        for (position, _) in defaults {
+            if let Some(Operand::Record(root)) = operands[*position] {
+                let producer = match self.roots.get(root) {
+                    Some((StructuralPlaceKind::OperationResult { producer, .. }, _)) => *producer,
+                    // An empty byte literal already establishes its descriptor.
+                    // Its owner still owes every declared field predicate.
+                    Some((StructuralPlaceKind::ByteSequenceLiteral { .. }, _)) => continue,
+                    _ => return Err(self.internal("a structural zero has no producer")),
+                };
+                self.tables.omitted_field_initializations.push((
+                    producer,
+                    operation,
+                    declared[*position].id,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn write_literal_fields(
+        &mut self,
+        parent: ExactPlaceId,
+        at: ProgramPoint,
+        declared: &[RecordField],
+        operands: Vec<Option<Operand>>,
+    ) -> Checked<()> {
+        for (field, operand) in declared.iter().zip(operands) {
+            let leaf = self.project(parent, Segment::Field(field.id))?;
+            let content = match operand {
+                Some(Operand::Scalar(value)) => Content::Value(value),
+                Some(Operand::Record(_)) => Content::Overwritten,
+                None => Content::Vacated,
+            };
+            self.write(leaf, at, content)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn establish(
         &mut self,
         record: StructuralTypeId,
         fields: &[(usize, Expression)],
         erased: &[(semantic_vocabulary::StructuralFieldId, Expression)],
         package_witnesses: &[StructuralTypeId],
+        mutable_omission: Option<usize>,
         source: SourceOrigin,
     ) -> Evaluation<(PlaceId, ExactPlaceId)> {
         let declared = self.record_type(record)?.fields();
-        let mut operands: Vec<Option<Operand>> = vec![None; declared.len()];
-        for (position, operand) in fields {
-            let field = declared
-                .get(*position)
-                .ok_or_else(|| self.internal("a literal names a field past its record"))?;
-            let evaluated = match field.value_type {
-                ValueType::Rigid(_) => return Err(self.internal("a field of a rigid type")),
-                ValueType::Scalar(..) => Operand::Scalar(continuing!(self.scalar(operand))),
-                ValueType::Record(_, _, _) => Operand::Record(continuing!(self.record(operand))),
-            };
-            if operands[*position].replace(evaluated).is_some() {
-                return Err(self.internal("a literal names a field twice"));
-            }
-        }
-        let mut roster = Vec::with_capacity(declared.len());
-        let mut initializers = Vec::with_capacity(declared.len());
-        for (field, operand) in declared.iter().zip(operands) {
-            let operand = operand.ok_or_else(|| self.internal("a literal misses a field"))?;
-            roster.push((field, operand));
-            initializers.push(RecordFieldInitializer {
-                field: field.id,
-                value: match operand {
-                    // A plain scalar field has no declared range, so it
-                    // carries no obligation (structural_access.md:
-                    // "unbounded fields must not carry one").
-                    Operand::Scalar(value) => RecordFieldValue::Scalar {
-                        value,
-                        range_obligation: None,
-                    },
-                    Operand::Record(root) => RecordFieldValue::Structural(
-                        StructuralArgument::whole(root, StructuralAccess::Owned),
-                    ),
-                },
-            });
-        }
-        if self.record_type(record)?.authored_layout {
+        let operands = continuing!(self.literal_operands(declared, fields));
+        if self.record_type(record)?.authored_layout
+            == Some(crate::body::AuthoredLayout::SeparateFields)
+            && mutable_omission.is_none()
+        {
             if !package_witnesses.is_empty() {
                 return Err(
                     self.internal("package construction requires an ordinary record layout")
                 );
             }
+            let roster = declared
+                .iter()
+                .zip(operands)
+                .map(|(field, operand)| {
+                    Ok((
+                        field,
+                        operand.ok_or_else(|| self.internal("a literal misses a layout field"))?,
+                    ))
+                })
+                .collect::<Checked<Vec<_>>>()?;
             return self.establish_laid_out(record, roster, source);
         }
+        let initializers = self.field_initializers(
+            declared,
+            &operands,
+            mutable_omission.map(|authored| &fields[authored..]),
+        )?;
         let operation = self.operation_identity(source);
         if !package_witnesses.is_empty() {
             self.packages.sites.push(terminal_psi::TerminalPackageSite {
@@ -130,15 +225,10 @@ impl<'a> Lowering<'a> {
             self.place_value_indices.insert((root, field), term);
         }
         let at = ProgramPoint::AfterOperation(operation);
-        for (field, operand) in roster {
-            let leaf = self.project(exact, Segment::Field(field.id))?;
-            match operand {
-                Operand::Scalar(value) => self.write(leaf, at, Content::Value(value))?,
-                // The operand root is named by the establishment's own
-                // roster; the row says only that the field has new contents.
-                Operand::Record(_) => self.write(leaf, at, Content::Overwritten)?,
-            }
+        if let Some(authored) = mutable_omission {
+            self.record_omitted_fields(operation, &fields[authored..], declared, &operands)?;
         }
+        self.write_literal_fields(exact, at, declared, operands)?;
         Ok(Reached::Value((root, exact)))
     }
 
@@ -339,26 +429,19 @@ impl<'a> Lowering<'a> {
         case: usize,
         fields: &[(usize, Expression)],
         erased: &[(semantic_vocabulary::StructuralFieldId, Expression)],
+        mutable_omission: Option<usize>,
         source: SourceOrigin,
     ) -> Evaluation<(PlaceId, ExactPlaceId)> {
         let selected = self.case_of(record, case)?;
-        let declared = &selected.fields;
-        let mut operands: Vec<Option<Operand>> = vec![None; declared.len()];
-        for (position, operand) in fields {
-            let field = declared
-                .get(*position)
-                .ok_or_else(|| self.internal("a literal names a field past its case"))?;
-            let evaluated = match field.value_type {
-                ValueType::Rigid(_) => return Err(self.internal("a field of a rigid type")),
-                ValueType::Scalar(..) => Operand::Scalar(continuing!(self.scalar(operand))),
-                ValueType::Record(_, _, _) => Operand::Record(continuing!(self.record(operand))),
-            };
-            if operands[*position].replace(evaluated).is_some() {
-                return Err(self.internal("a literal names a field twice"));
-            }
-        }
-        let established =
-            self.establish_evaluated_case(record, selected, operands, erased, source)?;
+        let operands = continuing!(self.literal_operands(&selected.fields, fields));
+        let established = self.establish_evaluated_case(
+            record,
+            selected,
+            operands,
+            erased,
+            mutable_omission.map(|authored| &fields[authored..]),
+            source,
+        )?;
         Ok(Reached::Value(established))
     }
 
@@ -376,7 +459,8 @@ impl<'a> Lowering<'a> {
             return Err(self.internal("wrong field count for a computed case"));
         }
         let operands = fields.iter().map(|id| Some(Operand::Scalar(*id))).collect();
-        let (place, _) = self.establish_evaluated_case(record, selected, operands, &[], source)?;
+        let (place, _) =
+            self.establish_evaluated_case(record, selected, operands, &[], None, source)?;
         Ok(Value::Record(place))
     }
 
@@ -386,27 +470,11 @@ impl<'a> Lowering<'a> {
         selected: &'a crate::body::CaseType,
         operands: Vec<Option<Operand>>,
         erased: &[(semantic_vocabulary::StructuralFieldId, Expression)],
+        defaults: Option<&[(usize, Expression)]>,
         source: SourceOrigin,
     ) -> Checked<(PlaceId, ExactPlaceId)> {
         let declared = &selected.fields;
-        let mut roster = Vec::with_capacity(declared.len());
-        let mut initializers = Vec::with_capacity(declared.len());
-        for (field, operand) in declared.iter().zip(operands) {
-            let operand = operand.ok_or_else(|| self.internal("a literal misses a field"))?;
-            roster.push((field, operand));
-            initializers.push(RecordFieldInitializer {
-                field: field.id,
-                value: match operand {
-                    Operand::Scalar(value) => RecordFieldValue::Scalar {
-                        value,
-                        range_obligation: None,
-                    },
-                    Operand::Record(root) => RecordFieldValue::Structural(
-                        StructuralArgument::whole(root, StructuralAccess::Owned),
-                    ),
-                },
-            });
-        }
+        let initializers = self.field_initializers(declared, &operands, defaults)?;
         let kind = if initializers.is_empty() {
             OperationKind::EstablishScalarCase {
                 result_case: selected.id,
@@ -433,15 +501,12 @@ impl<'a> Lowering<'a> {
         let (root, exact) = self.produce(operation, ValueType::record(record), kind)?;
         let at = ProgramPoint::AfterOperation(operation);
         self.write(exact, at, Content::Overwritten)?;
-        if !roster.is_empty() {
+        if let Some(defaults) = defaults {
+            self.record_omitted_fields(operation, defaults, declared, &operands)?;
+        }
+        if !declared.is_empty() {
             let payload = self.project(exact, Segment::Case(selected.id))?;
-            for (field, operand) in roster {
-                let leaf = self.project(payload, Segment::Field(field.id))?;
-                match operand {
-                    Operand::Scalar(value) => self.write(leaf, at, Content::Value(value))?,
-                    Operand::Record(_) => self.write(leaf, at, Content::Overwritten)?,
-                }
-            }
+            self.write_literal_fields(payload, at, declared, operands)?;
         }
         Ok((root, exact))
     }

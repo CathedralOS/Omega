@@ -1,53 +1,13 @@
 # Provider and installation admission
 
-These packages check the evidence that lets a native program call a provider or
-install a handler. Their callers need the checked records during compilation.
+These packages verify the records that allow a native program to call a provider or install a handler, supplying checked records to compilation stages.
 
-- [Provider correspondence](provider-correspondence/src/lib.rs) matches candidate
-  bodies and plans to declarations. Provider selection and admission both use
-  those matches.
-  [Direct bindings](provider-correspondence/direct-boundaries/bindings.rs) verify the published requirement’s service schema, selected native operation and ABI.
-  [Callback placements](provider-correspondence/src/callbacks.rs) match the private function,
-  its inbound ABI and the registrar operation to the same published Psi program.
-- [Provider admission](provider-admission/src/lib.rs) checks the program's
-  bindings and permissions and issues the corresponding admitted executions,
-  installations and callbacks. Its [same-stack evidence](provider-admission/same-stack/src/lib.rs)
-  binds an opaque call's stack use to the exact provider plan, requirement and receipt.
-  Its [authority review receipt](provider-admission/authority/receipt.rs) checks the
-  reviewed leaves against the physical classification and receiving permission,
-  and commits each role-tagged mechanism to the selected provider closure.
-  Its [sealed cohorts](provider-admission/cohorts/src/lib.rs) carry the admitted
-  callback and installed-interrupt cohorts read by installation admission and
-  post-selection stages without linking provider admission or earlier program forms.
-  Later stages retain these records through publication.
-  [Task activation checks](provider-admission/src/task_activations/mod.rs) match the selected
-  runtime, stack geometry and suspension obligations to the published demand.
-- [Native Build bindings](native-bindings/bindings.rs) rejoin the evaluated
-  receipt and service declaration to the canonical Psi boundary, target layout
-  and exact calling application. Provider settlement, runtime capture and
-  retained-image replay all use those checks.
-- [Installation admission](installation-admission/src/lib.rs) checks handler
-  requirements against the selected program. Instruction selection obtains
-  the planned resources, frame binding checks the measured handlers, and
-  publication checks the recorded physical demands.
-  Its [installation conditions](installation-admission/conditions/src/lib.rs)
-  retain the caller's platform assumptions and each handler's measured stack
-  requirements. Build and publication can carry these records without running
-  provider or installation admission.
-  [Bound installations](installation-admission/bound-installations/src/lib.rs)
-  carry the installed interrupt and callback entries, helper associations and
-  measured stacks read by instruction selection and frame binding.
-- [Target providers](target-providers/target_providers.rs) joins Build's
-  [selected plans](../../build/providers/selections.rs) to the
-  canonical candidate and service declarations, checks synchronous call cycles
-  and rechecks every retained folded-constant dependency before installation.
-- [Component descriptions](component-description/description.rs) reconstruct the published
-  entries, exports, authority and obligations from embedded Psi. Receivers compare
-  those records with the native component description before admitting a provider.
-- [Runtime publication](runtime-publication/publication.rs) compares the admitted
-  component call, authority and exact ABI to the emitted image's export slot and
-  [measured stack](../representations/machine-code/stack-demand/physical_stack.rs).
-  The interpreter receives the checked component roster and host provisions.
+- [Provider correspondence](provider-correspondence/src/lib.rs) matches candidate bodies and plans to declarations for both selection and acceptance checks. [Direct bindings](provider-correspondence/direct-boundaries/bindings.rs) check the published requirement's service schema, chosen native operation, and ABI. [Callback placements](provider-correspondence/src/callbacks.rs) tie a private function, its inbound ABI, and its registrar operation to the same published Psi program.
+- [Provider admission](provider-admission/src/lib.rs) checks program bindings and permissions, then issues accepted executions, installations, and callbacks. Its [same-stack check](provider-admission/same-stack/src/admit_same_stack_contribution.rs) ties an opaque call's stack use to the exact provider plan, requirement, and receipt. Its [authority review receipt](provider-admission/authority/receipt.rs) checks reviewed leaves against physical classification and receiving permissions, binding each role-tagged mechanism to the chosen provider set. Its [sealed groups](provider-admission/cohorts/src/lib.rs) carry accepted callback and installed-interrupt groups to installation checks and post-selection stages without linking provider admission or earlier program forms; later stages keep them through publication. [Task activation checks](provider-admission/src/entries/task_activations/task_activations.rs) match the chosen runtime, stack layout, and suspension rules to the published demand.
+- [Native Build bindings](native-bindings/bindings.rs) link an evaluated receipt and service declaration back to the canonical Psi boundary, target layout, and exact calling application for provider binding, runtime capture, and retained-image replay.
+- [Installation admission](installation-admission/src/lib.rs) checks handler requirements against the selected program. Instruction selection reads planned resources, frame binding checks measured handlers, and publication verifies recorded physical demands. Its [installation conditions](installation-admission/conditions/src/lib.rs) keep caller platform assumptions and each handler's measured stack needs so Build and publication can carry them without running provider or installation checks. [Bound installations](installation-admission/bound-installations/src/lib.rs) store installed interrupt and callback entries, helper links, and measured stacks for instruction selection and frame binding.
+- [Target providers](target-providers/target_providers.rs) links Build's [selected plans](../../build/providers/selections.rs) to canonical candidate and service declarations, rejects synchronous call cycles, and rechecks retained folded-constant dependencies before installation.
+- [Component descriptions](component-description/description.rs) rebuild published entries, exports, permissions, and requirements from embedded Psi so receivers can compare them against the native component description before accepting a provider.
+- [Runtime publication](runtime-publication/publication.rs) compares an accepted component call, its permissions, and its exact ABI against the emitted image's export slot and [measured stack](../representations/machine-code/stack-demand/physical_stack.rs), handing the interpreter the checked component list and host provisions.
 
-[Machine-code checks](../representations/machine-code/) compare a
-frame, instruction encoding or layout with its contract. [Stage validators](stage_validators.rs) call [published-object verification](published-objects/) with the emitted object and the originals retained for that request. The normal emission path hands off the finished image directly.
+[Machine-code checks](../representations/machine-code/) verify frames, instruction encodings, and layouts against their contracts. [Stage validators](stage_validators.rs) run [published-object verification](published-objects/) against the emitted object and any retained originals; normal emission hands off the finished image directly.

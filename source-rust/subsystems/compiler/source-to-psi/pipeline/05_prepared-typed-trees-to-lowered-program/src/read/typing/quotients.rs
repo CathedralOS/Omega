@@ -445,7 +445,7 @@ impl<'t> Program<'t> {
             identity: identity.clone(),
             shape: StorageShape::Sum(Vec::new()),
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };
@@ -585,7 +585,7 @@ impl<'t> Program<'t> {
                     | StorageShape::ByteSequence(_)
                     | StorageShape::Reference { .. }
                     | StorageShape::ElementView { .. }
-                    | StorageShape::AtomicCell(_) => {
+                    | StorageShape::AtomicCell(..) => {
                         visiting.pop();
                         return Err(unserved(
                             "executable quotient carrier with unsupported or custody-bearing storage",
@@ -723,7 +723,7 @@ impl<'t> Program<'t> {
                 byte_predicates: semantic_vocabulary::ByteSequencePredicateSet::EMPTY,
             }]),
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };
@@ -950,6 +950,7 @@ impl<'t> Program<'t> {
             Ok(Expression {
                 call_context: None,
                 kind: ExpressionKind::Record {
+                    mutable_omission: None,
                     package_witnesses: Vec::new(),
                     fields: vec![(0, call_expr)],
                     erased: Vec::new(),
@@ -1019,7 +1020,7 @@ impl<'t> Program<'t> {
             ));
         }
         let mut requires_count = 0usize;
-        let mut ensures_exprs = Vec::new();
+        let mut ensures_facts = Vec::new();
         for contract in typed
             .machine_contracts(cong_machine)
             .iter()
@@ -1028,14 +1029,7 @@ impl<'t> Program<'t> {
             let facts = typed.proof_facts.span_or_empty(contract.facts);
             match contract.kind {
                 SignatureContractKind::Requires => requires_count += facts.len(),
-                SignatureContractKind::Ensures => {
-                    for fact in facts {
-                        let expr = fact.as_expression().copied().ok_or_else(|| {
-                            unserved("quotient congruence ensures is not an expression")
-                        })?;
-                        ensures_exprs.push(expr);
-                    }
-                }
+                SignatureContractKind::Ensures => ensures_facts.extend(facts),
                 _ => {}
             }
         }
@@ -1046,14 +1040,48 @@ impl<'t> Program<'t> {
                 "quotient congruence theorem requires extra unallowed premises",
             ));
         }
-        let [ensures_expr] = ensures_exprs.as_slice() else {
+        let [ensures_fact] = ensures_facts.as_slice() else {
             return Err(unserved(
                 "quotient congruence theorem must state exactly one ensures clause",
             ));
         };
         let table = &typed.expression_table;
+        // The result relation applied by name, `ensures related(f(a),
+        // f(b))`, is a proposition application; written as a comparison or
+        // as `Identity`, it is an expression.
+        let ensures_expr = match ensures_fact {
+            crate::source_state::domain::ProofFact::Expression(expression) => *expression,
+            crate::source_state::domain::ProofFact::Proposition(applied) => {
+                let related = result_quotient.is_some_and(|quotient| {
+                    applied.proposition == quotient.relation && applied.binder_arguments.is_empty()
+                });
+                let [left, right] = table.expression_handles(applied.arguments) else {
+                    return Err(unserved(
+                        "quotient congruence ensures relation must apply to two results",
+                    ));
+                };
+                if !related {
+                    return Err(unserved(
+                        "quotient congruence theorem does not prove the expected result relation",
+                    ));
+                }
+                return self.congruence_sides(
+                    id,
+                    rep_symbol,
+                    *left,
+                    *right,
+                    &left_syms,
+                    &right_syms,
+                );
+            }
+            crate::source_state::domain::ProofFact::Membership(_) => {
+                return Err(unserved(
+                    "quotient congruence theorem does not prove the expected result relation",
+                ));
+            }
+        };
         let (left_call_handle, right_call_handle) =
-            match (result_quotient, table.expression(*ensures_expr)) {
+            match (result_quotient, table.expression(ensures_expr)) {
                 (Some(res_q), ExpressionNode::Call(call))
                     if call.target_symbol == res_q.relation && !call.receiver.is_valid() =>
                 {
@@ -1090,9 +1118,31 @@ impl<'t> Program<'t> {
                     ));
                 }
             };
-        let check_side = |call_handle: ExpressionHandle,
-                          expected_syms: &[SymbolHandle]|
-         -> Checked<()> {
+        self.congruence_sides(
+            id,
+            rep_symbol,
+            left_call_handle,
+            right_call_handle,
+            &left_syms,
+            &right_syms,
+        )
+    }
+
+    /// Checks that the two results a congruence theorem relates are the
+    /// representative operation applied to the left formals and to the
+    /// right formals, each in its declared position.
+    fn congruence_sides(
+        &self,
+        id: MachineId,
+        rep_symbol: SymbolHandle,
+        left: ExpressionHandle,
+        right: ExpressionHandle,
+        left_syms: &[SymbolHandle],
+        right_syms: &[SymbolHandle],
+    ) -> Checked<()> {
+        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let table = &self.typed.expression_table;
+        for (call_handle, expected_syms) in [(left, left_syms), (right, right_syms)] {
             let ExpressionNode::Call(side_call) = table.expression(call_handle) else {
                 return Err(unserved(
                     "quotient congruence ensures must relate calls to the representative operation",
@@ -1121,10 +1171,7 @@ impl<'t> Program<'t> {
                     ));
                 }
             }
-            Ok(())
-        };
-        check_side(left_call_handle, &left_syms)?;
-        check_side(right_call_handle, &right_syms)?;
+        }
         Ok(())
     }
 }

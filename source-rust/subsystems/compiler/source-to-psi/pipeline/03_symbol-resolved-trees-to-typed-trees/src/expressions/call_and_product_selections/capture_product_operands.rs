@@ -14,14 +14,26 @@ pub(crate) struct Captured {
     pub inputs: Vec<crate::source_state::expression::BuildSelectionInput>,
 }
 
+pub(crate) enum Operand {
+    Designated(u32),
+    ReflectedMember,
+}
+
 pub(crate) fn capture(
     source: &SymbolResolvedTrees,
     typed: &mut crate::source_state::TypedTrees,
     exposure: Option<SelectionExposure>,
     occurrences: &[crate::source_selections::AuthoredDeclarationSelectionOccurrenceId],
     argument: &source_expression::StaticMachineArgument,
-    argument_ordinal: u32,
+    role: Operand,
 ) -> Result<Captured, Diagnostic> {
+    // A designated operand's root already has its own selection record. The
+    // argument of a reflection machine is an ordinary expression whose root
+    // belongs to that expression's ledger together with its nested inputs.
+    let (argument_ordinal, descriptor) = match role {
+        Operand::Designated(ordinal) => (ordinal, true),
+        Operand::ReflectedMember => (0, false),
+    };
     let mut capture = Capture {
         source,
         typed,
@@ -33,7 +45,7 @@ pub(crate) fn capture(
         captures: Vec::new(),
         active: Vec::new(),
     };
-    capture.graph.root = capture.operand(argument, occurrences, true)?;
+    capture.graph.root = capture.operand(argument, occurrences, descriptor)?;
     Ok(Captured {
         graph: capture.graph,
         inputs: capture.inputs,
@@ -451,7 +463,7 @@ impl Capture<'_> {
         for occurrence in resolved_expressions(source).authored_selection_occurrences(expression) {
             let selection = ledger.get(occurrence).ok_or_else(|| {
                 Diagnostic::error(
-                    "designated source expression retains an unknown authored selection",
+                    "internal compiler error: source expression references an unknown selection",
                 )
                 .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source.tables.bodies.expressions.source_span(expression))

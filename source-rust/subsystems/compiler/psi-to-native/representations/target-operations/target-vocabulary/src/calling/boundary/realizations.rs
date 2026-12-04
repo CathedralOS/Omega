@@ -1,5 +1,7 @@
-// Closed target boundary realizations and normalized foreign/system-call bindings.
-// `NormalizedForeignCallBinding` pairs the evaluated `BoundaryEntryPlan` with mechanism-specific custody (`Import`, `Component`, `SystemCall`, or `Table`), keeping dispatch-only table pointers out of the wire ABI plan while exposing `operand_placements` in source transport order.
+// Target boundary implementations and normalized foreign/system-call bindings.
+// `NormalizedForeignCallBinding` pairs a `BoundaryEntryPlan` with its mechanism (`Import`,
+// `Component`, `SystemCall`, or `Table`), keeping dispatch-only table pointers out of the wire ABI
+// plan while exposing `operand_placements` in source order.
 
 use crate::{TargetStructuralArgument, TargetUnitScalarCallArgument};
 use calling_conventions::BoundaryEntryPlan;
@@ -33,8 +35,8 @@ pub struct HostedReadByteRealization;
 
 impl HostedReadByteRealization {
     pub fn supports_target(_target: target::NativeTarget) -> bool {
-        // This retired intrinsic has no input-error case. Both provider admission
-        // and target lowering must refuse it rather than trap on ordinary errors.
+        // Retired intrinsic with no input-error case; both provider checks and
+        // lowering refuse it instead of trapping on I/O errors.
         false
     }
 }
@@ -90,9 +92,8 @@ pub struct LinuxWriteLineRealization;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ClaimCompletionOnlyRealization;
 
-/// Fixed operating-system imports used to implement a sealed compiler primitive.
-/// A Build-issued import carries its own independent receipt. Each Windows
-/// target imports `kernel32!ExitProcess` under its own locator and C ABI.
+/// Fixed OS imports implementing sealed compiler primitives (Build imports
+/// carry separate receipts). Each Windows target imports `kernel32!ExitProcess`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CompilerImport {
     WindowsProcessExit,
@@ -115,7 +116,7 @@ impl CompilerImport {
         }
     }
 
-    /// The import that realizes hosted process exit on `profile`, if any.
+    /// Returns the hosted process-exit import for `profile`, if any.
     pub const fn process_exit(profile: target::TargetProfile) -> Option<Self> {
         match profile {
             target::TargetProfile::WindowsX64 => Some(Self::WindowsProcessExit),
@@ -195,7 +196,7 @@ pub enum NormalizedForeignCallMechanism {
         requirement_identity: String,
         selected_plan: [u8; 32],
     },
-    /// Imported through an admitted Build binding and its requirement contract.
+    /// Imported via an approved Build binding and its requirement contract.
     BuildImport {
         stack: NativeBindingStack,
         locator: target::NormalizedForeignLocator,
@@ -217,7 +218,7 @@ pub enum NormalizedForeignCallMechanism {
     Table {
         target: target::TargetProfile,
         byte_offset: u32,
-        /// The supplied table's position among all operands, including private callbacks.
+        /// Index of the table argument among all operands, including private callbacks.
         table_operand: u32,
         dispatch_only: bool,
         source: TableBindingSource,
@@ -234,8 +235,8 @@ pub enum TableBindingSource {
     },
 }
 
-/// Caller-stack policy of an admitted native Build binding. A finite promise
-/// belongs to this exact execution, including its contract and calling policy.
+/// Caller-stack policy for a native Build binding; bounded stack limits apply
+/// only to the exact execution, contract, and calling policy they cover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeBindingStack {
     Hosted,
@@ -370,8 +371,8 @@ impl NormalizedForeignExecution {
 }
 
 impl NormalizedForeignCallBinding {
-    /// Match the retained execution source. Admission separately authenticates
-    /// its full receipt, calling application and declared contract.
+    /// Returns the Build receipt for a native binding; callers verify the full
+    /// receipt, calling plan, and contract separately.
     pub fn native_binding_receipt(&self) -> Option<[u8; 32]> {
         match &self.mechanism {
             NormalizedForeignCallMechanism::BuildImport { receipt, .. }
@@ -714,9 +715,8 @@ impl NormalizedForeignCallBinding {
         self.mechanism.same_stack_contribution()
     }
 
-    /// On a normal return, user-space calls must preserve floating controls
-    /// regardless of the callee's stack bound. Callers decide whether the
-    /// invocation has a return continuation; direct syscalls need no envelope.
+    /// True if returning calls must preserve FP control state (all user-space
+    /// calls do; direct syscalls do not).
     pub fn requires_floating_control_preservation(&self) -> bool {
         match &self.mechanism {
             NormalizedForeignCallMechanism::FixedActivation(_)
@@ -763,8 +763,8 @@ impl ForeignCallOperands<'_> {
         }
     }
 
-    /// Map semantic formals to their full operand positions. Private callback
-    /// positions already include all earlier callbacks and any dispatch slot.
+    /// Maps semantic parameters to full operand indices, skipping sorted
+    /// `private` callback slots (which already account for any dispatch slot).
     pub fn semantic_positions(&self, private: &[usize]) -> Option<Vec<usize>> {
         if private.windows(2).any(|pair| pair[0] >= pair[1])
             || private

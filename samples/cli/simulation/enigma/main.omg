@@ -176,12 +176,14 @@ machine core_perm(main: @mutable Main, v: i32, l: i32, m: i32, r: i32)
         let j: i32 = ((w - m + 26) % 26 + r) % 26;
         let w2: i32 = main.inv_right[j];
         transition w2 >= 0 && w2 < 26 {
-            true -> pstore(main, (w2 - r + 26) % 26),
+            true -> pstore(main, w2, r),
             _ -> pdone(main)
         }
     }
-    machine pstore(main: @mutable Main, t: i32) {
-        main.pout = t;
+    machine pstore(main: @mutable Main, w2: i32, r: i32)
+        requires 0 <= w2 && w2 < 26 && 0 <= r && r < 26
+    {
+        main.pout = (w2 - r + 26) % 26;
         transition { _ -> pdone(main) }
     }
     machine pdone(main: @mutable Main) {}
@@ -232,21 +234,21 @@ machine enc_char(main: @mutable Main, key: i32, l: i32, m: i32, r: i32)
 // Identity plugboard plus the derived inverse wirings, in its own machine so
 // the entry's proof rosters stay short. All indexing is on plain i32 arrays;
 // the guard facts ride on params with `requires`, not on field paths.
-machine derive_tables(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine derive_tables(main: @mutable Main) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition { _ -> dt_init(main) }
 
-    machine dt_init(main: @mutable Main) {
+    machine dt_init(main: @mutable Main) terminates? {
         main.x = 0;
         transition { _ -> dt_loop(main) }
     }
-    machine dt_loop(main: @mutable Main) {
+    machine dt_loop(main: @mutable Main) terminates? {
         let x: i32 = main.x;
         transition x >= 0 && x < 26 {
             true -> dt_read(main, x),
             _ -> dt_done(main)
         }
     }
-    machine dt_read(main: @mutable Main, x: i32)
+    machine dt_read(main: @mutable Main, x: i32) terminates?
         requires 0 <= x && x < 26
     {
         main.plug[x] = x;
@@ -258,7 +260,7 @@ machine derive_tables(main: @mutable Main) reaches |process_exit|::ProcessExit +
             _ -> dt_bad(main)
         }
     }
-    machine dt_write(main: @mutable Main, x: i32, il: i32, im: i32, ir: i32)
+    machine dt_write(main: @mutable Main, x: i32, il: i32, im: i32, ir: i32) terminates?
         requires 0 <= x && x < 26 && 0 <= il && il < 26 && 0 <= im && im < 26 && 0 <= ir && ir < 26
     {
         main.inv_left[il] = x;
@@ -276,17 +278,17 @@ machine derive_tables(main: @mutable Main) reaches |process_exit|::ProcessExit +
 
 // Press every letter of main.plain through the stepping scrambler: step the
 // rotors, run enc_char, record the cipher letter, echo it as a byte.
-machine press_all(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine press_all(main: @mutable Main) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition { _ -> pa_loop(main) }
 
-    machine pa_loop(main: @mutable Main) {
+    machine pa_loop(main: @mutable Main) terminates? {
         let i: i32 = main.i;
         transition i >= 0 && i < 5 {
             true -> pa_press(main, i),
             _ -> pa_done(main)
         }
     }
-    machine pa_press(main: @mutable Main, i: i32)
+    machine pa_press(main: @mutable Main, i: i32) terminates?
         requires 0 <= i && i < 5
     {
         let k: i32 = main.plain[i];
@@ -298,7 +300,7 @@ machine press_all(main: @mutable Main) reaches |process_exit|::ProcessExit + |pr
             _ -> pa_bad_char(main)
         }
     }
-    machine pa_step(main: @mutable Main, i: i32, k: i32, l: i32, m: i32, r: i32)
+    machine pa_step(main: @mutable Main, i: i32, k: i32, l: i32, m: i32, r: i32) terminates?
         requires 0 <= i && i < 5 && 0 <= k && k < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26
     {
         step3(main, l, m, r);
@@ -307,7 +309,7 @@ machine press_all(main: @mutable Main) reaches |process_exit|::ProcessExit + |pr
         main.pos_right = (main.p & 31) % 26;
         transition { _ -> pa_enc(main, i, k) }
     }
-    machine pa_enc(main: @mutable Main, i: i32, k: i32)
+    machine pa_enc(main: @mutable Main, i: i32, k: i32) terminates?
         requires 0 <= i && i < 5 && 0 <= k && k < 26
     {
         let l: i32 = main.pos_left;
@@ -318,7 +320,7 @@ machine press_all(main: @mutable Main) reaches |process_exit|::ProcessExit + |pr
             _ -> pa_bad_index(main)
         }
     }
-    machine pa_enc_call(main: @mutable Main, i: i32, k: i32, l: i32, m: i32, r: i32)
+    machine pa_enc_call(main: @mutable Main, i: i32, k: i32, l: i32, m: i32, r: i32) terminates?
         requires 0 <= i && i < 5 && 0 <= k && k < 26 && 0 <= l && l < 26 && 0 <= m && m < 26 && 0 <= r && r < 26
     {
         enc_char(main, k, l, m, r);
@@ -328,7 +330,7 @@ machine press_all(main: @mutable Main) reaches |process_exit|::ProcessExit + |pr
             _ -> pa_bad_index(main)
         }
     }
-    machine pa_emit(main: @mutable Main, i: i32, c: i32)
+    machine pa_emit(main: @mutable Main, i: i32, c: i32) terminates?
         requires 0 <= i && i < 5 && 0 <= c && c < 26
     {
         main.cipher[i] = c;
@@ -349,22 +351,22 @@ machine press_all(main: @mutable Main) reaches |process_exit|::ProcessExit + |pr
 
 // Compare the produced letters against the expected vector; exits 1 on any
 // mismatch, otherwise returns so the caller can print its own PASS line.
-machine compare_all(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine compare_all(main: @mutable Main) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition { _ -> ca_init(main) }
 
-    machine ca_init(main: @mutable Main) {
+    machine ca_init(main: @mutable Main) terminates? {
         |console|::Console::write_byte(10);
         main.i = 0;
         transition { _ -> ca_loop(main) }
     }
-    machine ca_loop(main: @mutable Main) {
+    machine ca_loop(main: @mutable Main) terminates? {
         let i: i32 = main.i;
         transition i >= 0 && i < 5 {
             true -> ca_one(main, i),
             _ -> ca_done(main)
         }
     }
-    machine ca_one(main: @mutable Main, i: i32)
+    machine ca_one(main: @mutable Main, i: i32) terminates?
         requires 0 <= i && i < 5
     {
         let c: i32 = main.cipher[i];
@@ -374,7 +376,7 @@ machine compare_all(main: @mutable Main) reaches |process_exit|::ProcessExit + |
             _ -> ca_fail(main)
         }
     }
-    machine ca_next(main: @mutable Main, i: i32)
+    machine ca_next(main: @mutable Main, i: i32) terminates?
         requires 0 <= i && i < 5
     {
         main.i = i + 1;
@@ -387,7 +389,7 @@ machine compare_all(main: @mutable Main) reaches |process_exit|::ProcessExit + |
     machine ca_done(main: @mutable Main) {}
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     |console|::Console::write_line("enigma: Enigma I, rotors I II III, reflector B, rings AAA");
     main.fwd_left = [4, 10, 12, 5, 11, 6, 3, 16, 21, 25, 13, 19, 14, 22, 24, 7, 23, 20, 18, 15, 0, 8, 1, 17, 2, 9];
     main.fwd_mid = [0, 9, 3, 10, 18, 8, 17, 20, 23, 1, 11, 7, 22, 19, 12, 2, 16, 6, 25, 13, 15, 24, 5, 21, 14, 4];
@@ -397,13 +399,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.i = 0;
     transition { _ -> m_load(main) }
 
-    machine m_load(main: @mutable Main) {
+    machine m_load(main: @mutable Main) terminates? {
         derive_tables(main);
         transition { _ -> m_check1(main) }
     }
 
     // ---- check 1: start AAA, no plugboard, AAAAA -> BDZGO ----
-    machine m_check1(main: @mutable Main) {
+    machine m_check1(main: @mutable Main) terminates? {
         main.pos_left = 0;
         main.pos_mid = 0;
         main.pos_right = 0;
@@ -412,18 +414,18 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("check 1: start AAA, no plugboard, pressing AAAAA");
         transition { _ -> m_press1(main) }
     }
-    machine m_press1(main: @mutable Main) {
+    machine m_press1(main: @mutable Main) terminates? {
         press_all(main);
         transition { _ -> m_verdict1(main) }
     }
-    machine m_verdict1(main: @mutable Main) {
+    machine m_verdict1(main: @mutable Main) terminates? {
         compare_all(main);
         |console|::Console::write_line("PASS: AAAAA -> BDZGO, no plugboard");
         transition { _ -> m_check2(main) }
     }
 
     // ---- check 2: start AAA, plugboard AW ER MT, AAAAA -> KGYRQ ----
-    machine m_check2(main: @mutable Main) {
+    machine m_check2(main: @mutable Main) terminates? {
         main.pos_left = 0;
         main.pos_mid = 0;
         main.pos_right = 0;
@@ -438,11 +440,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("check 2: start AAA, plug AW ER MT, pressing AAAAA");
         transition { _ -> m_press2(main) }
     }
-    machine m_press2(main: @mutable Main) {
+    machine m_press2(main: @mutable Main) terminates? {
         press_all(main);
         transition { _ -> m_verdict2(main) }
     }
-    machine m_verdict2(main: @mutable Main) {
+    machine m_verdict2(main: @mutable Main) terminates? {
         compare_all(main);
         |console|::Console::write_line("PASS: AAAAA -> KGYRQ with plug AW ER MT");
         |console|::Console::write_line("enigma: both self-checks pass (exit 0)");
@@ -451,7 +453,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine entry_start() terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

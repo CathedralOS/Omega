@@ -378,6 +378,35 @@ impl TerminalExecution<'_> {
             );
         }
         let scalar = match storage.endpoint {
+            PrimitiveStorageEndpoint::CaseTagByte { home, owner, index } => {
+                let case = self.require_case(&home)?;
+                let declaration = self.structural_declaration(owner)?;
+                let terminal_psi::StructuralTypeShape::TargetSum {
+                    storage: terminal_psi::StructuralSumStorage::Resolved(layout),
+                    cases,
+                    ..
+                } = &declaration.shape
+                else {
+                    return Err(malformed());
+                };
+                if case.structural_type != owner || u64::from(index) >= layout.tag.byte_size {
+                    return Err(malformed());
+                }
+                let ordinal =
+                    terminal_psi::structural_case_position(cases, case.case).ok_or(malformed())?;
+                let tag = layout.tag_for_case(ordinal).ok_or(malformed())?;
+                let shift = if self
+                    .program
+                    .target_layouts
+                    .as_ref()
+                    .is_some_and(|selected| !selected.target_facts().little_endian)
+                {
+                    layout.tag.byte_size - 1 - u64::from(index)
+                } else {
+                    u64::from(index)
+                };
+                encoding::unsigned_byte_scalar((tag >> (shift * 8)) as u8)
+            }
             PrimitiveStorageEndpoint::RepresentationByte(byte) => {
                 use crate::storage::byte_sequences::read::RepresentationByteReader;
                 let value = self.read_representation_byte(&byte.view, byte.index)?;
@@ -636,6 +665,7 @@ impl TerminalExecution<'_> {
             }
             PrimitiveStorageEndpoint::RepresentationByte(_)
             | PrimitiveStorageEndpoint::ViewByte { .. }
+            | PrimitiveStorageEndpoint::CaseTagByte { .. }
             | PrimitiveStorageEndpoint::Projection { .. } => return Err(malformed()),
         }
         Ok(())
@@ -665,17 +695,49 @@ impl TerminalExecution<'_> {
         &mut self,
         target: semantic_vocabulary::BlockId,
     ) -> Result<(), TerminalInterpretError> {
-        let machine = self.program.verified_machine(self.current_machine)?;
-        let block = machine
-            .block(&target)
-            .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+        let machine_id = self.current_machine;
+        let places = if let Some(cached) = self.retired_on_block_entry.get(&(machine_id, target)) {
+            std::sync::Arc::clone(cached)
+        } else {
+            let machine = self.program.verified_machine(machine_id)?;
+            machine
+                .block(&target)
+                .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+            let dominators = terminal_semantics::control_graph::dominators(machine);
+            let mut retired_places = Vec::new();
+            for block in &machine.blocks {
+                if block.id == target {
+                    retired_places.extend(
+                        block
+                            .operations
+                            .iter()
+                            .filter_map(|operation| operation.result.structural())
+                            .map(|result| result.place),
+                    );
+                } else if !dominators.dominates(block.id, target) {
+                    retired_places.extend(
+                        block
+                            .structural_parameters
+                            .iter()
+                            .map(|parameter| parameter.place),
+                    );
+                    retired_places.extend(
+                        block
+                            .operations
+                            .iter()
+                            .filter_map(|operation| operation.result.structural())
+                            .map(|result| result.place),
+                    );
+                }
+            }
+            let cached: std::sync::Arc<[PlaceId]> = retired_places.into();
+            self.retired_on_block_entry
+                .insert((machine_id, target), std::sync::Arc::clone(&cached));
+            cached
+        };
+        let machine = self.program.verified_machine(machine_id)?;
         let mut retired = Vec::new();
-        for place in block
-            .operations
-            .iter()
-            .filter_map(|operation| operation.result.structural())
-            .map(|result| result.place)
-        {
+        for &place in places.iter() {
             if self.live_affine_discard_at(place).is_some()
                 || crate::engine::custody::place_is_claimed(&self.live_claims, place)
             {
@@ -691,6 +753,7 @@ impl TerminalExecution<'_> {
             if let Some(home) = self.linear_homes.remove(&place) {
                 retired.push(StructuralRuntimePlace::from(&home));
             }
+            self.aggregate_argument_backings.remove(&place);
             self.scalar_array_values.remove(&place);
             self.byte_sequence_values.remove(&place);
             self.primitive_loan_values.remove(&place);

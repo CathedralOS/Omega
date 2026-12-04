@@ -11,19 +11,13 @@ use application_identity::const_value::DecodedCanonicalConstValue;
 use language_core::cast_form::{CastEntry, CastEntryKind, CastForm};
 use numeric_literals::{FloatFormat, FloatLiteral, IntegerLanding, IntegerLiteral};
 
-/// The declared domains a carrier qualifies its value with, innermost
-/// first, and the carrier beneath them.
+/// Returns the base type and declared domains (innermost first) on `carrier`.
 ///
-/// An evaluated snapshot holds a value's bits and declared carrier, not
-/// the evidence its invocation checked for each domain on it. The
-/// materializer re-establishes each domain with an `as +D` entry, so the
-/// reader of the materialized value owes that domain's ordinary issuer
-/// and predicate checks (domains.md, "Domain-only casts"); the
-/// evaluator refuses a domain whose issuance is restricted before this
-/// point, since a constant grants no authority (constants.md). An
-/// arithmetic policy stays on the carrier, where integer landing reads
-/// it; any other constraint, alone or beside a declared domain, has no
-/// materialization and yields `None`.
+/// Constant snapshots store values and types without domain proofs, so
+/// materialization re-adds each domain via `as +D` for ordinary predicate and
+/// issuer checks (domains.md). Restricted-issuance domains are refused earlier
+/// (constants.md). Arithmetic policies stay on the base type; other constraints
+/// yield `None`.
 pub(crate) fn declared_domain_qualifications(
     program: &TypedTrees,
     carrier: TypeReferenceHandle,
@@ -70,9 +64,8 @@ pub(crate) fn materialize(
     let mut node = materialize_carrier(program, base, declared_type, value)?;
     let mut input_type = base;
     for (position, domain) in domains.iter().enumerate() {
-        // Each entry adds one domain; `target_type` carries the input type
-        // before this entry, and `result_type` carries the domain added here
-        // along with every one added beneath it.
+        // Wrap one domain per cast: `target_type` is the input type and `result_type`
+        // accumulates all domains added so far.
         let result_type = if position + 1 == domains.len() {
             declared_type
         } else {
@@ -113,12 +106,12 @@ fn added(first: bool) -> CastForm {
         kind: CastEntryKind::Add,
         first,
         after_carrier: false,
+        slice_element: false,
     })
 }
 
 impl TypedTrees {
-    /// Resolve a canonical static-callable declaration identity back to its
-    /// unique source machine symbol.
+    /// Resolves a canonical static-callable identity to its unique source machine.
     pub fn resolve_static_callable_machine(
         &self,
         declaration: &str,
@@ -158,9 +151,8 @@ impl TypedTrees {
     }
 }
 
-/// A named machine selection is the one source machine whose canonical
-/// callable identity is the evaluated one. The selection is materialized
-/// under the declared carrier, whose reader checks its callable refinement.
+/// Materializes a named machine selection under `declared_type` so lowering
+/// checks its callable refinement.
 fn materialize_static_callable(
     program: &TypedTrees,
     declared_type: TypeReferenceHandle,
@@ -270,8 +262,7 @@ fn materialize_carrier(
             == Some(PrimitiveType::Bool))
         .then_some(ExpressionNode::Boolean(*value)),
         DecodedCanonicalConstValue::Array { type_name, values } => {
-            // The snapshot names the qualified array even while its elements
-            // are constructed on the underlying carrier.
+            // Snapshots record the qualified array display name while elements build on the base.
             if *type_name != program.display_type_reference(snapshot_type) {
                 return None;
             }
@@ -311,8 +302,7 @@ fn aggregate_declaration<'a>(
     type_name: &str,
 ) -> Option<&'a DataDefinition> {
     let carrier = program.unwrapped_type_reference(carrier)?;
-    // A layout storage application holds its semantic record's fields;
-    // the literal names that record and is applied at the storage type.
+    // LayoutStorage holds its semantic record's fields; apply the literal at the storage type.
     if let Some(storage) = program.layout_storage_arguments(carrier) {
         let declaration = program.closed_data_definition(storage.semantic_type)?;
         return (declaration.symbol.is_valid() && declaration.name.as_str() == type_name)
@@ -327,17 +317,22 @@ fn aggregate_declaration<'a>(
     (symbol.is_valid() && declaration.name.as_str() == type_name).then_some(declaration)
 }
 
-/// The type a constant's record literal is applied at: the storage
-/// application when the carrier is one, so the literal constructs that
-/// representation rather than the bare semantic record.
+/// Returns the applied storage or generic type so record literals construct
+/// the applied type rather than the bare template.
 fn literal_application(
     program: &TypedTrees,
     carrier: TypeReferenceHandle,
 ) -> Option<TypeReferenceHandle> {
     let underlying = program.unwrapped_type_reference(carrier)?;
-    program
-        .layout_storage_arguments(underlying)
-        .map(|_| underlying)
+    if program.layout_storage_arguments(underlying).is_some()
+        || matches!(
+            program.type_reference_node(underlying),
+            TypeReferenceNode::Generic { .. }
+        )
+    {
+        return Some(underlying);
+    }
+    None
 }
 
 fn named_case<'a>(
@@ -431,8 +426,7 @@ fn integer_value(
     ))
 }
 
-// Callable fields share the source files for this check; hash them once,
-// only when a field needs them.
+// Hash toolchain source files once on demand when checking callable fields.
 type ToolchainSources = std::cell::OnceCell<Result<Vec<(source_text::SourceId, [u8; 32])>, String>>;
 
 fn matches_materialized(
@@ -686,7 +680,7 @@ impl TypedTrees {
         matches_materialized(self, carrier, expression, value, &sources)
     }
 
-    /// The declared domains on a constant carrier, innermost first
+    /// Returns the declared domains on a constant type, innermost first
     /// (`declared_domain_qualifications`).
     pub fn constant_domain_qualifications(
         &self,

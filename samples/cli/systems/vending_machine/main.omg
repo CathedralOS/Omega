@@ -70,7 +70,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {
     context.b = price_of(context, 1 as + |numeric_policy|::Wrapping);
 
     // A value call directly in the guard subject.
-    transition price_of(context, 1 as + |numeric_policy|::Wrapping) == 50 { true -> buy(context), _ -> bad(context, 90) }
+    transition (price_of(context, 1 as + |numeric_policy|::Wrapping) as - |numeric_policy|::Wrapping) == 50 { true -> buy(context), _ -> bad(context, 90) }
 
     machine buy(context: @mutable Main) {
         // Struct result delivered straight into a field.

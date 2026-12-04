@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use register_model::{
     RegisterClass, RegisterClassId, RegisterView, RegisterViewId, ValidatedPhysicalRegisterModel,
     ValidatedRegisterReservationProfile,
@@ -14,18 +16,20 @@ enum CellCandidates {
     #[default]
     Unknown,
     AllBaseViews,
-    PerBlock(Vec<(SelectedBlockId, Vec<RegisterViewId>)>),
+    SingleBlock(SelectedBlockId, Arc<[RegisterViewId]>),
+    PerBlock(Vec<(SelectedBlockId, Arc<[RegisterViewId]>)>),
 }
 
 pub(super) struct CandidateViews<'a> {
     function: &'a FunctionLiveRanges,
     physical: &'a ValidatedPhysicalRegisterModel,
     reservations: &'a ValidatedRegisterReservationProfile,
-    base_views_by_class: Vec<Vec<RegisterViewId>>,
+    base_views_by_class: Vec<Arc<[RegisterViewId]>>,
     base_view_masks_by_class: Vec<Option<Vec<(RegisterViewId, u64)>>>,
     arch_units_by_class: Vec<Vec<usize>>,
     cells_by_class: Vec<Vec<CellCandidates>>,
     boundaries_by_class: Vec<Vec<LiveRangePoint>>,
+    singleton_views: Vec<Option<Arc<[RegisterViewId]>>>,
 }
 
 impl<'a> CandidateViews<'a> {
@@ -43,11 +47,13 @@ impl<'a> CandidateViews<'a> {
             .map(|c| usize::from(c.id.0))
             .max()
             .unwrap_or(0);
-        let mut base_views_by_class = vec![Vec::new(); max_class_id + 1];
+        let empty_arc: Arc<[RegisterViewId]> = Arc::from([]);
+        let mut base_views_by_class = vec![empty_arc; max_class_id + 1];
         let mut base_view_masks_by_class = vec![None; max_class_id + 1];
         let mut arch_units_by_class = vec![Vec::new(); max_class_id + 1];
         let mut cells_by_class = vec![Vec::new(); max_class_id + 1];
         let mut boundaries_by_class = vec![Vec::new(); max_class_id + 1];
+        let singleton_views = vec![None; model.views.len()];
         for class in &model.classes {
             let class_idx = usize::from(class.id.0);
             let available = availability
@@ -111,7 +117,7 @@ impl<'a> CandidateViews<'a> {
                 }
                 base_view_masks_by_class[class_idx] = Some(masks);
             }
-            base_views_by_class[class_idx] = base_views;
+            base_views_by_class[class_idx] = Arc::from(base_views);
             arch_units_by_class[class_idx] = arch_units;
             cells_by_class[class_idx] = vec![CellCandidates::Unknown; boundaries.len() + 1];
             boundaries_by_class[class_idx] = boundaries;
@@ -125,6 +131,7 @@ impl<'a> CandidateViews<'a> {
             arch_units_by_class,
             cells_by_class,
             boundaries_by_class,
+            singleton_views,
         }
     }
 
@@ -150,7 +157,7 @@ impl<'a> CandidateViews<'a> {
         block: SelectedBlockId,
         point: LiveRangePoint,
         fixed: Option<RegisterViewId>,
-    ) -> Result<&[RegisterViewId], AllocationLegalityError> {
+    ) -> Result<&Arc<[RegisterViewId]>, AllocationLegalityError> {
         let class_idx = usize::from(class.id.0);
         let cell =
             self.boundaries_by_class[class_idx].partition_point(|boundary| *boundary <= point);
@@ -177,9 +184,9 @@ impl<'a> CandidateViews<'a> {
         point: LiveRangePoint,
         cell: usize,
         fixed: Option<RegisterViewId>,
-    ) -> Result<&[RegisterViewId], AllocationLegalityError> {
+    ) -> Result<&Arc<[RegisterViewId]>, AllocationLegalityError> {
         if let Some(fixed) = fixed {
-            return fixed_candidate(
+            let view_id = fixed_candidate(
                 function_index,
                 register,
                 block,
@@ -188,7 +195,9 @@ impl<'a> CandidateViews<'a> {
                 self.function,
                 self.physical,
                 self.reservations,
-            );
+            )?;
+            let slot = &mut self.singleton_views[usize::from(view_id.0)];
+            return Ok(slot.get_or_insert_with(|| Arc::from([view_id])));
         }
         let class_idx = usize::from(class.id.0);
         if matches!(
@@ -202,55 +211,86 @@ impl<'a> CandidateViews<'a> {
             if !any_active_at_point {
                 self.cells_by_class[class_idx][cell] = CellCandidates::AllBaseViews;
             } else {
-                self.cells_by_class[class_idx][cell] = CellCandidates::PerBlock(Vec::new());
+                let computed =
+                    self.compute_cell_candidates(class_idx, class, available, block, point);
+                self.cells_by_class[class_idx][cell] = CellCandidates::SingleBlock(block, computed);
             }
         }
-        match &mut self.cells_by_class[class_idx][cell] {
+        match &self.cells_by_class[class_idx][cell] {
             CellCandidates::AllBaseViews => Ok(&self.base_views_by_class[class_idx]),
-            CellCandidates::PerBlock(bucket) => {
-                let pos = if let Some(pos) = bucket.iter().position(|(b, _)| *b == block) {
-                    pos
-                } else {
-                    let computed = if let Some(masks) = &self.base_view_masks_by_class[class_idx] {
-                        let mut active_mask = 0u64;
-                        for (bit, &unit_idx) in
-                            self.arch_units_by_class[class_idx].iter().enumerate()
-                        {
-                            if unit_active_in_block_at_point(
-                                &self.function.architectural_units[unit_idx],
-                                block,
-                                point,
-                            ) {
-                                active_mask |= 1u64 << bit;
-                            }
-                        }
-                        if active_mask == 0 {
-                            self.base_views_by_class[class_idx].clone()
-                        } else {
-                            masks
-                                .iter()
-                                .filter_map(|&(view_id, mask)| {
-                                    ((mask & active_mask) == 0).then_some(view_id)
-                                })
-                                .collect()
-                        }
-                    } else {
-                        unconstrained(
-                            class,
-                            available,
-                            block,
-                            point,
-                            self.function,
-                            self.physical,
-                            self.reservations,
-                        )
-                    };
-                    bucket.push((block, computed));
-                    bucket.len() - 1
+            CellCandidates::SingleBlock(cached_block, cached) if *cached_block == block => {
+                Ok(cached)
+            }
+            CellCandidates::SingleBlock(_, _) => {
+                let computed =
+                    self.compute_cell_candidates(class_idx, class, available, block, point);
+                let prev = std::mem::take(&mut self.cells_by_class[class_idx][cell]);
+                let CellCandidates::SingleBlock(prev_block, prev_arc) = prev else {
+                    unreachable!()
                 };
-                Ok(bucket[pos].1.as_slice())
+                self.cells_by_class[class_idx][cell] =
+                    CellCandidates::PerBlock(vec![(prev_block, prev_arc), (block, computed)]);
+                let CellCandidates::PerBlock(bucket) = &self.cells_by_class[class_idx][cell] else {
+                    unreachable!()
+                };
+                Ok(&bucket[1].1)
+            }
+            CellCandidates::PerBlock(bucket) => {
+                if let Some(pos) = bucket.iter().position(|(b, _)| *b == block) {
+                    return Ok(&bucket[pos].1);
+                }
+                let computed =
+                    self.compute_cell_candidates(class_idx, class, available, block, point);
+                let CellCandidates::PerBlock(bucket) = &mut self.cells_by_class[class_idx][cell]
+                else {
+                    unreachable!()
+                };
+                bucket.push((block, computed));
+                Ok(&bucket.last().expect("inserted cell candidate").1)
             }
             CellCandidates::Unknown => unreachable!(),
+        }
+    }
+
+    fn compute_cell_candidates(
+        &self,
+        class_idx: usize,
+        class: &RegisterClass,
+        available: &[RegisterViewId],
+        block: SelectedBlockId,
+        point: LiveRangePoint,
+    ) -> Arc<[RegisterViewId]> {
+        if let Some(masks) = &self.base_view_masks_by_class[class_idx] {
+            let mut active_mask = 0u64;
+            for (bit, &unit_idx) in self.arch_units_by_class[class_idx].iter().enumerate() {
+                if unit_active_in_block_at_point(
+                    &self.function.architectural_units[unit_idx],
+                    block,
+                    point,
+                ) {
+                    active_mask |= 1u64 << bit;
+                }
+            }
+            if active_mask == 0 {
+                Arc::clone(&self.base_views_by_class[class_idx])
+            } else {
+                masks
+                    .iter()
+                    .filter_map(|&(view_id, mask)| ((mask & active_mask) == 0).then_some(view_id))
+                    .collect::<Vec<_>>()
+                    .into()
+            }
+        } else {
+            unconstrained(
+                class,
+                available,
+                block,
+                point,
+                self.function,
+                self.physical,
+                self.reservations,
+            )
+            .into()
         }
     }
 }
@@ -318,16 +358,16 @@ fn unconstrained(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn fixed_candidate<'physical>(
+fn fixed_candidate(
     function_index: usize,
     register: &VirtualLiveRange,
     block: SelectedBlockId,
     point: LiveRangePoint,
     fixed: RegisterViewId,
     function: &FunctionLiveRanges,
-    physical: &'physical ValidatedPhysicalRegisterModel,
+    physical: &ValidatedPhysicalRegisterModel,
     reservations: &ValidatedRegisterReservationProfile,
-) -> Result<&'physical [RegisterViewId], AllocationLegalityError> {
+) -> Result<RegisterViewId, AllocationLegalityError> {
     let Some(view) = physical.model().views.get(usize::from(fixed.0)) else {
         return Err(AllocationLegalityError::UnknownFixedView {
             function: function_index,
@@ -349,7 +389,7 @@ fn fixed_candidate<'physical>(
             view: fixed.0,
         });
     }
-    Ok(std::slice::from_ref(&view.id))
+    Ok(view.id)
 }
 
 fn conflicts(

@@ -128,7 +128,10 @@ pub(crate) fn run<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     goal: Goal,
 ) -> Result<(Parsed, Input<'tokens, 'source>), ParseError> {
-    let mut machine = Machine::default();
+    let mut machine = input
+        .file
+        .map(|file| file.expression.take())
+        .unwrap_or_default();
     let descent = match goal {
         Goal::Expression(context) => Descent::Expression(context),
         Goal::ConstInteger => Descent::ConstInteger,
@@ -139,19 +142,24 @@ pub(crate) fn run<'tokens, 'source>(
         Goal::DestructureFields => Descent::DestructureFields,
     };
     let mut step = Step::Descend(descent, input);
-    loop {
+    let result = loop {
         step = match step {
             Step::Descend(descent, input) => machine.descend(syntax_trees, descent, input)?,
             Step::Value(value, input) => match machine.frames.pop() {
-                None => return Ok((Parsed::Expression(value), input)),
+                None => break Ok((Parsed::Expression(value), input)),
                 Some(frame) => machine.resume(syntax_trees, frame, value, input)?,
             },
             Step::Fields(fields, input) => match machine.frames.pop() {
-                None => return Ok((Parsed::DestructureFields(fields), input)),
+                None => break Ok((Parsed::DestructureFields(fields), input)),
                 Some(_) => unreachable!("a field-list parse returns to its caller"),
             },
         };
+    };
+    if let Some(file) = input.file {
+        debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
+        file.expression.set(machine);
     }
+    result
 }
 
 pub(crate) fn run_expression<'tokens, 'source>(
@@ -342,7 +350,7 @@ struct DestructureFieldFrame<'tokens, 'source> {
 }
 
 #[derive(Default)]
-struct Machine<'tokens, 'source> {
+pub(crate) struct Machine<'tokens, 'source> {
     frames: Vec<Frame<'tokens, 'source>>,
     operators: Vec<PendingOperator>,
     prefixes: Vec<UnaryPrefix<'tokens, 'source>>,
@@ -953,7 +961,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     evidence_arguments,
                     source,
                 )?;
-                if let Some(qualifiers) = input.file_qualifiers {
+                if let Some(qualifiers) = input.file_qualifiers() {
                     qualifiers.mark_build_call(syntax_trees, expression);
                 }
                 self.suffixes(syntax_trees, context, expression, input, frame.source_start)
@@ -1235,9 +1243,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             let after_spawn = input.take_contextual("spawn")?;
             if after_spawn.at_punctuation(PunctuationKind::LeftBrace) {
                 return Err(input.error_here(
-                    "`spawn { ... }` is retired: start an ordinary named machine through an \
-                 admitted task-runtime capability (`runtime.start::<Worker::run>(...)`) and \
-                 keep the returned linear `Task<T>`",
+                    "`spawn { ... }` has been removed; start a named machine via a task runtime (`runtime.start::<Worker::run>(...)`) and keep the returned `Task<T>`",
                 ));
             }
         }

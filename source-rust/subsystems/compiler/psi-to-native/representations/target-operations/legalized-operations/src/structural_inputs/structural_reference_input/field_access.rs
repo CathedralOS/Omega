@@ -95,7 +95,7 @@ pub(super) fn scalar_field_geometry(
     let (carrier, carrier_offset, elements) = runtime_projection(root, path, declarations)?;
     if matches!(
         find_structural_type(declarations, carrier)?.shape,
-        StructuralTypeShape::Mixed { .. }
+        StructuralTypeShape::Mixed { .. } | StructuralTypeShape::TargetSum { .. }
     ) {
         if observes_byte_length {
             return None;
@@ -328,7 +328,7 @@ fn mixed_common_field_geometry(
     scalar: ScalarType,
     declarations: &NativeGeometry<'_>,
 ) -> Option<(u32, u32)> {
-    let StructuralTypeShape::Mixed { fields, .. } =
+    let (StructuralTypeShape::Mixed { fields, .. } | StructuralTypeShape::TargetSum { fields, .. }) =
         &find_structural_type(declarations, carrier)?.shape
     else {
         return None;
@@ -372,11 +372,7 @@ pub fn case_field_read(
     }
     let root = shape(structural_type, declarations)?;
     let (sum, sum_offset) = project(structural_type, path, declarations)?;
-    let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-        &find_structural_type(declarations, sum)?.shape
-    else {
-        return None;
-    };
+    let cases = find_structural_type(declarations, sum)?.shape.sum_cases()?;
     let case_position = structural_case_position(cases, case)?;
     let (field_position, declaration) = cases[case_position]
         .fields

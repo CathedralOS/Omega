@@ -1,0 +1,1542 @@
+#[path = "../../support/observations.rs"]
+mod observations;
+#[path = "../../support/mod.rs"]
+mod support;
+
+use platform_custody::temporary_directory::TemporaryDirectory;
+use std::fs;
+
+/// Packed register promotion and call inlining are opt-in Stage 06 rewrites.
+/// Every packed program must agree on both engines without them, and with
+/// them on every hosted native target (x86-64 and AArch64).
+const SELECTIONS: &[&[&str]] = &[
+    &[],
+    &[
+        "SelectedAcyclicCallInlining",
+        "SelectedPackedVectorPromotion",
+    ],
+];
+
+fn assert_silent_return_under_each_selection(source: &str) {
+    for selected in SELECTIONS {
+        observations::assert_silent_return(
+            || selected_project_source(source, selected),
+            &["build.omg"],
+        );
+    }
+}
+
+fn project_source(source: &str) -> TemporaryDirectory {
+    selected_project_source(source, &[])
+}
+
+fn selected_project_source(source: &str, selected: &[&str]) -> TemporaryDirectory {
+    let root = support::repository_root();
+    let fixture = root.join("source-rust/application/tests/fixtures/simd/positive/wrapping_add");
+    let scratch = TemporaryDirectory::create("packed-integer", false).unwrap();
+    fs::write(scratch.path().join("main.omg"), source).unwrap();
+    let build = fs::read_to_string(fixture.join("build.omg")).unwrap();
+    let library = root
+        .join("source/library/system")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let enabled: String = selected
+        .iter()
+        .map(|name| {
+            format!(
+                "    Optimizations::enable(@mutable builder.optimizations, Optimization::{name});\n"
+            )
+        })
+        .collect();
+    let build = build
+        .replace("../../../../../../../source/library/system", &library)
+        .replacen("    Build::bind(", &format!("{enabled}    Build::bind("), 1);
+    fs::write(scratch.path().join("build.omg"), build).unwrap();
+    scratch
+}
+
+fn fixture_source(short_input: bool) -> String {
+    let root = support::repository_root();
+    let fixture = root.join("source-rust/application/tests/fixtures/simd/positive/wrapping_add");
+    let source = fs::read_to_string(fixture.join("main.omg")).unwrap();
+    if short_input {
+        let short = source
+            .replace("left: [i16; 8]", "left: [i16; 7]")
+            .replace("5i16, -6i16];", "5i16];");
+        assert_ne!(source, short);
+        short
+    } else {
+        source
+    }
+}
+
+fn project(short_input: bool) -> TemporaryDirectory {
+    project_source(&fixture_source(short_input))
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn packed_rows_keep_resident_and_copied_slice_descriptors() {
+    const BUILD: &str =
+        include_str!("../../fixtures/simd/positive/resident_descriptor_edges/build.omg");
+    const SOURCE: &str =
+        include_str!("../../fixtures/simd/positive/resident_descriptor_edges/main.omg");
+    let stage = || {
+        observations::project::stage(
+            "resident-descriptor-edges",
+            &[("build.omg", BUILD), ("main.omg", SOURCE)],
+        )
+    };
+    let scratch = stage();
+    observations::assert_silent_return(stage, &["--target", "linux_x86_64", "build.omg"]);
+
+    let (emitted, report) = observations::run(
+        &scratch,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--emit-psi",
+            "descriptor-edges.psi",
+        ],
+        &["build.omg"],
+    );
+    assert!(emitted.status.success(), "{report}");
+    let (replayed, report) = observations::run(
+        &scratch,
+        &["run", "--target", "linux_x86_64", "--outputs", "replayed"],
+        &["descriptor-edges.psi"],
+    );
+    assert!(replayed.status.success(), "{report}");
+    let replay = scratch.path().join("replayed");
+    assert_eq!(
+        fs::read_to_string(replay.join("termination.tsv")).unwrap(),
+        "psi\treturn\n"
+    );
+    for stream in ["stdout", "stderr"] {
+        assert!(fs::read(replay.join(stream)).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn dependent_additions_wrap_each_lane() {
+    assert_silent_return_under_each_selection(&fixture_source(false));
+}
+
+#[test]
+fn byte_xor_and_carryless_fold_match_all_sixteen_bytes() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as packed;
+
+public machine main() crashes? Trap {
+    let left: [u8; 16] = [129u8, 162u8, 54u8, 196u8, 2u8, 215u8, 165u8, 193u8, 243u8, 194u8, 153u8, 100u8, 192u8, 203u8, 105u8, 128u8];
+    let right: [u8; 16] = [113u8, 8u8, 52u8, 18u8, 73u8, 61u8, 176u8, 227u8, 69u8, 193u8, 35u8, 171u8, 119u8, 176u8, 21u8, 252u8];
+    let a: |simd|::Lanes<u8, 16> = |packed|::load(@left);
+    let b: |simd|::Lanes<u8, 16> = |packed|::load(@right);
+    let xor: |simd|::Lanes<u8, 16> = |packed|::bit_xor(@a, @b);
+    let fold: |simd|::Lanes<u8, 16> = |packed|::clmul_step(@a, @b);
+    let mutable x: [u8; 16];
+    let mutable product: [u8; 16];
+    |packed|::store(@mutable x, @xor);
+    |packed|::store(@mutable product, @fold);
+    transition x[0] == 240u8 && x[1] == 170u8 && x[2] == 2u8 && x[3] == 214u8
+               && x[4] == 75u8 && x[5] == 234u8 && x[6] == 21u8 && x[7] == 34u8
+               && x[8] == 182u8 && x[9] == 3u8 && x[10] == 186u8 && x[11] == 207u8
+               && x[12] == 183u8 && x[13] == 123u8 && x[14] == 124u8 && x[15] == 124u8
+               && product[0] == 14u8 && product[1] == 180u8 && product[2] == 252u8 && product[3] == 245u8
+               && product[4] == 92u8 && product[5] == 197u8 && product[6] == 135u8 && product[7] == 1u8
+               && product[8] == 49u8 && product[9] == 205u8 && product[10] == 157u8 && product[11] == 48u8
+               && product[12] == 245u8 && product[13] == 35u8 && product[14] == 148u8 && product[15] == 55u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
+fn u8x16_wrapping_addition_matches_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    let left: [u8; 16] = [255u8, 200u8, 0u8, 127u8, 128u8, 10u8, 250u8, 1u8, 99u8, 254u8, 42u8, 16u8, 240u8, 3u8, 120u8, 200u8];
+    let right: [u8; 16] = [1u8, 100u8, 0u8, 1u8, 128u8, 245u8, 10u8, 255u8, 157u8, 3u8, 214u8, 240u8, 20u8, 252u8, 136u8, 56u8];
+    let a: |simd|::Lanes<u8, 16> = |u8x16|::load(@left);
+    let b: |simd|::Lanes<u8, 16> = |u8x16|::load(@right);
+    let sum: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@a, @b);
+    let mutable out: [u8; 16];
+    |u8x16|::store(@mutable out, @sum);
+    transition out[0] == 0u8 && out[1] == 44u8 && out[2] == 0u8 && out[3] == 128u8 &&
+               out[4] == 0u8 && out[5] == 255u8 && out[6] == 4u8 && out[7] == 0u8 &&
+               out[8] == 0u8 && out[9] == 1u8 && out[10] == 0u8 && out[11] == 0u8 &&
+               out[12] == 4u8 && out[13] == 255u8 && out[14] == 0u8 && out[15] == 0u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+/// A packed sum computed in a helper machine survives when the helper is
+/// inlined and the sum is copied through more than one stack slot before it
+/// is stored and read.
+#[test]
+fn u8x16_wrapping_addition_in_a_helper_reaches_its_caller() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+machine sum() -> u64 {
+    let x: [u8; 16] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8];
+    let y: [u8; 16] = [17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8];
+    let a: |simd|::Lanes<u8, 16> = |u8x16|::load(@x);
+    let b: |simd|::Lanes<u8, 16> = |u8x16|::load(@y);
+    let s: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@a, @b);
+    let mutable out: [u8; 16];
+    |u8x16|::store(@mutable out, @s);
+    (out[0] as u64) + (out[15] as u64)
+}
+
+public machine main() crashes? Trap {
+    transition sum() == 66u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+/// Windows of a view cast to `@[u8; 16]` load as lanes, on Psi and in native
+/// code, and the cast reference still reads elements directly.
+#[test]
+fn u8x16_loads_windows_of_a_view() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+machine sum(row: @[u8]) -> u64 requires row.length >= 33 {
+    let a: @[u8; 16] = @row[1..17] as @[u8; 16];
+    let b: @[u8; 16] = @row[17..33] as @[u8; 16];
+    let va: |simd|::Lanes<u8, 16> = |u8x16|::load(a);
+    let vb: |simd|::Lanes<u8, 16> = |u8x16|::load(b);
+    let s: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@va, @vb);
+    (s.values[0] as u64) + (s.values[15] as u64) + (a[2] as u64)
+}
+public machine main() crashes? Trap {
+    let data: [u8; 40] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8, 33u8, 34u8, 35u8, 36u8, 37u8, 38u8, 39u8];
+    let w: u64 = sum(@data as @[u8]);
+    transition w == 69u64 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+/// Lanes loaded from windows of shared views add and store into a window of
+/// a mutable view, the shape of PNG's Up filter, on Psi and in native code.
+#[test]
+fn u8x16_stores_into_a_window_of_a_mutable_view() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+machine up(out: @mutable [u8], raw: @[u8], prior: @[u8]) requires out.length >= 20 && raw.length >= 20 && prior.length >= 20 {
+    let x: @[u8; 16] = @raw[2..18] as @[u8; 16];
+    let y: @[u8; 16] = @prior[2..18] as @[u8; 16];
+    let a: |simd|::Lanes<u8, 16> = |u8x16|::load(x);
+    let b: |simd|::Lanes<u8, 16> = |u8x16|::load(y);
+    let s: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@a, @b);
+    let lane: @mutable [u8; 16] = @mutable out[4..20] as @mutable [u8; 16];
+    |u8x16|::store(lane, @s);
+}
+
+public machine main() crashes? Trap {
+    let raw: [u8; 20] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8];
+    let prior: [u8; 20] = [250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8];
+    let mutable out: [u8; 20] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
+    up(@mutable out[..], @raw[..], @prior[..]);
+    transition out[3] == 7u8 && out[4] == 252u8 && out[9] == 1u8 && out[19] == 11u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    observations::assert_silent_return(|| project_source(source), &["build.omg"]);
+}
+
+#[test]
+fn i16x8_abs_min_cmpgt_and_bitops_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/i16x8.omg as i16x8;
+
+public machine main() crashes? Trap {
+    let a_arr: [i16; 8] = [-32768i16, -5i16, 0i16, 7i16, -1i16, 32767i16, -256i16, 255i16];
+    let b_arr: [i16; 8] = [10i16, -10i16, 0i16, 12i16, 5i16, -1i16, -300i16, 255i16];
+    let mask_arr: [i16; 8] = [-1i16, 0i16, 255i16, 15i16, -256i16, 255i16, -1i16, 0i16];
+    let val_arr: [i16; 8] = [42i16, 42i16, 4660i16, 4660i16, 4660i16, 255i16, -123i16, -123i16];
+
+    let a: |simd|::Lanes<i16, 8> = |i16x8|::load(@a_arr);
+    let b: |simd|::Lanes<i16, 8> = |i16x8|::load(@b_arr);
+    let mask: |simd|::Lanes<i16, 8> = |i16x8|::load(@mask_arr);
+    let val: |simd|::Lanes<i16, 8> = |i16x8|::load(@val_arr);
+
+    let abs_v: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_abs(@a);
+    let min_v: |simd|::Lanes<i16, 8> = |i16x8|::min(@a, @b);
+    let cmp_v: |simd|::Lanes<i16, 8> = |i16x8|::gt_mask(@a, @b);
+    let and_v: |simd|::Lanes<i16, 8> = |i16x8|::bit_and(@mask, @val);
+    let andn_v: |simd|::Lanes<i16, 8> = |i16x8|::bit_and_not(@mask, @val);
+
+    let mutable out_abs: [i16; 8];
+    let mutable out_min: [i16; 8];
+    let mutable out_cmp: [i16; 8];
+    let mutable out_and: [i16; 8];
+    let mutable out_andn: [i16; 8];
+
+    |i16x8|::store(@mutable out_abs, @abs_v);
+    |i16x8|::store(@mutable out_min, @min_v);
+    |i16x8|::store(@mutable out_cmp, @cmp_v);
+    |i16x8|::store(@mutable out_and, @and_v);
+    |i16x8|::store(@mutable out_andn, @andn_v);
+
+    let ok_abs: bool = out_abs[0] == -32768i16 && out_abs[1] == 5i16 && out_abs[2] == 0i16 && out_abs[3] == 7i16 &&
+                       out_abs[4] == 1i16 && out_abs[5] == 32767i16 && out_abs[6] == 256i16 && out_abs[7] == 255i16;
+    let ok_min: bool = out_min[0] == -32768i16 && out_min[1] == -10i16 && out_min[2] == 0i16 && out_min[3] == 7i16 &&
+                       out_min[4] == -1i16 && out_min[5] == -1i16 && out_min[6] == -300i16 && out_min[7] == 255i16;
+    let ok_cmp: bool = out_cmp[0] == 0i16 && out_cmp[1] == -1i16 && out_cmp[2] == 0i16 && out_cmp[3] == 0i16 &&
+                       out_cmp[4] == 0i16 && out_cmp[5] == -1i16 && out_cmp[6] == -1i16 && out_cmp[7] == 0i16;
+    let ok_and: bool = out_and[0] == 42i16 && out_and[1] == 0i16 && out_and[2] == 52i16 && out_and[3] == 4i16 &&
+                       out_and[4] == 4608i16 && out_and[5] == 255i16 && out_and[6] == -123i16 && out_and[7] == 0i16;
+    let ok_andn: bool = out_andn[0] == 0i16 && out_andn[1] == 42i16 && out_andn[2] == 4608i16 && out_andn[3] == 4656i16 &&
+                        out_andn[4] == 52i16 && out_andn[5] == 0i16 && out_andn[6] == 0i16 && out_andn[7] == -123i16;
+
+    transition ok_abs && ok_min && ok_cmp && ok_and && ok_andn {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
+fn loading_eight_lanes_requires_eight_elements() {
+    let (output, report) = observations::run(&project(true), &["run"], &["build.omg"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("expects an array with 8 elements but the supplied array has 7"),
+        "{report}"
+    );
+}
+
+// Every SIMD library operation built from more than one instruction, or from
+// an instruction whose lane order matters, is checked lane by lane against a
+// scalar reference computed here in Rust, on both Psi and native.
+fn i16_array(values: &[i16]) -> String {
+    let lanes: Vec<String> = values.iter().map(|value| format!("{value}i16")).collect();
+    format!("[{}]", lanes.join(", "))
+}
+
+fn u8_array(values: &[u8]) -> String {
+    let lanes: Vec<String> = values.iter().map(|value| format!("{value}u8")).collect();
+    format!("[{}]", lanes.join(", "))
+}
+
+fn lane_checks(name: &str, place: &str, suffix: &str, expected: &[String]) -> String {
+    let checks: Vec<String> = expected
+        .iter()
+        .enumerate()
+        .map(|(lane, value)| format!("{place}[{lane}] == {value}{suffix}"))
+        .collect();
+    format!("    let {name}: bool = {};\n", checks.join(" && "))
+}
+
+fn i16_checks(name: &str, place: &str, expected: &[i16]) -> String {
+    let values: Vec<String> = expected.iter().map(i16::to_string).collect();
+    lane_checks(name, place, "i16", &values)
+}
+
+fn narrow(value: i16) -> u8 {
+    value.clamp(0, 255) as u8
+}
+
+fn transpose(rows: &[[i16; 8]; 4], half: usize) -> [[i16; 4]; 4] {
+    std::array::from_fn(|column| std::array::from_fn(|row| rows[row][half * 4 + column]))
+}
+
+#[test]
+fn every_lane_of_the_simd_library_matches_a_scalar_reference_on_psi_and_native() {
+    let a: [i16; 8] = [-3, 100, -32768, 7, 32767, -1, 3, -4];
+    let b: [i16; 8] = [1, -100, 1, -8, 1, 32767, -32768, 4];
+    let bytes8: [u8; 8] = [0, 128, 255, 1, 2, 127, 4, 200];
+    let bytes4: [u8; 4] = [10, 200, 255, 0];
+    let clip: [i16; 8] = [-1, 0, 127, 255, 256, 32767, -32768, 42];
+    let quad: [i16; 4] = [-10, 20, 300, -400];
+    let rows: [[i16; 8]; 4] =
+        std::array::from_fn(|row| std::array::from_fn(|lane| (row * 10 + lane) as i16 - 17));
+
+    let sub: Vec<i16> = (0..8).map(|lane| a[lane].wrapping_sub(b[lane])).collect();
+    let add: Vec<i16> = (0..8).map(|lane| a[lane].wrapping_add(b[lane])).collect();
+    let shift1: Vec<i16> = a.iter().map(|value| value >> 1).collect();
+    let shift15: Vec<i16> = a.iter().map(|value| value >> 15).collect();
+    let widen8: Vec<i16> = bytes8.iter().map(|&value| i16::from(value)).collect();
+    let widen4: Vec<i16> = (0..8)
+        .map(|lane| bytes4.get(lane).map_or(0, |&value| i16::from(value)))
+        .collect();
+    let narrow8: Vec<String> = clip
+        .iter()
+        .map(|&value| narrow(value).to_string())
+        .collect();
+    let narrow4: Vec<String> = clip[..4]
+        .iter()
+        .map(|&value| narrow(value).to_string())
+        .collect();
+    let low4: Vec<i16> = (0..8)
+        .map(|lane| quad.get(lane).copied().unwrap_or(0))
+        .collect();
+    let concat: Vec<i16> = a[..4].iter().chain(&b[..4]).copied().collect();
+    let high: Vec<i16> = a[4..].iter().chain(&a[4..]).copied().collect();
+    let low_t = transpose(&rows, 0);
+    let high_t = transpose(&rows, 1);
+
+    // One program keeps all 21 packed results live until its final
+    // transition, so native register allocation must spill the frame
+    // addresses its packed stores establish.
+    let mut groups: Vec<Vec<(String, String)>> = vec![
+        vec![
+            ("ok_sub".into(), i16_checks("ok_sub", "sub.values", &sub)),
+            ("ok_add".into(), i16_checks("ok_add", "add.values", &add)),
+            (
+                "ok_shift1".into(),
+                i16_checks("ok_shift1", "shift1.values", &shift1),
+            ),
+            (
+                "ok_shift15".into(),
+                i16_checks("ok_shift15", "shift15.values", &shift15),
+            ),
+            (
+                "ok_widen8".into(),
+                i16_checks("ok_widen8", "widen8.values", &widen8),
+            ),
+            (
+                "ok_widen4".into(),
+                i16_checks("ok_widen4", "widen4.values", &widen4),
+            ),
+        ],
+        vec![
+            (
+                "ok_narrow8".into(),
+                lane_checks("ok_narrow8", "narrow8", "u8", &narrow8),
+            ),
+            (
+                "ok_narrow4".into(),
+                lane_checks("ok_narrow4", "narrow4", "u8", &narrow4),
+            ),
+            (
+                "ok_low4".into(),
+                i16_checks("ok_low4", "low4.values", &low4),
+            ),
+            (
+                "ok_concat".into(),
+                i16_checks("ok_concat", "concat.values", &concat),
+            ),
+            (
+                "ok_high".into(),
+                i16_checks("ok_high", "high.values", &high),
+            ),
+        ],
+        Vec::new(),
+    ];
+    for row in 0..4 {
+        // The single transpose repeats its four lanes in the upper half; the
+        // pair transposes the upper four columns into the upper half.
+        let single: Vec<i16> = low_t[row].iter().chain(&low_t[row]).copied().collect();
+        let pair: Vec<i16> = low_t[row].iter().chain(&high_t[row]).copied().collect();
+        let (t, p) = (format!("ok_t{row}"), format!("ok_p{row}"));
+        groups[2].push((
+            t.clone(),
+            i16_checks(&t, &format!("t.row{row}.values"), &single),
+        ));
+        groups[2].push((
+            p.clone(),
+            i16_checks(&p, &format!("p.row{row}.values"), &pair),
+        ));
+    }
+
+    {
+        let group: Vec<(String, String)> = groups.into_iter().flatten().collect();
+        let checks: String = group.iter().map(|(_, check)| check.as_str()).collect();
+        let verdicts: Vec<&str> = group.iter().map(|(name, _)| name.as_str()).collect();
+        let source = format!(
+            r#"
+use {{system}}/simd/simd.omg as simd;
+use {{system}}/simd/i16x8.omg as i16x8;
+use {{system}}/simd/transpose.omg as transpose;
+
+public machine main() crashes? Trap {{
+    let a_arr: [i16; 8] = {a};
+    let b_arr: [i16; 8] = {b};
+    let a: |simd|::Lanes<i16, 8> = |i16x8|::load(@a_arr);
+    let b: |simd|::Lanes<i16, 8> = |i16x8|::load(@b_arr);
+    let sub: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_sub(@a, @b);
+    let add: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@a, @b);
+    let shift1: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_arithmetic::<1>(@a);
+    let shift15: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_arithmetic::<15>(@a);
+    let bytes8: [u8; 8] = {bytes8};
+    let widen8: |simd|::Lanes<i16, 8> = |i16x8|::widen_u8x8(@bytes8);
+    let bytes4: [u8; 4] = {bytes4};
+    let widen4: |simd|::Lanes<i16, 8> = |i16x8|::widen_u8x4(@bytes4);
+    let clip_arr: [i16; 8] = {clip};
+    let clip: |simd|::Lanes<i16, 8> = |i16x8|::load(@clip_arr);
+    let narrow8: [u8; 8] = |i16x8|::saturating_narrow_u8x8(@clip);
+    let narrow4: [u8; 4] = |i16x8|::saturating_narrow_u8x4(@clip);
+    let quad: [i16; 4] = {quad};
+    let low4: |simd|::Lanes<i16, 8> = |i16x8|::load_low4(@quad);
+    let concat: |simd|::Lanes<i16, 8> = |i16x8|::concat_low4(@a, @b);
+    let high: |simd|::Lanes<i16, 8> = |i16x8|::high4(@a);
+    let r0: [i16; 8] = {r0};
+    let r1: [i16; 8] = {r1};
+    let r2: [i16; 8] = {r2};
+    let r3: [i16; 8] = {r3};
+    let rows: |simd|::Rows4x4 = |simd|::Rows4x4 {{
+        row0: |i16x8|::load(@r0), row1: |i16x8|::load(@r1),
+        row2: |i16x8|::load(@r2), row3: |i16x8|::load(@r3)
+    }};
+    let t: |simd|::Rows4x4 = |transpose|::transpose4x4(@rows);
+    let p: |simd|::Rows4x4 = |transpose|::transpose4x4_pair(@rows);
+{checks}    transition {verdict} {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+            a = i16_array(&a),
+            b = i16_array(&b),
+            bytes8 = u8_array(&bytes8),
+            bytes4 = u8_array(&bytes4),
+            clip = i16_array(&clip),
+            quad = i16_array(&quad),
+            r0 = i16_array(&rows[0]),
+            r1 = i16_array(&rows[1]),
+            r2 = i16_array(&rows[2]),
+            r3 = i16_array(&rows[3]),
+            verdict = verdicts.join(" && "),
+        );
+        assert_silent_return_under_each_selection(&source);
+    }
+}
+
+// A Build check and a native build both accept the SIMD library machine
+// reached by main across x86-64 and AArch64 targets.
+#[test]
+fn packed_instruction_catalog_target_applies_to_checks_and_native_builds() {
+    let scratch = project(false);
+    let build = scratch.path().join("build.omg");
+    let source = fs::read_to_string(&build).unwrap();
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let build_source = source
+            .lines()
+            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&build, build_source).unwrap();
+        let (output, report) =
+            observations::run(&scratch, &["--check", "--target", target], &["build.omg"]);
+        assert!(output.status.success(), "{target} --check: {report}");
+        let (output, report) = observations::run(&scratch, &["--target", target], &["build.omg"]);
+        assert!(output.status.success(), "{target} build: {report}");
+    }
+}
+
+// The instruction contracts are reached only through `asm`; importing the
+// file as ordinary core API is refused.
+#[test]
+fn packed_instruction_contracts_are_not_importable() {
+    let source = r#"
+use {omega}/language/core/assembly_packed_integer.omg as packed;
+
+public machine main() {}
+"#;
+    let (output, report) = observations::run(&project_source(source), &["run"], &["build.omg"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("holds the checked asm instruction contracts"),
+        "{report}"
+    );
+}
+
+#[test]
+fn f32x4_arithmetic_and_fma_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/f32x4.omg as f32x4;
+
+public machine main() crashes? Trap {
+    let va_arr: [f32; 4] = [1.5f32, -2.25f32, 3.0f32, 16777217.0f32];
+    let vb_arr: [f32; 4] = [2.0f32, 4.0f32, -0.5f32, 1.0f32];
+    let vc_arr: [f32; 4] = [0.25f32, 10.0f32, 1.5f32, -16777216.0f32];
+
+    let va: |simd|::Lanes<f32, 4> = |f32x4|::load(@va_arr);
+    let vb: |simd|::Lanes<f32, 4> = |f32x4|::load(@vb_arr);
+    let vc: |simd|::Lanes<f32, 4> = |f32x4|::load(@vc_arr);
+
+    let sum: |simd|::Lanes<f32, 4> = |f32x4|::add(@va, @vb);
+    let diff: |simd|::Lanes<f32, 4> = |f32x4|::sub(@va, @vb);
+    let prod: |simd|::Lanes<f32, 4> = |f32x4|::mul(@va, @vb);
+    let acc1: |simd|::Lanes<f32, 4> = |f32x4|::fma(@va, @vb, @vc);
+    let acc2: |simd|::Lanes<f32, 4> = |f32x4|::fma(@vb, @vb, @acc1);
+
+    let mutable out_sum: [f32; 4];
+    let mutable out_diff: [f32; 4];
+    let mutable out_prod: [f32; 4];
+    let mutable out_acc1: [f32; 4];
+    let mutable out_acc2: [f32; 4];
+    |f32x4|::store(@mutable out_sum, @sum);
+    |f32x4|::store(@mutable out_diff, @diff);
+    |f32x4|::store(@mutable out_prod, @prod);
+    |f32x4|::store(@mutable out_acc1, @acc1);
+    |f32x4|::store(@mutable out_acc2, @acc2);
+
+    // Also test single-rounding IEEE-754 FMA: (1 + 2^-12) * (1 - 2^-12) - 1 = -2^-24,
+    // which separate mul + sub rounds to 0.0f32.
+    let fma_a_arr: [f32; 4] = [1.000244140625f32, 1.000244140625f32, 1.000244140625f32, 1.000244140625f32];
+    let fma_b_arr: [f32; 4] = [0.999755859375f32, 0.999755859375f32, 0.999755859375f32, 0.999755859375f32];
+    let fma_c_arr: [f32; 4] = [-1.0f32, -1.0f32, -1.0f32, -1.0f32];
+    let fa: |simd|::Lanes<f32, 4> = |f32x4|::load(@fma_a_arr);
+    let fb: |simd|::Lanes<f32, 4> = |f32x4|::load(@fma_b_arr);
+    let fc: |simd|::Lanes<f32, 4> = |f32x4|::load(@fma_c_arr);
+    let fma_exact: |simd|::Lanes<f32, 4> = |f32x4|::fma(@fa, @fb, @fc);
+    let mutable out_exact: [f32; 4];
+    |f32x4|::store(@mutable out_exact, @fma_exact);
+
+    let ok_basic: bool =
+        out_sum[0] == 3.5f32 && out_sum[1] == 1.75f32 && out_sum[2] == 2.5f32 &&
+        out_diff[0] == -0.5f32 && out_diff[1] == -6.25f32 && out_diff[2] == 3.5f32 &&
+        out_prod[0] == 3.0f32 && out_prod[1] == -9.0f32 && out_prod[2] == -1.5f32 &&
+        out_acc1[0] == 3.25f32 && out_acc1[1] == 1.0f32 && out_acc1[2] == 0.0f32 &&
+        out_acc2[0] == 7.25f32 && out_acc2[1] == 17.0f32 && out_acc2[2] == 0.25f32;
+    let ok_fma_exact: bool =
+        out_exact[0] == -0.000000059604644775390625f32 &&
+        out_exact[1] == -0.000000059604644775390625f32 &&
+        out_exact[2] == -0.000000059604644775390625f32 &&
+        out_exact[3] == -0.000000059604644775390625f32;
+    transition ok_basic && ok_fma_exact {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
+fn f32x4_builds_for_x86_64_and_aarch64_with_vector_promotion() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/f32x4.omg as f32x4;
+
+public machine main() {
+    let a: [f32; 4] = [1.0f32, 2.0f32, 3.0f32, 4.0f32];
+    let b: [f32; 4] = [5.0f32, 6.0f32, 7.0f32, 8.0f32];
+    let c: [f32; 4] = [9.0f32, 10.0f32, 11.0f32, 12.0f32];
+    let la: |simd|::Lanes<f32, 4> = |f32x4|::load(@a);
+    let lb: |simd|::Lanes<f32, 4> = |f32x4|::load(@b);
+    let lc: |simd|::Lanes<f32, 4> = |f32x4|::load(@c);
+    let r: |simd|::Lanes<f32, 4> = |f32x4|::fma(@la, @lb, @lc);
+    let mutable out: [f32; 4];
+    |f32x4|::store(@mutable out, @r);
+}
+"#;
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn u8x16_eq_gt_signed_bit_and_movemask_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    // 1. eq_mask + movemask: match ASCII space (0x20) across a 16-byte chunk.
+    // Spaces at lanes 0, 5, 11, 15 -> mask = (1<<0)|(1<<5)|(1<<11)|(1<<15) = 0x8821 = 34849u32.
+    let chunk: [u8; 16] = [
+        32u8, 97u8, 98u8, 99u8, 100u8, 32u8, 120u8, 121u8,
+        122u8, 48u8, 57u8, 32u8, 65u8, 90u8, 95u8, 32u8
+    ];
+    let spaces: [u8; 16] = [
+        32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8,
+        32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8
+    ];
+    let vc: |simd|::Lanes<u8, 16> = |u8x16|::load(@chunk);
+    let vs: |simd|::Lanes<u8, 16> = |u8x16|::load(@spaces);
+    let eq_spaces: |simd|::Lanes<u8, 16> = |u8x16|::eq_mask(@vc, @vs);
+    let mutable eq_out: [u8; 16];
+    |u8x16|::store(@mutable eq_out, @eq_spaces);
+    let space_mask: u32 = |u8x16|::movemask(@eq_spaces);
+
+    // 2. gt_signed_mask: test signed 8-bit boundary (0x7F=127 > 0x80=-128 -> 0xFF;
+    //    0x80=-128 > 0x7F=127 -> 0x00; 0xFF=-1 > 0x80=-128 -> 0xFF; 0x00=0 > 0xFF=-1 -> 0xFF;
+    //    equal lanes -> 0x00).
+    let left_s: [u8; 16] = [
+        127u8, 128u8, 255u8, 0u8, 127u8, 128u8, 10u8, 10u8,
+        65u8, 90u8, 97u8, 122u8, 200u8, 129u8, 1u8, 255u8
+    ];
+    let right_s: [u8; 16] = [
+        128u8, 127u8, 128u8, 255u8, 127u8, 128u8, 9u8, 11u8,
+        64u8, 91u8, 96u8, 123u8, 199u8, 130u8, 0u8, 0u8
+    ];
+    // Signed GT per lane:
+    // 0: 127 > -128 => T (bit 0)
+    // 1: -128 > 127 => F
+    // 2: -1 > -128 => T (bit 2)
+    // 3: 0 > -1 => T (bit 3)
+    // 4: 127 > 127 => F
+    // 5: -128 > -128 => F
+    // 6: 10 > 9 => T (bit 6)
+    // 7: 10 > 11 => F
+    // 8: 65 > 64 => T (bit 8)
+    // 9: 90 > 91 => F
+    // 10: 97 > 96 => T (bit 10)
+    // 11: 122 > 123 => F
+    // 12: -56 > -57 => T (bit 12)
+    // 13: -127 > -126 => F
+    // 14: 1 > 0 => T (bit 14)
+    // 15: -1 > 0 => F
+    // Expected movemask = 0x554D = 21837u32.
+    let vl: |simd|::Lanes<u8, 16> = |u8x16|::load(@left_s);
+    let vr: |simd|::Lanes<u8, 16> = |u8x16|::load(@right_s);
+    let gt_res: |simd|::Lanes<u8, 16> = |u8x16|::gt_signed_mask(@vl, @vr);
+    let mutable gt_out: [u8; 16];
+    |u8x16|::store(@mutable gt_out, @gt_res);
+    let gt_mask: u32 = |u8x16|::movemask(@gt_res);
+
+    // 3. bit_and + gt_signed_mask: classify lowercase ASCII ('a'..'z' = 97..=122)
+    //    via (chunk > 96) & (123 > chunk).
+    //    In `chunk`, lowercase letters are at lanes 1, 2, 3, 4, 6, 7, 8 -> mask = 0x01DE = 478u32.
+    let lo_bound: [u8; 16] = [
+        96u8, 96u8, 96u8, 96u8, 96u8, 96u8, 96u8, 96u8,
+        96u8, 96u8, 96u8, 96u8, 96u8, 96u8, 96u8, 96u8
+    ];
+    let hi_bound: [u8; 16] = [
+        123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8,
+        123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8
+    ];
+    let vlo: |simd|::Lanes<u8, 16> = |u8x16|::load(@lo_bound);
+    let vhi: |simd|::Lanes<u8, 16> = |u8x16|::load(@hi_bound);
+    let gt_lo: |simd|::Lanes<u8, 16> = |u8x16|::gt_signed_mask(@vc, @vlo);
+    let lt_hi: |simd|::Lanes<u8, 16> = |u8x16|::gt_signed_mask(@vhi, @vc);
+    let is_lower: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@gt_lo, @lt_hi);
+    let lower_mask: u32 = |u8x16|::movemask(@is_lower);
+
+    // 4. movemask edge cases: all-0, all-FF, lane 0 only, lane 15 only.
+    let zeros: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let ones: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8];
+    let lane0: [u8; 16] = [128u8, 127u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 127u8];
+    let lane15: [u8; 16] = [127u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 128u8];
+    let vz: |simd|::Lanes<u8, 16> = |u8x16|::load(@zeros);
+    let vo: |simd|::Lanes<u8, 16> = |u8x16|::load(@ones);
+    let v0: |simd|::Lanes<u8, 16> = |u8x16|::load(@lane0);
+    let v15: |simd|::Lanes<u8, 16> = |u8x16|::load(@lane15);
+    let mz: u32 = |u8x16|::movemask(@vz);
+    let mo: u32 = |u8x16|::movemask(@vo);
+    let m0: u32 = |u8x16|::movemask(@v0);
+    let m15: u32 = |u8x16|::movemask(@v15);
+
+    transition eq_out[0] == 255u8 && eq_out[1] == 0u8 && eq_out[5] == 255u8 && eq_out[15] == 255u8 &&
+               space_mask == 34849u32 &&
+               gt_out[0] == 255u8 && gt_out[1] == 0u8 && gt_out[2] == 255u8 && gt_out[3] == 255u8 &&
+               gt_mask == 21837u32 &&
+               lower_mask == 478u32 &&
+               mz == 0u32 && mo == 65535u32 && m0 == 1u32 && m15 == 32768u32 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    // Also verify cross-compilation to linux_x86_64 and linux_arm64 under both selections.
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn u32x4_shift_and_bitwise_ops_match_psi_and_native() {
+    let a: [u32; 4] = [0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a];
+    let b: [u32; 4] = [0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19];
+    let c: [u32; 4] = [0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5];
+
+    let shl0: [u32; 4] = a;
+    let shr0: [u32; 4] = a;
+    let shl31: [u32; 4] = a.map(|x| x << 31);
+    let shr31: [u32; 4] = a.map(|x| x >> 31);
+    let and_ab: [u32; 4] = std::array::from_fn(|i| a[i] & b[i]);
+    let andn_ab: [u32; 4] = std::array::from_fn(|i| (!a[i]) & b[i]);
+    let andn_ba: [u32; 4] = std::array::from_fn(|i| (!b[i]) & a[i]);
+    let xor_ab: [u32; 4] = std::array::from_fn(|i| a[i] ^ b[i]);
+    let or_ab: [u32; 4] = std::array::from_fn(|i| a[i] | b[i]);
+
+    // Mini SHA-256 primitives across 4 lanes:
+    // rotr32(x, 7) = (x >> 7) | (x << 25)
+    // Sigma0(a) = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
+    // Ch(a, b, c) = (a & b) ^ (!a & c)
+    // Maj(a, b, c) = (a & b) ^ (a & c) ^ (b & c)
+    // round = Sigma0(a) ^ Ch(a, b, c) ^ Maj(a, b, c)
+    let sha_round: [u32; 4] = std::array::from_fn(|i| {
+        let s0 = a[i].rotate_right(2) ^ a[i].rotate_right(13) ^ a[i].rotate_right(22);
+        let ch = (a[i] & b[i]) ^ ((!a[i]) & c[i]);
+        let maj = (a[i] & b[i]) ^ (a[i] & c[i]) ^ (b[i] & c[i]);
+        s0 ^ ch ^ maj
+    });
+
+    let fmt_u32x4 = |v: [u32; 4]| format!("[{}u32, {}u32, {}u32, {}u32]", v[0], v[1], v[2], v[3]);
+    let fmt_eq = |name: &str, v: [u32; 4]| {
+        format!(
+            "{name}[0] == {}u32 && {name}[1] == {}u32 && {name}[2] == {}u32 && {name}[3] == {}u32",
+            v[0], v[1], v[2], v[3]
+        )
+    };
+
+    let source = format!(
+        r#"
+use {{system}}/simd/simd.omg as simd;
+use {{system}}/simd/u32x4.omg as u32x4;
+
+public machine rotr<const R: u64, const L: u64>(x: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4>
+requires R < 32u64
+requires L < 32u64 {{
+    let hi: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<R>(x);
+    let lo: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<L>(x);
+    |u32x4|::bit_or(@hi, @lo)
+}}
+
+public machine main() crashes? Trap {{
+    let a_arr: [u32; 4] = {a_lit};
+    let b_arr: [u32; 4] = {b_lit};
+    let c_arr: [u32; 4] = {c_lit};
+    let va: |simd|::Lanes<u32, 4> = |u32x4|::load(@a_arr);
+    let vb: |simd|::Lanes<u32, 4> = |u32x4|::load(@b_arr);
+    let vc: |simd|::Lanes<u32, 4> = |u32x4|::load(@c_arr);
+
+    // Edge-case shift counts 0 and 31 (including high-bit logical right shift).
+    let v_shl0: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<0u64>(@va);
+    let v_shr0: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<0u64>(@va);
+    let v_shl31: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<31u64>(@va);
+    let v_shr31: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<31u64>(@va);
+    let mutable out_shl0: [u32; 4];
+    let mutable out_shr0: [u32; 4];
+    let mutable out_shl31: [u32; 4];
+    let mutable out_shr31: [u32; 4];
+    |u32x4|::store(@mutable out_shl0, @v_shl0);
+    |u32x4|::store(@mutable out_shr0, @v_shr0);
+    |u32x4|::store(@mutable out_shl31, @v_shl31);
+    |u32x4|::store(@mutable out_shr31, @v_shr31);
+
+    // Direct bitwise ops (including asymmetric bit_and_not operand order check).
+    let v_and: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@va, @vb);
+    let v_andn_ab: |simd|::Lanes<u32, 4> = |u32x4|::bit_and_not(@va, @vb);
+    let v_andn_ba: |simd|::Lanes<u32, 4> = |u32x4|::bit_and_not(@vb, @va);
+    let v_xor: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@va, @vb);
+    let v_or: |simd|::Lanes<u32, 4> = |u32x4|::bit_or(@va, @vb);
+    let mutable out_and: [u32; 4];
+    let mutable out_andn_ab: [u32; 4];
+    let mutable out_andn_ba: [u32; 4];
+    let mutable out_xor: [u32; 4];
+    let mutable out_or: [u32; 4];
+    |u32x4|::store(@mutable out_and, @v_and);
+    |u32x4|::store(@mutable out_andn_ab, @v_andn_ab);
+    |u32x4|::store(@mutable out_andn_ba, @v_andn_ba);
+    |u32x4|::store(@mutable out_xor, @v_xor);
+    |u32x4|::store(@mutable out_or, @v_or);
+
+    // Mini SHA-256 round expression: Sigma0(a) ^ Ch(a, b, c) ^ Maj(a, b, c).
+    let r2: |simd|::Lanes<u32, 4> = rotr::<2u64, 30u64>(@va);
+    let r13: |simd|::Lanes<u32, 4> = rotr::<13u64, 19u64>(@va);
+    let r22: |simd|::Lanes<u32, 4> = rotr::<22u64, 10u64>(@va);
+    let s0_tmp: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@r2, @r13);
+    let s0: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@s0_tmp, @r22);
+
+    let ab: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@va, @vb);
+    let not_a_c: |simd|::Lanes<u32, 4> = |u32x4|::bit_and_not(@va, @vc);
+    let ch: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@ab, @not_a_c);
+
+    let ac: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@va, @vc);
+    let bc: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@vb, @vc);
+    let maj_tmp: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@ab, @ac);
+    let maj: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@maj_tmp, @bc);
+
+    let round_tmp: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@s0, @ch);
+    let round: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@round_tmp, @maj);
+    let mutable out_round: [u32; 4];
+    |u32x4|::store(@mutable out_round, @round);
+
+    transition {eq_shl0} && {eq_shr0} && {eq_shl31} && {eq_shr31} &&
+               {eq_and} && {eq_andn_ab} && {eq_andn_ba} && {eq_xor} && {eq_or} &&
+               {eq_round} {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        a_lit = fmt_u32x4(a),
+        b_lit = fmt_u32x4(b),
+        c_lit = fmt_u32x4(c),
+        eq_shl0 = fmt_eq("out_shl0", shl0),
+        eq_shr0 = fmt_eq("out_shr0", shr0),
+        eq_shl31 = fmt_eq("out_shl31", shl31),
+        eq_shr31 = fmt_eq("out_shr31", shr31),
+        eq_and = fmt_eq("out_and", and_ab),
+        eq_andn_ab = fmt_eq("out_andn_ab", andn_ab),
+        eq_andn_ba = fmt_eq("out_andn_ba", andn_ba),
+        eq_xor = fmt_eq("out_xor", xor_ab),
+        eq_or = fmt_eq("out_or", or_ab),
+        eq_round = fmt_eq("out_round", sha_round),
+    );
+    assert_silent_return_under_each_selection(&source);
+
+    // Also verify cross-compilation to linux_x86_64 and linux_arm64 under both selections.
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn signed_dword_shifts_preserve_sign_and_round_down() {
+    let lanes = [i32::MIN, -3, 3, i32::MAX];
+    let input = lanes.map(|x| format!("{x}i32")).join(", ");
+    let mut operations = String::new();
+    let mut checks = Vec::new();
+    for count in [0, 1, 7, 9, 31] {
+        operations.push_str(&format!(
+            "let r{count}: |simd|::Lanes<i32, 4> = |words|::shift_right_arithmetic_i32x4::<{count}u64>(@input);\n"
+        ));
+        for (i, value) in lanes.iter().enumerate() {
+            checks.push(format!("r{count}.values[{i}] == {}i32", value >> count));
+        }
+    }
+    let checks = checks.join(" && ");
+    assert_silent_return_under_each_selection(&format!(
+        r#"
+use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/simd.omg as simd;
+public machine main() crashes? Trap {{
+    let input: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{input}] }};
+    {operations}
+    transition {checks} {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#
+    ));
+}
+
+#[test]
+fn signed_dword_products_wrap_independently() {
+    let left = [i32::MIN, i32::MAX, -65537, 12345];
+    let right = [-1, 2, 65537, -7];
+    let literals = |lanes: [i32; 4]| lanes.map(|x| format!("{x}i32")).join(", ");
+    let checks = left
+        .iter()
+        .zip(right)
+        .enumerate()
+        .map(|(i, (a, b))| format!("product.values[{i}] == {}i32", a.wrapping_mul(b)))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let source = format!(
+        r#"
+use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/simd.omg as simd;
+public machine main() crashes? Trap {{
+    let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+    let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+    let product: |simd|::Lanes<i32, 4> = |words|::wrapping_mul_i32x4(@a, @b);
+    transition {checks} {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        literals(left),
+        literals(right)
+    );
+    assert_silent_return_under_each_selection(&source);
+}
+
+#[test]
+fn signed_dword_subtractions_wrap_independently() {
+    let left = [7i32, -11, i32::MAX, i32::MIN + 1];
+    let right = [9, -20, -1, 2];
+    let literals = |lanes: [i32; 4]| lanes.map(|x| format!("{x}i32")).join(", ");
+    let checks = left
+        .iter()
+        .zip(right)
+        .enumerate()
+        .map(|(i, (a, b))| format!("difference.values[{i}] == {}i32", a.wrapping_sub(b)))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let source = format!(
+        r#"
+use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/simd.omg as simd;
+public machine main() crashes? Trap {{
+    let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+    let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
+    let difference: |simd|::Lanes<i32, 4> = |words|::wrapping_sub_i32x4(@a, @b);
+    transition {checks} {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        literals(left),
+        literals(right)
+    );
+    assert_silent_return_under_each_selection(&source);
+}
+
+#[test]
+fn unsigned_dot_product_groups_four_full_range_byte_products() {
+    assert_silent_return_under_each_selection(
+        r#"
+use {system}/simd/u8x16.omg as bytes;
+use {system}/simd/u32x4.omg as words;
+use {system}/simd/simd.omg as simd;
+
+
+public machine main() crashes? Trap {
+    let a: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 255u8, 0u8, 128u8, 1u8, 1u8, 2u8, 3u8, 4u8, 7u8, 11u8, 13u8, 17u8];
+    let b: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 128u8, 255u8, 127u8, 254u8, 64u8, 63u8, 62u8, 61u8, 1u8, 1u8, 1u8, 1u8];
+    let left: |simd|::Lanes<u8, 16> = |bytes|::load(@a);
+    let right: |simd|::Lanes<u8, 16> = |bytes|::load(@b);
+    let dots: |simd|::Lanes<u32, 4> = |words|::udot_u8x16(@left, @right);
+    let mutable lanes: [u32; 4];
+    |words|::store(@mutable lanes, @dots);
+    transition lanes[0u64] == 260100u32 && lanes[1u64] == 49150u32 && lanes[2u64] == 620u32 && lanes[3u64] == 48u32 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#,
+    );
+}
+
+#[test]
+fn byte_table_lookup_clears_every_out_of_range_class() {
+    assert_silent_return_under_each_selection(
+        r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    let table: [u8; 16] = [3u8, 20u8, 37u8, 54u8, 71u8, 88u8, 105u8, 122u8, 139u8, 156u8, 173u8, 190u8, 207u8, 224u8, 241u8, 2u8];
+    let indices: [u8; 16] = [0u8, 15u8, 16u8, 17u8, 31u8, 32u8, 63u8, 64u8, 127u8, 128u8, 129u8, 239u8, 240u8, 255u8, 9u8, 1u8];
+    let values: |simd|::Lanes<u8, 16> = |u8x16|::load(@table);
+    let selectors: |simd|::Lanes<u8, 16> = |u8x16|::load(@indices);
+    let result: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@values, @selectors);
+    let mutable out: [u8; 16];
+    |u8x16|::store(@mutable out, @result);
+    transition out[0] == 3u8 && out[1] == 2u8 && out[2] == 0u8 && out[3] == 0u8 &&
+               out[4] == 0u8 && out[5] == 0u8 && out[6] == 0u8 && out[7] == 0u8 &&
+               out[8] == 0u8 && out[9] == 0u8 && out[10] == 0u8 && out[11] == 0u8 &&
+               out[12] == 0u8 && out[13] == 0u8 && out[14] == 156u8 && out[15] == 20u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#,
+    );
+}
+
+#[test]
+fn signed_width_changes_match_scalar_lanes() {
+    let mut source = String::from(
+        r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/i16x8.omg as words;
+use {system}/simd/u32x4.omg as dwords;
+
+public machine main() crashes? Trap {
+    let short: [i16; 4] = [-32768i16, -1i16, 0i16, 32767i16];
+    let octets: [u8; 4] = [0u8, 127u8, 128u8, 255u8];
+    let a: |simd|::Lanes<i32, 4> = |simd|::Lanes { values: [-2147483648i32, -3i32, 3i32, 2147483647i32] };
+    let b: |simd|::Lanes<i32, 4> = |simd|::Lanes { values: [-32769i32, -32768i32, 32767i32, 32768i32] };
+    let wide: |simd|::Lanes<i32, 4> = |dwords|::widen_i16x4(@short);
+    let dup: |simd|::Lanes<i16, 8> = |words|::widen_dup_u8x4(@octets);
+    let pair: |simd|::Lanes<i16, 8> = |dwords|::pack_i32x4_pair_to_i16x8(@a, @b);
+    let low: |simd|::Lanes<i32, 4> = |dwords|::widen_low_i16x8(@pair);
+    let high: |simd|::Lanes<i32, 4> = |dwords|::widen_high_i16x8(@pair);
+    let narrow: [i16; 4] = |dwords|::saturating_narrow_i16x4(@b);
+    let bytes: |simd|::Lanes<u8, 16> = |words|::saturating_narrow_pair_u8x16(@pair, @dup);
+"#,
+    );
+    let a = [i32::MIN, -3, 3, i32::MAX];
+    let b = [-32769i32, -32768, 32767, 32768];
+    let signed = |x: i32| x.clamp(i16::MIN.into(), i16::MAX.into());
+    let pair: Vec<_> = a.into_iter().chain(b).map(signed).collect();
+    let dup = [0, 127, 128, 255]
+        .into_iter()
+        .flat_map(|x| [x, x])
+        .collect::<Vec<_>>();
+    let mut checks = Vec::new();
+    let mut check = |name: &str, ty: &str, lanes: &[i32]| {
+        for (i, value) in lanes.iter().enumerate() {
+            checks.push(format!("{name}[{i}] == {value}{ty}"));
+        }
+    };
+    check("wide.values", "i32", &[-32768, -1, 0, 32767]);
+    check("dup.values", "i16", &dup);
+    check("pair.values", "i16", &pair);
+    check("low.values", "i32", &pair[..4]);
+    check("high.values", "i32", &pair[4..]);
+    check("narrow", "i16", &b.map(signed));
+    let bytes: Vec<_> = pair.iter().chain(&dup).map(|&x| x.clamp(0, 255)).collect();
+    check("bytes.values", "u8", &bytes);
+    for shift in [0, 1, 15, 31] {
+        source.push_str(&format!("    let r{shift}: |simd|::Lanes<i32, 4> = |dwords|::rounding_shift_right_arithmetic_i32x4::<{shift}u64>(@a);\n"));
+        let rounded = a.map(|x| {
+            if shift == 0 {
+                x
+            } else {
+                ((i64::from(x) + (1i64 << (shift - 1))) >> shift) as i32
+            }
+        });
+        check(&format!("r{shift}.values"), "i32", &rounded);
+        source.push_str(&format!(
+            "    let n{shift}: [i16; 4] = |dwords|::saturating_narrow_i16x4(@r{shift});\n"
+        ));
+        check(&format!("n{shift}"), "i16", &rounded.map(signed));
+    }
+    source.push_str(&format!("    transition {} {{ true -> done(), false -> wrong() }}\n    machine done() {{}}\n    machine wrong() crashes Trap {{ crash Trap; }}\n}}\n", checks.join(" && ")));
+    assert_silent_return_under_each_selection(&source);
+}
+
+#[test]
+fn u32x4_load_le_and_unpack_transpose_match_psi_and_native() {
+    let row0: [u8; 16] = [
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32,
+        0x10,
+    ];
+    let row1: [u8; 16] = [
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+        0x00,
+    ];
+    let row2: [u8; 16] = [
+        0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0xba, 0xbe, 0x0b, 0xad, 0xf0, 0x0d, 0x12, 0x34, 0x56,
+        0x78,
+    ];
+    let row3: [u8; 16] = [
+        0xa0, 0xb1, 0xc2, 0xd3, 0xe4, 0xf5, 0x06, 0x17, 0x28, 0x39, 0x4a, 0x5b, 0x6c, 0x7d, 0x8e,
+        0x9f,
+    ];
+    let rows = [row0, row1, row2, row3];
+    let be_word = |r: &[u8; 16], j: usize| -> u32 {
+        u32::from_be_bytes([r[j * 4], r[j * 4 + 1], r[j * 4 + 2], r[j * 4 + 3]])
+    };
+    let w0: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 0));
+    let w1: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 1));
+    let w2: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 2));
+    let w3: [u32; 4] = std::array::from_fn(|lane| be_word(&rows[lane], 3));
+
+    let fmt_u8x16 = |v: [u8; 16]| {
+        format!(
+            "[{}]",
+            v.iter()
+                .map(|b| format!("{b}u8"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let fmt_eq = |name: &str, v: [u32; 4]| {
+        format!(
+            "{name}[0] == {}u32 && {name}[1] == {}u32 && {name}[2] == {}u32 && {name}[3] == {}u32",
+            v[0], v[1], v[2], v[3]
+        )
+    };
+
+    let source = format!(
+        r#"
+use {{system}}/simd/simd.omg as simd;
+use {{system}}/simd/u32x4.omg as u32x4;
+
+machine bswap_u32x4(x: @|simd|::Lanes<u32, 4>, mask: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {{
+    let hi16: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<16u64>(x);
+    let lo16: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<16u64>(x);
+    let s16: |simd|::Lanes<u32, 4> = |u32x4|::bit_or(@hi16, @lo16);
+    let m_lo: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@s16, mask);
+    let p_hi: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<8u64>(@m_lo);
+    let s8: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<8u64>(@s16);
+    let p_lo: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@s8, mask);
+    |u32x4|::bit_or(@p_hi, @p_lo)
+}}
+
+public machine main() crashes? Trap {{
+    let b0: [u8; 16] = {r0_lit};
+    let b1: [u8; 16] = {r1_lit};
+    let b2: [u8; 16] = {r2_lit};
+    let b3: [u8; 16] = {r3_lit};
+    let m_arr: [u32; 4] = [16711935u32, 16711935u32, 16711935u32, 16711935u32];
+    let mask: |simd|::Lanes<u32, 4> = |u32x4|::load(@m_arr);
+
+    let r0: |simd|::Lanes<u32, 4> = |u32x4|::from_le_bytes(@b0);
+    let r1: |simd|::Lanes<u32, 4> = |u32x4|::from_le_bytes(@b1);
+    let r2: |simd|::Lanes<u32, 4> = |u32x4|::from_le_bytes(@b2);
+    let r3: |simd|::Lanes<u32, 4> = |u32x4|::from_le_bytes(@b3);
+
+    let t0: |simd|::Lanes<u32, 4> = |u32x4|::unpack_low_u32(@r0, @r1);
+    let t1: |simd|::Lanes<u32, 4> = |u32x4|::unpack_high_u32(@r0, @r1);
+    let t2: |simd|::Lanes<u32, 4> = |u32x4|::unpack_low_u32(@r2, @r3);
+    let t3: |simd|::Lanes<u32, 4> = |u32x4|::unpack_high_u32(@r2, @r3);
+
+    let c0_le: |simd|::Lanes<u32, 4> = |u32x4|::unpack_low_u64(@t0, @t2);
+    let c1_le: |simd|::Lanes<u32, 4> = |u32x4|::unpack_high_u64(@t0, @t2);
+    let c2_le: |simd|::Lanes<u32, 4> = |u32x4|::unpack_low_u64(@t1, @t3);
+    let c3_le: |simd|::Lanes<u32, 4> = |u32x4|::unpack_high_u64(@t1, @t3);
+
+    let c0: |simd|::Lanes<u32, 4> = bswap_u32x4(@c0_le, @mask);
+    let c1: |simd|::Lanes<u32, 4> = bswap_u32x4(@c1_le, @mask);
+    let c2: |simd|::Lanes<u32, 4> = bswap_u32x4(@c2_le, @mask);
+    let c3: |simd|::Lanes<u32, 4> = bswap_u32x4(@c3_le, @mask);
+
+    let mutable out0: [u32; 4];
+    let mutable out1: [u32; 4];
+    let mutable out2: [u32; 4];
+    let mutable out3: [u32; 4];
+    |u32x4|::store(@mutable out0, @c0);
+    |u32x4|::store(@mutable out1, @c1);
+    |u32x4|::store(@mutable out2, @c2);
+    |u32x4|::store(@mutable out3, @c3);
+
+    transition {eq0} && {eq1} && {eq2} && {eq3} {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        r0_lit = fmt_u8x16(row0),
+        r1_lit = fmt_u8x16(row1),
+        r2_lit = fmt_u8x16(row2),
+        r3_lit = fmt_u8x16(row3),
+        eq0 = fmt_eq("out0", w0),
+        eq1 = fmt_eq("out1", w1),
+        eq2 = fmt_eq("out2", w2),
+        eq3 = fmt_eq("out3", w3),
+    );
+    assert_silent_return_under_each_selection(&source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn byte_or_matches_scalar_lanes() {
+    assert_silent_return_under_each_selection(
+        r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    let left: [u8; 16] = [3u8, 20u8, 37u8, 54u8, 71u8, 88u8, 105u8, 122u8, 139u8, 156u8, 173u8, 190u8, 207u8, 224u8, 241u8, 2u8];
+    let right: [u8; 16] = [0u8, 15u8, 16u8, 17u8, 31u8, 32u8, 63u8, 64u8, 127u8, 128u8, 129u8, 239u8, 240u8, 255u8, 9u8, 1u8];
+    let values: |simd|::Lanes<u8, 16> = |u8x16|::load(@left);
+    let mask: |simd|::Lanes<u8, 16> = |u8x16|::load(@right);
+    let result: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@values, @mask);
+    let mutable out: [u8; 16];
+    |u8x16|::store(@mutable out, @result);
+    transition out[0] == 3u8 && out[1] == 31u8 && out[2] == 53u8 && out[3] == 55u8 &&
+               out[4] == 95u8 && out[5] == 120u8 && out[6] == 127u8 && out[7] == 122u8 &&
+               out[8] == 255u8 && out[9] == 156u8 && out[10] == 173u8 && out[11] == 255u8 &&
+               out[12] == 255u8 && out[13] == 255u8 && out[14] == 249u8 && out[15] == 3u8 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#,
+    );
+}
+
+#[test]
+fn signed_word_absolute_difference_keeps_all_sixteen_bits() {
+    let left: [i16; 8] = [i16::MIN, i16::MAX, i16::MIN, 0, i16::MIN, -1, 21, 8];
+    let right: [i16; 8] = [i16::MAX, i16::MIN, 0, i16::MIN, -1, -1, -12, -7];
+    // The library stores the unsigned distance in the bits of an i16 lane.
+    let expected: [i16; 8] =
+        std::array::from_fn(|i| i32::from(left[i]).abs_diff(i32::from(right[i])) as u16 as i16);
+    let source = format!(
+        r#"
+use {{system}}/simd/i16x8.omg as words;
+use {{system}}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {{
+    let a: [i16; 8] = {left};
+    let b: [i16; 8] = {right};
+    let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
+    let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
+    let distance: |simd|::Lanes<i16, 8> = |words|::abs_diff(@l, @r);
+    let mutable lanes: [i16; 8];
+    |words|::store(@mutable lanes, @distance);
+{checks}    transition ok {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        left = i16_array(&left),
+        right = i16_array(&right),
+        checks = i16_checks("ok", "lanes", &expected),
+    );
+    assert_silent_return_under_each_selection(&source);
+}
+
+#[test]
+fn signed_word_products_keep_the_low_half() {
+    let left: [i16; 8] = [i16::MIN, i16::MAX, i16::MIN, 30000, -30000, -1, 0, 513];
+    let right: [i16; 8] = [-1, i16::MAX, 2, 3, 3, -1, i16::MIN, -257];
+    let expected: [i16; 8] = std::array::from_fn(|i| left[i].wrapping_mul(right[i]));
+    let source = format!(
+        r#"
+use {{system}}/simd/i16x8.omg as words;
+use {{system}}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {{
+    let a: [i16; 8] = {left};
+    let b: [i16; 8] = {right};
+    let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
+    let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
+    let product: |simd|::Lanes<i16, 8> = |words|::wrapping_mul(@l, @r);
+    let mutable lanes: [i16; 8];
+    |words|::store(@mutable lanes, @product);
+{checks}    transition ok {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        left = i16_array(&left),
+        right = i16_array(&right),
+        checks = i16_checks("ok", "lanes", &expected),
+    );
+    assert_silent_return_under_each_selection(&source);
+}
+
+#[test]
+fn avx2_f32_dot_products_match_psi_and_native() {
+    let a64: [f32; 64] = std::array::from_fn(|k| (k % 5) as f32 - 2.0);
+    let b128: [f32; 128] = std::array::from_fn(|k| ((k % 7) as f32) * 0.5 - 1.5);
+    let expected_dot64 = |off: usize| -> f32 {
+        let clamped = off.min(64);
+        (0..64).map(|k| a64[k] * b128[clamped + k]).sum()
+    };
+    let d64_17 = expected_dot64(17);
+    let d64_clamped = expected_dot64(99);
+
+    let a1024: [f32; 1024] = std::array::from_fn(|k| ((k % 9) as f32) * 0.25 - 1.0);
+    let b2048: [f32; 2048] = std::array::from_fn(|k| ((k % 11) as f32) * 0.5 - 2.5);
+    let expected_dot4 = |m0: usize, count: usize| -> [f32; 4] {
+        let m0 = m0.min(1020);
+        let count = count.min(1024);
+        std::array::from_fn(|j| (0..count).map(|k| a1024[k] * b2048[m0 + j + k]).sum())
+    };
+    let d4_5_37 = expected_dot4(5, 37);
+    let d4_12_3 = expected_dot4(12, 3);
+
+    let fmt_f32_slice = |xs: &[f32]| -> String {
+        let body = xs
+            .iter()
+            .map(|v| format!("{v:?}f32"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("[{body}]")
+    };
+
+    let source = format!(
+        r#"
+public machine main() crashes? Trap {{
+    // 1. vdot1_f32x8
+    let a8: [f32; 8] = [1.0f32, -2.0f32, 3.5f32, 4.0f32, -0.5f32, 6.0f32, 7.25f32, -8.0f32];
+    let b8: [f32; 8] = [2.0f32, 3.0f32, 4.0f32, -1.0f32, 8.0f32, 0.5f32, 4.0f32, -0.25f32];
+    let mutable out8: [f32; 1];
+    asm {{ vdot1_f32x8 out8, a8, b8 }}
+
+    // 2. vdot1_f32x64 (in-range offset 17 and clamped offset 99 -> 64)
+    let a64: [f32; 64] = {a64_lit};
+    let b128: [f32; 128] = {b128_lit};
+    let off17: [u64; 1] = [17u64];
+    let off99: [u64; 1] = [99u64];
+    let mutable out64_17: [f32; 1];
+    let mutable out64_99: [f32; 1];
+    asm {{ vdot1_f32x64 out64_17, a64, b128, off17 }}
+    asm {{ vdot1_f32x64 out64_99, a64, b128, off99 }}
+
+    // 3. vdot4_f32_1024_2048 (vector+tail: m0=5 count=37; pure tail: m0=12 count=3; empty: count=0)
+    let a1024: [f32; 1024] = {a1024_lit};
+    let b2048: [f32; 2048] = {b2048_lit};
+    let p_vec_tail: [u64; 2] = [5u64, 37u64];
+    let p_tail_only: [u64; 2] = [12u64, 3u64];
+    let p_empty: [u64; 2] = [0u64, 0u64];
+    let mutable out4_vt: [f32; 4];
+    let mutable out4_to: [f32; 4];
+    let mutable out4_em: [f32; 4];
+    asm {{ vdot4_f32_1024_2048 out4_vt, a1024, b2048, p_vec_tail }}
+    asm {{ vdot4_f32_1024_2048 out4_to, a1024, b2048, p_tail_only }}
+    asm {{ vdot4_f32_1024_2048 out4_em, a1024, b2048, p_empty }}
+
+    let ok8: bool = out8[0] == 36.0f32;
+    let ok64: bool = out64_17[0] == {d64_17:?}f32 && out64_99[0] == {d64_clamped:?}f32;
+    let ok4_vt: bool =
+        out4_vt[0] == {vt0:?}f32 && out4_vt[1] == {vt1:?}f32 &&
+        out4_vt[2] == {vt2:?}f32 && out4_vt[3] == {vt3:?}f32;
+    let ok4_to: bool =
+        out4_to[0] == {to0:?}f32 && out4_to[1] == {to1:?}f32 &&
+        out4_to[2] == {to2:?}f32 && out4_to[3] == {to3:?}f32;
+    let ok4_em: bool =
+        out4_em[0] == 0.0f32 && out4_em[1] == 0.0f32 &&
+        out4_em[2] == 0.0f32 && out4_em[3] == 0.0f32;
+
+    transition ok8 && ok64 && ok4_vt && ok4_to && ok4_em {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        a64_lit = fmt_f32_slice(&a64),
+        b128_lit = fmt_f32_slice(&b128),
+        a1024_lit = fmt_f32_slice(&a1024),
+        b2048_lit = fmt_f32_slice(&b2048),
+        d64_17 = d64_17,
+        d64_clamped = d64_clamped,
+        vt0 = d4_5_37[0],
+        vt1 = d4_5_37[1],
+        vt2 = d4_5_37[2],
+        vt3 = d4_5_37[3],
+        to0 = d4_12_3[0],
+        to1 = d4_12_3[1],
+        to2 = d4_12_3[2],
+        to3 = d4_12_3[3],
+    );
+
+    assert_silent_return_under_each_selection(&source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

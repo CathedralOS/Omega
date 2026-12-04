@@ -45,7 +45,7 @@ machine exercise(context: @mutable Main) reaches Character crashes? Trap {
     _ = Character::echo(value);
     transition value == 65 && nested == 65 && context.phase == 2 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

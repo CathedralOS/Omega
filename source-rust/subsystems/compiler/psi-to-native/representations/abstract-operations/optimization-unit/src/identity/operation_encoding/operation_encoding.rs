@@ -1,0 +1,700 @@
+use super::CanonicalBytes;
+use super::carrier_encoding::*;
+use super::proposition_encoding::{encode_canonical_path, encode_float_format};
+use super::structural_encoding::*;
+use abstract_operations::{
+    AbstractOperation, IntegerArithmetic, IntegerArithmeticOperator, IntegerOverflowPolicy,
+    IntegerShiftDirection, IntegerShiftPolicy,
+};
+use semantic_vocabulary::{IntegerType, ScalarType};
+
+// Bare plans can supply every operand independently. Match every field so that adding
+// an operand to a variant requires choosing its canonical encoding.
+trait OperationField {
+    fn encode(&self, bytes: &mut CanonicalBytes);
+}
+
+impl<T: OperationField> OperationField for Vec<T> {
+    fn encode(&self, bytes: &mut CanonicalBytes) {
+        bytes.slice(self, |bytes, field| field.encode(bytes));
+    }
+}
+impl<T: OperationField> OperationField for Option<T> {
+    fn encode(&self, bytes: &mut CanonicalBytes) {
+        encode_optional(bytes, self.as_ref(), |bytes, field| field.encode(bytes));
+    }
+}
+
+macro_rules! field {
+    ($ty:ty, |$bytes:ident, $value:ident| $body:expr) => {
+        impl OperationField for $ty {
+            fn encode(&self, $bytes: &mut CanonicalBytes) {
+                let $value = self;
+                $body
+            }
+        }
+    };
+}
+
+macro_rules! ids {
+    ($($ty:ident),+) => { $(field!(semantic_vocabulary::$ty, |bytes, value| bytes.id(*value));)+ };
+}
+field!(abstract_operations::OpenedPackageCall, |bytes, value| {
+    let abstract_operations::OpenedPackageCall {
+        admitted_contracts,
+        stored_arguments,
+    } = value;
+    admitted_contracts.encode(bytes);
+    stored_arguments.encode(bytes);
+});
+ids!(
+    CallableContractId,
+    OperationId,
+    SuspensionCrossingId,
+    ValueId,
+    MachineId,
+    StructuralTypeId,
+    StructuralDomainId,
+    StructuralCaseId,
+    StructuralFieldId,
+    ClaimId,
+    PlaceId,
+    ServiceId,
+    ObligationId,
+    BoundaryMachineId,
+    MachineDescriptorId,
+    EdgeId,
+    BlockId
+);
+field!(u8, |bytes, value| bytes.u8(*value));
+field!(u16, |bytes, value| bytes.u16(*value));
+field!(u32, |bytes, value| bytes.u32(*value));
+field!(u64, |bytes, value| bytes.u64(*value));
+field!(
+    abstract_operations::InstantiatedFieldTypes,
+    |bytes, fields| {
+        bytes.len(fields.fields().len());
+        for (id, field_type) in fields.fields() {
+            bytes.id(*id);
+            encode_scalar_restriction(bytes, field_type);
+        }
+    }
+);
+field!(
+    (usize, semantic_vocabulary::StructuralTypeId),
+    |bytes, referent| {
+        bytes.len(referent.0);
+        bytes.id(referent.1);
+    }
+);
+field!(bool, |bytes, value| bytes.boolean(*value));
+field!(abstract_operations::AbstractResult, |bytes, value| {
+    encode_abstract_result(bytes, *value)
+});
+field!(IntegerType, |bytes, value| encode_integer_type(
+    bytes, *value
+));
+field!(ScalarType, |bytes, value| encode_scalar_type(bytes, *value));
+field!(semantic_vocabulary::IntegerValue, |bytes, value| {
+    encode_integer_value(bytes, *value)
+});
+field!(terminal_psi::CrashCause, |bytes, value| encode_crash_cause(
+    bytes, *value
+));
+field!(terminal_psi::StructuralPlaceDeclaration, |bytes, value| {
+    encode_place_declaration(bytes, *value)
+});
+field!(semantic_vocabulary::IeeeFloatFormat, |bytes, value| {
+    encode_float_format(bytes, *value)
+});
+field!(abstract_operations::ValueBinding, |bytes, value| {
+    encode_binding(bytes, value)
+});
+field!(terminal_psi::StructuralOperationResult, |bytes, value| {
+    encode_structural_operation_result(bytes, value)
+});
+field!(terminal_psi::StructuralTypeDeclaration, |bytes, value| {
+    encode_structural_type(bytes, value)
+});
+field!(terminal_psi::StructuralArgument, |bytes, value| {
+    encode_structural_argument(bytes, value)
+});
+field!(
+    abstract_operations::AbstractStructuralBinding,
+    |bytes, value| encode_structural_binding(bytes, value)
+);
+field!(terminal_psi::StructuralPathSegment, |bytes, value| {
+    encode_structural_path_segment(bytes, value)
+});
+field!(terminal_psi::TerminalAffineCleanupAction, |bytes, value| {
+    encode_cleanup(bytes, value)
+});
+field!(
+    abstract_operations::CompletionClaimSource,
+    |bytes, value| encode_completion_claim_source(bytes, value)
+);
+field!(terminal_psi::CrashPredicateTerm, |bytes, value| {
+    encode_crash_predicate(bytes, value)
+});
+field!(terminal_psi::CrashRouteBucket, |bytes, value| {
+    encode_crash_route_bucket(bytes, value)
+});
+field!(terminal_psi::ClaimTransfer, |bytes, value| {
+    encode_claim_transfer(bytes, value)
+});
+field!(
+    terminal_psi::ContentTransformationDerivation,
+    |bytes, value| encode_content_transformation(bytes, value)
+);
+field!(
+    terminal_psi::control_flow::ByteSequenceOperand,
+    |bytes, value| encode_byte_sequence_operand(bytes, value)
+);
+field!(abstract_operations::StructuralWindowRoot, |bytes, value| {
+    encode_window_root(bytes, value)
+});
+field!(terminal_psi::RecordFieldInitializer, |bytes, value| {
+    encode_record_initializer(bytes, value)
+});
+field!(abstract_operations::AbstractSuccessor, |bytes, value| {
+    encode_successor(bytes, value)
+});
+field!(
+    Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
+    |bytes, value| encode_canonical_path(bytes, value)
+);
+field!(terminal_psi::SegmentRegister, |bytes, value| bytes
+    .u8(value.code()));
+field!(terminal_psi::SegmentReload, |bytes, value| bytes
+    .u8(value.code()));
+field!(terminal_psi::ByteSequencePredicate, |bytes, value| bytes
+    .u8(value.mask_bit()));
+field!(abstract_operations::AbstractCallTarget, |bytes, value| {
+    value.visit_canonical_bytes(|part| bytes.bytes(part))
+});
+field!(
+    semantic_vocabulary::PackedIntegerUnaryOperation,
+    |bytes, value| match value {
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftRightArithmeticI16x8 { count } => {
+            bytes.u8(0);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::WidenU8x8ToI16x8 => bytes.u8(1),
+        semantic_vocabulary::PackedIntegerUnaryOperation::NarrowI16x8ToU8x8Saturating =>
+            bytes.u8(2),
+        semantic_vocabulary::PackedIntegerUnaryOperation::LoadI16x4ZeroExtend => bytes.u8(3),
+        semantic_vocabulary::PackedIntegerUnaryOperation::WidenU8x4ToI16x8 => bytes.u8(4),
+        semantic_vocabulary::PackedIntegerUnaryOperation::NarrowI16x8ToU8x4Saturating =>
+            bytes.u8(5),
+        semantic_vocabulary::PackedIntegerUnaryOperation::AbsI16x8 => bytes.u8(6),
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { count } => {
+            bytes.u8(7);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::WidenI16x4ToI32x4 => bytes.u8(8),
+        semantic_vocabulary::PackedIntegerUnaryOperation::NarrowI32x4ToI16x4Saturating => {
+            bytes.u8(9)
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::Deinterleave3U8x16 => bytes.u8(10),
+        semantic_vocabulary::PackedIntegerUnaryOperation::Interleave3U8x16 => bytes.u8(11),
+        semantic_vocabulary::PackedIntegerUnaryOperation::Deinterleave4U8x16 => bytes.u8(12),
+        semantic_vocabulary::PackedIntegerUnaryOperation::Interleave4U8x16 => bytes.u8(13),
+        semantic_vocabulary::PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8 => bytes.u8(14),
+        semantic_vocabulary::PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 {
+            count,
+        } => {
+            bytes.u8(15);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::WidenLowI16x8ToI32x4 => bytes.u8(16),
+        semantic_vocabulary::PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4 => bytes.u8(17),
+        semantic_vocabulary::PackedIntegerUnaryOperation::Interleave4U8x8 => bytes.u8(18),
+        semantic_vocabulary::PackedIntegerUnaryOperation::MovemaskU8x16 => bytes.u8(19),
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftLeftU32x4 { count } => {
+            bytes.u8(20);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count } => {
+            bytes.u8(21);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::LoadLeU32x4 => bytes.u8(22),
+    }
+);
+field!(
+    semantic_vocabulary::PackedIntegerBinaryOperation,
+    |bytes, value| match value {
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddI16x8 => {
+            bytes.u8(0)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingSubI16x8 => {
+            bytes.u8(1)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::ShuffleI16x8 { lanes } => {
+            bytes.u8(2);
+            for lane in lanes {
+                bytes.u8(*lane);
+            }
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddU8x16 => {
+            bytes.u8(3)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::MinI16x8 => bytes.u8(4),
+        semantic_vocabulary::PackedIntegerBinaryOperation::CmpGtI16x8 => {
+            bytes.u8(5)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndI16x8 => {
+            bytes.u8(6)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndNotI16x8 => {
+            bytes.u8(7)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddU32x4 => bytes.u8(8),
+        semantic_vocabulary::PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => bytes.u8(9),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitXorU64x2 => bytes.u8(10),
+        semantic_vocabulary::PackedIntegerBinaryOperation::ClmulStepU64x2 => bytes.u8(11),
+        semantic_vocabulary::PackedIntegerBinaryOperation::AbsDiffI16x8 => bytes.u8(12),
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingMulI16x8 => bytes.u8(13),
+        semantic_vocabulary::PackedIntegerBinaryOperation::ShuffleBytesU8x16 => bytes.u8(14),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitOrU8x16 => bytes.u8(15),
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddI32x4 => bytes.u8(16),
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingMulI32x4 => bytes.u8(17),
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingSubI32x4 => bytes.u8(18),
+        semantic_vocabulary::PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating => {
+            bytes.u8(19)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::ConcatU8x8 => bytes.u8(20),
+        semantic_vocabulary::PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => {
+            bytes.u8(21)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::CmpEqU8x16 => bytes.u8(22),
+        semantic_vocabulary::PackedIntegerBinaryOperation::CmpGtI8x16 => bytes.u8(23),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndU8x16 => bytes.u8(24),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndU32x4 => bytes.u8(25),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndNotU32x4 => bytes.u8(26),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitXorU32x4 => bytes.u8(27),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitOrU32x4 => bytes.u8(28),
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => {
+            bytes.u8(29)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 => {
+            bytes.u8(30)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 => bytes.u8(31),
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => bytes.u8(32),
+    }
+);
+field!(
+    semantic_vocabulary::PackedFloatBinaryOperation,
+    |bytes, value| match value {
+        semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4 => bytes.u8(0),
+        semantic_vocabulary::PackedFloatBinaryOperation::SubF32x4 => bytes.u8(1),
+        semantic_vocabulary::PackedFloatBinaryOperation::MulF32x4 => bytes.u8(2),
+        semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8 => bytes.u8(3),
+    }
+);
+field!(
+    semantic_vocabulary::PackedFloatTernaryOperation,
+    |bytes, value| match value {
+        semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => bytes.u8(0),
+        semantic_vocabulary::PackedFloatTernaryOperation::Dot1F32x64 => bytes.u8(1),
+        semantic_vocabulary::PackedFloatTernaryOperation::Dot4F32x1024x2048 => bytes.u8(2),
+    }
+);
+field!(
+    terminal_psi::ElementViewRegion,
+    |bytes, value| match value {
+        terminal_psi::ElementViewRegion::WholeCollection => bytes.u8(0),
+        terminal_psi::ElementViewRegion::WholeRepresentation {
+            source_length,
+            obligation,
+        } => {
+            bytes.u8(2);
+            bytes.id(*source_length);
+            bytes.id(*obligation);
+        }
+        terminal_psi::ElementViewRegion::RepresentationBytes {
+            start,
+            end,
+            obligation,
+        } => {
+            bytes.u8(1);
+            bytes.id(*start);
+            bytes.id(*end);
+            bytes.id(*obligation);
+        }
+    }
+);
+field!(
+    semantic_vocabulary::IeeeFloatValue,
+    |bytes, value| match value {
+        semantic_vocabulary::IeeeFloatValue::Binary32(bits) => {
+            bytes.u8(0);
+            bytes.u32(*bits);
+        }
+        semantic_vocabulary::IeeeFloatValue::Binary64(bits) => {
+            bytes.u8(1);
+            bytes.u64(*bits);
+        }
+    }
+);
+field!(
+    abstract_operations::AccessReferenceBacking,
+    |bytes, value| match value {
+        abstract_operations::AccessReferenceBacking::OrdinaryRam(correspondence) => {
+            bytes.u8(0);
+            bytes.id(correspondence.schema);
+            bytes.id(correspondence.carrier);
+            bytes.u64(correspondence.source_byte_length);
+            bytes.u64(correspondence.required_base.modulus());
+            bytes.u64(correspondence.required_base.residue());
+            bytes.slice(&correspondence.fields, |bytes, field| {
+                bytes.u32(field.access_slot);
+                bytes.id(field.source_field);
+                bytes.u64(field.byte_offset);
+                bytes.u16(field.transfer_width_bits);
+                match field.codec {
+                    terminal_psi::AccessRamFieldCodec::Scalar { logical, stored } => {
+                        encode_scalar_type(bytes, logical);
+                        encode_scalar_type(bytes, stored);
+                    }
+                    terminal_psi::AccessRamFieldCodec::Structural(structural_type) => {
+                        bytes.u8(0xff);
+                        bytes.id(structural_type);
+                    }
+                }
+            });
+        }
+        abstract_operations::AccessReferenceBacking::Resident(resident) => {
+            bytes.u8(1);
+            bytes.id(resident.owner);
+            bytes.id(resident.schema);
+            bytes.id(resident.carrier);
+            bytes.id(resident.roles.base);
+            bytes.id(resident.roles.length);
+            bytes.id(resident.roles.granted);
+            bytes.id(resident.roles.resident);
+            bytes.bytes(&resident.placement_commitment);
+        }
+        abstract_operations::AccessReferenceBacking::BorrowedExtent(backing) => {
+            bytes.u8(2);
+            bytes.id(backing.owner);
+            bytes.id(backing.schema);
+            bytes.id(backing.carrier);
+            bytes.id(backing.base);
+            bytes.id(backing.length);
+            bytes.id(backing.granted);
+            bytes.bytes(&backing.placement_commitment);
+        }
+    }
+);
+field!(
+    abstract_operations::AbstractBoundaryResult,
+    |bytes, value| match value {
+        abstract_operations::AbstractBoundaryResult::Unit => bytes.u8(0),
+        abstract_operations::AbstractBoundaryResult::Scalar(result) => {
+            bytes.u8(1);
+            encode_abstract_result(bytes, *result);
+        }
+        abstract_operations::AbstractBoundaryResult::Structural(result) => {
+            bytes.u8(2);
+            encode_structural_operation_result(bytes, result);
+        }
+    }
+);
+field!(
+    semantic_vocabulary::ExternalCompletionKind,
+    |bytes, value| match value {
+        semantic_vocabulary::ExternalCompletionKind::ProcessExit => bytes.u8(1),
+    }
+);
+field!(terminal_psi::StorageLocationQuery, |bytes, value| bytes.u8(
+    match value {
+        terminal_psi::StorageLocationQuery::Address => 0,
+        terminal_psi::StorageLocationQuery::Alignment => 1,
+    }
+));
+field!(
+    terminal_psi::GlobalDescriptorTableOperation,
+    |bytes, value| bytes.u8(match value {
+        terminal_psi::GlobalDescriptorTableOperation::Store => 0,
+        terminal_psi::GlobalDescriptorTableOperation::Load => 1,
+    })
+);
+field!(
+    semantic_vocabulary::IeeeFloatComparisonOperation,
+    |bytes, value| bytes.u8(match value {
+        semantic_vocabulary::IeeeFloatComparisonOperation::Equal => 0,
+        semantic_vocabulary::IeeeFloatComparisonOperation::NotEqual => 1,
+        semantic_vocabulary::IeeeFloatComparisonOperation::Less => 2,
+        semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual => 3,
+        semantic_vocabulary::IeeeFloatComparisonOperation::Greater => 4,
+        semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual => 5,
+    })
+);
+field!(terminal_psi::StructuralStoreDisposition, |bytes, value| {
+    bytes.u8(match value {
+        terminal_psi::StructuralStoreDisposition::Vacant => 0,
+        terminal_psi::StructuralStoreDisposition::ReplaceDiscardable => 1,
+    })
+});
+field!(terminal_psi::FloatResultPolicy, |bytes, value| {
+    bytes.u8(match value {
+        terminal_psi::FloatResultPolicy::Trapping { .. } => 0,
+        terminal_psi::FloatResultPolicy::Saturating { .. } => 1,
+    });
+    for operand in value.operands() {
+        bytes.id(operand);
+    }
+});
+field!(IntegerShiftPolicy, |bytes, value| match value {
+    IntegerShiftPolicy::Wrapping => bytes.u8(0),
+    IntegerShiftPolicy::Exact { obligation } => {
+        bytes.u8(1);
+        bytes.id(*obligation);
+    }
+});
+field!(IntegerShiftDirection, |bytes, value| bytes.u8(
+    match value {
+        IntegerShiftDirection::Left => 0,
+        IntegerShiftDirection::Right => 1,
+    }
+));
+field!(IntegerArithmetic, |bytes, value| {
+    bytes.u8(match value.operator() {
+        IntegerArithmeticOperator::Add => 0,
+        IntegerArithmeticOperator::Subtract => 1,
+        IntegerArithmeticOperator::Multiply => 2,
+        IntegerArithmeticOperator::Divide => 3,
+        IntegerArithmeticOperator::Remainder => 4,
+    });
+    bytes.u8(match value.policy() {
+        IntegerOverflowPolicy::Wrapping => 0,
+        IntegerOverflowPolicy::Exact => 1,
+        IntegerOverflowPolicy::Saturating => 2,
+    });
+    value.obligation().encode(bytes);
+});
+field!(terminal_psi::TrappingIntegerOperation, |bytes, value| {
+    use terminal_psi::TrappingIntegerPrimitive as P;
+    bytes.u8(match value.primitive() {
+        P::Add => 0,
+        P::Subtract => 1,
+        P::Multiply => 2,
+        P::Divide => 3,
+        P::Remainder => 4,
+        P::ShiftLeft => 5,
+        P::ShiftRight => 6,
+        P::Convert => 7,
+    });
+    for operand in value.operands() {
+        bytes.id(operand);
+    }
+});
+field!(terminal_psi::RegisterAccessEvent, |bytes, value| {
+    bytes.u16(value.operation().catalog_tag());
+    bytes.len(value.inputs().count());
+    for input in value.inputs() {
+        bytes.id(*input);
+    }
+});
+field!(terminal_psi::ReferenceStorageView, |bytes, value| {
+    bytes.id(value.byte_offset);
+    value.stored_scalar.encode(bytes);
+});
+field!(
+    abstract_operations::StructuralCopyPath,
+    |bytes, value| match value {
+        abstract_operations::StructuralCopyPath::Ordinary(path) => {
+            bytes.u8(0);
+            path.encode(bytes);
+        }
+        abstract_operations::StructuralCopyPath::Case(path) => {
+            bytes.u8(1);
+            path.encode(bytes);
+        }
+    }
+);
+field!(
+    (
+        semantic_vocabulary::OperationId,
+        terminal_psi::StructuralPlaceDeclaration,
+        terminal_psi::StructuralTypeDeclaration
+    ),
+    |bytes, value| {
+        value.0.encode(bytes);
+        value.1.encode(bytes);
+        value.2.encode(bytes);
+    }
+);
+field!(terminal_psi::CompletionReceipt, |bytes, value| {
+    bytes.id(value.claim);
+    bytes.u32(value.argument_index);
+    value.path.encode(bytes);
+});
+field!(
+    terminal_psi::StructuralResultClaimBinding,
+    |bytes, value| {
+        bytes.id(value.claim);
+        value.path.encode(bytes);
+    }
+);
+field!(
+    abstract_operations::AbstractStructuralCaseSuccessor,
+    |bytes, value| {
+        value.psi_edge.encode(bytes);
+        value.target.encode(bytes);
+        value.case.encode(bytes);
+        bytes.slice(&value.payloads, |bytes, payload| {
+            bytes.id(payload.parameter);
+            bytes.id(payload.field);
+            encode_scalar_type(bytes, payload.scalar_type);
+        });
+        value.structural_bindings.encode(bytes);
+        value.cleanup_actions.encode(bytes);
+    }
+);
+field!(
+    abstract_operations::AbstractStructuralCallResult,
+    |bytes, value| match value {
+        abstract_operations::AbstractStructuralCallResult::Unit => bytes.u8(0),
+        abstract_operations::AbstractStructuralCallResult::Scalar(result) => {
+            bytes.u8(1);
+            result.encode(bytes);
+        }
+        abstract_operations::AbstractStructuralCallResult::Structural {
+            result,
+            selected_evidence,
+        } => {
+            bytes.u8(2);
+            result.encode(bytes);
+            bytes.slice(selected_evidence, encode_outcome_specific_call_evidence);
+        }
+    }
+);
+pub(super) fn encode_claim_transfer(
+    bytes: &mut CanonicalBytes,
+    transfer: &terminal_psi::ClaimTransfer,
+) {
+    bytes.id(transfer.claim);
+    bytes.u32(transfer.argument_index);
+    bytes.slice(&transfer.path, encode_structural_path_segment);
+}
+fn encode_record_initializer(
+    bytes: &mut CanonicalBytes,
+    initializer: &terminal_psi::RecordFieldInitializer,
+) {
+    bytes.id(initializer.field);
+    match &initializer.value {
+        terminal_psi::RecordFieldValue::Uninitialized => bytes.u8(2),
+        terminal_psi::RecordFieldValue::PendingScalar { value } => {
+            bytes.u8(3);
+            bytes.id(*value);
+        }
+        terminal_psi::RecordFieldValue::Scalar {
+            value,
+            range_obligation,
+        } => {
+            bytes.u8(0);
+            bytes.id(*value);
+            encode_optional_id(bytes, range_obligation.as_ref());
+        }
+        terminal_psi::RecordFieldValue::Structural(argument) => {
+            bytes.u8(1);
+            encode_structural_argument(bytes, argument);
+        }
+    }
+}
+fn encode_successor(
+    bytes: &mut CanonicalBytes,
+    successor: &abstract_operations::AbstractSuccessor,
+) {
+    bytes.id(successor.psi_edge);
+    bytes.id(successor.target);
+    bytes.slice(&successor.bindings, encode_binding);
+    bytes.slice(&successor.structural_bindings, encode_structural_binding);
+    bytes.slice(&successor.cleanup_actions, encode_cleanup);
+}
+fn encode_byte_sequence_operand(
+    bytes: &mut CanonicalBytes,
+    operand: &terminal_psi::control_flow::ByteSequenceOperand,
+) {
+    match operand {
+        terminal_psi::control_flow::ByteSequenceOperand::Whole { source, length } => {
+            bytes.u8(0);
+            encode_structural_argument(bytes, source);
+            bytes.id(*length);
+        }
+        terminal_psi::control_flow::ByteSequenceOperand::Field {
+            source,
+            field,
+            length,
+        } => {
+            bytes.u8(1);
+            encode_structural_argument(bytes, source);
+            bytes.id(*field);
+            bytes.id(*length);
+        }
+    }
+}
+mod atomic;
+field!(abstract_operations::AbstractAtomicEvent, |bytes, value| {
+    atomic::encode(bytes, value)
+});
+field!(
+    Option<abstract_operations::AtomicResidencyEdge>,
+    |bytes, value| atomic::encode_residency_edge(bytes, value)
+);
+
+#[cfg(test)]
+#[test]
+fn package_operands_encode_the_field_types_and_parameter_positions() {
+    use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};
+    use terminal_psi::StructuralFieldType;
+
+    let first = StructuralFieldId::new(1).unwrap();
+    let second = StructuralFieldId::new(2).unwrap();
+    let witness = StructuralTypeId::new(9).unwrap();
+    let scalar = StructuralFieldType::Scalar(ScalarType::Boolean);
+    let reference = StructuralFieldType::Structural(witness);
+    let fields = abstract_operations::InstantiatedFieldTypes::from_fields(vec![
+        (second, reference.clone()),
+        (first, scalar.clone()),
+    ])
+    .unwrap();
+    assert!(
+        abstract_operations::InstantiatedFieldTypes::from_fields(vec![
+            (first, scalar.clone()),
+            (first, reference.clone()),
+        ])
+        .is_none()
+    );
+
+    let mut output = CanonicalBytes::collect();
+    fields.encode(&mut output);
+    let mut expected = CanonicalBytes::collect();
+    expected.len(2);
+    expected.id(first);
+    encode_scalar_restriction(&mut expected, &scalar);
+    expected.id(second);
+    encode_scalar_restriction(&mut expected, &reference);
+    assert_eq!(output.finish(), expected.finish());
+
+    let mut output = CanonicalBytes::collect();
+    vec![(3usize, witness)].encode(&mut output);
+    let mut expected = CanonicalBytes::collect();
+    expected.len(1);
+    expected.len(3);
+    expected.id(witness);
+    assert_eq!(output.finish(), expected.finish());
+}
+
+pub(super) fn encode_operation(bytes: &mut CanonicalBytes, operation: &AbstractOperation) {
+    macro_rules! encode_fields {
+        ($tag:expr $(, $operand:ident)*) => {{
+            bytes.u8($tag);
+            $($operand.encode(bytes);)*
+        }};
+    }
+    abstract_operations::visit_abstract_operation_fields!(operation, encode_fields);
+}

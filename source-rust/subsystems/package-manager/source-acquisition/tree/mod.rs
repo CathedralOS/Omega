@@ -24,6 +24,7 @@ observations strictly inside the capture drift guard.
 - Resolved tree and verified entry records: `resolved_tree`
 */
 
+#[path = "capture/capture.rs"]
 pub(crate) mod capture;
 pub(crate) mod filesystem;
 pub(crate) mod identity;

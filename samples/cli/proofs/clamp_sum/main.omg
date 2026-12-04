@@ -15,9 +15,9 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 
 // Wrapping DECLARED: the accumulator sums an unbounded number of clamped steps.
-machine clamp_sum(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+machine clamp_sum(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping  terminates?{
     transition s.length > 0 {
-        true -> clamp_sum(s[1..], acc + (|math|::max_i32(0, |math|::min_i32(s[0] as i32, 60)) as i32 + |numeric_policy|::Wrapping)),
+        true -> clamp_sum(s[1..], acc + (|math|::max_i32(0, |math|::min_i32(s[0] as - |numeric_policy|::Wrapping, 60)) as i32 + |numeric_policy|::Wrapping)),
         false -> (acc)
     }
 }
@@ -25,7 +25,7 @@ machine clamp_sum(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_
 data Main {
 }
 
-machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("clamp_sum: clamp readings [80, -5, 50, 200, 30] to [0, 60] and sum them");
     let values: [i32 in |numeric_policy|::Wrapping; 5] = [80i32 as + |numeric_policy|::Wrapping, (-5i32) as + |numeric_policy|::Wrapping, 50i32 as + |numeric_policy|::Wrapping, 200i32 as + |numeric_policy|::Wrapping, 30i32 as + |numeric_policy|::Wrapping];
 
@@ -39,7 +39,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

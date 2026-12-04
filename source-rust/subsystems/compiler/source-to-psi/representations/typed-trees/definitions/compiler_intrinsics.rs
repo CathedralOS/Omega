@@ -748,6 +748,7 @@ fn packed_integer_header(
     let u32_atom =
         symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(32));
     let f32_atom = symbols::BuiltinTypeAtom::F32;
+    let u64_atom = symbols::BuiltinTypeAtom::U64;
     let i32_atom =
         symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::signed(32));
     let lane_array = |reference: TypeReferenceHandle, element_atom, expected_length: usize| {
@@ -775,7 +776,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::CmpEqU8x16
             | PackedIntegerPrimitive::CmpGtI8x16
             | PackedIntegerPrimitive::BitAndU8x16
-            | PackedIntegerPrimitive::MovemaskU8x16 => (u8_atom, 16),
+            | PackedIntegerPrimitive::MovemaskU8x16
+            | PackedIntegerPrimitive::LoadLeU32x4 => (u8_atom, 16),
             PackedIntegerPrimitive::ConcatU8x8 => (u8_atom, 8),
             PackedIntegerPrimitive::Deinterleave3U8x16
             | PackedIntegerPrimitive::Interleave3U8x16 => (u8_atom, 48),
@@ -788,11 +790,18 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitAndU32x4
             | PackedIntegerPrimitive::BitAndNotU32x4
             | PackedIntegerPrimitive::BitXorU32x4
-            | PackedIntegerPrimitive::BitOrU32x4 => (u32_atom, 4),
+            | PackedIntegerPrimitive::BitOrU32x4
+            | PackedIntegerPrimitive::UnpackLowDoublewordsU32x4
+            | PackedIntegerPrimitive::UnpackHighDoublewordsU32x4
+            | PackedIntegerPrimitive::UnpackLowQuadwordsU32x4
+            | PackedIntegerPrimitive::UnpackHighQuadwordsU32x4 => (u32_atom, 4),
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
             | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
+            PackedIntegerPrimitive::Dot1F32x8 => (f32_atom, 8),
+            PackedIntegerPrimitive::Dot1F32x64 => (f32_atom, 64),
+            PackedIntegerPrimitive::Dot4F32x1024x2048 => (f32_atom, 1024),
             PackedIntegerPrimitive::WrappingAddI32x4
             | PackedIntegerPrimitive::WrappingMulI32x4
             | PackedIntegerPrimitive::WrappingSubI32x4
@@ -827,16 +836,23 @@ fn packed_integer_header(
             PackedIntegerPrimitive::Interleave4U8x8 => (u8_atom, 32),
             PackedIntegerPrimitive::WrappingAddU32x4
             | PackedIntegerPrimitive::UdotU8x16ToU32x4
+            | PackedIntegerPrimitive::LoadLeU32x4
             | PackedIntegerPrimitive::ShiftLeftU32x4
             | PackedIntegerPrimitive::ShiftRightLogicalU32x4
             | PackedIntegerPrimitive::BitAndU32x4
             | PackedIntegerPrimitive::BitAndNotU32x4
             | PackedIntegerPrimitive::BitXorU32x4
-            | PackedIntegerPrimitive::BitOrU32x4 => (u32_atom, 4),
+            | PackedIntegerPrimitive::BitOrU32x4
+            | PackedIntegerPrimitive::UnpackLowDoublewordsU32x4
+            | PackedIntegerPrimitive::UnpackHighDoublewordsU32x4
+            | PackedIntegerPrimitive::UnpackLowQuadwordsU32x4
+            | PackedIntegerPrimitive::UnpackHighQuadwordsU32x4 => (u32_atom, 4),
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
-            | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
+            | PackedIntegerPrimitive::FmaF32x4
+            | PackedIntegerPrimitive::Dot4F32x1024x2048 => (f32_atom, 4),
+            PackedIntegerPrimitive::Dot1F32x8 | PackedIntegerPrimitive::Dot1F32x64 => (f32_atom, 1),
             PackedIntegerPrimitive::WrappingAddI32x4
             | PackedIntegerPrimitive::WrappingMulI32x4
             | PackedIntegerPrimitive::WrappingSubI32x4
@@ -877,7 +893,16 @@ fn packed_integer_header(
                 ordinal,
             };
             let retained = table.operand_lifetimes(formal.type_reference);
-            lane_array(*referee, input, input_lanes)
+            let (formal_atom, formal_lanes) = match (primitive, ordinal) {
+                (PackedIntegerPrimitive::Dot1F32x64, 0) => (f32_atom, 64),
+                (PackedIntegerPrimitive::Dot1F32x64, 1) => (f32_atom, 128),
+                (PackedIntegerPrimitive::Dot1F32x64, 2) => (u64_atom, 1),
+                (PackedIntegerPrimitive::Dot4F32x1024x2048, 0) => (f32_atom, 1024),
+                (PackedIntegerPrimitive::Dot4F32x1024x2048, 1) => (f32_atom, 2048),
+                (PackedIntegerPrimitive::Dot4F32x1024x2048, 2) => (u64_atom, 2),
+                _ => (input, input_lanes),
+            };
+            lane_array(*referee, formal_atom, formal_lanes)
                 && (!owner.is_valid() || owner == machine.symbol)
                 && (retained.is_empty() || retained == [expected])
                 && crate::source_state::type_identity::lifetime_parameter_identity(

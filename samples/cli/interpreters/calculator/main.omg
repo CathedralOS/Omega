@@ -33,7 +33,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("calculator: parse and evaluate the expression \"12+34\" from text bytes");
     main.text = "12+34" as +Utf8;
 
@@ -59,19 +59,19 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? check_sub(main)
     }
 
-    machine check_sub(main: @mutable Main) blocks? {
+    machine check_sub(main: @mutable Main) terminates? blocks? {
         transition (main.text as -Utf8)[2] == 45 { true -> blocks? do_sub(main), _ -> blocks? unknown(main) }
     }
 
-    machine do_add(main: @mutable Main) { main.result = main.a + main.b; transition { _ -> blocks? emit(main) } }
-    machine do_sub(main: @mutable Main) { main.result = main.a - main.b; transition { _ -> blocks? emit(main) } }
-    machine unknown(main: @mutable Main) blocks? {
+    machine do_add(main: @mutable Main) terminates? blocks? { main.result = main.a + main.b; transition { _ -> blocks? emit(main) } }
+    machine do_sub(main: @mutable Main) terminates? blocks? { main.result = main.a - main.b; transition { _ -> blocks? emit(main) } }
+    machine unknown(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: operator byte not '+' or '-' -- unknown operator (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine emit(main: @mutable Main) blocks? {
+    machine emit(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("result: the evaluated expression, 12+34 = 46 (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -80,7 +80,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main = Main { text: [0u8, 0u8, 0u8, 0u8, 0u8] as +Utf8, .. };
     blocks? main(@mutable entry_storage);
 }

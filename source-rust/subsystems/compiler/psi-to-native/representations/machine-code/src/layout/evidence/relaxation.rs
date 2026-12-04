@@ -2,7 +2,7 @@ use selected_instructions::SelectedInstructionId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum X86BranchRelaxationPolicy {
-    X86RelaxConditionalBranchesToRel8V1,
+    X86RelaxConditionalBranchesToRel8,
 }
 
 register_homes::identity_newtype! { pub struct X86BranchRelaxationRevisionIdentity([u8; 32]); }

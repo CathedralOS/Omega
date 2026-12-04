@@ -34,6 +34,7 @@ pub(super) struct PreparedProvider {
     pub(super) rows: Vec<PreparedRow>,
 }
 
+#[derive(PartialEq)]
 pub(super) struct PreparedRow {
     pub(super) canonical: String,
     pub(super) requirement: PackageReviewNominalIdentity,
@@ -195,7 +196,7 @@ impl PreparedRow {
         };
         let upper_bound = project(&reach.upper_bound)?;
         if upper_bound != reviewed_services(services, &self.upper_bound)? {
-            return Err(unavailable("the selected reach's published upper bound"));
+            return Err(unavailable("the selected reach's exported upper bound"));
         }
         Ok(Some(PackageReviewSelectedInstallationReach {
             upper_bound,
@@ -244,6 +245,7 @@ impl PolicySource<'_> {
         let (authored, mut supplied_slots) = self.authored_providers(target)?;
         let mut providers = Vec::with_capacity(choices.len());
         let mut provider_bodies = Vec::new();
+        let mut installed_pairs = Vec::with_capacity(choices.len());
         for selected in choices {
             if selected.target != target.target_name() {
                 return Err(unavailable(
@@ -255,7 +257,7 @@ impl PolicySource<'_> {
             let last = authored.partition_point(|choice| choice.key() <= key);
             let [choice] = &authored[first..last] else {
                 return Err(unavailable(
-                    "the plan's exact authored provider and service selection",
+                    "the plan's exact provider and service selection",
                 ));
             };
             provider_bodies.extend(
@@ -266,6 +268,7 @@ impl PolicySource<'_> {
             );
             providers.push(self.prepare_provider(declarations, selected, choice, &mut review)?);
             review.slots.push(choice.subject);
+            installed_pairs.push((choice.subject, choice.provider));
         }
         review.boundaries.sort_unstable();
         review
@@ -274,12 +277,64 @@ impl PolicySource<'_> {
         supplied_slots.sort_unstable_by_key(|symbol| symbol_key(*symbol));
         supplied_slots.dedup();
         // A declared service can be reviewed without an installation. It
-        // cannot account for a provider choice made by the actual Build.
+        // cannot account for a provider choice made by the actual Build unless
+        // an inherited ancestor boundary slot installed that exact provider.
+        let source = self.typed();
         if supplied_slots.iter().any(|slot| {
-            review
+            if review
                 .slots
                 .binary_search_by_key(&symbol_key(*slot), |symbol| symbol_key(*symbol))
-                .is_err()
+                .is_ok()
+            {
+                return false;
+            }
+            let Some(definition) = source
+                .trait_definition_by_symbol(*slot)
+                .filter(|trait_def| trait_def.is_boundary)
+            else {
+                return true;
+            };
+            let Ok(ancestors) =
+                source_compiler::representations::source_state::service_declarations::projection::inherited_scopes(
+                    source,
+                    source_compiler::representations::source_state::trait_definition::AppliedTraitScope::abstract_scope(definition),
+                )
+            else {
+                return true;
+            };
+            let slot_providers: Vec<_> = authored
+                .iter()
+                .filter(|entry| entry.subject == *slot)
+                .map(|entry| entry.provider)
+                .collect();
+            if slot_providers.is_empty() {
+                return true;
+            }
+            let has_calling_applications = !checked.realization().calling_applications().is_empty();
+            !slot_providers.iter().all(|provider| {
+                ancestors.iter().any(|ancestor| {
+                    if !ancestor.declaration.is_boundary {
+                        return false;
+                    }
+                    if installed_pairs
+                        .iter()
+                        .any(|&(installed_slot, installed_provider)| {
+                            installed_slot == ancestor.declaration.symbol
+                                && installed_provider == *provider
+                        })
+                    {
+                        return true;
+                    }
+                    ancestor.declaration.symbol != *slot
+                        && has_calling_applications
+                        && self.effect_identity(ancestor).is_ok_and(|expected| {
+                            declarations
+                                .services
+                                .iter()
+                                .any(|service| service.identity == expected)
+                        })
+                })
+            })
         }) {
             return Err(unavailable("the exact Build provider selection custody"));
         }
@@ -465,7 +520,7 @@ impl PolicySource<'_> {
             .any(|(_, requirement)| review.boundaries.binary_search(requirement).is_err())
         {
             return Err(unavailable(
-                "the public requirement realized by a checked hosted primitive",
+                "the public requirement implemented by a checked hosted primitive",
             ));
         }
         review
@@ -520,11 +575,11 @@ impl PolicySource<'_> {
         let reach = requirement
             .service_reach
             .clone()
-            .ok_or_else(|| unavailable("a boundary requirement's explicit service ceiling"))?;
+            .ok_or_else(|| unavailable("a boundary requirement's explicit service limit"))?;
         let crashes = requirement
             .published_crash
             .clone()
-            .ok_or_else(|| unavailable("a boundary requirement's explicit crash ceiling"))?;
+            .ok_or_else(|| unavailable("a boundary requirement's explicit crash limit"))?;
         let installation = requirement.service_reach_is_installation_bound;
         // The callable is also published outside its trait. Its contract keeps
         // the same binder ordinals it had inside the trait and method scopes.

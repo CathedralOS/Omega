@@ -14,6 +14,7 @@ impl<'a> Prover<'a> {
             Ok(proof) => Ok(proof),
             Err(detail) => self
                 .by_normalized_integer_fact(goal)
+                .or_else(|| self.order_with_carrier_bounds(goal))
                 .or_else(|| self.equivalent_integer_equality(goal))
                 .or_else(|| self.by_implication(goal))
                 .or_else(|| self.by_transport(goal))
@@ -57,6 +58,73 @@ impl<'a> Prover<'a> {
                 },
             ));
         }
+        // A recursive call's equality may use the successor operands at both
+        // endpoints. Substitute their checked definitions in the implication
+        // before asking the modular arithmetic kernel to compare the equations.
+        for index in 0..self.facts.len() {
+            let fact = self.facts[index].proposition();
+            let (fact, condition) = match fact {
+                Proposition::Implication {
+                    premise,
+                    conclusion,
+                } => (conclusion.as_ref(), Some(premise)),
+                fact => (fact, None),
+            };
+            if wrapping_equality_terms(fact).is_none() {
+                continue;
+            }
+            let condition = condition.cloned();
+            let implication = Proposition::Implication {
+                premise: Box::new(fact.clone()),
+                conclusion: Box::new(goal.clone()),
+            };
+            let Some(target) = self.transported_goal(&implication) else {
+                continue;
+            };
+            let Some(proof) = self.closed(target) else {
+                continue;
+            };
+            let proof = if proof.conclusion == implication {
+                proof
+            } else {
+                let equalities = self
+                    .transport
+                    .selected
+                    .iter()
+                    .map(|&position| self.facts[self.equations[position]].proof_arc(&self.facts))
+                    .collect();
+                node(
+                    implication,
+                    ProofRule::ValueEqualityTransport {
+                        premise: Arc::new(proof),
+                        equalities,
+                    },
+                )
+            };
+            let mut known = self.facts[index].proof(&self.facts);
+            if let Some(condition) = condition {
+                let Ok(premise) = self.prove_direct_subgoal(&condition) else {
+                    continue;
+                };
+                let Proposition::Implication { conclusion, .. } = &known.conclusion else {
+                    unreachable!()
+                };
+                known = node(
+                    *conclusion.clone(),
+                    ProofRule::ImplicationElimination {
+                        implication: Box::new(known),
+                        premise: Box::new(premise),
+                    },
+                );
+            }
+            return Some(node(
+                goal.clone(),
+                ProofRule::ImplicationElimination {
+                    implication: Box::new(proof),
+                    premise: Box::new(known),
+                },
+            ));
+        }
         None
     }
 
@@ -65,6 +133,13 @@ impl<'a> Prover<'a> {
     /// an offset. The kernel must prove that offset for all permitted values
     /// and check the equality that connects it to the original goal.
     pub(crate) fn proves_modular_offset(&mut self, goal: &Proposition) -> bool {
+        let (goal, condition) = match goal {
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => (conclusion.as_ref(), Some(premise)),
+            goal => (goal, None),
+        };
         let Some((left, right)) = wrapping_equality_terms(goal) else {
             return false;
         };
@@ -94,7 +169,10 @@ impl<'a> Prover<'a> {
                 right: Box::new(second.clone()),
             };
             let trial = Proposition::Equal(difference.clone(), zero.clone());
-            let normalized = self.transported_goal(&trial).unwrap_or(trial);
+            let normalized = self
+                .landed_denotation(&trial, true)
+                .map(|(target, _)| target)
+                .unwrap_or(trial);
             let Some((first, second)) = normalized.as_equal() else {
                 continue;
             };
@@ -140,7 +218,20 @@ impl<'a> Prover<'a> {
                 )
                 .is_ok()
             }) {
-                return true;
+                // A false conclusion refutes an implication only on a path
+                // where its premise holds, including argument formation.
+                return condition.is_none_or(|condition| {
+                    self.prove_direct_subgoal(condition).is_ok_and(|proof| {
+                        proof_admission::accept_certificate(
+                            self.context,
+                            condition,
+                            self.assumptions.original,
+                            self.axioms,
+                            &proof,
+                        )
+                        .is_ok()
+                    })
+                });
             }
         }
         false
@@ -362,7 +453,7 @@ impl<'a> Prover<'a> {
                         .is_some_and(|integer| !integer.is_address())
                 {
                     return Err(
-                        "integer order antisymmetry requires one non-address integer carrier",
+                        "integer order antisymmetry requires a single non-address integer type",
                     );
                 }
                 if !self.floor_only()
@@ -397,7 +488,14 @@ impl<'a> Prover<'a> {
                 if let Some(proof) = self.carrier_order(goal) {
                     return Ok(proof);
                 }
-                if let Some(proof) = self.mathematical_value_order(goal, left, right) {
+                if matches!(
+                    (left, right),
+                    (
+                        IntegerMathTerm::MathValue { .. },
+                        IntegerMathTerm::MathValue { .. }
+                    )
+                ) && let Some(proof) = self.mathematical_bound_order(left, right, false)
+                {
                     return Ok(proof);
                 }
                 if let Some(proof) = self.mathematical_transitive_order(goal, left, right) {
@@ -452,6 +550,7 @@ impl<'a> Prover<'a> {
                 .closed(goal.clone())
                 .or_else(|| self.by_transport(goal))
                 .or_else(|| self.lifted_scalar_math_relation(goal))
+                .or_else(|| self.mathematical_bound_order(left, right, true))
                 .or_else(|| self.quotient_or_remainder_order(goal))
                 .or_else(|| {
                     (!self.floor_only())
@@ -507,13 +606,13 @@ impl<'a> Prover<'a> {
                 .or_else(|error| self.closed(goal.clone()).ok_or(error)),
             Proposition::IsMere(_) => self
                 .closed(goal.clone())
-                .ok_or("mere-proposition obligation is not established"),
+                .ok_or("cannot prove proposition requirement"),
             Proposition::Squash(_) | Proposition::Boxed(_) => self
                 .closed(goal.clone())
-                .ok_or("a squashed or boxed obligation is not established"),
+                .ok_or("cannot prove squashed or boxed requirement"),
             Proposition::Universal { .. } => self
                 .closed(goal.clone())
-                .ok_or("a for-every obligation is not established"),
+                .ok_or("cannot prove `for every` requirement"),
             Proposition::PortWritten { port, byte } => self
                 .assembly_effect_by_equality(goal, |fact| match fact {
                     Proposition::PortWritten {

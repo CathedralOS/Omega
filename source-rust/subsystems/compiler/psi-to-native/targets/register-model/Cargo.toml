@@ -6,7 +6,7 @@ version.workspace = true
 
 [lib]
 name = "register_model"
-path = "src/lib.rs"
+path = "src/register_model.rs"
 
 [features]
 # Assertion bodies the ISA register-model test modules share; never enabled in
@@ -16,4 +16,4 @@ test-support = []
 [dependencies]
 wire = { path = "../../../../../foundation/wire" }
 target = { path = "../target" }
-sha2 = "0.10.9"
+blake3 = "1.8.7"

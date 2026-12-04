@@ -1,0 +1,41 @@
+// Emit each checked body with the target's calling convention. Once the bodies
+// have addresses, patch their calls in the completed output buffer.
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_source_to_psi}/check.omg as chk;
+use emit.omg as x64;
+use emit_arm64.omg as arm64;
+
+public machine emit_body(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    out: @mutable |x64|::OutputBuffer
+) -> bool terminates? {
+    // These are the target IDs in the hosted CLI's BuildConfig.
+    transition target {
+        1 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_SYSV64, out),
+        2 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_AAPCS64, out),
+        3 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, out),
+        4 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_WIN64, out),
+        5 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_WIN_ARM64, out),
+        6 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_SYSV64, out),
+        _ -> false
+    }
+}
+
+public machine finish_program(target: u8, main_id: u64, out: @mutable |x64|::OutputBuffer) -> u64 terminates? {
+    transition main_id > 0 && patch_calls(target, out) {
+        true -> main_id,
+        _ -> 0
+    }
+}
+
+public machine patch_calls(target: u8, out: @mutable |x64|::OutputBuffer) -> bool terminates? {
+    // Linux x86-64 (1), Windows x86-64 (4), and macOS x86-64 (6) share the x86 call encoding.
+    transition target == 1 || target == 4 || target == 6 {
+        true -> |x64|::patch_call_fixups(out),
+        _ -> |arm64|::patch_arm64_fixups(out)
+    }
+}

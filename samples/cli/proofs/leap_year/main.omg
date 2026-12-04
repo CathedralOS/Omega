@@ -17,7 +17,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("leap_year: classifying 2024 with the div-4/100/400 compound rule");
     main.year = 2024;
 
@@ -26,13 +26,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? common(main)
     }
 
-    machine leap(main: @mutable Main) blocks? {
+    machine leap(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: 2024 is a leap year (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(1);
     }
-    machine common(main: @mutable Main) blocks? {
+    machine common(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: 2024 misclassified as a common year (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -41,7 +41,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

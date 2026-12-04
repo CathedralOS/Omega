@@ -32,7 +32,7 @@ invocation. A domain with no policy restricts neither axis ("Omitting a policy, 
 adds no restriction on that axis").
 */
 
-use semantic_vocabulary::{MachineId, StructuralTypeId};
+use semantic_vocabulary::{MachineId, ScalarType, StructuralTypeId};
 use terminal_check_tables::Checked;
 
 use crate::Unserved;
@@ -40,23 +40,21 @@ use crate::body::{Expression, Qualification, Regions, StorageShape, ValueType};
 use crate::qualifications::explain_policy_refusal;
 use crate::read::Program;
 
-/// What a site does to the contents of a value.
+/// Kind of access a site performs on a value's contents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::read) enum Access {
-    /// Reads inside it: a field, an element, a payload, its case.
+    /// Reads inside a value: field, element, payload, or case tag.
     Read,
-    /// Selects storage for a shared loan without copying its contents.
+    /// Selects storage for a shared borrow without copying contents.
     Borrow,
-    /// Stores a complete value of the same type over it.
+    /// Overwrites the whole value with another of the same type.
     Replace,
-    /// Changes part of it: a store into a field or an element, or an
-    /// exclusive loan of one.
+    /// Modifies part of a value: field/element store or exclusive borrow.
     Write,
 }
 
-/// A record whose operation can reach canonical access checking, or a fresh
-/// carrier being constructed. Only this module makes one; the complete plan
-/// remains attached for the storage/caller judgment before execution.
+/// A record opened for content access or construction. Only this module
+/// constructs it; any access policy stays attached for checking before execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::read) struct Opened {
     record: StructuralTypeId,
@@ -64,10 +62,8 @@ pub(in crate::read) struct Opened {
 }
 
 impl Opened {
-    /// The record of a carrier being constructed, which no domain governs
-    /// yet: "Constructing a fresh valid carrier precedes establishing its
-    /// qualification" (domains.md), and "it does not retroactively require
-    /// a constructor to read or write an already-protected value".
+    /// Opens a fresh record being constructed before any domain governs it
+    /// (domains.md).
     pub(in crate::read) fn constructing(record: StructuralTypeId) -> Self {
         Self {
             record,
@@ -79,16 +75,15 @@ impl Opened {
         self.record
     }
 
-    /// The underlying record type retains this value's actual lifetime arguments.
+    /// Returns the underlying record type with its lifetime arguments.
     pub(in crate::read) fn carrier(self) -> ValueType {
         ValueType::Record(self.record, Qualification::NONE, self.regions)
     }
 }
 
 impl Program<'_> {
-    /// Whether the machine being read may do `access` to the contents of a
-    /// value of type `value_type`: every declared domain the type carries
-    /// must permit it.
+    /// Checks whether the current machine may perform `access` on `value_type`;
+    /// every domain on the type must allow it.
     pub(in crate::read) fn authorized(
         &self,
         id: MachineId,
@@ -97,8 +92,7 @@ impl Program<'_> {
     ) -> Checked<()> {
         for domain in value_type.qualification().domains.members() {
             let definition = self.domain_theory(id, domain)?;
-            // Only a complete selected plan can reach operation checking.
-            // Its canonical field/caller rules remain attached to the value
+            // Reject unevaluated policy plans; complete plans stay attached
             // and are checked against actual storage before execution.
             if let crate::source_state::domain::DomainIssuance::Planned(policy) =
                 definition.issuance()
@@ -115,16 +109,14 @@ impl Program<'_> {
                     refuse_at(id, Unserved::Expression(operation)),
                 ));
             }
-            // Pure predicates restrict validity, independently of access.
-            // Canonical default requirements keep their restoration windows
-            // on the actual storage, including standalone qualified roots.
+            // Pure predicates restrict validity, not access; default invariants
+            // keep their restoration windows on storage, including standalone roots.
         }
         Ok(())
     }
 
-    /// The record a data value is, once `access` to its contents is
-    /// authorized: `None` for a value that is not data. This is how a site
-    /// takes a data value apart.
+    /// Returns the opened record for a data value after checking `access`, or
+    /// `None` for non-data values.
     pub(in crate::read) fn opened(
         &self,
         id: MachineId,
@@ -138,7 +130,7 @@ impl Program<'_> {
         Ok(Some(Opened { record, regions }))
     }
 
-    /// Authorize the actual value a place expression projects through.
+    /// Checks `access` on the base expression of a place projection.
     pub(in crate::read) fn opened_place(
         &self,
         id: MachineId,
@@ -148,10 +140,8 @@ impl Program<'_> {
         self.opened(id, base.result, access)
     }
 
-    /// Authorizes a partial write through `place`, a slot or a path of
-    /// fields, elements and case payloads beneath one: each value the path
-    /// goes through is changed in part. A subject a match saved is the
-    /// place the match captured, so the path continues through it.
+    /// Checks write access through `place` (a slot or projection path). Follows
+    /// saved match subjects back to the captured place.
     pub(in crate::read) fn written_through(
         &self,
         id: MachineId,
@@ -234,23 +224,16 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Refuses a zero-established value of `value_type` when the zero
-    /// representation would hold a value in a domain nobody established.
+    /// Rejects zero-initialization of `value_type` if zeroed storage would
+    /// fabricate a value in an unestablished domain or an unzeroable type.
     ///
-    /// dependent_values.md, "Default domains and zero initialization": "A
-    /// zeroed storage representation can be accessed as an established
-    /// value only after its default-domain obligations hold", and "Gating
-    /// propagates through containment; a zero-valid first sum case can
-    /// represent emptiness without constructing a gated payload." A domain
-    /// declared on a constructed field owes its predicates through the owning
-    /// data type. Issuance is separate: zero construction must be authorized by
-    /// the same exact route as an explicit domain addition.
+    /// Default domains require their predicates and issuance routes before
+    /// observation; gating propagates through fields, though a zero-valid first
+    /// sum case avoids gating later payloads (dependent_values.md).
     ///
-    /// `omitted` names the field a literal's `..` zeroes. data_and_literals.md,
-    /// "Explicit field omission": "The marker supplies no authority, borrowed
-    /// reference, callable or proof witness merely because storage can be
-    /// zeroed", so a zero that would have to hold a reference or a mutable
-    /// view is the program's error at that literal.
+    /// When `omitted` is `Some(field)`, reports a `..` literal error because
+    /// omitted fields cannot fabricate permissions, references, callables, or
+    /// proof values (data_and_literals.md).
     pub(in crate::read) fn zero_established(
         &mut self,
         id: MachineId,
@@ -258,43 +241,82 @@ impl Program<'_> {
         omitted: Option<&str>,
         source: crate::SourceOrigin,
     ) -> Checked<()> {
-        let no_zero = |held: &str, unserved: &'static str| match omitted {
-            Some(field) => Err(crate::reject(
+        let Some((held, reason)) = self.missing_zero(id, value_type, Some(source))? else {
+            return Ok(());
+        };
+        Err(match omitted {
+            Some(field) => crate::reject(
                 id,
                 source,
                 format!(
-                    "`..` cannot supply the field `{field}`: its value holds {held}, and \
-                     zeroed storage supplies no borrowed reference; write the field's value"
+                    "`..` cannot supply the field `{field}`: its value holds {held}; write the field's value"
                 ),
-            )),
-            None => Err(refuse_at(id, Unserved::Statement(unserved))),
-        };
+            ),
+            None => refuse_at(id, Unserved::Statement(reason)),
+        })
+    }
+
+    /// Returns true if `value_type` has a valid zero representation.
+    pub(in crate::read) fn has_zero_representation(
+        &mut self,
+        id: MachineId,
+        value_type: ValueType,
+    ) -> Checked<bool> {
+        Ok(self.missing_zero(id, value_type, None)?.is_none())
+    }
+
+    fn missing_zero(
+        &mut self,
+        id: MachineId,
+        value_type: ValueType,
+        establishment: Option<crate::SourceOrigin>,
+    ) -> Checked<Option<(&'static str, &'static str)>> {
         let unserved = |what| Err(refuse_at(id, Unserved::Statement(what)));
-        // Each type with whether it is a field of a record in the value.
+        // Track each type with whether it appears inside a record field.
         let mut pending = vec![(value_type, false)];
         while let Some((value_type, contained)) = pending.pop() {
             for domain in value_type.qualification().domains.members() {
-                // A field's predicates are clauses of the data type that
-                // declares it (`predicates`), so the checker judges whether
-                // zero satisfies them and keeps the window when it does not.
-                // A zeroed local that is itself the qualified scalar has no
-                // such owner.
-                if !contained && has_predicates(self.domain_theory(id, domain)?) {
-                    return unserved("zero-established value in a domain that must be established");
+                if let Some(source) = establishment {
+                    // Field predicates belong to the enclosing data type's
+                    // invariants; a standalone zeroed scalar has no such owner.
+                    if !contained && has_predicates(self.domain_theory(id, domain)?) {
+                        return unserved(
+                            "zero-established value in a domain that must be established",
+                        );
+                    }
+                    self.issue(id, domain, source)?;
+                } else {
+                    use crate::source_state::domain::DomainIssuance;
+                    let can_issue = match self.domain_theory(id, domain)?.issuance() {
+                        DomainIssuance::Unrestricted => true,
+                        DomainIssuance::Only(routes) => self.is_issuance_route(id, routes)?,
+                        DomainIssuance::Planned(_) => false,
+                    };
+                    if !can_issue {
+                        return Ok(Some((
+                            "issuer-controlled evidence",
+                            "zero cannot supply authority",
+                        )));
+                    }
                 }
-                self.issue(id, domain, source)?;
+            }
+            if matches!(value_type.scalar(), Some(ScalarType::Callable(_))) {
+                return Ok(Some(("a callable", "zero-initialized callable")));
             }
             let ValueType::Record(record, _, _) = value_type else {
                 continue;
             };
             let data = self.data_type(id, record)?;
-            // Zeroed storage supplies no erased term: "Construction supplies
-            // the erased term ...; there is no general implicit inhabitance
-            // or default-value search" (contracts.md). Only a record's own
-            // erased fields, or those of the first case a zero sum selects,
-            // would need one.
+            // Zeroed storage supplies no erased proof terms (contracts.md);
+            // check record erased fields or the first case of a sum.
             let zero_case = (!data.cases().is_empty()).then_some(0);
             if data.erased.iter().any(|erased| erased.case == zero_case) {
+                if establishment.is_none() {
+                    return Ok(Some((
+                        "an erased witness",
+                        "zero supplies no erased witness",
+                    )));
+                }
                 return unserved("zero value of data with an erased field");
             }
             match &data.shape {
@@ -302,13 +324,15 @@ impl Program<'_> {
                     return unserved("zero initialization requires a specialized storage type");
                 }
                 StorageShape::Opaque | StorageShape::BorrowingOpaque { .. } => {
-                    return unserved("opaque initialization requires boundary-supplied contents");
+                    return Ok(Some((
+                        "boundary-supplied contents",
+                        "opaque initialization requires boundary-supplied contents",
+                    )));
                 }
                 StorageShape::Record(fields) => {
                     pending.extend(fields.iter().map(|field| (field.value_type, true)));
                 }
-                // "The ordinary zero representation of a sum selects the
-                // first declared case and a recursively zeroed payload."
+                // Zero-initializing a sum selects its first case with a zeroed payload.
                 StorageShape::Sum(cases) => pending.extend(
                     cases
                         .first()
@@ -327,33 +351,46 @@ impl Program<'_> {
                         ));
                     }
                 }
-                // The canonical zero producer establishes an actual empty
-                // immutable sequence; no element is constructed or borrowed.
+                // Zero produces an empty immutable view without borrowing elements.
                 StorageShape::ElementView {
                     access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
                     ..
                 } => {}
                 StorageShape::ElementView { .. } => {
-                    return no_zero("a mutable view", "zero-established mutable sequence");
+                    return Ok(Some((
+                        "a mutable view",
+                        "zero-established mutable sequence",
+                    )));
                 }
                 StorageShape::Reference { .. } => {
-                    return no_zero(
-                        "a borrowed reference",
+                    return Ok(Some((
+                        "a borrowed reference, and zeroed storage supplies no borrowed reference",
                         "zero-established reference without backing",
-                    );
+                    )));
                 }
-                StorageShape::AtomicCell(_)
+                StorageShape::PrimitiveScalar {
+                    scalar_type: ScalarType::Callable(_),
+                    ..
+                } => return Ok(Some(("a callable", "zero-initialized callable"))),
+                StorageShape::ByteSequence(carrier)
+                    if carrier.is_borrowed() && !carrier.is_shared_readable_view() =>
+                {
+                    return Ok(Some((
+                        "a borrowed byte view",
+                        "zero supplies no byte-view backing",
+                    )));
+                }
+                StorageShape::AtomicCell(..)
                 | StorageShape::ByteSequence(_)
                 | StorageShape::PrimitiveScalar { .. } => {}
             }
         }
-        Ok(())
+        Ok(None)
     }
 
-    /// Whether zero-initializing `value_type` must construct fields/elements
-    /// explicitly so each qualified value carries checked issuer evidence and
-    /// domain predicate arrival obligations instead of using an opaque
-    /// `EstablishZeroedStructural` operation.
+    /// Returns true if zero-initializing `value_type` must construct fields
+    /// explicitly to check domain issuance and predicates instead of emitting
+    /// `EstablishZeroedStructural`.
     pub(in crate::read) fn zero_needs_field_construction(
         &self,
         id: MachineId,
@@ -414,7 +451,7 @@ impl Program<'_> {
                 | StorageShape::BorrowingOpaque { .. }
                 | StorageShape::ElementView { .. }
                 | StorageShape::Reference { .. }
-                | StorageShape::AtomicCell(_)
+                | StorageShape::AtomicCell(..)
                 | StorageShape::ByteSequence(_)
                 | StorageShape::PrimitiveScalar { .. } => {}
             }
@@ -423,8 +460,7 @@ impl Program<'_> {
     }
 }
 
-/// Whether membership in the domain is more than its name: it states
-/// predicates of its own.
+/// Returns true if the domain defines predicates beyond its name.
 pub(crate) fn has_predicates(definition: &crate::source_state::domain::DomainDefinition) -> bool {
     definition.predicate_presence != language_core::DomainPredicatePresence::Absent
         || !definition.facts.is_empty()

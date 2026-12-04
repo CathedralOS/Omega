@@ -38,7 +38,7 @@ SelectedEntry satisfies TargetEntry {
                 Reading::Kind::Empty -> 3
             }
         }
-        machine bad() -> u64 { crash Trap; }
+        machine bad() -> u64 crashes Trap { crash Trap; }
     }
 
     machine start() crashes? Trap {

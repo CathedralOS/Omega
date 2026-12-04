@@ -147,7 +147,8 @@ pub(crate) fn rewritten_consumer(
         })?;
     let row = pair.row;
 
-    let consumer_provenance = consumer.provenance.clone();
+    let literal_provenance = literal_provenance.into_data();
+    let consumer_provenance = consumer.provenance.clone().into_data();
     let mut operations = literal_provenance.operations;
     operations.extend(consumer_provenance.operations);
     let mut work = literal_provenance.work;
@@ -179,13 +180,15 @@ pub(crate) fn rewritten_consumer(
     consumer.implicit_uses = row.implicit_uses.clone();
     consumer.implicit_defs = row.implicit_defs.clone();
     consumer.clobbers = row.clobbers.clone();
-    consumer.provenance = SelectedInstructionProvenance {
-        operations,
-        values: consumer_provenance.values,
-        edges: consumer_provenance.edges,
-        obligations: consumer_provenance.obligations,
-        work,
-    };
+    consumer.provenance = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations,
+            values: consumer_provenance.values,
+            edges: consumer_provenance.edges,
+            obligations: consumer_provenance.obligations,
+            work,
+        },
+    );
     Ok(consumer)
 }
 

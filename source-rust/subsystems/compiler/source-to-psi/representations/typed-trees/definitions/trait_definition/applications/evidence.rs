@@ -67,12 +67,13 @@ impl TypedTrees {
     }
 
     /// Instantiate a const-record binder's declared schema at an enclosing
-    /// specialization frame's retained static bindings.
-    pub(crate) fn static_record_schema_in_frame(
-        &self,
+    /// specialization frame's retained static bindings and lifetimes.
+    pub(crate) fn static_record_schema_in_frame<'program>(
+        &'program self,
         frame: &crate::callables::machine_instances::EnclosingInvocationFrame<'_>,
         binder: SymbolHandle,
-    ) -> Result<Option<AppliedTraitScope<'_>>, String> {
+        actual_for_lifetimes: Option<&AppliedTraitScope<'program>>,
+    ) -> Result<Option<AppliedTraitScope<'program>>, String> {
         let Some(root) = self.static_record_parameter_schema(frame.declaration, binder)? else {
             return Ok(None);
         };
@@ -91,12 +92,33 @@ impl TypedTrees {
                 _ => None,
             })
             .collect::<Vec<_>>();
+        let inferred_lifetimes = if frame.lifetimes.is_empty()
+            && let Some(actual) = actual_for_lifetimes
+        {
+            crate::callables::static_operand_binding::infer_owner_lifetime_bindings(
+                self,
+                frame.declaration,
+                frame.argument_owner,
+                &root,
+                actual,
+            )
+            .ok_or_else(|| {
+                "static record receiver has inconsistent owner lifetime bindings".to_owned()
+            })?
+        } else {
+            Vec::new()
+        };
+        let lifetime_bindings = if frame.lifetimes.is_empty() {
+            inferred_lifetimes.as_slice()
+        } else {
+            frame.lifetimes.as_slice()
+        };
         root.under_invocation(
             self,
             frame.declaration,
             frame.argument_owner,
             &frame_bindings,
-            &[],
+            lifetime_bindings,
         )
         .map(Some)
         .ok_or_else(|| "static record receiver lost its instantiated schema".into())
@@ -153,6 +175,24 @@ impl TypedTrees {
         &self,
         application: crate::source_state::static_applications::StaticMachineApplicationHandle,
     ) -> Result<Option<(SymbolHandle, SymbolHandle)>, String> {
+        Ok(self
+            .static_record_source_receiver_argument(application)?
+            .map(|(binder, owner, _)| (binder, owner)))
+    }
+
+    /// Authenticate copied receiver metadata and return its declaring binder,
+    /// declaring owner, and the supplying static argument when retained.
+    pub fn static_record_source_receiver_argument(
+        &self,
+        application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    ) -> Result<
+        Option<(
+            SymbolHandle,
+            SymbolHandle,
+            Option<&crate::source_state::expression::StaticMachineArgument>,
+        )>,
+        String,
+    > {
         if !self
             .expression_table
             .static_machine_application_is_valid(application)
@@ -203,9 +243,6 @@ impl TypedTrees {
                     source.registration_operation,
                 )?
                 .ok_or("static record receiver has no exact declared requirement")?;
-            let root = self
-                .static_record_schema_in_frame(&frame, binder)?
-                .ok_or("static record receiver has no exact declared schema")?;
             if !self.type_reference_table.contains_type_reference(reference)
                 || !self
                     .symbols
@@ -215,16 +252,51 @@ impl TypedTrees {
             {
                 return Err("static record receiver has stale actual operand custody".into());
             }
-            let operand = self.static_operand_from_type_reference(reference)?;
-            let (_, actual, _) = self
-                .resolve_static_record_target(operand.symbol, &root, true)
-                .map_err(|_| "static record receiver has no exact supplying record schema")?;
-            if !root.same_application(self, &actual)
+            let (root, actual) = if let crate::source_state::types::TypeReferenceNode::Generic {
+                base_symbol,
+                ..
+            } = self.type_reference_table.type_reference(reference)
+                && self.conformance_by_symbol(*base_symbol).is_some()
+            {
+                let actual = AppliedTraitScope::from_conformance_type_reference(
+                    self,
+                    reference,
+                    frame.argument_owner,
+                )
+                .ok_or("static record receiver has no exact supplying record schema")?;
+                let root = self
+                    .static_record_schema_in_frame(&frame, binder, Some(&actual))?
+                    .ok_or("static record receiver has no exact declared schema")?;
+                (root, actual)
+            } else {
+                let root = self
+                    .static_record_schema_in_frame(&frame, binder, None)?
+                    .ok_or("static record receiver has no exact declared schema")?;
+                let operand = self.static_operand_from_type_reference(reference)?;
+                let (_, actual, _) = self
+                    .resolve_static_record_target(operand.symbol, &root, true)
+                    .map_err(|_| "static record receiver has no exact supplying record schema")?;
+                (root, actual)
+            };
+            if actual.matched_schema_scope(self, &root, true).is_none()
                 || !declared.application.declaration.symbol.is_valid()
             {
                 return Err("static record receiver has a different supplying schema".into());
             }
-            return Ok(Some((binder, self.symbols.get(binder).parent)));
+            let supplying_argument = self
+                .declaration_type_parameters(frame.declaration)
+                .iter()
+                .position(|parameter| parameter.symbol == binder)
+                .and_then(|position| {
+                    self.expression_table
+                        .static_machine_application_arguments(frame.application)
+                        .get(position)
+                });
+            return Ok(Some((
+                binder,
+                self.symbols.get(binder).parent,
+                supplying_argument,
+            )));
         }
         Err("static record receiver has no exact retained supplying application".into())
     }

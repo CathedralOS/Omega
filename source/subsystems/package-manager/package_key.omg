@@ -1,8 +1,8 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/blake3/blake3.omg as blake3;
 /*
-Mechanism (Notes Last Updated: 2026-11-30)
+Mechanism (Notes Last Updated: 2026-12-03)
 
-Pure-Omega SHA-256 `PackageKeyIdentity` and structured source-lineage decoder
+Pure-Omega BLAKE3 `PackageKeyIdentity` and structured source-lineage decoder
 matching `wiki/spec/build/compiler_request.md#shared-package-identity`.
 
 Supports all 6 lineage families:
@@ -38,237 +38,41 @@ public data PackageKeyIdentity [copy] {
     ok: bool;
 }
 
-public data Sha256Ctx {
-    h: [u32; 8];
-    w: [u32; 64];
-    buf: [u8; 64];
-    buf_len: u64;
-    total_bytes: u64;
+public data Blake3Ctx {
+    hasher: |blake3|::Hasher;
 }
 
-machine rotr32(x: u32, n: u8) -> u32
-requires n >= 1, n < 32 terminates? {
-    let r: u32 = x >> n;
-    let xw: u32 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
-    let lw: u32 in |numeric_policy|::Wrapping = xw << (32 - n);
-    r | (lw as - |numeric_policy|::Wrapping)
+public machine blake3_init(ctx: @mutable Blake3Ctx) terminates? {
+    |blake3|::reset(@mutable ctx.hasher);
 }
 
-machine sha256_k(i: u64) -> u32 terminates? {
-    transition i {
-        0 -> 1116352408,  1 -> 1899447441,  2 -> 3049323471,  3 -> 3921009573,
-        4 -> 961987163,   5 -> 1508970993,  6 -> 2453635748,  7 -> 2870763221,
-        8 -> 3624381080,  9 -> 310598401,  10 -> 607225278,  11 -> 1426881987,
-       12 -> 1925078388, 13 -> 2162078206, 14 -> 2614888103, 15 -> 3248222580,
-       16 -> 3835390401, 17 -> 4022224774, 18 -> 264347078,  19 -> 604807628,
-       20 -> 770255983,  21 -> 1249150122, 22 -> 1555081692, 23 -> 1996064986,
-       24 -> 2554220882, 25 -> 2821834349, 26 -> 2952996808, 27 -> 3210313671,
-       28 -> 3336571891, 29 -> 3584528711, 30 -> 113926993,  31 -> 338241895,
-       32 -> 666307205,  33 -> 773529912,  34 -> 1294757372, 35 -> 1396182291,
-       36 -> 1695183700, 37 -> 1986661051, 38 -> 2177026350, 39 -> 2456956037,
-       40 -> 2730485921, 41 -> 2820302411, 42 -> 3259730800, 43 -> 3345764771,
-       44 -> 3516065817, 45 -> 3600352804, 46 -> 4094571909, 47 -> 275423344,
-       48 -> 430227734,  49 -> 506948616,  50 -> 659060556,  51 -> 883997877,
-       52 -> 958139571,  53 -> 1322822218, 54 -> 1537002063, 55 -> 1747873779,
-       56 -> 1955562222, 57 -> 2024104815, 58 -> 2227730452, 59 -> 2361852424,
-       60 -> 2428436474, 61 -> 2756734187, 62 -> 3204031479, _ -> 3329325298
-    }
+public machine blake3_update_byte(ctx: @mutable Blake3Ctx, b: u8) terminates? {
+    |blake3|::update_byte(@mutable ctx.hasher, b);
 }
 
-machine sha256_compress_block(ctx: @mutable Sha256Ctx) terminates? {
-    load_w(ctx, 0);
-    expand_w(ctx, 16);
-    let a0: u32 = ctx.h[0]; let b0: u32 = ctx.h[1]; let c0: u32 = ctx.h[2]; let d0: u32 = ctx.h[3];
-    let e0: u32 = ctx.h[4]; let f0: u32 = ctx.h[5]; let g0: u32 = ctx.h[6]; let h0: u32 = ctx.h[7];
-    rounds(ctx, 0, a0, b0, c0, d0, e0, f0, g0, h0);
-
-    machine load_w(ctx: @mutable Sha256Ctx, j: u64) terminates? {
-        transition j < 16 {
-            true -> step_l(ctx, j),
-            _ -> {}
-        }
-    }
-    machine step_l(ctx: @mutable Sha256Ctx, j: u64)
-    requires j < 16 terminates? {
-        let p: u64 = j * 4;
-        let b0: u32 = (ctx.buf[p] as u32) << 24;
-        let b1: u32 = (ctx.buf[p + 1] as u32) << 16;
-        let b2: u32 = (ctx.buf[p + 2] as u32) << 8;
-        let b3: u32 = ctx.buf[p + 3] as u32;
-        ctx.w[j] = b0 | b1 | b2 | b3;
-        transition { _ -> load_w(ctx, j + 1) }
-    }
-    machine expand_w(ctx: @mutable Sha256Ctx, i: u64) terminates? {
-        transition i >= 16 && i < 64 {
-            true -> step_w(ctx, i),
-            _ -> {}
-        }
-    }
-    machine step_w(ctx: @mutable Sha256Ctx, i: u64)
-    requires i >= 16, i < 64 terminates? {
-        let wm15: u32 = ctx.w[i - 15];
-        let wm2: u32  = ctx.w[i - 2];
-        let s0: u32 = rotr32(wm15, 7) ^ rotr32(wm15, 18) ^ (wm15 >> 3);
-        let s1: u32 = rotr32(wm2, 17) ^ rotr32(wm2, 19) ^ (wm2 >> 10);
-        let sum: u32 in |numeric_policy|::Wrapping = (ctx.w[i - 16] as + |numeric_policy|::Wrapping) + (s0 as + |numeric_policy|::Wrapping) + (ctx.w[i - 7] as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping);
-        ctx.w[i] = sum as - |numeric_policy|::Wrapping;
-        transition { _ -> expand_w(ctx, i + 1) }
-    }
-    machine rounds(ctx: @mutable Sha256Ctx, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
-        transition i < 64 {
-            true -> step_r(ctx, i, a, b, c, d, e, f, g, hh),
-            _ -> finish(ctx, a, b, c, d, e, f, g, hh)
-        }
-    }
-    machine step_r(ctx: @mutable Sha256Ctx, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32)
-    requires i < 64 terminates? {
-        let s1: u32 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-        let ch: u32 = (e & f) ^ ((~e) & g);
-        let t1: u32 in |numeric_policy|::Wrapping = (hh as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping) + (ch as + |numeric_policy|::Wrapping) + (sha256_k(i) as + |numeric_policy|::Wrapping) + (ctx.w[i] as + |numeric_policy|::Wrapping);
-        let s0: u32 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-        let maj: u32 = (a & b) ^ (a & c) ^ (b & c);
-        let t2: u32 in |numeric_policy|::Wrapping = (s0 as + |numeric_policy|::Wrapping) + (maj as + |numeric_policy|::Wrapping);
-        let nd: u32 in |numeric_policy|::Wrapping = (d as + |numeric_policy|::Wrapping) + t1;
-        let na: u32 in |numeric_policy|::Wrapping = t1 + t2;
-        transition { _ -> rounds(ctx, i + 1, na as - |numeric_policy|::Wrapping, a, b, c, nd as - |numeric_policy|::Wrapping, e, f, g) }
-    }
-    machine finish(ctx: @mutable Sha256Ctx, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
-        ctx.h[0] = ((ctx.h[0] as + |numeric_policy|::Wrapping) + (a as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-        ctx.h[1] = ((ctx.h[1] as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-        ctx.h[2] = ((ctx.h[2] as + |numeric_policy|::Wrapping) + (c as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-        ctx.h[3] = ((ctx.h[3] as + |numeric_policy|::Wrapping) + (d as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-        ctx.h[4] = ((ctx.h[4] as + |numeric_policy|::Wrapping) + (e as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-        ctx.h[5] = ((ctx.h[5] as + |numeric_policy|::Wrapping) + (f as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-        ctx.h[6] = ((ctx.h[6] as + |numeric_policy|::Wrapping) + (g as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-        ctx.h[7] = ((ctx.h[7] as + |numeric_policy|::Wrapping) + (hh as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    }
+public machine blake3_update_bytes(ctx: @mutable Blake3Ctx, data: @[u8]) terminates? {
+    |blake3|::update_slice(@mutable ctx.hasher, data);
 }
 
-public machine sha256_init(ctx: @mutable Sha256Ctx) terminates? {
-    ctx.h[0] = 1779033703;
-    ctx.h[1] = 3144134277;
-    ctx.h[2] = 1013904242;
-    ctx.h[3] = 2773480762;
-    ctx.h[4] = 1359893119;
-    ctx.h[5] = 2600822924;
-    ctx.h[6] = 528734635;
-    ctx.h[7] = 1541459225;
-    ctx.buf_len = 0;
-    ctx.total_bytes = 0;
+public machine blake3_update_span(ctx: @mutable Blake3Ctx, data: @[u8], start: u64, len: u64) terminates? {
+    |blake3|::update_span(@mutable ctx.hasher, data, start, len);
 }
 
-public machine sha256_update_byte(ctx: @mutable Sha256Ctx, b: u8) terminates? {
-    let pos: u64 = ctx.buf_len;
-    transition pos < 64 && ctx.total_bytes < 1000000000 {
-        true -> push_b(ctx, pos, b),
-        _ -> {}
-    }
-    machine push_b(ctx: @mutable Sha256Ctx, pos: u64, b: u8)
-    requires pos < 64, ctx.total_bytes < 1000000000 terminates? {
-        ctx.buf[pos] = b;
-        ctx.total_bytes = ctx.total_bytes + 1;
-        let nlen: u64 = pos + 1;
-        match nlen == 64 {
-            true -> {
-                sha256_compress_block(ctx);
-                ctx.buf_len = 0;
-            },
-            _ -> {
-                ctx.buf_len = nlen;
-            }
-        };
-    }
-}
-
-public machine sha256_update_bytes(ctx: @mutable Sha256Ctx, data: @[u8]) terminates? {
-    walk(ctx, data, 0);
-    machine walk(ctx: @mutable Sha256Ctx, data: @[u8], i: u64) terminates? {
-        transition i < data.length {
-            true -> step(ctx, data, i),
-            _ -> {}
-        }
-    }
-    machine step(ctx: @mutable Sha256Ctx, data: @[u8], i: u64)
-    requires i < data.length terminates? {
-        sha256_update_byte(ctx, data[i]);
-        transition { _ -> walk(ctx, data, i + 1) }
-    }
-}
-
-public machine sha256_update_span(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64) terminates? {
-    transition start <= data.length && len <= data.length - start {
-        true -> walk(ctx, data, start, len, 0),
-        _ -> {}
-    }
-    machine walk(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64, i: u64)
-    requires start <= data.length, len <= data.length - start terminates? {
-        transition i < len {
-            true -> step(ctx, data, start, len, i),
-            _ -> {}
-        }
-    }
-    machine step(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64, i: u64)
-    requires start <= data.length, len <= data.length - start, i < len terminates? {
-        sha256_update_byte(ctx, data[start + i]);
-        transition { _ -> walk(ctx, data, start, len, i + 1) }
-    }
-}
-
-public machine sha256_update_u64_be(ctx: @mutable Sha256Ctx, v: u64) terminates? {
-    sha256_update_byte(ctx, ((v >> 56) & 255) as u8);
-    sha256_update_byte(ctx, ((v >> 48) & 255) as u8);
-    sha256_update_byte(ctx, ((v >> 40) & 255) as u8);
-    sha256_update_byte(ctx, ((v >> 32) & 255) as u8);
-    sha256_update_byte(ctx, ((v >> 24) & 255) as u8);
-    sha256_update_byte(ctx, ((v >> 16) & 255) as u8);
-    sha256_update_byte(ctx, ((v >> 8) & 255) as u8);
-    sha256_update_byte(ctx, (v & 255) as u8);
+public machine blake3_update_u64_be(ctx: @mutable Blake3Ctx, v: u64) terminates? {
+    |blake3|::update_u64_be(@mutable ctx.hasher, v);
 }
 
 // Hash field: 8-byte unsigned big-endian length followed by value bytes.
-public machine sha256_update_field(ctx: @mutable Sha256Ctx, data: @[u8]) terminates? {
-    sha256_update_u64_be(ctx, data.length);
-    sha256_update_bytes(ctx, data);
+public machine blake3_update_field(ctx: @mutable Blake3Ctx, data: @[u8]) terminates? {
+    |blake3|::update_field(@mutable ctx.hasher, data);
 }
 
-public machine sha256_update_field_span(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64) terminates? {
-    sha256_update_u64_be(ctx, len);
-    sha256_update_span(ctx, data, start, len);
+public machine blake3_update_field_span(ctx: @mutable Blake3Ctx, data: @[u8], start: u64, len: u64) terminates? {
+    |blake3|::update_field_span(@mutable ctx.hasher, data, start, len);
 }
 
-public machine sha256_final(ctx: @mutable Sha256Ctx) -> Digest32 terminates? {
-    let total_bits: u64 = match ctx.total_bytes <= 1000000000 { true -> ctx.total_bytes * 8, _ -> 0 };
-    sha256_update_byte(ctx, 128);
-    pad_zeros(ctx);
-    sha256_update_u64_be(ctx, total_bits);
-    let mutable out: Digest32;
-    write_word(@mutable out, 0, ctx.h[0]);
-    write_word(@mutable out, 4, ctx.h[1]);
-    write_word(@mutable out, 8, ctx.h[2]);
-    write_word(@mutable out, 12, ctx.h[3]);
-    write_word(@mutable out, 16, ctx.h[4]);
-    write_word(@mutable out, 20, ctx.h[5]);
-    write_word(@mutable out, 24, ctx.h[6]);
-    write_word(@mutable out, 28, ctx.h[7]);
-    out
-
-    machine pad_zeros(ctx: @mutable Sha256Ctx) terminates? {
-        transition ctx.buf_len != 56 {
-            true -> step_pad(ctx),
-            _ -> {}
-        }
-    }
-    machine step_pad(ctx: @mutable Sha256Ctx) terminates? {
-        sha256_update_byte(ctx, 0);
-        transition { _ -> pad_zeros(ctx) }
-    }
-    machine write_word(out: @mutable Digest32, off: u64, w: u32)
-    requires off <= 28 terminates? {
-        out.bytes[off]     = ((w >> 24) & 255) as u8;
-        out.bytes[off + 1] = ((w >> 16) & 255) as u8;
-        out.bytes[off + 2] = ((w >> 8) & 255) as u8;
-        out.bytes[off + 3] = (w & 255) as u8;
-    }
+public machine blake3_final(ctx: @mutable Blake3Ctx) -> Digest32 terminates? {
+    Digest32 { bytes: |blake3|::finalize(@ctx.hasher) }
 }
 
 // --- Digest comparisons & hex verification ---
@@ -325,18 +129,18 @@ public machine digest_matches_hex(d: Digest32, hex64: @[u8]) -> bool terminates?
 
 // --- `PackageKeyIdentity` Computation for all 6 Lineage Families ---
 
-machine init_pkg_key_ctx(ctx: @mutable Sha256Ctx, pkg_name: @[u8], family_str: @[u8]) terminates? {
+machine init_pkg_key_ctx(ctx: @mutable Blake3Ctx, pkg_name: @[u8], family_str: @[u8]) terminates? {
     let prefix: [u8; 29] = "omega-package-key-identity-v1";
-    sha256_init(ctx);
-    sha256_update_field(ctx, @prefix[..]);
-    sha256_update_field(ctx, pkg_name);
-    sha256_update_field(ctx, family_str);
+    blake3_init(ctx);
+    blake3_update_field(ctx, @prefix[..]);
+    blake3_update_field(ctx, pkg_name);
+    blake3_update_field(ctx, family_str);
 }
 
-machine hash_port_decimal(ctx: @mutable Sha256Ctx, port: u16) terminates? {
+machine hash_port_decimal(ctx: @mutable Blake3Ctx, port: u16) terminates? {
     let mutable tmp: [u8; 5];
     let len: u64 = format_u16(port, @mutable tmp);
-    sha256_update_u64_be(ctx, len);
+    blake3_update_u64_be(ctx, len);
     emit_digits(ctx, @tmp, len, 0);
 
     machine format_u16(v: u16, buf: @mutable [u8; 5]) -> u64 terminates? {
@@ -381,15 +185,15 @@ machine hash_port_decimal(ctx: @mutable Sha256Ctx, port: u16) terminates? {
             transition { _ -> swap_loop(buf, lo + 1, n) }
         }
     }
-    machine emit_digits(ctx: @mutable Sha256Ctx, buf: @[u8; 5], len: u64, i: u64) terminates? {
+    machine emit_digits(ctx: @mutable Blake3Ctx, buf: @[u8; 5], len: u64, i: u64) terminates? {
         transition i < len && i < 5 {
             true -> step_e(ctx, buf, len, i),
             _ -> {}
         }
     }
-    machine step_e(ctx: @mutable Sha256Ctx, buf: @[u8; 5], len: u64, i: u64)
+    machine step_e(ctx: @mutable Blake3Ctx, buf: @[u8; 5], len: u64, i: u64)
     requires i < 5 terminates? {
-        sha256_update_byte(ctx, buf[i]);
+        blake3_update_byte(ctx, buf[i]);
         transition { _ -> emit_digits(ctx, buf, len, i + 1) }
     }
 }
@@ -401,11 +205,11 @@ public machine compute_key_github(pkg_name: @[u8], owner: @[u8], repo: @[u8]) ->
     }
     machine ok_gh(pkg_name: @[u8], owner: @[u8], repo: @[u8]) -> PackageKeyIdentity terminates? {
         let fam: [u8; 6] = "github";
-        let mutable ctx: Sha256Ctx;
+        let mutable ctx: Blake3Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
-        sha256_update_field(@mutable ctx, owner);
-        sha256_update_field(@mutable ctx, repo);
-        let d: Digest32 = sha256_final(@mutable ctx);
+        blake3_update_field(@mutable ctx, owner);
+        blake3_update_field(@mutable ctx, repo);
+        let d: Digest32 = blake3_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: LIN_GITHUB, err_code: 0, ok: true }
     }
     machine fail_key() -> PackageKeyIdentity terminates? {
@@ -421,10 +225,10 @@ public machine compute_key_gitlab(pkg_name: @[u8], repo_path: @[u8]) -> PackageK
     }
     machine ok_gl(pkg_name: @[u8], repo_path: @[u8]) -> PackageKeyIdentity terminates? {
         let fam: [u8; 6] = "gitlab";
-        let mutable ctx: Sha256Ctx;
+        let mutable ctx: Blake3Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
-        sha256_update_field(@mutable ctx, repo_path);
-        let d: Digest32 = sha256_final(@mutable ctx);
+        blake3_update_field(@mutable ctx, repo_path);
+        let d: Digest32 = blake3_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: LIN_GITLAB, err_code: 0, ok: true }
     }
     machine fail_key() -> PackageKeyIdentity terminates? {
@@ -453,34 +257,34 @@ public machine compute_key_git(
         let t_https: [u8; 5] = "https";
         let t_ssh: [u8; 7]   = "ssh-url";
         let t_scp: [u8; 8]   = "scp-like";
-        let mutable ctx: Sha256Ctx;
+        let mutable ctx: Blake3Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
         match transport {
-            0 -> sha256_update_field(@mutable ctx, @t_https[..]),
-            1 -> sha256_update_field(@mutable ctx, @t_ssh[..]),
-            _ -> sha256_update_field(@mutable ctx, @t_scp[..])
+            0 -> blake3_update_field(@mutable ctx, @t_https[..]),
+            1 -> blake3_update_field(@mutable ctx, @t_ssh[..]),
+            _ -> blake3_update_field(@mutable ctx, @t_scp[..])
         };
         match has_user {
             true -> {
-                sha256_update_byte(@mutable ctx, 1);
-                sha256_update_field(@mutable ctx, user);
+                blake3_update_byte(@mutable ctx, 1);
+                blake3_update_field(@mutable ctx, user);
             },
             _ -> {
-                sha256_update_byte(@mutable ctx, 0);
+                blake3_update_byte(@mutable ctx, 0);
             }
         };
-        sha256_update_field(@mutable ctx, host);
+        blake3_update_field(@mutable ctx, host);
         match has_port {
             true -> {
-                sha256_update_byte(@mutable ctx, 1);
+                blake3_update_byte(@mutable ctx, 1);
                 hash_port_decimal(@mutable ctx, port);
             },
             _ -> {
-                sha256_update_byte(@mutable ctx, 0);
+                blake3_update_byte(@mutable ctx, 0);
             }
         };
-        sha256_update_field(@mutable ctx, repo_path);
-        let d: Digest32 = sha256_final(@mutable ctx);
+        blake3_update_field(@mutable ctx, repo_path);
+        let d: Digest32 = blake3_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: LIN_GIT, err_code: 0, ok: true }
     }
     machine fail_key() -> PackageKeyIdentity terminates? {
@@ -499,15 +303,15 @@ public machine compute_key_digest_path(pkg_name: @[u8], family: u8, ctx_digest: 
         let f_ws: [u8; 9]  = "workspace";
         let f_ex: [u8; 14] = "external-local";
         let f_bu: [u8; 7]  = "bundled";
-        let mutable ctx: Sha256Ctx;
+        let mutable ctx: Blake3Ctx;
         match family {
             3 -> init_pkg_key_ctx(@mutable ctx, pkg_name, @f_ws[..]),
             4 -> init_pkg_key_ctx(@mutable ctx, pkg_name, @f_ex[..]),
             _ -> init_pkg_key_ctx(@mutable ctx, pkg_name, @f_bu[..])
         };
-        sha256_update_field(@mutable ctx, ctx_digest);
-        sha256_update_field(@mutable ctx, path);
-        let d: Digest32 = sha256_final(@mutable ctx);
+        blake3_update_field(@mutable ctx, ctx_digest);
+        blake3_update_field(@mutable ctx, path);
+        let d: Digest32 = blake3_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: family, err_code: 0, ok: true }
     }
     machine fail_key(family: u8) -> PackageKeyIdentity terminates? {

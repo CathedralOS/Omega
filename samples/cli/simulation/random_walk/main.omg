@@ -14,23 +14,11 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: @
 
-domain [u8]::Utf8
-requires
-    valid_utf8(self);
-domain [u8; 24]::Utf8
-requires
-    valid_utf8(self);
-domain [u8; 3]::Utf8
-requires
-    valid_utf8(self);
-domain [u8; 2]::Utf8
-requires
-    valid_utf8(self);
 data Main {
-    grid: [i32; 288] in |numeric_policy|::Wrapping; // 24 x 12 visited trail
-    home: [u8; 3] in Utf8;
-    line: [u8; 24] in Utf8;
-    chars: [u8; 2] in Utf8;       // " *" empty / trail
+    grid: [i32; 288]; // 24 x 12 visited trail
+    home: [u8; 3];
+    line: [u8; 24];
+    chars: [u8; 2];       // " *" empty / trail
     st: u32 in |numeric_policy|::Wrapping;          // xorshift state
     sc: u32 in |numeric_policy|::Wrapping;          // shift scratch
     dir: u32 in |numeric_policy|::Wrapping;         // 0=up 1=down 2=left 3=right
@@ -41,96 +29,115 @@ data Main {
     gen: i32 in |numeric_policy|::Wrapping;
     ry: i32 in |numeric_policy|::Wrapping;
     cx: i32 in |numeric_policy|::Wrapping;
-    v: i32 in |numeric_policy|::Wrapping;
+    v: i32;
     glyph: u8;
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("random_walk: a pseudo-random walker wanders a 24x12 grid leaving a trail");
-    main.px = 12;
-    main.py = 6;
-    main.st = 2463534242; // a well-mixed xorshift seed
+    main.px = 12 as + |numeric_policy|::Wrapping;
+    main.py = 6 as + |numeric_policy|::Wrapping;
+    main.st = 2463534242 as + |numeric_policy|::Wrapping; // a well-mixed xorshift seed
     main.chars = " *";
     main.home = "XXX";
     main.home[0] = 27;
     main.home[1] = 91;
     main.home[2] = 72;
     main.line = "                        ";
-    main.k = 0;
+    main.k = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? clear(main) }
 
-    machine clear(main: @mutable Main) blocks? {
-        transition main.k >= 0 && main.k < 288 { true -> blocks? clear_cell(main), _ -> blocks? begin(main) }
+    machine clear(main: @mutable Main) terminates? blocks? {
+        let k: i32 = main.k as - |numeric_policy|::Wrapping;
+        transition k >= 0 && k < 288 { true -> blocks? clear_cell(main, k), _ -> blocks? begin(main) }
     }
-    machine clear_cell(main: @mutable Main) blocks? {
-        main.grid[main.k] = 0;
+    machine clear_cell(main: @mutable Main, k: i32) terminates? blocks?
+        requires 0 <= k && k < 288
+    {
+        main.grid[k] = 0;
         main.k = main.k + 1;
         transition { _ -> blocks? clear(main) }
     }
-    machine begin(main: @mutable Main) blocks? {
+    machine begin(main: @mutable Main) terminates? blocks? {
         main.flat = main.py * 24 + main.px;
-        main.gen = 0;
-        transition main.flat >= 0 && main.flat < 288 { true -> blocks? begin_mark(main), _ -> blocks? bad(main) }
+        main.gen = 0 as + |numeric_policy|::Wrapping;
+        let flat: i32 = main.flat as - |numeric_policy|::Wrapping;
+        transition flat >= 0 && flat < 288 { true -> blocks? begin_mark(main, flat), _ -> blocks? bad(main) }
     }
-    machine begin_mark(main: @mutable Main) blocks? {
-        main.grid[main.flat] = 1;
+    machine begin_mark(main: @mutable Main, flat: i32) terminates? blocks?
+        requires 0 <= flat && flat < 288
+    {
+        main.grid[flat] = 1;
         transition { _ -> blocks? show(main) }
     }
 
     // --- render trail + walker in place ---
-    machine show(main: @mutable Main) blocks? {
-        |console|::Console::write(main.home);
-        main.ry = 0;
+    machine show(main: @mutable Main) terminates? blocks? {
+        |console|::Console::write(@main.home[..]);
+        main.ry = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? show_row(main) }
     }
-    machine show_row(main: @mutable Main) blocks? {
+    machine show_row(main: @mutable Main) terminates? blocks? {
         transition main.ry >= 0 && main.ry < 12 { true -> blocks? show_col_init(main), _ -> blocks? show_done(main) }
     }
-    machine show_col_init(main: @mutable Main) blocks? {
-        main.cx = 0;
+    machine show_col_init(main: @mutable Main) terminates? blocks? {
+        main.cx = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? show_col(main) }
     }
-    machine show_col(main: @mutable Main) blocks? {
-        transition main.cx >= 0 && main.cx < 24 { true -> blocks? show_cell(main), _ -> blocks? emit_row(main) }
+    machine show_col(main: @mutable Main) terminates? blocks? {
+        let cx: i32 = main.cx as - |numeric_policy|::Wrapping;
+        transition cx >= 0 && cx < 24 { true -> blocks? show_cell(main, cx), _ -> blocks? emit_row(main) }
     }
-    machine show_cell(main: @mutable Main) blocks? {
-        transition main.ry == main.py && main.cx == main.px { true -> blocks? put_at(main), _ -> blocks? put_trail(main) }
+    machine show_cell(main: @mutable Main, cx: i32) terminates? blocks?
+        requires 0 <= cx && cx < 24
+    {
+        transition main.ry == main.py && main.cx == main.px { true -> blocks? put_at(main, cx), _ -> blocks? put_trail(main, cx) }
     }
-    machine put_at(main: @mutable Main) blocks? {
-        main.line[main.cx] = 64; // '@'
+    machine put_at(main: @mutable Main, cx: i32) terminates? blocks?
+        requires 0 <= cx && cx < 24
+    {
+        main.line[cx] = 64; // '@'
         main.cx = main.cx + 1;
         transition { _ -> blocks? show_col(main) }
     }
-    machine put_trail(main: @mutable Main) blocks? {
+    machine put_trail(main: @mutable Main, cx: i32) terminates? blocks?
+        requires 0 <= cx && cx < 24
+    {
         main.flat = main.ry * 24 + main.cx;
-        transition main.flat >= 0 && main.flat < 288 { true -> put_trail_w(main), _ -> blocks? bad(main) }
+        let flat: i32 = main.flat as - |numeric_policy|::Wrapping;
+        transition flat >= 0 && flat < 288 { true -> blocks? put_trail_w(main, cx, flat), _ -> blocks? bad(main) }
     }
-    machine put_trail_w(main: @mutable Main) blocks? {
-        main.v = main.grid[main.flat];
-        transition main.v >= 0 && main.v < 2 { true -> put_trail_g(main), _ -> blocks? bad(main) }
+    machine put_trail_w(main: @mutable Main, cx: i32, flat: i32) terminates? blocks?
+        requires 0 <= cx && cx < 24 && 0 <= flat && flat < 288
+    {
+        let v: i32 = main.grid[flat];
+        main.v = v;
+        transition v >= 0 && v < 2 { true -> blocks? put_trail_g(main, cx, v), _ -> blocks? bad(main) }
     }
-    machine put_trail_g(main: @mutable Main) blocks? {
-        main.glyph = main.chars[main.v];
-        main.line[main.cx] = main.glyph;
+    machine put_trail_g(main: @mutable Main, cx: i32, v: i32) terminates? blocks?
+        requires 0 <= cx && cx < 24 && 0 <= v && v < 2
+    {
+        main.glyph = main.chars[v];
+        main.line[cx] = main.glyph;
         main.cx = main.cx + 1;
         transition { _ -> blocks? show_col(main) }
     }
-    machine emit_row(main: @mutable Main) blocks? {
-        |console|::Console::write_line(main.line);
+    machine emit_row(main: @mutable Main) terminates? blocks? {
+        |console|::Console::write_line(@main.line[..]);
         main.ry = main.ry + 1;
         transition { _ -> blocks? show_row(main) }
     }
-    machine show_done(main: @mutable Main) blocks? {
+    machine show_done(main: @mutable Main) terminates? blocks? {
         blocks? |clock|::Clock::sleep(90);
-        transition { _ -> step(main) }
+        transition { _ -> blocks? step(main) }
     }
 
     // --- advance the walk one random step ---
-    machine step(main: @mutable Main) {
-        transition main.gen < 70 { true -> advance(main), _ -> finish(main) }
+    machine step(main: @mutable Main) terminates? blocks? {
+        transition main.gen < 70 { true -> blocks? advance(main), _ -> blocks? finish(main) }
     }
-    machine advance(main: @mutable Main) {
+    machine advance(main: @mutable Main) terminates? blocks? {
         main.sc = main.st << 13;
         main.st = main.st ^ main.sc;
         main.sc = main.st >> 17;
@@ -138,62 +145,65 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         main.sc = main.st << 5;
         main.st = main.st ^ main.sc;
         main.dir = main.st % 4;
-        transition { _ -> move(main) }
+        transition { _ -> blocks? move(main) }
     }
-    machine move(main: @mutable Main) {
-        transition main.dir == 0 { true -> go_up(main), _ -> move1(main) }
+    machine move(main: @mutable Main) terminates? blocks? {
+        transition main.dir == 0 { true -> blocks? go_up(main), _ -> blocks? move1(main) }
     }
-    machine move1(main: @mutable Main) {
-        transition main.dir == 1 { true -> go_down(main), _ -> move2(main) }
+    machine move1(main: @mutable Main) terminates? blocks? {
+        transition main.dir == 1 { true -> blocks? go_down(main), _ -> blocks? move2(main) }
     }
-    machine move2(main: @mutable Main) {
-        transition main.dir == 2 { true -> go_left(main), _ -> go_right(main) }
+    machine move2(main: @mutable Main) terminates? blocks? {
+        transition main.dir == 2 { true -> blocks? go_left(main), _ -> blocks? go_right(main) }
     }
-    machine go_up(main: @mutable Main) {
-        transition main.py > 0 { true -> up_w(main), _ -> mark(main) }
+    machine go_up(main: @mutable Main) terminates? blocks? {
+        transition main.py > 0 { true -> blocks? up_w(main), _ -> blocks? mark(main) }
     }
-    machine up_w(main: @mutable Main) {
+    machine up_w(main: @mutable Main) terminates? blocks? {
         main.py = main.py - 1;
-        transition { _ -> mark(main) }
+        transition { _ -> blocks? mark(main) }
     }
-    machine go_down(main: @mutable Main) {
-        transition main.py < 11 { true -> down_w(main), _ -> mark(main) }
+    machine go_down(main: @mutable Main) terminates? blocks? {
+        transition main.py < 11 { true -> blocks? down_w(main), _ -> blocks? mark(main) }
     }
-    machine down_w(main: @mutable Main) {
+    machine down_w(main: @mutable Main) terminates? blocks? {
         main.py = main.py + 1;
-        transition { _ -> mark(main) }
+        transition { _ -> blocks? mark(main) }
     }
-    machine go_left(main: @mutable Main) {
-        transition main.px > 0 { true -> left_w(main), _ -> mark(main) }
+    machine go_left(main: @mutable Main) terminates? blocks? {
+        transition main.px > 0 { true -> blocks? left_w(main), _ -> blocks? mark(main) }
     }
-    machine left_w(main: @mutable Main) {
+    machine left_w(main: @mutable Main) terminates? blocks? {
         main.px = main.px - 1;
-        transition { _ -> mark(main) }
+        transition { _ -> blocks? mark(main) }
     }
-    machine go_right(main: @mutable Main) {
-        transition main.px < 23 { true -> right_w(main), _ -> mark(main) }
+    machine go_right(main: @mutable Main) terminates? blocks? {
+        transition main.px < 23 { true -> blocks? right_w(main), _ -> blocks? mark(main) }
     }
-    machine right_w(main: @mutable Main) {
+    machine right_w(main: @mutable Main) terminates? blocks? {
         main.px = main.px + 1;
-        transition { _ -> mark(main) }
+        transition { _ -> blocks? mark(main) }
     }
-    machine mark(main: @mutable Main) blocks? {
+    machine mark(main: @mutable Main) terminates? blocks? {
         main.flat = main.py * 24 + main.px;
         main.gen = main.gen + 1;
-        transition main.flat >= 0 && main.flat < 288 { true -> mark_w(main), _ -> blocks? bad(main) }
+        let flat: i32 = main.flat as - |numeric_policy|::Wrapping;
+        transition flat >= 0 && flat < 288 { true -> blocks? mark_w(main, flat), _ -> blocks? bad(main) }
     }
-    machine mark_w(main: @mutable Main) blocks? {
-        main.grid[main.flat] = 1;
+    machine mark_w(main: @mutable Main, flat: i32) terminates? blocks?
+        requires 0 <= flat && flat < 288
+    {
+        main.grid[flat] = 1;
         transition { _ -> blocks? show(main) }
     }
 
-    machine finish(main: @mutable Main) blocks? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: 70 random steps walked and rendered (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: grid index out of bounds guard tripped (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -202,7 +212,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

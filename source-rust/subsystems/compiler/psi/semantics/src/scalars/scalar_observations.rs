@@ -12,9 +12,8 @@ use terminal_psi::{
     StructuralTypeShape,
 };
 
-/// A read returns the immutable value of its exact catalog application.
-/// This supplies no numeric measurement: layout and evaluation still owe
-/// their own admission. The declaration fixes the result's carrier.
+/// Returns the equality linking a `ReadScalarApplication` result to its
+/// catalog application (without supplying any target-specific numeric value).
 pub fn scalar_application_read_equation(
     applications: &ScalarApplications,
     operation: &Operation,
@@ -40,10 +39,8 @@ pub fn scalar_application_read_equation(
     )))
 }
 
-/// Every valid data carrier has a positive power-of-two alignment on every
-/// target (`align_of::<T>() >= 1`). This supplies no target-specific layout
-/// number; concrete sizes and stronger alignments stay deferred to target
-/// installation.
+/// Returns `align_of::<T>() >= 1` for layout alignment observations; concrete
+/// sizes and stronger alignments are deferred to target layout.
 pub fn layout_observation_bound(
     applications: &ScalarApplications,
     subject: &ScalarTerm,
@@ -76,8 +73,8 @@ pub fn layout_observation_bound(
     ))
 }
 
-/// The source path identifies the array whose declared element count a read returns.
-/// A nested selector is still part of the operation and carries its own bounds proof.
+/// Returns the declared length of the fixed array referenced by `operation`.
+/// Nested runtime indices still carry their own bounds checks.
 pub fn fixed_array_length<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     machine: &terminal_psi::TerminalMachine,
@@ -107,12 +104,9 @@ pub fn fixed_array_length<'a>(
     }
 }
 
-/// Every observation returns a positive guarantee bounded above by the
-/// location's declared alignment cap when that cap is target independent.
-/// A fresh inline allocation (including a whole-collection view or direct
-/// reference to one) additionally proves the alignment shared by its base,
-/// offset and selected carrier. An arbitrary borrowed referent or
-/// representation view has no lower bound above one.
+/// Returns the target-independent alignment bounds for a `StorageAlignment`
+/// operation: always `>= 1`, bounded above by the declared alignment cap when
+/// target-independent, and tighter for fresh inline allocations.
 pub fn storage_alignment_fact(
     types: &[StructuralTypeDeclaration],
     machine: &terminal_psi::TerminalMachine,
@@ -133,9 +127,8 @@ pub fn storage_alignment_fact(
     Ok(storage_alignment_proposition(subject, minimum, maximum))
 }
 
-/// Target-independent `(minimum, maximum)` bounds for a `StorageAlignment`
-/// observation. `minimum` is at least `1`; `maximum` is `Some(cap)` when the
-/// declared region's alignment cap does not depend on target carrier sizes.
+/// Target-independent `(minimum, maximum)` alignment bounds (`minimum >= 1`;
+/// `maximum` is `Some(cap)` when independent of target type sizes).
 pub fn storage_alignment_bounds(
     types: &[StructuralTypeDeclaration],
     machine: &terminal_psi::TerminalMachine,
@@ -191,14 +184,12 @@ fn storage_alignment_proposition(
     Some(Proposition::Conjunction(vec![lower, upper]))
 }
 
-/// The lower bound of a location alignment, intrinsic to every admitted
-/// observation. A fresh allocation can establish a stronger lower bound.
+/// Lower bound (`>= 1` or stronger for a fresh allocation) on alignment.
 fn storage_alignment_lower_bound(subject: ScalarTerm, minimum: Option<u64>) -> Option<Proposition> {
     storage_alignment_proposition(subject, minimum.unwrap_or(1), None)
 }
 
-/// The fact about the value of a formed structural observation, including
-/// when contract formation has given the observation a local scalar name.
+/// Returns the intrinsic lower bound for a structural read (currently alignment `>= 1`).
 pub fn structural_observation_bound(
     path: &[ScalarReadProjection],
     subject: &ScalarTerm,
@@ -209,9 +200,8 @@ pub fn structural_observation_bound(
     }
 }
 
-/// Target-independent upper bound (`subject <= cap`) for a formed contract
-/// alignment observation (`align_of(view)`), matching the runtime cap both
-/// engines enforce.
+/// Target-independent upper bound (`subject <= cap`) for `align_of(view)`,
+/// matching the runtime cap enforced by both engines.
 pub fn structural_observation_upper_bound(
     types: &[StructuralTypeDeclaration],
     root: StructuralTypeId,
@@ -271,8 +261,8 @@ pub fn structural_observation_upper_bound(
     ))
 }
 
-/// An exact live alignment is known when the fresh allocation's guaranteed
-/// base and offset meet the same cap used by the selected location view.
+/// Returns the exact alignment when a fresh inline allocation's lower and
+/// upper bounds are equal.
 pub fn known_storage_alignment(
     types: &[StructuralTypeDeclaration],
     machine: &terminal_psi::TerminalMachine,
@@ -318,6 +308,7 @@ fn descriptor_place_is_immutable(
                         AccessOperation::Write
                             | AccessOperation::CompoundMutation
                             | AccessOperation::Take
+                            | AccessOperation::Swap
                     )
                 )
             {
@@ -437,8 +428,8 @@ fn fresh_inline_alignment(
                 let mut geometry = crate::ReferenceStorageGeometry::new(types.iter(), |id| {
                     Err(crate::StorageGeometryError::UnresolvedExtent(id))
                 });
-                // A cap is not a floor. Only a real contiguous region inside this
-                // fresh, aligned allocation establishes the base-and-offset guarantee.
+                // Only a contiguous region inside a fresh aligned allocation
+                // establishes a lower bound; the cap alone is not a floor.
                 let (_, base_alignment) = geometry.layout(root).ok()?;
                 let guarantee = geometry
                     .region(root, &current_path)?
@@ -467,8 +458,8 @@ pub fn structural_read_scalar_type<'a>(
     structural_read_type_with_extents(types, root, path, |_, _| ())
 }
 
-/// Report the declared extent at each indexed projection. A view's current
-/// length is a storage observation; its capacity cannot establish a bound.
+/// Resolves a structural read's scalar type and reports each indexed array's
+/// declared length (`None` for views, whose length is dynamic).
 pub fn structural_read_type_with_extents<'a>(
     types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
@@ -478,16 +469,35 @@ pub fn structural_read_type_with_extents<'a>(
     structural_read_type_with_crossings(types, root, path, indexed, |_, _| ())
 }
 
-/// As `structural_read_type_with_extents`, also reporting the position and
-/// access of the stored reference at each `Referent` crossing, so a reader can tell a
-/// referent no one may write from one behind an exclusive reference.
+/// Like `structural_read_type_with_extents`, also reporting each `Referent`
+/// crossing's position and borrow access.
 pub fn structural_read_type_with_crossings<'a>(
+    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+    path: &[ScalarReadProjection],
+    indexed: impl FnMut(usize, Option<terminal_psi::ArrayExtent>),
+    crossed: impl FnMut(usize, StructuralAccess),
+) -> Option<ScalarType> {
+    scalar_read_endpoint(types, root, path, indexed, crossed).map(|(scalar, _)| scalar)
+}
+
+/// Returns the primitive scalar storage type reached by a borrowed path
+/// (`None` for computed observations like view length).
+pub fn indexed_borrowed_scalar_declaration<'a>(
+    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+    path: &[ScalarReadProjection],
+) -> Option<StructuralTypeId> {
+    scalar_read_endpoint(types, root, path, |_, _| (), |_, _| ())?.1
+}
+
+fn scalar_read_endpoint<'a>(
     types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
     path: &[ScalarReadProjection],
     mut indexed: impl FnMut(usize, Option<terminal_psi::ArrayExtent>),
     mut crossed: impl FnMut(usize, StructuralAccess),
-) -> Option<ScalarType> {
+) -> Option<(ScalarType, Option<StructuralTypeId>)> {
     let declaration = |identity| {
         let mut matches = types.clone().filter(|candidate| candidate.id == identity);
         let found = matches.next()?;
@@ -505,8 +515,9 @@ pub fn structural_read_type_with_crossings<'a>(
                 if let Target::Declaration(root) = target {
                     declaration(root)?;
                 }
-                return Some(ScalarType::Integer(
-                    IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
+                return Some((
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).ok()?),
+                    None,
                 ));
             }
             ScalarReadProjection::Extent => {
@@ -571,8 +582,7 @@ pub fn structural_read_type_with_crossings<'a>(
                 let Target::Declaration(root) = target else {
                     return None;
                 };
-                let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-                    &declaration(root)?.shape
+                let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &declaration(root)?.shape
                 else {
                     return None;
                 };
@@ -630,9 +640,8 @@ pub fn structural_read_type_with_crossings<'a>(
                         if index.scalar_type().as_integer()?.is_address() {
                             return None;
                         }
-                        // Bounds on a scalar-term selector are a contract
-                        // formation proof obligation (`0 <= index < length`),
-                        // not a structural type rejection.
+                        // Dynamic index bounds (`0 <= index < length`) are checked
+                        // as contract proof checks, not structural type errors.
                         None
                     }
                     _ => unreachable!(),
@@ -693,9 +702,9 @@ pub fn structural_read_type_with_crossings<'a>(
         return None;
     }
     match target {
-        Target::Scalar(scalar) => Some(scalar),
+        Target::Scalar(scalar) => Some((scalar, None)),
         Target::Declaration(root) => match declaration(root)?.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
+            StructuralTypeShape::PrimitiveScalar(scalar) => Some((scalar, Some(root))),
             _ => None,
         },
         Target::Bytes(_) => None,

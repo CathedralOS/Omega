@@ -77,6 +77,7 @@ impl Program<'_> {
                 context,
                 &self.services,
                 bindings,
+                self.applied_reach.clone(),
                 catalog,
             )?
         };
@@ -253,10 +254,76 @@ impl<'t> Program<'t> {
         else {
             return Ok(crate::Ceiling::Inferred);
         };
-        let mut services = sources
-            .into_iter()
-            .map(|source| self.applied_source_service(caller, source))
-            .collect::<Checked<Vec<_>>>()?;
+        // A generic machine read at a call's type arguments publishes its
+        // row at those arguments: `forward::<field::Value>` reaches
+        // `Identity<field::Value>`, not `Identity<forward::Value>`
+        // (wiki/spec/language/effects.md#boundary-services-with-parameters).
+        // The application's bindings are the innermost source frame.
+        let arguments = self
+            .source_scope
+            .substitutions
+            .iter()
+            .copied()
+            .filter(|(binder, _)| {
+                self.typed
+                    .declaration_type_parameters(owner)
+                    .iter()
+                    .any(|parameter| parameter.symbol == *binder)
+            })
+            .collect::<Vec<_>>();
+        let mut services = Vec::with_capacity(sources.len());
+        for source in sources {
+            if arguments.is_empty() {
+                services.push(self.applied_source_service(caller, source)?);
+                continue;
+            }
+            let typed = self.typed;
+            // Each enclosing frame closes the actuals the frame inside it
+            // wrote: `relay::<forward::Value, Other>` read inside
+            // `forward::<field::Value>` reaches `Identity<field::Value>`.
+            let mut scope = typed
+                .service_reach_scope(source)
+                .and_then(|scope| scope.under_invocation(typed, owner, owner, &arguments, &[]));
+            let mut frame = self.source_scope.parent.as_deref();
+            while let Some(current) = frame {
+                if let Some((binder, actual)) = current.substitutions.first() {
+                    // The frame binds its declaration's parameters to
+                    // actuals written in the declaration that called it.
+                    let declaration = typed.symbols.get(*binder).parent;
+                    let written = typed.type_reference_table.operand_lifetime_owner(*actual);
+                    let written = if written.is_valid() {
+                        written
+                    } else {
+                        declaration
+                    };
+                    scope = scope.and_then(|scope| {
+                        scope.under_invocation(
+                            typed,
+                            declaration,
+                            written,
+                            &current.substitutions,
+                            &[],
+                        )
+                    });
+                }
+                frame = current.parent.as_deref();
+            }
+            let scope = scope.ok_or_else(|| {
+                unavailable(
+                    caller,
+                    "applied service reach lost its call's type arguments".to_owned(),
+                )
+            })?;
+            let service = self.service(caller, scope)?;
+            if !self
+                .applied_reach
+                .iter()
+                .any(|row| row.0 == caller && row.1 == source)
+            {
+                self.applied_reach.push((caller, source, service));
+            }
+            services.push(service);
+        }
         services.sort_unstable();
         services.dedup();
         Ok(crate::Ceiling::Authored(services))

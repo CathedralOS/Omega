@@ -12,17 +12,17 @@ machine start<'back>(bytes: @'back mutable [u8]) -> Ready<'back> crashes? Trap {
     }
 }
 machine write_back(bytes: @mutable [u8]) crashes? Trap { bytes[65535] = 1u8; }
-machine finish<'back>(owner: Ready<'back>) blocks? crashes? Abort crashes? Trap {
+machine finish<'back>(owner: Ready<'back>) blocks? crashes? Abort crashes? Trap terminates? {
     match blocks? |activation|::step_fixed::<u8, u8, worker>(move owner) {
         |activation|::ActivationStep::Returned { value, retained } -> write_back(retained),
         |activation|::ActivationStep::Parked { owner as parked } -> fail()
     }
 }
-machine exercise<'back>(bytes: @'back mutable [u8]) blocks? crashes? Abort crashes? Trap {
+machine exercise<'back>(bytes: @'back mutable [u8]) blocks? crashes? Abort crashes? Trap terminates? {
     let ready: Ready<'back> = start(bytes);
     blocks? finish(move ready);
 }
-machine main() blocks? crashes? Abort crashes? Trap {
+machine main() blocks? crashes? Abort crashes? Trap terminates? {
     let mutable stack: [u8; 65537];
     blocks? exercise(@mutable stack[1u64..65537u64]);
 }

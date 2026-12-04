@@ -1,0 +1,176 @@
+//! Parse captured files into an invocation's source forest. Fresh and retained
+//! files enter the same ordered batch before any pages are appended.
+
+mod batch;
+mod import_advisories;
+mod parsed_files;
+pub use import_advisories::FileImportAdvisories;
+pub use parsed_files::{
+    ParsedSourceBatch, ParsedSourceSummary, RetainedSourceParse, SourceImport, SourceImportTarget,
+    SourceItems, SourceSyntax,
+};
+
+use artifacts::compile_timings::CompileTimings;
+use batch::Layout;
+use diagnostics::{Diagnostic, DriverRefusalKind};
+use source_files::{LoadedSource, LoadedSources};
+use syntax_trees::{ParsedSources, ParsedUnit, SyntaxTrees};
+
+/// Admitted file identities and their immutable parser output for one compilation.
+#[derive(Default)]
+pub struct CompilationSources {
+    pub admission: crate::source_inputs::SourceCatalogue,
+    parsed: std::collections::HashMap<std::path::PathBuf, std::sync::Arc<RetainedSourceParse>>,
+}
+
+impl CompilationSources {
+    pub fn retain_parse(
+        &mut self,
+        path: &std::path::Path,
+        unit: &std::sync::Arc<RetainedSourceParse>,
+    ) {
+        self.parsed.insert(path.to_owned(), unit.clone());
+    }
+
+    /// Different stages supply their own origins, roots and bindings. Only a
+    /// file's syntax can move between them on the strength of identical bytes.
+    pub fn parsed_units(
+        &mut self,
+        files: &[LoadedSource],
+        timings: &mut CompileTimings,
+    ) -> Result<Vec<std::sync::Arc<RetainedSourceParse>>, Vec<Diagnostic>> {
+        let retained = |file: &LoadedSource| {
+            self.parsed
+                .get(&file.path)
+                .filter(|unit| unit.unit.source == file.source)
+                .cloned()
+        };
+        let mut units: Vec<_> = files.iter().map(retained).collect();
+        let missing: Vec<_> = units
+            .iter()
+            .enumerate()
+            .filter_map(|(i, unit)| unit.is_none().then_some(i))
+            .collect();
+        if !missing.is_empty() {
+            let inputs = missing
+                .iter()
+                .map(|&i| LoadedSource {
+                    source_id: source_text::SourceId(usize::MAX - i),
+                    ..files[i].clone()
+                })
+                .collect();
+            for (i, unit) in missing
+                .into_iter()
+                .zip(SourceInput(inputs).into_parsed_units(timings)?)
+            {
+                let unit = std::sync::Arc::new(unit);
+                self.parsed.insert(files[i].path.clone(), unit.clone());
+                units[i] = Some(unit);
+            }
+        }
+        Ok(units
+            .into_iter()
+            .map(|unit| unit.expect("each source has its parsed unit"))
+            .collect())
+    }
+}
+
+pub struct SourceInput(pub LoadedSources);
+
+impl SourceInput {
+    pub fn append(
+        self,
+        syntax: &mut SourceSyntax,
+        timings: &mut CompileTimings,
+    ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
+        let parsed = self.append_pages(&mut syntax.trees, Layout::Shared, timings)?;
+        Ok(syntax.retain_batch(parsed))
+    }
+
+    pub fn append_reusing<'unit>(
+        self,
+        syntax: &mut SourceSyntax,
+        timings: &mut CompileTimings,
+        mut retained: impl FnMut(&LoadedSource) -> Option<&'unit RetainedSourceParse>,
+    ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
+        let files = self.0.sources.span_or_empty(self.0.batch);
+        let units: Vec<_> = files
+            .iter()
+            .map(|file| {
+                retained(file)
+                    .map(|record| &record.unit)
+                    .filter(|unit| unit.source == file.source)
+            })
+            .collect();
+        let layout = if units.iter().any(Option::is_some) {
+            Layout::Reuse(&units)
+        } else {
+            Layout::Shared
+        };
+        let parsed = self.append_pages(&mut syntax.trees, layout, timings)?;
+        Ok(syntax.retain_batch(parsed))
+    }
+
+    fn append_pages(
+        self,
+        syntax: &mut SyntaxTrees,
+        layout: Layout<'_>,
+        timings: &mut CompileTimings,
+    ) -> Result<ParsedSources, Vec<Diagnostic>> {
+        let first_page = u32::try_from(syntax.page_count())
+            .ok()
+            .and_then(|count| count.checked_add(1))
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error("syntax page identity overflow")
+                        .with_refusal_kind(DriverRefusalKind::SourcePageOverflow),
+                ]
+            })?;
+        let (pages, parsed) = self.parse_batch(first_page, layout, timings)?;
+        for page in pages {
+            syntax.adopt_page(page);
+        }
+        Ok(parsed)
+    }
+
+    /// Capture each file with the roots it owns, ready for later admission.
+    pub fn into_parsed_units(
+        self,
+        timings: &mut CompileTimings,
+    ) -> Result<Vec<RetainedSourceParse>, Vec<Diagnostic>> {
+        let (pages, mut sources) = self.parse_batch(1, Layout::Independent, timings)?;
+        let records = sources.sources.span_mut_or_empty(sources.batch);
+        if records.len() != pages.len() {
+            return Err(vec![
+                Diagnostic::error("independent parse lost the page of a source")
+                    .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
+            ]);
+        }
+        Ok(pages
+            .into_iter()
+            .zip(records)
+            .map(|(syntax, source)| RetainedSourceParse {
+                unit: ParsedUnit {
+                    syntax,
+                    source: source.source.clone(),
+                    root_items: std::mem::take(&mut source.root_items),
+                    import_root_range: source.import_root_range.clone(),
+                },
+            })
+            .collect())
+    }
+
+    fn parse_batch(
+        self,
+        first_page: u32,
+        layout: Layout<'_>,
+        timings: &mut CompileTimings,
+    ) -> Result<(Vec<SyntaxTrees>, ParsedSources), Vec<Diagnostic>> {
+        batch::parse(self.0, first_page, layout, timings)
+    }
+}
+
+#[cfg(test)]
+mod reused_sources;
+#[cfg(test)]
+mod tests;

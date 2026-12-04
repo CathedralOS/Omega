@@ -467,6 +467,7 @@ impl Program<'_> {
         expression: ExpressionHandle,
         literal: &TableStructLiteral,
         source: SourceOrigin,
+        mutable_destination: bool,
     ) -> Checked<Expression> {
         let expected = self.expected.take();
         let unserved = |what| refuse_at(id, Unserved::Expression(what));
@@ -666,23 +667,73 @@ impl Program<'_> {
         }
         // No zero value stands in for an erased term: "there is no general
         // implicit inhabitance or default-value search".
+        // `data_and_literals.md`, "Explicit field omission": a literal without
+        // `..` supplies every ordinary runtime field, so an omission without
+        // the marker is a rejection of the program, not an unjudged form.
+        let missing = |present: &[bool]| {
+            present
+                .iter()
+                .zip(&names)
+                .filter(|(present, _)| !**present)
+                .map(|(_, name)| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        // An omitted erased field whose type has one reachable nullary
+        // constructor is supplied by it, with or without `..`
+        // (data_and_literals.md: "That rule does not require or derive
+        // from `..`").
+        for (slot, position) in erased.iter().enumerate() {
+            if !erased_seen[slot] && self.erased_field_determined(id, record, *position)? {
+                erased_seen[slot] = true;
+            }
+        }
         if erased_seen.contains(&false) {
             return Err(if literal.zero_omitted_fields {
                 unserved("record literal that leaves an erased field to `..`")
             } else {
-                typing("record literal misses a field")
+                crate::reject(
+                    id,
+                    source,
+                    "this literal omits an erased field: a literal supplies every field, no \
+                     zero value stands in for an erased term, and only a type with exactly one \
+                     constructor, taking no fields, supplies its own",
+                )
             });
         }
-        if seen.contains(&false) {
+        let has_omissions = seen.contains(&false);
+        let mutable_omission =
+            (mutable_destination && literal.zero_omitted_fields && has_omissions)
+                .then_some(fields.len());
+        if has_omissions {
             if !literal.zero_omitted_fields {
-                return Err(typing("record literal misses a field"));
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!(
+                        "this literal omits {}: a literal without `..` supplies every runtime \
+                         field, so supply them or end the literal with `..` to request zero \
+                         values",
+                        missing(&seen)
+                    ),
+                ));
             }
-            // Authored operands stay in their original evaluation order. Each
-            // missing operand is an ordinary zero value, and the final record
-            // or selected case still owes its complete default domain.
+            // Evaluate authored fields first. A mutable literal leaves a slot
+            // without an operand only when the declared type has no zero value.
             for (position, (present, field_type)) in seen.iter().zip(&declared).enumerate() {
                 if !present {
-                    let zero = self.zero_value(id, *field_type, Some(&names[position]), source)?;
+                    if mutable_omission.is_some()
+                        && !self.has_zero_representation(id, *field_type)?
+                    {
+                        continue;
+                    }
+                    let zero = self.field_zero(
+                        id,
+                        *field_type,
+                        Some(&names[position]),
+                        source,
+                        mutable_omission.is_some(),
+                    )?;
                     fields.push((position, zero));
                 }
             }
@@ -718,11 +769,13 @@ impl Program<'_> {
             call_context: None,
             kind: match case {
                 None => ExpressionKind::Record {
+                    mutable_omission,
                     package_witnesses,
                     fields,
                     erased: erased_terms,
                 },
                 Some(case) => ExpressionKind::Case {
+                    mutable_omission,
                     case,
                     fields,
                     erased: erased_terms,

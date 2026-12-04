@@ -1,0 +1,183 @@
+// A child contributes every boundary ancestor to its reach. Store the graph
+// once in reverse so a query for one ancestor visits each descendant once.
+data OmegaServiceParentEdge {
+    child: i32;
+    next: i32;
+}
+data OmegaServiceParents {
+    children: [i32; 4096];
+    pending: [i32; 4096];
+    visited: [i32; 4096];
+    work: [i32; 4096];
+    edges: [OmegaServiceParentEdge; 16384];
+    count: i32;
+    query: i32;
+}
+
+machine OmegaServiceParents::reset(@mutable self, services: i32) {
+    self.count = 0;
+    self.query = -1;
+    transition true { true -> clear(0) }
+    machine clear(index: i32) {
+        transition index < services { true -> slot(index) _ -> return }
+    }
+    machine slot(index: i32) {
+        self.children[index] = -1;
+        self.pending[index] = 0;
+        self.visited[index] = -1;
+        transition true { true -> clear(index + 1) }
+    }
+}
+
+machine OmegaServiceParents::add(@mutable self, child: i32, parent: i32) -> i32 {
+    transition self.count < 16384 { true -> insert() _ -> return 0 }
+    machine insert() {
+        self.edges[self.count].child = child;
+        self.edges[self.count].next = self.children[parent];
+        self.children[parent] = self.count;
+        self.pending[child] = self.pending[child] + 1;
+        self.count = self.count + 1;
+        return 1;
+    }
+}
+
+// Remove parentless declarations first. An unemitted declaration has an
+// outstanding cyclic dependency. This uses no recursive machine calls.
+machine OmegaServiceParents::cycle(@mutable self, services: i32) -> i32 {
+    transition self.count == 0 { true -> return -1 _ -> seed(0, 0) }
+    machine seed(index: i32, tail: i32) {
+        transition index < services { true -> check(index, tail) _ -> visit(0, tail) }
+    }
+    machine check(index: i32, tail: i32) {
+        transition self.pending[index] == 0 {
+            true -> enqueue(index, tail)
+            _ -> seed(index + 1, tail)
+        }
+    }
+    machine enqueue(index: i32, tail: i32) {
+        self.work[tail] = index;
+        transition true { true -> seed(index + 1, tail + 1) }
+    }
+    machine visit(head: i32, tail: i32) {
+        transition head < tail {
+            true -> edges(head, tail, self.children[self.work[head]])
+            _ -> finished(tail)
+        }
+    }
+    machine edges(head: i32, tail: i32, edge: i32) {
+        transition edge >= 0 { true -> child(head, tail, self.edges[edge]) _ -> visit(head + 1, tail) }
+    }
+    machine child(head: i32, tail: i32, edge: OmegaServiceParentEdge) {
+        self.pending[edge.child] = self.pending[edge.child] - 1;
+        transition self.pending[edge.child] == 0 {
+            true -> ready(head, tail, edge)
+            _ -> edges(head, tail, edge.next)
+        }
+    }
+    machine ready(head: i32, tail: i32, edge: OmegaServiceParentEdge) {
+        self.work[tail] = edge.child;
+        transition true { true -> edges(head, tail + 1, edge.next) }
+    }
+    machine finished(tail: i32) {
+        transition tail == services { true -> return -1 _ -> remaining(0) }
+    }
+    machine remaining(index: i32) {
+        transition self.pending[index] > 0 { true -> return index _ -> remaining(index + 1) }
+    }
+}
+
+// Rechecking a different activation can revisit ancestor IDs in the same
+// compiler object. Restart the marks once per batch of ordered queries.
+machine OmegaServiceParents::begin_queries(@mutable self, services: i32) {
+    transition (self.count > 0) && (self.query >= 0) { true -> clear(0) _ -> return }
+    machine clear(index: i32) {
+        transition index < services { true -> slot(index) _ -> return }
+    }
+    machine slot(index: i32) {
+        self.visited[index] = -1;
+        transition true { true -> clear(index + 1) }
+    }
+}
+
+machine OmegaServiceParents::select_ancestor(@mutable self, ancestor: i32) {
+    self.query = ancestor;
+    transition self.count == 0 { true -> return _ -> start() }
+    machine start() {
+        self.work[0] = ancestor;
+        self.visited[ancestor] = ancestor;
+        transition true { true -> visit(0, 1) }
+    }
+    machine visit(head: i32, tail: i32) {
+        transition head < tail { true -> edges(head, tail, self.children[self.work[head]]) _ -> return }
+    }
+    machine edges(head: i32, tail: i32, edge: i32) {
+        transition edge >= 0 { true -> child(head, tail, self.edges[edge]) _ -> visit(head + 1, tail) }
+    }
+    machine child(head: i32, tail: i32, edge: OmegaServiceParentEdge) {
+        transition self.visited[edge.child] == ancestor {
+            true -> edges(head, tail, edge.next)
+            _ -> enqueue(head, tail, edge)
+        }
+    }
+    machine enqueue(head: i32, tail: i32, edge: OmegaServiceParentEdge) {
+        self.visited[edge.child] = ancestor;
+        self.work[tail] = edge.child;
+        transition true { true -> edges(head, tail + 1, edge.next) }
+    }
+}
+machine OmegaServiceParents::contributes(@mutable self, service: i32) -> i32 {
+    transition service < 0 { true -> return 0 _ -> valid() }
+    machine valid() {
+        return (service == self.query) || ((self.count > 0) && (self.visited[service] == self.query));
+    }
+}
+
+machine OmegaScalarCompiler::check_service_parents(@mutable self, source: @[u8], child: i32,
+    row: OmegaBoundaryTraitSyntax) -> i32 {
+    transition true { true -> parent(0) }
+    machine parent(index: i32) {
+        transition index < row.parent_count {
+            true -> application(index, self.parser.trait_parents[row.first_parent + index])
+            _ -> return 1
+        }
+    }
+    machine application(index: i32, item: OmegaTraitParentSyntax) {
+        transition item.argument_count == 0 {
+            true -> lookup(index, item.name, self.resolve_declaration(source, item.name.start, item.name.end, OmegaDeclarationKind::Service))
+            _ -> unsupported(item.name.start)
+        }
+    }
+    machine lookup(index: i32, name: OmegaRelativeSpan, target: i32) {
+        transition target >= 0 {
+            true -> visible(index, name, target)
+            _ -> absent(name.start)
+        }
+    }
+    machine absent(coordinate: i32) {
+        // An ordinary trait parent needs conformance checking before admission.
+        transition self.parser.ordinary_trait_count > 0 { true -> unsupported(coordinate) _ -> rejected(coordinate) }
+    }
+    machine visible(index: i32, name: OmegaRelativeSpan, target: i32) {
+        transition (row.is_public == 0) || (self.declaration_public(OmegaDeclarationKind::Service, target) == 1) {
+            true -> marker(index, name, target)
+            _ -> rejected(name.start)
+        }
+    }
+    machine marker(index: i32, name: OmegaRelativeSpan, target: i32) {
+        transition self.construction.active {
+            1 -> shape(index, name, target, self.construction.service_requirement_counts[target])
+            _ -> shape(index, name, target, self.parser.boundary_traits[target].requirement_count)
+        }
+    }
+    machine shape(index: i32, name: OmegaRelativeSpan, target: i32, requirements: i32) {
+        transition requirements == 0 {
+            true -> add(index, name, target)
+            _ -> unsupported(name.start)
+        }
+    }
+    machine add(index: i32, name: OmegaRelativeSpan, target: i32) {
+        transition self.service_parents.add(child, target) { 1 -> parent(index + 1) _ -> unsupported(name.start) }
+    }
+    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
+    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+}

@@ -45,6 +45,13 @@ impl<'a> DefaultRequirements<'a> {
                             call_argument,
                         );
                         self.append_lost_with_delivered(&mut result, &delivered, root, &path)?;
+                        self.append_lost_element_domains(
+                            &mut result,
+                            displayed_root,
+                            displayed_path,
+                            root,
+                            &path,
+                        )?;
                     }
                 }
             }
@@ -114,6 +121,19 @@ impl<'a> DefaultRequirements<'a> {
                     for domain in self.declared.at(root, &path).whole {
                         if self.is_routed(domain) && !shown.contains(&domain) {
                             push_routed(&mut result, root, &path, domain);
+                        }
+                    }
+                    let mut backing_elem = path.clone();
+                    backing_elem.push(StructuralPathSegment::AllElements);
+                    let elem_domains = self.declared.at(root, &backing_elem).whole;
+                    if !elem_domains.is_empty() {
+                        let mut disp_elem = displayed_path.to_vec();
+                        disp_elem.push(StructuralPathSegment::AllElements);
+                        let shown_elem = self.declared.at(displayed_root, &disp_elem).whole;
+                        for domain in elem_domains {
+                            if self.is_routed(domain) && !shown_elem.contains(&domain) {
+                                push_routed(&mut result, root, &backing_elem, domain);
+                            }
                         }
                     }
                 }
@@ -237,6 +257,17 @@ impl<'a> DefaultRequirements<'a> {
                         references,
                     )? {
                         selected.extend_from_slice(path);
+                        if path.is_empty() {
+                            let mut disp_elem = descriptor.path.to_vec();
+                            disp_elem.push(StructuralPathSegment::AllElements);
+                            visit(Changed::Replaced {
+                                displayed_root: descriptor.root,
+                                displayed_path: &disp_elem,
+                                root,
+                                path: selected.clone(),
+                                call_argument: None,
+                            })?;
+                        }
                         selected.pop(); // Only the containing owner carries the default.
                         visit(Changed::Containing {
                             root,
@@ -320,7 +351,11 @@ impl<'a> DefaultRequirements<'a> {
                 ) {
                     path.pop();
                 }
-                if !stripped_view || self.carrier(root, &path).is_ok() {
+                // A plain byte of a byte view has no clause to lose while it
+                // is lent. Its view and that view's owners keep theirs below.
+                if !self.plain_view_byte(root, &path)
+                    && (!stripped_view || self.carrier(root, &path).is_ok())
+                {
                     // The callee maintains its displayed domains. Each possible
                     // lender still owes its own hidden and enclosing rules.
                     visit(Changed::Replaced {
@@ -375,6 +410,84 @@ impl<'a> DefaultRequirements<'a> {
             .collect();
         self.append_unique(result, lost);
         Ok(())
+    }
+
+    /// When an exclusive call passes a slice whose element domains were
+    /// weakened (`as [-D]`), any predicate-bearing element domain declared on
+    /// the lent collection's `[AllElements]` path must still be restored.
+    /// For a fixed-length array we owe each element slot's restoration
+    /// obligation (so a callee postcondition or later lender writes can repair
+    /// it); for a dynamic-length slice, an unproved element predicate rejects.
+    pub(super) fn append_lost_element_domains(
+        &self,
+        result: &mut Vec<DefaultRequirement>,
+        displayed_root: PlaceId,
+        displayed_path: &[StructuralPathSegment],
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Judged<()> {
+        let carrier = self.carrier(root, path)?;
+        let shape = &self.declaration(carrier)?.shape;
+        let (element, fixed_len) = match *shape {
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } => (element, Some(length)),
+            StructuralTypeShape::FixedArray { element, .. }
+            | StructuralTypeShape::ElementView { element, .. } => (element, None),
+            _ => return Ok(()),
+        };
+        let mut backing_elem_path = path.to_vec();
+        backing_elem_path.push(StructuralPathSegment::AllElements);
+        let backing_elem = self.declared.at(root, &backing_elem_path).whole;
+        if backing_elem.is_empty() {
+            return Ok(());
+        }
+        let mut disp_elem_path = displayed_path.to_vec();
+        if disp_elem_path.last() != Some(&StructuralPathSegment::AllElements) {
+            disp_elem_path.push(StructuralPathSegment::AllElements);
+        }
+        let delivered_elem = self.declared.at(displayed_root, &disp_elem_path).whole;
+        let mut has_unproved_predicate = false;
+        for id in &backing_elem {
+            for domain_id in self.domain_clauses(
+                *id,
+                element,
+                &backing_elem_path,
+                DefaultDemand::Restoration,
+                &delivered_elem,
+            )? {
+                let row = self
+                    .domains
+                    .binary_search_by_key(&domain_id, |row| row.id)
+                    .ok()
+                    .map(|pos| &self.domains[pos]);
+                if row.is_some_and(|row| {
+                    row.byte_predicate.is_some()
+                        || row
+                            .predicate
+                            .as_ref()
+                            .is_some_and(|p| p.proposition != Proposition::Truth)
+                }) {
+                    has_unproved_predicate = true;
+                }
+            }
+        }
+        if !has_unproved_predicate {
+            return Ok(());
+        }
+        if let Some(length) = fixed_len {
+            for index in 0..length {
+                let mut index_path = path.to_vec();
+                index_path.push(StructuralPathSegment::FixedIndex(index));
+                self.append_lost_with_delivered(result, &delivered_elem, root, &index_path)?;
+            }
+            Ok(())
+        } else {
+            Err(self.error(
+                "mutable slice element cast leaves an element domain predicate unproved at handback",
+            ))
+        }
     }
 
     pub(super) fn append_unique(
@@ -484,10 +597,21 @@ impl<'a> DefaultRequirements<'a> {
                 .ok_or_else(|| {
                     self.error("default restoration has no exact descriptor location")
                 })?;
-        let captured = references
-            .observed_storage_family(self.machine, before, &location)
-            .map_err(|detail| self.error(detail))?
-            .ok_or_else(|| self.error("captured storage family is empty"))?;
+        let captured = if payload
+            && !prefix.contains(&StructuralPathSegment::Referent)
+            && crate::descriptor_results::is_descriptor(
+                self.types.iter(),
+                self.carrier(root, prefix)?,
+            ) {
+            references
+                .descriptor_backing_storage_family(self.machine.id, before, &location)
+                .map_err(|detail| self.error(detail))?
+        } else {
+            references
+                .observed_storage_family(self.machine, before, &location)
+                .map_err(|detail| self.error(detail))?
+                .ok_or_else(|| self.error("captured storage family is empty"))?
+        };
         let mut backings = Vec::new();
         for origin in captured {
             if matches!(
@@ -510,25 +634,36 @@ impl<'a> DefaultRequirements<'a> {
                 if self.has_no_window_defaults(source, &projection, suffix, write)? {
                     continue;
                 }
-                let unique = references
-                    .location(self.machine.id, before, &location)
-                    .ok_or_else(|| {
-                        self.error("default restoration has no unique incoming lender")
-                    })?;
-                let ty = self
-                    .declared
-                    .row(unique.root)
-                    .map(|row| row.1)
-                    .ok_or_else(|| self.error("default restoration lost its incoming carrier"))?;
-                let path =
-                    crate::descriptor_lifetimes::descriptor_path(self.types, ty, &unique.path)
+                if let Some((window_path, window_depth)) = projection.captured_window_carrier_path()
+                    && window_depth == window_path.len()
+                    && suffix.is_empty()
+                {
+                    (source, window_path)
+                } else {
+                    let unique = references
+                        .location(self.machine.id, before, &location)
                         .ok_or_else(|| {
-                            self.error("default restoration lost its incoming storage path")
+                            self.error("default restoration has no unique incoming lender")
                         })?;
-                (unique.root, path)
+                    let ty = self
+                        .declared
+                        .row(unique.root)
+                        .map(|row| row.1)
+                        .ok_or_else(|| {
+                            self.error("default restoration lost its incoming carrier")
+                        })?;
+                    let path =
+                        crate::descriptor_lifetimes::descriptor_path(self.types, ty, &unique.path)
+                            .ok_or_else(|| {
+                                self.error("default restoration lost its incoming storage path")
+                            })?;
+                    (unique.root, path)
+                }
             };
             selected.extend_from_slice(suffix);
-            self.carrier(root, &selected)?;
+            if !self.plain_view_byte(root, &selected) {
+                self.carrier(root, &selected)?;
+            }
             backings.push((root, selected));
         }
         Ok(backings)
@@ -808,20 +943,23 @@ impl<'a> DefaultRequirements<'a> {
     ) -> Judged<Vec<DefaultRequirement>> {
         let mut result = Vec::new();
         for length in (0..=path.len()).rev() {
-            let path = &path[..length];
-            if matches!(path.last(), Some(StructuralPathSegment::Case(_))) {
+            let prefix = &path[..length];
+            if matches!(prefix.last(), Some(StructuralPathSegment::Case(_))) {
                 continue;
             }
-            let carrier = self.carrier(root, path)?;
-            // Scalar leaves are not containing values. Existing store owners
-            // already exclude the replaced leaf itself.
+            let carrier = self.carrier(root, prefix)?;
+            // A record viewed over a scalar's bytes can have member stores.
+            // Restore obligations on both sides of that representation change.
             if matches!(
                 self.declaration(carrier)?.shape,
                 StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_)
+            ) && !matches!(
+                path.get(length),
+                Some(StructuralPathSegment::RepresentationView { .. })
             ) {
                 return Err(self.error("a default store owner crosses a scalar leaf"));
             }
-            result.extend(self.at(root, path, carrier, DefaultDemand::Restoration)?);
+            result.extend(self.at(root, prefix, carrier, DefaultDemand::Restoration)?);
         }
         Ok(result)
     }

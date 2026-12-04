@@ -188,6 +188,8 @@ wire_enum! {
     RecordFieldValueRow: RecordFieldValue, "RecordFieldValue" {
         1 => Scalar { value: Id, range_obligation: OptionalId },
         2 => Structural(argument: Argument),
+        3 => Uninitialized,
+        4 => PendingScalar { value: Id },
     }
 }
 
@@ -231,6 +233,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             BitAndNotU32x4 => writer.u8(26),
             BitXorU32x4 => writer.u8(27),
             BitOrU32x4 => writer.u8(28),
+            UnpackLowDoublewordsU32x4 => writer.u8(29),
+            UnpackHighDoublewordsU32x4 => writer.u8(30),
+            UnpackLowQuadwordsU32x4 => writer.u8(31),
+            UnpackHighQuadwordsU32x4 => writer.u8(32),
         }
         Ok(())
     }
@@ -276,6 +282,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             26 => BitAndNotU32x4,
             27 => BitXorU32x4,
             28 => BitOrU32x4,
+            29 => UnpackLowDoublewordsU32x4,
+            30 => UnpackHighDoublewordsU32x4,
+            31 => UnpackLowQuadwordsU32x4,
+            32 => UnpackHighQuadwordsU32x4,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -326,6 +336,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 writer.u8(21);
                 writer.u8(*count);
             }
+            LoadLeU32x4 => writer.u8(22),
         }
         Ok(())
     }
@@ -396,6 +407,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 }
                 ShiftRightLogicalU32x4 { count }
             }
+            22 => LoadLeU32x4,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }
@@ -412,6 +424,7 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             AddF32x4 => writer.u8(0),
             SubF32x4 => writer.u8(1),
             MulF32x4 => writer.u8(2),
+            Dot1F32x8 => writer.u8(3),
         }
         Ok(())
     }
@@ -423,6 +436,7 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             0 => AddF32x4,
             1 => SubF32x4,
             2 => MulF32x4,
+            3 => Dot1F32x8,
             tag => return Err(CodecError::InvalidTag("PackedFloatBinaryOperation", tag)),
         })
     }
@@ -437,6 +451,8 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
         use semantic_vocabulary::PackedFloatTernaryOperation::*;
         match value {
             FmaF32x4 => writer.u8(0),
+            Dot1F32x64 => writer.u8(1),
+            Dot4F32x1024x2048 => writer.u8(2),
         }
         Ok(())
     }
@@ -446,6 +462,8 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
         use semantic_vocabulary::PackedFloatTernaryOperation::*;
         Ok(match reader.u8()? {
             0 => FmaF32x4,
+            1 => Dot1F32x64,
+            2 => Dot4F32x1024x2048,
             tag => return Err(CodecError::InvalidTag("PackedFloatTernaryOperation", tag)),
         })
     }

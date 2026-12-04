@@ -21,70 +21,70 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bitset_sieve: Sieve of Eratosthenes over a u32 bitset -- counting primes in 2..30");
     main.bits = 0u32 as + |numeric_policy|::Wrapping;
     main.i = 2u32 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? outer(main) }
 
-    machine outer(main: @mutable Main) blocks? {
+    machine outer(main: @mutable Main) terminates? blocks? {
         transition main.i <= 30 { true -> blocks? check_prime(main), _ -> blocks? count_init(main) }
     }
-    machine check_prime(main: @mutable Main) blocks? {
+    machine check_prime(main: @mutable Main) terminates? blocks? {
         main.m = main.bits >> main.i;
         main.m = main.m & 1;
         transition main.m == 0 { true -> blocks? mark_init(main), _ -> blocks? outer_next(main) }
     }
-    machine mark_init(main: @mutable Main) blocks? {
+    machine mark_init(main: @mutable Main) terminates? blocks? {
         main.j = main.i + main.i;
         transition { _ -> blocks? mark(main) }
     }
-    machine mark(main: @mutable Main) blocks? {
+    machine mark(main: @mutable Main) terminates? blocks? {
         transition main.j <= 30 { true -> blocks? set_bit(main), _ -> blocks? outer_next(main) }
     }
-    machine set_bit(main: @mutable Main) blocks? {
+    machine set_bit(main: @mutable Main) terminates? blocks? {
         main.m = 1u32 as + |numeric_policy|::Wrapping;
         main.m = main.m << main.j;
         main.bits = main.bits | main.m;
         main.j = main.j + main.i;
         transition { _ -> blocks? mark(main) }
     }
-    machine outer_next(main: @mutable Main) blocks? {
+    machine outer_next(main: @mutable Main) terminates? blocks? {
         main.i = main.i + 1;
         transition { _ -> blocks? outer(main) }
     }
 
-    machine count_init(main: @mutable Main) blocks? {
+    machine count_init(main: @mutable Main) terminates? blocks? {
         main.count = 0i32 as + |numeric_policy|::Wrapping;
         main.k = 2u32 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? count_loop(main) }
     }
-    machine count_loop(main: @mutable Main) blocks? {
+    machine count_loop(main: @mutable Main) terminates? blocks? {
         transition main.k <= 30 { true -> blocks? count_test(main), _ -> blocks? done(main) }
     }
-    machine count_test(main: @mutable Main) blocks? {
+    machine count_test(main: @mutable Main) terminates? blocks? {
         main.m = main.bits >> main.k;
         main.m = main.m & 1;
         transition main.m == 0 { true -> blocks? inc(main), _ -> blocks? count_next(main) }
     }
-    machine inc(main: @mutable Main) blocks? {
+    machine inc(main: @mutable Main) terminates? blocks? {
         main.count = main.count + 1;
         transition { _ -> blocks? count_next(main) }
     }
-    machine count_next(main: @mutable Main) blocks? {
+    machine count_next(main: @mutable Main) terminates? blocks? {
         main.k = main.k + 1;
         transition { _ -> blocks? count_loop(main) }
     }
-    machine done(main: @mutable Main) blocks? {
+    machine done(main: @mutable Main) terminates? blocks? {
         transition main.count == 10 { true -> blocks? ok(main), _ -> blocks? bad(main) }
     }
-    machine ok(main: @mutable Main) blocks? {
+    machine ok(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: 10 primes found in 2..30 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: prime count != 10 -- exiting the actual count (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -93,7 +93,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

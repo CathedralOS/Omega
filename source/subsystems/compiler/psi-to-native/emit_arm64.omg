@@ -29,6 +29,7 @@ headers (ELF64, Mach-O, PE32+) live in sibling files under `pass4_emit/`.
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/check.omg as chk;
 use emit.omg as emit;
@@ -1016,6 +1017,9 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         6  -> emit_ret(ir, plan, pc, cs_base, inst, out), // OP_RETURN
         47 -> emit_word(out, enc_brk(0)),             // OP_UNREACHABLE
         57 -> emit_word(out, enc_brk(1)),             // OP_CRASH
+        18 -> emit_borrow_address(ir, plan, pc, inst, out),
+        52 -> emit_borrow_address(ir, plan, pc, inst, out),
+        53 -> emit_borrow_address(ir, plan, pc, inst, out),
         71 -> emit_atomic_load_a64(prog, ir, plan, pc, inst, out),  // OP_ATOMIC_LOAD
         72 -> emit_atomic_store_a64(prog, ir, plan, pc, inst, out), // OP_ATOMIC_STORE
         73 -> emit_atomic_swap_a64(prog, ir, plan, pc, inst, out),  // OP_ATOMIC_SWAP
@@ -1055,6 +1059,31 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         150 -> emit_m18_foreign_a64(inst.arg1, out),      // OP_FOREIGN_CALL (FPCR envelope on DLL, omitted on svc #0)
         156 -> emit_word(out, 3573751935u32),             // OP_ASM_HALT: WFI (0xD503207F)
         _  -> true
+    }
+    machine emit_borrow_address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition inst.arg0 > 0 && inst.arg0 <= ir.place_count && inst.arg0 < 128 && inst.dst > 0 && inst.dst <= ir.val_count && inst.dst < 1024 {
+            true -> address(ir, plan, pc, inst, inst.arg0, out), _ -> false
+        }
+        machine address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, pid: u64, out: @mutable |emit|::OutputBuffer) -> bool
+        requires pid > 0, pid < 128 terminates? {
+            let field: u64 = match inst.op == |fir|::OP_BORROW { true -> 0, _ -> inst.imm & 4294967295 };
+            let slot: u32 = place_off(pid);
+            // Address-taken places spill to their stack slots. A reborrow starts
+            // at the pointer in the slot. A direct borrow starts at the slot itself.
+            let previous: u64 = match pid > 1 { true -> ir.places[pid - 1].byte_offset, _ -> 0 };
+            let end: u64 = ir.places[pid].byte_offset;
+            let fits: bool = end > previous && end - previous <= 8 && field < end - previous;
+            let base_ok: bool = match inst.op == |fir|::OP_REBORROW {
+                true -> emit_word(out, enc_ldr_uimm(REG_X16, REG_SP, slot)),
+                _ -> fits && emit_word(out, enc_add_imm(REG_X16, REG_SP, slot))
+            };
+            let offset_ok: bool = base_ok && match {
+                field == 0 -> true,
+                field < 4096 -> emit_word(out, enc_add_imm(REG_X16, REG_X16, field as u32)),
+                _ -> emit_mov_imm64(out, REG_X17, field) && emit_word(out, enc_add_reg(REG_X16, REG_X16, REG_X17))
+            };
+            offset_ok && a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out)
+        }
     }
     machine a64_atomic_bty(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
         match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
@@ -1815,7 +1844,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         let vd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_V7 };
         let vn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_V7 };
         let vm: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> REG_V31 };
-        let shape: u64 = |fir|::simd_pk_shape(pk);
+        let shape: u64 = pk_shape(pk);
         let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> a64_ldr_q_sp(REG_V7, val_off(pc, inst.arg0), out) };
         let ok1: bool = match shape == 2 || shape == 4 || shape == 5 {
             true -> match r1 != |ra|::REG_NONE { true -> true, _ -> a64_ldr_q_sp(REG_V31, val_off(pc, inst.arg1), out) },
@@ -1825,6 +1854,18 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         ok_op && match dr != |ra|::REG_NONE {
             true -> true,
             _ -> a64_str_q_sp(REG_V7, val_off(pc, inst.dst), out)
+        }
+    }
+    machine pk_shape(pk: u64) -> u64 terminates? {
+        let s: u64 = |fir|::simd_pk_shape(pk);
+        transition s > 0 {
+            true -> s,
+            _ -> match pk {
+                60 -> 3, 61 -> 3,
+                66 -> 1,
+                62 -> 2, 63 -> 2, 64 -> 2, 65 -> 2, 67 -> 2, 68 -> 2, 69 -> 2, 70 -> 2,
+                _ -> 0
+            }
         }
     }
     machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
@@ -1881,6 +1922,17 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             57 -> emit_word(out, enc_neon_rrr(1310733312u32, vd, vn, vm)), // vpcmpgtb: cmgt.16b (0x4e203400)
             58 -> emit_word(out, enc_neon_rrr(1310727168u32, vd, vn, vm)), // vpand_u8x16: and.16b (0x4e201c00)
             59 -> emit_pk_movmskb(vd, vn, out),                            // vpmovmskb: 16-byte sign-bit mask
+            60 -> emit_pk_shl32(aux, vd, vn, out),                         // vpslld: shl.4s (0x4f205400)
+            61 -> emit_pk_ushr32(aux, vd, vn, out),                        // vpsrld: ushr.4s (0x6f200400)
+            62 -> emit_word(out, enc_neon_rrr(1310727168u32, vd, vn, vm)), // vpand_u32x4: and.16b (0x4e201c00)
+            63 -> emit_word(out, enc_neon_rrr(1314921472u32, vd, vm, vn)), // vpandn_u32x4: bic.16b vd, vm, vn (0x4e601c00)
+            64 -> emit_word(out, enc_neon_rrr(1847598080u32, vd, vn, vm)), // vpxor_u32x4: eor.16b (0x6e201c00)
+            65 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vm)), // vpor_u32x4: orr.16b (0x4ea01c00)
+            66 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)), // vload_le_u32x4: mov.16b vd, vn
+            67 -> emit_word(out, enc_neon_rrr(1317025792u32, vd, vn, vm)), // vpunpckldq_u32x4: zip1.4s (0x4e803800)
+            68 -> emit_word(out, enc_neon_rrr(1317042176u32, vd, vn, vm)), // vpunpckhdq_u32x4: zip2.4s (0x4e807800)
+            69 -> emit_word(out, enc_neon_rrr(1321220096u32, vd, vn, vm)), // vpunpcklqdq_u32x4: zip1.2d (0x4ec03800)
+            70 -> emit_word(out, enc_neon_rrr(1321236480u32, vd, vn, vm)), // vpunpckhqdq_u32x4: zip2.2d (0x4ec07800)
             _ -> false
         }
     }
@@ -1908,6 +1960,20 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         transition cnt == 0 {
             true -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)),
             _ -> emit_word(out, base | ((((32 - (cnt & 31)) as u32) & 63) << 16) | ((vn & 31) << 5) | (vd & 31))
+        }
+    }
+    machine emit_pk_shl32(cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition {
+            cnt >= 32 -> false,
+            cnt == 0 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)),
+            _ -> emit_word(out, 1327518720u32 | (((cnt as u32) & 31) << 16) | ((vn & 31) << 5) | (vd & 31))
+        }
+    }
+    machine emit_pk_ushr32(cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition {
+            cnt >= 32 -> false,
+            cnt == 0 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)),
+            _ -> emit_word(out, 1864369152u32 | ((((32 - (cnt & 31)) as u32) & 63) << 16) | ((vn & 31) << 5) | (vd & 31))
         }
     }
     machine emit_pk_pair_narrow(lo_op: u32, hi_op: u32, vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
@@ -2530,5 +2596,105 @@ public machine emit_arm64_append_debug(
     machine rd_d(prog: @|arena|::ProgramArena, did: u64) -> u64
     requires did < 512 terminates? {
         prog.decls[did].name_start
+    }
+}
+
+// In-place AArch64 call-fixup patching on a streaming `OutputView` (`code_bytes` up to 128 MiB).
+// Patches `bl` simm26 (bits 0..25, preserving top 6 opcode bits) for both `FIXUP_A64_BL26` and `FIXUP_CALL`.
+public const A64_MAX_STREAM_CODE: u64 = 134217728;
+
+public machine patch_output_view_arm64_call_fixups(
+    out_view: @mutable |slab|::OutputView,
+    code_bytes: @mutable [u8],
+    fix_kind: @[u8],
+    fix_pos: @[u32],
+    fix_target: @[u32],
+    decl_offsets: @[u64],
+    decl_emitted: @[u8]
+) -> bool terminates? {
+    let fcnt: u64 = out_view.fixup_count;
+    let clen: u64 = out_view.len;
+    transition out_view.ok && clen <= A64_MAX_STREAM_CODE && clen <= code_bytes.length && (clen & 3) == 0 && fcnt <= fix_kind.length && fcnt <= fix_pos.length && fcnt <= fix_target.length {
+        true -> walk(code_bytes, fix_kind, fix_pos, fix_target, decl_offsets, decl_emitted, fcnt, clen, 0),
+        _ -> false
+    }
+    machine walk(
+        code_bytes: @mutable [u8],
+        fk: @[u8], fp: @[u32], ft: @[u32],
+        doff: @[u64], dem: @[u8],
+        fcnt: u64, clen: u64, i: u64
+    ) -> bool
+    requires clen <= A64_MAX_STREAM_CODE, clen <= code_bytes.length, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length terminates? {
+        transition i < fcnt {
+            true -> step(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i),
+            _ -> true
+        }
+    }
+    machine step(
+        code_bytes: @mutable [u8],
+        fk: @[u8], fp: @[u32], ft: @[u32],
+        doff: @[u64], dem: @[u8],
+        fcnt: u64, clen: u64, i: u64
+    ) -> bool
+    requires clen <= A64_MAX_STREAM_CODE, clen <= code_bytes.length, i < fcnt, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length terminates? {
+        let k: u8 = fk[i];
+        transition k == FIXUP_A64_BL26 || k == |emit|::FIXUP_CALL {
+            true -> patch_one(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i, fp[i] as u64, ft[i] as u64),
+            _ -> walk(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i + 1)
+        }
+    }
+    machine patch_one(
+        code_bytes: @mutable [u8],
+        fk: @[u8], fp: @[u32], ft: @[u32],
+        doff: @[u64], dem: @[u8],
+        fcnt: u64, clen: u64, i: u64,
+        ppos: u64, tid: u64
+    ) -> bool
+    requires clen <= A64_MAX_STREAM_CODE, clen <= code_bytes.length, i < fcnt, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length terminates? {
+        transition (ppos & 3) == 0 && ppos <= A64_MAX_STREAM_CODE && ppos + 4 <= clen && tid < doff.length && tid < dem.length {
+            true -> do_patch(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i, ppos, tid),
+            _ -> false
+        }
+    }
+    machine do_patch(
+        code_bytes: @mutable [u8],
+        fk: @[u8], fp: @[u32], ft: @[u32],
+        doff: @[u64], dem: @[u8],
+        fcnt: u64, clen: u64, i: u64,
+        ppos: u64, tid: u64
+    ) -> bool
+    requires clen <= A64_MAX_STREAM_CODE, clen <= code_bytes.length, i < fcnt, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length,
+             ppos <= A64_MAX_STREAM_CODE, ppos + 4 <= clen, tid < doff.length, tid < dem.length terminates? {
+        let tgt: u64 = doff[tid];
+        let fwd: bool = tgt >= ppos;
+        let mag: u64 = match fwd { true -> tgt - ppos, _ -> ppos - tgt };
+        transition dem[tid] == 1 && (tgt & 3) == 0 && tgt < clen && mag < A64_MAX_STREAM_CODE {
+            true -> write_bl(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i, ppos, tgt),
+            _ -> false
+        }
+    }
+    machine write_bl(
+        code_bytes: @mutable [u8],
+        fk: @[u8], fp: @[u32], ft: @[u32],
+        doff: @[u64], dem: @[u8],
+        fcnt: u64, clen: u64, i: u64,
+        ppos: u64, tgt: u64
+    ) -> bool
+    requires clen <= A64_MAX_STREAM_CODE, clen <= code_bytes.length, i < fcnt, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length,
+             ppos <= A64_MAX_STREAM_CODE, ppos + 4 <= clen terminates? {
+        let old_w: u32 = (code_bytes[ppos] as u32)
+            | ((code_bytes[ppos + 1] as u32) << 8)
+            | ((code_bytes[ppos + 2] as u32) << 16)
+            | ((code_bytes[ppos + 3] as u32) << 24);
+        let tw: u64 in |numeric_policy|::Wrapping = tgt as + |numeric_policy|::Wrapping;
+        let pw: u64 in |numeric_policy|::Wrapping = ppos as + |numeric_policy|::Wrapping;
+        let diff_w: u64 in |numeric_policy|::Wrapping = tw - pw;
+        let simm26: u32 = (((diff_w as - |numeric_policy|::Wrapping) >> 2) & 67108863) as u32;
+        let new_w: u32 = (old_w & 4227858432) | simm26;
+        code_bytes[ppos]     = (new_w & 255) as u8;
+        code_bytes[ppos + 1] = ((new_w >> 8) & 255) as u8;
+        code_bytes[ppos + 2] = ((new_w >> 16) & 255) as u8;
+        code_bytes[ppos + 3] = ((new_w >> 24) & 255) as u8;
+        transition { _ -> walk(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i + 1) }
     }
 }

@@ -1,1 +1,2 @@
-selected Build source requires exactly one free build entry
+this type name has no visible declaration in its source scope
+`BuildPlan`

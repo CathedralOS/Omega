@@ -26,7 +26,7 @@ data Main {
 }
 
 machine run_main(main: @mutable Main) crashes? Trap {
-    main.hits = 0;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     main.width = 99;
     main.interval = Interval::Point { lo: 17, hi: 17 };
     guarded_width(main);
@@ -45,14 +45,14 @@ machine guarded_width(main: @mutable Main) crashes? Trap {
             _ -> fail(main)
         }
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; crash Trap; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) crashes Trap { main.hits = (-1i32) as + |numeric_policy|::Wrapping; crash Trap; }
 }
 
 
 // Observe the caller's original home and adjacent cells after return.
 machine entry_start() crashes? Trap {
-    let mutable entry_storage: Main = Main { interval: Interval::Empty {}, left_guard: 101, width: 99, right_guard: 107, hits: 31 };
+    let mutable entry_storage: Main = Main { interval: Interval::Empty {}, left_guard: 101, width: 99, right_guard: 107, hits: 31i32 as + |numeric_policy|::Wrapping };
     run_main(@mutable entry_storage);
     transition entry_storage.width == 0 && entry_storage.left_guard == 101 && entry_storage.right_guard == 107 && entry_storage.hits == 1 {
         true -> observed(),

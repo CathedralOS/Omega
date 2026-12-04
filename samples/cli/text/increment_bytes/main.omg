@@ -14,10 +14,10 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     transition { _ -> blocks? read_next_byte(0 as + |numeric_policy|::Wrapping) }
 
-    machine read_next_byte(count: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine read_next_byte(count: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
         let read_result: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition read_result {
             |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
@@ -27,7 +27,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine write_incremented_byte(count: i32 in |numeric_policy|::Wrapping, value: i32)
-    requires value >= 0 && value <= 0xFF blocks? {
+    requires value >= 0 && value <= 0xFF terminates? blocks? {
         let byte: i32 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
         let incremented: i32 in |numeric_policy|::Wrapping = byte + 1;
         let output: i32 = incremented as - |numeric_policy|::Wrapping;
@@ -35,13 +35,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> blocks? read_next_byte(count + 1) }
     }
 
-    machine exit_with_count(count: i32 in |numeric_policy|::Wrapping) {
+    machine exit_with_count(count: i32 in |numeric_policy|::Wrapping) terminates? {
         |process_exit|::ProcessExit::exit_process(count as - |numeric_policy|::Wrapping);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

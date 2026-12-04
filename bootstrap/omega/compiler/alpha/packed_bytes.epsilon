@@ -1,0 +1,65 @@
+// Alpha has byte loads and integer arithmetic. Realize the two packed catalog
+// operations directly on their 16 lanes. The result lives in its expression
+// cell until ordinary assignment, so an output may also occur as an input.
+machine OmegaScalarCompiler::emit_packed_binary(@mutable self, expression: i32, operation: OmegaCheckedValueKind) -> i32 {
+    let left: i32 = self.parser.expressions[expression].payload2 + 1;
+    let home: i32 = self.cell_address(49152 + expression);
+    let loop: i32 = self.tape.new_label();
+    let store: i32 = self.tape.new_label();
+    transition (loop >= 0) && (store >= 0) && (self.emit_value(left) == 1) &&
+        (self.emit_save_address(49152 + left) == 1) && (self.emit_value(left + 1) == 1) &&
+        (self.tape.emit_rr(2, 3, 0) == 1) && (self.emit_restore_address(49152 + left) == 1) {
+        true -> start(home, loop, store)
+        _ -> return 0
+    }
+    // r0 and r3 walk the inputs, r4 walks the output, r5 is the byte count.
+    machine start(home: i32, loop: i32, store: i32) {
+        transition (self.emit_cell_address(4, home) == 1) && (self.tape.emit_imm(5, 16, 0) == 1) &&
+            (self.tape.emit_imm(6, 1, 0) == 1) && (self.tape.define_label(loop) == 1) &&
+            (self.tape.emit_rr(8, 1, 0) == 1) && (self.tape.emit_rr(8, 2, 3) == 1) &&
+            (self.emit_byte_lane(operation, store) == 1) {
+            true -> advance(home, loop, store)
+            _ -> return 0
+        }
+    }
+    machine advance(home: i32, loop: i32, store: i32) {
+        return (self.tape.define_label(store) == 1) && (self.tape.emit_rr(9, 4, 2) == 1) &&
+            (self.tape.emit_rr(3, 0, 6) == 1) && (self.tape.emit_rr(3, 3, 6) == 1) &&
+            (self.tape.emit_rr(3, 4, 6) == 1) && (self.tape.emit_rr(4, 5, 6) == 1) &&
+            (self.tape.emit_rx_label(14, 5, loop) == 1) && (self.emit_cell_address(0, home) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_packed_movemask(@mutable self, expression: i32) -> i32 {
+    let input: i32 = self.parser.expressions[expression].payload2 + 1;
+    let home: i32 = self.cell_address(49152 + expression);
+    let loop: i32 = self.tape.new_label();
+    transition (loop >= 0) && (self.emit_value(input) == 1) &&
+        (self.tape.emit_imm(2, 0, 0) == 1) && (self.tape.emit_imm(3, 1, 0) == 1) &&
+        (self.tape.emit_imm(4, 128, 0) == 1) && (self.tape.emit_imm(5, 16, 0) == 1) &&
+        (self.tape.emit_imm(6, 1, 0) == 1) {
+        true -> lanes(home, loop)
+        _ -> return 0
+    }
+    // In r2, accumulate (byte / 128) * (1 << lane), doubling r3 each iteration.
+    machine lanes(home: i32, loop: i32) {
+        return (self.tape.define_label(loop) == 1) && (self.tape.emit_rr(8, 1, 0) == 1) &&
+            (self.tape.emit_rr(6, 1, 4) == 1) && (self.tape.emit_rr(5, 1, 3) == 1) &&
+            (self.tape.emit_rr(3, 2, 1) == 1) && (self.tape.emit_rr(3, 3, 3) == 1) &&
+            (self.tape.emit_rr(3, 0, 6) == 1) && (self.tape.emit_rr(4, 5, 6) == 1) &&
+            (self.tape.emit_rx_label(14, 5, loop) == 1) && (self.emit_cell_address(0, home) == 1) &&
+            (self.tape.emit_rr(11, 0, 2) == 1);
+    }
+}
+
+// Each input lane is a zero-extended byte. The byte store retains the low
+// eight bits of a sum, giving vpaddb its specified wrapping result.
+machine OmegaScalarCompiler::emit_byte_lane(@mutable self, operation: OmegaCheckedValueKind, store: i32) -> i32 {
+    transition operation {
+        OmegaCheckedValueKind::PackedByteAdd -> return self.tape.emit_rr(3, 2, 1)
+        OmegaCheckedValueKind::PackedByteEquality -> return (self.tape.emit_rr(4, 1, 2) == 1) &&
+            (self.tape.emit_imm(2, 0, 0) == 1) && (self.tape.emit_rx_label(14, 1, store) == 1) &&
+            (self.tape.emit_imm(2, 255, 0) == 1)
+        _ -> return 0
+    }
+}

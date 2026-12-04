@@ -98,6 +98,9 @@ fn compiler_builtin_execution(
                 native_intrinsics::CompilerAccessorScalarOperation::Write => {
                     terminal_psi::TerminalAccessorKind::Write
                 }
+                native_intrinsics::CompilerAccessorScalarOperation::Swap => {
+                    terminal_psi::TerminalAccessorKind::Swap
+                }
             },
         }),
         CompilerIntrinsicExecutionIdentity::HostedReadByte => {

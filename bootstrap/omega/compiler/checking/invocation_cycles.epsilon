@@ -1,0 +1,231 @@
+// Tarjan's algorithm on the incoming invocation edges. Reversing all edges
+// preserves the strongly connected components. Ordinary and terminal entries
+// therefore share one graph, including edges between separately parsed files.
+data OmegaInvocationVertex {
+    discovery: i32;
+    low: i32;
+    component: i32;
+    has_total_member: i32;
+    has_rank: i32;
+    weak_exits: i32;
+}
+
+data OmegaInvocationWalk {
+    state: i32;
+    next_edge: i32;
+}
+
+data OmegaInvocationCycles {
+    vertices: [OmegaInvocationVertex; 16384];
+    active: [i32; 16384];
+    walk: [OmegaInvocationWalk; 16384];
+    next_discovery: i32;
+    active_count: i32;
+    equal_edges: i32;
+}
+
+machine OmegaScalarCompiler::check_invocation_cycles(@mutable self) -> i32 {
+    self.cycles.next_discovery = 0;
+    self.cycles.active_count = 0;
+    self.cycles.equal_edges = 0;
+    transition true { true -> reset(0) }
+    machine reset(index: i32) {
+        transition index < self.program_state_count() { true -> clear(index) _ -> root(0) }
+    }
+    machine clear(index: i32) {
+        self.cycles.vertices[index].discovery = -1;
+        self.cycles.vertices[index].component = -1;
+        self.cycles.vertices[index].has_total_member = 0;
+        self.cycles.vertices[index].has_rank = 0;
+        self.cycles.vertices[index].weak_exits = 0;
+        transition true { true -> reset(index + 1) }
+    }
+    machine root(index: i32) {
+        transition index < self.program_state_count() { true -> root_vertex(index) _ -> check(0) }
+    }
+    machine root_vertex(index: i32) {
+        transition self.cycles.vertices[index].discovery < 0 {
+            true -> enter(index, 0, index)
+            _ -> root(index + 1)
+        }
+    }
+    machine enter(origin: i32, depth: i32, state: i32) {
+        self.cycles.vertices[state].discovery = self.cycles.next_discovery;
+        self.cycles.vertices[state].low = self.cycles.next_discovery;
+        self.cycles.next_discovery = self.cycles.next_discovery + 1;
+        self.cycles.active[self.cycles.active_count] = state;
+        self.cycles.active_count = self.cycles.active_count + 1;
+        self.cycles.walk[depth].state = state;
+        self.cycles.walk[depth].next_edge = self.state_incoming[state];
+        transition true { true -> walk(origin, depth, state) }
+    }
+    machine walk(origin: i32, depth: i32, state: i32) {
+        let edge: i32 = self.cycles.walk[depth].next_edge;
+        transition edge >= 0 { true -> step(origin, depth, state, self.state_invocations[edge]) _ -> finish(origin, depth, state) }
+    }
+    machine step(origin: i32, depth: i32, state: i32, edge: OmegaStateInvocation) {
+        self.cycles.walk[depth].next_edge = edge.next;
+        transition self.cycles.vertices[edge.caller].discovery < 0 {
+            true -> enter(origin, depth + 1, edge.caller)
+            _ -> visited(origin, depth, state, self.cycles.vertices[edge.caller])
+        }
+    }
+    machine visited(origin: i32, depth: i32, state: i32, other: OmegaInvocationVertex) {
+        transition (other.component < 0) && (other.discovery < self.cycles.vertices[state].low) {
+            true -> lower(origin, depth, state, other.discovery)
+            _ -> walk(origin, depth, state)
+        }
+    }
+    machine lower(origin: i32, depth: i32, state: i32, value: i32) {
+        self.cycles.vertices[state].low = value;
+        transition true { true -> walk(origin, depth, state) }
+    }
+    machine finish(origin: i32, depth: i32, state: i32) {
+        transition self.cycles.vertices[state].low == self.cycles.vertices[state].discovery {
+            true -> pop(origin, depth, state)
+            _ -> resume(origin, depth, state)
+        }
+    }
+    machine pop(origin: i32, depth: i32, state: i32) {
+        self.cycles.active_count = self.cycles.active_count - 1;
+        transition true { true -> member(origin, depth, state, self.cycles.active[self.cycles.active_count]) }
+    }
+    machine member(origin: i32, depth: i32, state: i32, member_state: i32) {
+        self.cycles.vertices[member_state].component = state;
+        self.cycles.vertices[state].has_rank = self.cycles.vertices[state].has_rank | (self.rank_slots[member_state] >= 0);
+        self.cycles.vertices[state].has_total_member = self.cycles.vertices[state].has_total_member |
+            (1 - self.state_may_diverge(member_state));
+        transition member_state == state { true -> resume(origin, depth, state) _ -> pop(origin, depth, state) }
+    }
+    machine resume(origin: i32, depth: i32, state: i32) {
+        transition depth == 0 { true -> root(origin + 1) _ -> parent(origin, depth - 1, state, self.cycles.walk[depth - 1].state) }
+    }
+    machine parent(origin: i32, depth: i32, child: i32, state: i32) {
+        transition self.cycles.vertices[child].low < self.cycles.vertices[state].low {
+            true -> lower(origin, depth, state, self.cycles.vertices[child].low)
+            _ -> walk(origin, depth, state)
+        }
+    }
+    machine check(index: i32) {
+        transition index < self.state_invocation_count {
+            true -> edge(index, self.state_invocations[index])
+            _ -> check_equal_edges()
+        }
+    }
+    machine check_equal_edges() {
+        transition self.cycles.equal_edges == 0 { true -> return 1 _ -> sinks(0, 0) }
+    }
+    machine edge(index: i32, row: OmegaStateInvocation) {
+        let component: i32 = self.cycles.vertices[row.caller].component;
+        transition self.cycles.vertices[row.target].component == component {
+            true -> internal(index, row, self.cycles.vertices[component])
+            _ -> check(index + 1)
+        }
+    }
+    machine internal(index: i32, row: OmegaStateInvocation, component: OmegaInvocationVertex) {
+        transition component.has_rank {
+            1 -> ranked(index, row)
+            _ -> unranked(index, row, component.has_total_member)
+        }
+    }
+    machine unranked(index: i32, row: OmegaStateInvocation, total: i32) {
+        transition ((row.retains_caller == 1) || (row.ordinary_call == 1) || (self.state_owners[row.caller] != self.state_owners[row.target])) &&
+            ((row.retains_caller == 1) || (total == 1)) {
+            true -> unproved(row.coordinate)
+            _ -> check(index + 1)
+        }
+    }
+    machine ranked(index: i32, row: OmegaStateInvocation) {
+        transition (row.ordinary_call == 0) && (row.retains_caller == 0) &&
+            (self.same_rank_package(row.caller, row.target) == 1) {
+            true -> compare(index, row)
+            _ -> unproved(row.coordinate)
+        }
+    }
+    machine compare(index: i32, row: OmegaStateInvocation) {
+        transition row.rank_change {
+            OmegaRankChange::Strict -> check(index + 1)
+            OmegaRankChange::Equal -> weak(index, row.caller)
+            _ -> unproved(row.coordinate)
+        }
+    }
+    machine weak(index: i32, caller: i32) {
+        self.cycles.equal_edges = self.cycles.equal_edges + 1;
+        self.cycles.vertices[caller].weak_exits = self.cycles.vertices[caller].weak_exits + 1;
+        transition true { true -> check(index + 1) }
+    }
+    // Every cycle needs a strict edge. Peel all sinks from the subgraph of
+    // equal edges. A surviving edge witnesses a cycle with no strict descent.
+    machine sinks(state: i32, tail: i32) {
+        transition state < self.program_state_count() {
+            true -> seed(state, tail)
+            _ -> peel(0, tail)
+        }
+    }
+    machine seed(state: i32, tail: i32) {
+        transition self.cycles.vertices[state].weak_exits == 0 {
+            true -> enqueue_seed(state, tail)
+            _ -> sinks(state + 1, tail)
+        }
+    }
+    machine enqueue_seed(state: i32, tail: i32) {
+        self.cycles.active[tail] = state;
+        transition true { true -> sinks(state + 1, tail + 1) }
+    }
+    machine peel(head: i32, tail: i32) {
+        transition head < tail {
+            true -> predecessors(head + 1, tail, self.state_incoming[self.cycles.active[head]])
+            _ -> complete(tail)
+        }
+    }
+    machine predecessors(head: i32, tail: i32, edge: i32) {
+        transition edge >= 0 {
+            true -> predecessor(head, tail, self.state_invocations[edge])
+            _ -> peel(head, tail)
+        }
+    }
+    machine predecessor(head: i32, tail: i32, row: OmegaStateInvocation) {
+        transition row.rank_change {
+            OmegaRankChange::Equal -> same_component(head, tail, row)
+            _ -> predecessors(head, tail, row.next)
+        }
+    }
+    machine same_component(head: i32, tail: i32, row: OmegaStateInvocation) {
+        transition self.cycles.vertices[row.caller].component == self.cycles.vertices[row.target].component {
+            true -> remove(head, tail, row)
+            _ -> predecessors(head, tail, row.next)
+        }
+    }
+    machine remove(head: i32, tail: i32, row: OmegaStateInvocation) {
+        self.cycles.vertices[row.caller].weak_exits = self.cycles.vertices[row.caller].weak_exits - 1;
+        transition self.cycles.vertices[row.caller].weak_exits == 0 {
+            true -> enqueue(head, tail, row)
+            _ -> predecessors(head, tail, row.next)
+        }
+    }
+    machine enqueue(head: i32, tail: i32, row: OmegaStateInvocation) {
+        self.cycles.active[tail] = row.caller;
+        transition true { true -> predecessors(head, tail + 1, row.next) }
+    }
+    machine complete(tail: i32) {
+        transition tail == self.program_state_count() { true -> return 1 _ -> stalled(0) }
+    }
+    machine stalled(edge: i32) {
+        transition edge < self.state_invocation_count {
+            true -> stalled_edge(edge, self.state_invocations[edge])
+            _ -> internal_error()
+        }
+    }
+    machine internal_error() { self.record_internal(); return 0; }
+    machine stalled_edge(edge: i32, row: OmegaStateInvocation) {
+        transition (self.cycles.vertices[row.caller].weak_exits > 0) && (self.cycles.vertices[row.target].weak_exits > 0) &&
+            (self.cycles.vertices[row.caller].component == self.cycles.vertices[row.target].component) {
+            true -> stalled_kind(edge, row)
+            _ -> stalled(edge + 1)
+        }
+    }
+    machine stalled_kind(edge: i32, row: OmegaStateInvocation) {
+        transition row.rank_change { OmegaRankChange::Equal -> unproved(row.coordinate) _ -> stalled(edge + 1) }
+    }
+    machine unproved(at: i32) { self.record_incomplete(4, at); return 0; }
+}

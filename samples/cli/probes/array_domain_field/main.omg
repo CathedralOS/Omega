@@ -41,5 +41,5 @@ machine entry_start() crashes? Trap {
     let mutable entry_storage: Main = Main { label: "   " as +Utf8 +Ascii, .. };
     exercise(@mutable entry_storage);
     transition (entry_storage.hits as - |numeric_policy|::Wrapping) == 1 { true -> {}, _ -> failed() }
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

@@ -10,6 +10,7 @@ mod facts;
 mod initializers;
 mod remainder;
 mod templates;
+#[path = "values/values.rs"]
 mod values;
 
 pub(super) use arguments::{

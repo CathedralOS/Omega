@@ -30,18 +30,18 @@ pub fn bound_program_entry_shapes(
                     Diagnostic::error(format!("unknown root slot owner `{owner}`"))
                         .with_refusal_kind(DriverRefusalKind::UnknownTargetProfile)
                 })?;
-            let slot = &profile.entry;
-            if slot.slot_name != name {
-                return Err(Diagnostic::error(format!(
-                    "unsupported program root slot `{}`",
-                    binding.slot
-                ))
-                .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid));
+            let slot_declaration = profile.entry_slot_named(name).ok_or_else(|| {
+                Diagnostic::error(format!("unsupported program root slot `{}`", binding.slot))
+                    .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
+            })?;
+            let slot = &slot_declaration.entry;
+            let (requirement_owner, requirement) = if slot.schema
+                == semantic_vocabulary::ProgramEntrySchema::UefiPhysicalImage
+            {
+                target_arrival_requirement(typed, profile, slot.semantic_arrival_requirement)
+            } else {
+                core_arrival_requirement(typed, slot.semantic_arrival_requirement)
             }
-            let (requirement_owner, requirement) = core_arrival_requirement(
-                typed,
-                slot.semantic_arrival_requirement,
-            )
             .map_err(|reason| {
                 Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)
             })?;
@@ -104,4 +104,66 @@ pub fn bound_program_entry_shapes(
         }
     }
     Ok(shapes)
+}
+
+fn target_arrival_requirement<'program>(
+    typed: &'program TypedTrees,
+    profile: &crate::compile_product::source_targets::SourceTarget,
+    requirement: &str,
+) -> Result<
+    (
+        &'program crate::source_state::trait_definition::TraitDefinition,
+        &'program crate::source_state::signature::StateSignature,
+    ),
+    String,
+> {
+    let contract = profile.entry_contract.as_ref().ok_or_else(|| {
+        format!(
+            "target `{}` has no authenticated physical entry contract",
+            profile.name
+        )
+    })?;
+    let (owner, method) = requirement
+        .rsplit_once("::")
+        .ok_or_else(|| "target physical arrival has no requirement owner".to_owned())?;
+    let sources = typed
+        .symbols
+        .source_map()
+        .ok_or_else(|| "target physical arrival has no source inventory".to_owned())?;
+    let mut files = sources.selected_files().filter(|file| contract.owns(file));
+    let (Some(file), None) = (files.next(), files.next()) else {
+        return Err(format!(
+            "target `{}` entry contract does not have one exact selected source occurrence",
+            profile.name
+        ));
+    };
+    let mut declarations = typed.traits().iter().filter(|definition| {
+        definition.is_boundary
+            && typed
+                .symbols
+                .symbol_source_span(definition.symbol)
+                .is_some_and(|span| span.source_id == file.source_id)
+            && typed.trait_declaration_path(definition) == owner
+    });
+    let definition = declarations.next().ok_or_else(|| {
+        format!("target physical arrival `{requirement}` has no exact declaration")
+    })?;
+    if declarations.next().is_some() {
+        return Err(format!(
+            "target physical arrival `{requirement}` has multiple declaration instances"
+        ));
+    }
+    let mut signatures = typed
+        .trait_machine_signatures(definition)
+        .iter()
+        .filter(|signature| signature.name.as_str() == method);
+    let signature = signatures.next().ok_or_else(|| {
+        format!("target physical arrival `{requirement}` has no exact machine declaration")
+    })?;
+    if signatures.next().is_some() {
+        return Err(format!(
+            "target physical arrival `{requirement}` has multiple machine declarations"
+        ));
+    }
+    Ok((definition, signature))
 }

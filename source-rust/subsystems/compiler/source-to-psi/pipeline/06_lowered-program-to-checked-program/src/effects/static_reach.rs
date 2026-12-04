@@ -125,7 +125,9 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                                 .binary_search(&parameter)
                                 .is_err()
                     }
-                    StaticImplementation::Native { .. } => true,
+                    StaticImplementation::Requirement(_) | StaticImplementation::Native { .. } => {
+                        true
+                    }
                 }
             {
                 return Err(fault(

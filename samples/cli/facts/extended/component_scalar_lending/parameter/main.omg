@@ -12,7 +12,7 @@ machine apply(value: @mutable |producer|::Word, token: @|producer|::Token) -> u6
         true -> value.count,
         _ -> bad()
     }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 machine entry(token: |producer|::Token) -> u64 reaches |producer|::Lending |producer|::Reading |producer|::Observation suspends? crashes? Trap {
     let mutable value: |producer|::Word = |producer|::Word { before: 11, count: 0, after: 29 };

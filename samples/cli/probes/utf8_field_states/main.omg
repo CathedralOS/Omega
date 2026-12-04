@@ -11,19 +11,19 @@ machine exercise(main: @mutable Main) crashes? Trap {
     transition {
         _ -> fill(main)
     }
-    machine fill(main: @mutable Main) {
+    machine fill(main: @mutable Main) crashes? Trap {
         main.label = "abc" as +Utf8 +Ascii;
         transition {
             _ -> stamp(main)
         }
     }
-    machine stamp(main: @mutable Main) {
+    machine stamp(main: @mutable Main) crashes? Trap {
         (@mutable main.label as -Utf8 -Ascii)[0] = 66;
         transition {
             _ -> done(main)
         }
     }
-    machine done(main: @mutable Main) {
+    machine done(main: @mutable Main) crashes? Trap {
         let b: i32 = (@main.label as -Utf8 -Ascii)[0] as i32;
         transition b == 66 {
             true -> good(main),
@@ -31,7 +31,7 @@ machine exercise(main: @mutable Main) crashes? Trap {
         }
     }
     machine good(main: @mutable Main) { }
-    machine bad(main: @mutable Main) { crash Trap; }
+    machine bad(main: @mutable Main) crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

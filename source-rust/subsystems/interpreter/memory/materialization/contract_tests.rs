@@ -1,6 +1,6 @@
 /*
 We verify conventional layout staging and decoding, identity rejoining across
-renamed fields, fragment and stored-integer placement, and replay fingerprint
+renamed fields, fragment and whole-field placement, and replay fingerprint
 stability.
 */
 
@@ -10,13 +10,13 @@ use layout_plans::test_support::{
 
 mod conventional_materializations {
     use super::{layout_field_entry, layout_report, numbered_layout_field_entry, split_layout};
-    use crate::storage_materialization::staging::decode_scalar_layout;
+    use crate::storage_materialization::decode_scalar_layout;
     use crate::storage_materialization::{stage_aggregate_layout, stage_scalar_field};
     use layout_plans::{
         AggregateFieldSchema, AggregateFieldValue, ByteOrder, ConventionalSumCaseLayoutReport,
         ConventionalSumLayoutReport, ConventionalSumPayloadFieldLayoutReport,
-        IntegerInterpretation, LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport,
-        ScalarFieldSchema, ScalarFieldValue, conventional_sum_layout_reports_match_for_replay,
+        LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport, ScalarFieldSchema,
+        ScalarFieldValue, conventional_sum_layout_reports_match_for_replay,
         layout_plan_reports_match_for_replay,
         normalized_conventional_sum_layout_report_fingerprint,
         normalized_layout_plan_report_fingerprint,
@@ -514,14 +514,7 @@ mod conventional_materializations {
     fn aggregate_materialization_applies_scalar_placements_beside_whole_extents() {
         let layout = layout_report(
             vec![
-                layout_field_entry(
-                    "id",
-                    LayoutPlacementReport::IntegerAt {
-                        offset: 0,
-                        stored_width: 16,
-                        interpretation: IntegerInterpretation::Unsigned,
-                    },
-                ),
+                layout_field_entry("id", LayoutPlacementReport::At { offset: 0 }),
                 layout_field_entry("flags", bits!(2 => 16 => 0 => 0 => 10)),
                 layout_field_entry("pair", LayoutPlacementReport::At { offset: 4 }),
                 layout_field_entry("items", LayoutPlacementReport::At { offset: 8 }),
@@ -532,7 +525,7 @@ mod conventional_materializations {
             4,
         );
         let fields = [
-            AggregateFieldSchema::new("id", 4).expect("id carrier"),
+            AggregateFieldSchema::new("id", 2).expect("id carrier"),
             AggregateFieldSchema::new("flags", 2).expect("flags carrier"),
             AggregateFieldSchema::new("pair", 2).expect("pair extent"),
             AggregateFieldSchema::new_repeated("items", 2, 2, 2).expect("items shape"),
@@ -540,13 +533,13 @@ mod conventional_materializations {
         for (order, id_bytes, flag_bytes, expected) in [
             (
                 ByteOrder::LittleEndian,
-                [0x34, 0x12, 0, 0],
+                [0x34, 0x12],
                 [0xa5, 0x02],
                 [0x34, 0x12, 0xa5, 0x02, 9, 8, 0, 0, 0x11, 0x22, 0x33, 0x44],
             ),
             (
                 ByteOrder::BigEndian,
-                [0, 0, 0x12, 0x34],
+                [0x12, 0x34],
                 [0x02, 0xa5],
                 [0x12, 0x34, 0x02, 0xa5, 9, 8, 0, 0, 0x11, 0x22, 0x33, 0x44],
             ),
@@ -715,13 +708,13 @@ mod conventional_materializations {
     #[test]
     fn aggregate_materialization_rejects_scalar_placement_misuse_atomically() {
         let fields = [
-            AggregateFieldSchema::new("id", 4).expect("id carrier"),
+            AggregateFieldSchema::new("id", 2).expect("id carrier"),
             AggregateFieldSchema::new_repeated("items", 2, 2, 2).expect("items shape"),
             AggregateFieldSchema::new("wide", 16).expect("wide extent"),
             AggregateFieldSchema::new("zz", 4).expect("zz carrier"),
         ];
         let values = [
-            AggregateFieldValue::new("id", [0x34, 0x12, 0, 0]).expect("id"),
+            AggregateFieldValue::new("id", [0x34, 0x12]).expect("id"),
             AggregateFieldValue::new("items", [1, 2, 3, 4]).expect("items"),
             AggregateFieldValue::new("wide", [7; 16]).expect("wide"),
             AggregateFieldValue::new("zz", [9, 9, 9, 9]).expect("zz"),
@@ -736,17 +729,6 @@ mod conventional_materializations {
             align: 4,
         };
         let at = |name, offset| layout_field_entry(name, LayoutPlacementReport::At { offset });
-        let int_u16 = |name, offset| {
-            layout_field_entry(
-                name,
-                LayoutPlacementReport::IntegerAt {
-                    offset,
-                    stored_width: 16,
-                    interpretation: IntegerInterpretation::Unsigned,
-                },
-            )
-        };
-
         let cases = [
             (
                 vec![
@@ -787,21 +769,21 @@ mod conventional_materializations {
                     at("items", 8),
                     at("items", 10),
                     at("wide", 16),
-                    int_u16("zz", 8),
+                    at("zz", 8),
                 ],
                 &values,
-                "stored-integer placement overlaps an earlier placement",
+                "overlaps an earlier aggregate placement",
             ),
             (
                 vec![
-                    int_u16("id", 0),
+                    at("id", 0),
                     at("items", 8),
                     at("items", 10),
                     at("wide", 16),
                     at("zz", 24),
                 ],
                 &overflow_values,
-                "does not fit its 16-bit unsigned storage",
+                "supplies 4 bytes, but its compiler-derived extent is 2",
             ),
         ];
         for (entries, vals, expected) in cases {
@@ -875,33 +857,20 @@ mod conventional_materializations {
     }
 
     #[test]
-    fn ordinary_scalar_staging_round_trips_stored_integers() {
+    fn ordinary_scalar_staging_round_trips_declared_byte_and_word() {
         let layout = layout_report(
             vec![
-                layout_field_entry(
-                    "signed",
-                    LayoutPlacementReport::IntegerAt {
-                        offset: 0,
-                        stored_width: 8,
-                        interpretation: IntegerInterpretation::Signed,
-                    },
-                ),
-                layout_field_entry(
-                    "unsigned",
-                    LayoutPlacementReport::IntegerAt {
-                        offset: 1,
-                        stored_width: 16,
-                        interpretation: IntegerInterpretation::Unsigned,
-                    },
-                ),
+                layout_field_entry("signed", LayoutPlacementReport::At { offset: 0 }),
+                layout_field_entry("unsigned", LayoutPlacementReport::At { offset: 1 }),
             ],
             None,
             Some(3),
             1,
         );
         let values = [
-            ScalarFieldValue::new("signed", 64, (-9_i64) as u64).expect("signed"),
-            ScalarFieldValue::new("unsigned", 64, 0x1234).expect("unsigned"),
+            ScalarFieldValue::new("signed", 8, u64::from((-9_i8).to_ne_bytes()[0]))
+                .expect("signed"),
+            ScalarFieldValue::new("unsigned", 16, 0x1234).expect("unsigned"),
         ];
 
         let mut little_endian = [0xa5_u8; 3];
@@ -916,8 +885,8 @@ mod conventional_materializations {
         let decoded = decode_scalar_layout(
             &layout,
             &[
-                ScalarFieldSchema::new("signed", 64).expect("signed schema"),
-                ScalarFieldSchema::new("unsigned", 64).expect("unsigned schema"),
+                ScalarFieldSchema::new("signed", 8).expect("signed schema"),
+                ScalarFieldSchema::new("unsigned", 16).expect("unsigned schema"),
             ],
             ByteOrder::LittleEndian,
             &little_endian,
@@ -927,7 +896,10 @@ mod conventional_materializations {
             .iter()
             .map(|field| (field.field.as_str(), field.value))
             .collect::<std::collections::BTreeMap<_, _>>();
-        assert_eq!(decoded["signed"], (-9_i64) as u64);
+        assert_eq!(
+            i8::from_ne_bytes([u8::try_from(decoded["signed"]).unwrap()]),
+            -9
+        );
         assert_eq!(decoded["unsigned"], 0x1234);
 
         let mut big_endian = [0xa5_u8; 3];
@@ -936,32 +908,22 @@ mod conventional_materializations {
     }
 
     #[test]
-    fn ordinary_scalar_stored_integer_write_is_fit_checked_and_atomic() {
+    fn ordinary_scalar_write_wider_than_the_layout_preserves_the_destination() {
         let layout = layout_report(
             vec![layout_field_entry(
                 "value",
-                LayoutPlacementReport::IntegerAt {
-                    offset: 0,
-                    stored_width: 8,
-                    interpretation: IntegerInterpretation::Signed,
-                },
+                LayoutPlacementReport::At { offset: 0 },
             )],
             None,
             Some(1),
             1,
         );
         let mut bytes = [0xa5_u8];
-        for (width, val, expected) in [(64, 128, "does not fit"), (4, 7, "narrower")] {
-            let error = stage_scalar_field(
-                &layout,
-                &ScalarFieldValue::new("value", width, val).expect("scalar value"),
-                ByteOrder::LittleEndian,
-                &mut bytes,
-            )
-            .expect_err(expected);
-            assert!(error.0.contains(expected), "{}", error.0);
-            assert_eq!(bytes, [0xa5]);
-        }
+        let word = ScalarFieldValue::new("value", 16, 0x1234).unwrap();
+        let error = stage_scalar_field(&layout, &word, ByteOrder::LittleEndian, &mut bytes)
+            .expect_err("a word exceeds this one-byte layout");
+        assert!(error.0.contains("outside"), "{}", error.0);
+        assert_eq!(bytes, [0xa5]);
     }
 
     #[test]

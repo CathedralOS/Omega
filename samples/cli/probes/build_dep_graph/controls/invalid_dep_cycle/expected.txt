@@ -1,1 +1,1 @@
-resolved package source closure failed 1 graph validation check(s); dependency cycle: pkga -> pkgb -> pkga
+cyclic Build readiness dependency

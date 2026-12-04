@@ -125,6 +125,9 @@ pub(crate) fn publish(
         )
     })();
     published.map_err(|mut refusal| {
+        if let Some(moved) = moved_use_behind(elaboration, &refusal) {
+            return moved;
+        }
         if refusal.source_span.is_none()
             && let terminal_check_tables::RefusalSite::Machine(
                 machine,
@@ -138,6 +141,57 @@ pub(crate) fn publish(
                 .and_then(|origin| origin.span());
         }
         refusal
+    })
+}
+
+/// The use after move behind an unsupported `refusal`, located at its source.
+///
+/// A reference read from a moved-from carrier, or a payload read in a case
+/// arm the subject does not select, has no descriptor origin: the value it
+/// would come from was transferred, so the descriptor analysis has nothing
+/// to account for and refuses the construct as not supported. The affine
+/// check finds that same use as a definite error, and the program must be
+/// refused for it rather than for a gap in the analysis. The use at the
+/// refused operation wins; otherwise the machine's first one.
+pub(crate) fn moved_use_behind(
+    elaboration: &crate::Elaboration,
+    refusal: &Refusal,
+) -> Option<Refusal> {
+    use terminal_check_tables::{RefusalReason, RefusalSite};
+    use terminal_semantics::plain_affine::{self, Site, UnavailableReason};
+
+    if refusal.reason != RefusalReason::Unsupported {
+        return None;
+    }
+    let RefusalSite::Machine(machine, refused_at) = refusal.site else {
+        return None;
+    };
+    let plan = plain_affine::plan_in(&elaboration.module, machine).ok()?;
+    let mut moved = plan
+        .unavailable
+        .iter()
+        .filter(|missing| missing.reason == UnavailableReason::Use);
+    let named = moved.clone().find(|missing| {
+        matches!(missing.site, Site::Operation(operation) if refused_at == Construct::Operation(operation))
+    });
+    let missing = named.or_else(|| moved.next())?;
+    let source = elaboration.sources.get(machine);
+    let (at, origin) = match missing.site {
+        Site::Operation(operation) => (
+            Construct::Operation(operation),
+            source.and_then(|source| source.operations.get(operation)),
+        ),
+        Site::Edge(edge) => (
+            Construct::Edge(edge),
+            source.and_then(|source| source.edges.get(edge)),
+        ),
+    };
+    Some(Refusal {
+        reason: RefusalReason::Unestablished,
+        site: RefusalSite::Machine(machine, at),
+        source_span: origin.and_then(|origin| origin.span()),
+        detail: missing.message().to_owned(),
+        obligation: None,
     })
 }
 
@@ -176,10 +230,13 @@ pub(crate) fn publish_requirements(
             .machine(requirement)
             .ok_or_else(|| unavailable(requirement, "requirement result lost its declaration"))?;
         if !machine.result.structural().is_some_and(|result| {
-            terminal_psi::structural_type_contains_reference_by(
-                |id| module.structural_type(id),
+            terminal_semantics::borrowed_result_leaves(
+                module.types.structural_types.iter(),
                 result.structural_type,
+                result.multiplicity,
+                0,
             )
+            .is_err()
         }) {
             continue;
         }
@@ -198,13 +255,20 @@ pub(crate) fn publish_requirements(
         let groups = program
             .requirement_result_lifetimes(requirement, signature, &module.types.structural_types)
             .map_err(|reason| unavailable(requirement, reason))?;
-        module
-            .machines
-            .iter_mut()
-            .find(|machine| machine.id == requirement)
-            .ok_or_else(|| unavailable(requirement, "requirement result declaration disappeared"))?
-            .contract
-            .result_lifetimes = groups;
+        if let Some(groups) = groups
+            && !groups.is_empty()
+            && groups.iter().all(|group| !group.inputs.is_empty())
+        {
+            module
+                .machines
+                .iter_mut()
+                .find(|machine| machine.id == requirement)
+                .ok_or_else(|| {
+                    unavailable(requirement, "requirement result declaration disappeared")
+                })?
+                .contract
+                .result_lifetimes = Some(groups);
+        }
     }
     Ok(())
 }
@@ -236,18 +300,35 @@ fn publish_retained_call_loans(
     let contains_borrowed = |ty| {
         terminal_psi::structural_type_has_borrowed_storage_by(|id| module.structural_type(id), ty)
     };
-    let returns_borrowed = |operation: &terminal_psi::Operation| {
-        (operation.declared_invocation().is_some()
-            || operation.kind.callable_invocation().is_some())
-            && operation
+    let retains_borrowed = |operation: &terminal_psi::Operation| {
+        let is_call = operation.declared_invocation().is_some()
+            || operation.kind.callable_invocation().is_some();
+        if !is_call
+            || !operation
                 .kind
                 .structural_arguments()
                 .iter()
                 .any(|argument| reference_access(argument.access).is_some())
-            && operation
-                .result
-                .as_structural()
-                .is_some_and(|result| contains_borrowed(result.structural_type))
+        {
+            return false;
+        }
+        if operation
+            .result
+            .as_structural()
+            .is_some_and(|result| contains_borrowed(result.structural_type))
+        {
+            return true;
+        }
+        operation.declared_invocation().is_some_and(|call| {
+            matches!(
+                call.callee,
+                terminal_psi::TargetMachineCallable::Machine(callee)
+                    if module.machine(callee).is_some_and(|body| {
+                        !body.blocks.is_empty()
+                            && terminal_semantics::callee_may_store_references(module, body)
+                    })
+            )
+        })
     };
     let mut callers: Vec<_> = module
         .machines
@@ -257,7 +338,7 @@ fn publish_retained_call_loans(
                 .blocks
                 .iter()
                 .flat_map(|block| &block.operations)
-                .any(returns_borrowed)
+                .any(retains_borrowed)
         })
         .map(|machine| machine.id)
         .collect();
@@ -265,15 +346,17 @@ fn publish_retained_call_loans(
     if callers.is_empty() {
         return Ok(Vec::new());
     }
-    // A caller's retained regions come from its callees' actual returns, so
-    // the one closure covers every body that returns a reference.
+    // A caller's retained regions come from its callees' actual returns and
+    // stored effects, so the one closure covers every body that returns or
+    // stores a reference.
     let bodies = module.machines.iter().filter(|machine| {
         !machine.blocks.is_empty()
             && (callers.binary_search(&machine.id).is_ok()
                 || machine
                     .result
                     .structural()
-                    .is_some_and(|result| contains_borrowed(result.structural_type)))
+                    .is_some_and(|result| contains_borrowed(result.structural_type))
+                || terminal_semantics::callee_may_store_references(module, machine))
     });
     // Every caller's analysis reads the bundle's rows of this closure and
     // takes the callee summaries another caller's analysis completed.
@@ -325,7 +408,7 @@ fn publish_retained_call_loans(
                 for (position, operation) in block.operations.iter().enumerate() {
                     let point = before;
                     before = ProgramPoint::AfterOperation(operation.id);
-                    if !returns_borrowed(operation) {
+                    if !retains_borrowed(operation) {
                         continue;
                     }
                     let pos_u32 = u32::try_from(position)
@@ -859,6 +942,7 @@ fn publish_parents(
     use terminal_semantics::descriptor_lifetimes::{
         DescriptorLocation, FlowPredecessors, descriptor_location_lifetime_indexed,
     };
+    use terminal_semantics::descriptor_results::DescriptorContentsQuery;
     let unavailable = |machine, reason| refuse(machine, Construct::Machine, Unserved::Call(reason));
     let mut queries = Vec::new();
     for machine in &module.machines {
@@ -914,7 +998,10 @@ fn publish_parents(
                     *children
                         .get_mut(id)
                         .ok_or_else(|| unavailable(machine.id, "parent child row disappeared"))? =
-                        Some((row.created_at, parent));
+                        Some((
+                            row.created_at,
+                            DescriptorContentsQuery::from_location(&parent),
+                        ));
                 } else if lender == Lender::Incoming {
                     // An invocation input's parent belongs to its caller. A
                     // block input or new edge reborrow can instead descend
@@ -939,7 +1026,8 @@ fn publish_parents(
                     // runtime index; that suffix does not name the parent's
                     // descriptor. The independent loan checker reconstructs
                     // this same header origin in `source_lender`.
-                    let parent = DescriptorLocation::whole(root);
+                    let parent =
+                        DescriptorContentsQuery::from_location(&DescriptorLocation::whole(root));
                     *children
                         .get_mut(id)
                         .ok_or_else(|| unavailable(machine.id, "parent child row disappeared"))? =
@@ -1044,16 +1132,21 @@ fn publish_parents(
                 };
                 let (root, path) = captured_path(tables, captured)
                     .map_err(|reason| unavailable(machine.id, reason))?;
-                let descriptor =
-                    terminal_semantics::descriptor_lifetimes::DescriptorLocation::captured(
-                        root, &path,
+                let root_type = machine.structural_place_type(root).ok_or_else(|| {
+                    unavailable(machine.id, "successor payload parent has no source type")
+                })?;
+                let descriptor = contents_query_from_segments(
+                    &module.types.structural_types,
+                    root,
+                    root_type,
+                    &path,
+                )
+                .ok_or_else(|| {
+                    unavailable(
+                        machine.id,
+                        "successor payload parent has no exact descriptor",
                     )
-                    .ok_or_else(|| {
-                        unavailable(
-                            machine.id,
-                            "successor payload parent has no exact descriptor",
-                        )
-                    })?;
+                })?;
                 *children.get_mut(successor.obligation).ok_or_else(|| {
                     unavailable(machine.id, "successor parent child row disappeared")
                 })? = Some((row.created_at, descriptor));
@@ -1065,7 +1158,10 @@ fn publish_parents(
         {
             *children.get_mut(view.obligation).ok_or_else(|| {
                 unavailable(machine.id, "upgraded call result lost its child row")
-            })? = Some((view.point, view.descriptor.clone()));
+            })? = Some((
+                view.point,
+                DescriptorContentsQuery::from_location(&view.descriptor),
+            ));
         }
         if view_reborrows.is_empty() && children.iter().all(|(_, child)| child.is_none()) {
             continue;
@@ -1096,7 +1192,7 @@ fn publish_parents(
         MachineLoanIndex,
         arena::IdTable<
             semantic_vocabulary::ObligationId,
-            Option<(ProgramPoint, DescriptorLocation)>,
+            Option<(ProgramPoint, DescriptorContentsQuery)>,
         >,
         Vec<semantic_vocabulary::OperationId>,
     )| {
@@ -1213,16 +1309,21 @@ fn publish_parents(
                         ));
                     };
                     if view_reborrows.binary_search(&operation.id).is_ok() {
-                        let source_location = DescriptorLocation::captured(root, &source_path)
-                            .ok_or_else(|| {
-                                unavailable(
-                                    machine.id,
-                                    "view formation has no exact parent descriptor",
-                                )
-                            })?;
+                        let root_type = machine.structural_place_type(root).ok_or_else(|| {
+                            unavailable(machine.id, "view formation has no source storage type")
+                        })?;
+                        let source_query = contents_query_from_segments(
+                            &module.types.structural_types,
+                            root,
+                            root_type,
+                            &source_path,
+                        )
+                        .ok_or_else(|| {
+                            unavailable(machine.id, "view formation has no exact parent descriptor")
+                        })?;
                         *children.get_mut(*identity).ok_or_else(|| {
                             unavailable(machine.id, "view formation lost its parent child row")
-                        })? = Some((before, source_location));
+                        })? = Some((before, source_query));
                     }
                     let at = (block.id, pos_u32);
                     let lifetime = descriptor_location_lifetime_indexed(
@@ -1392,7 +1493,7 @@ fn publish_parents(
             let start = parent_positions.partition_point(|(pos, _)| *pos < at);
             let end = parent_positions.partition_point(|(pos, _)| *pos <= at);
             use terminal_semantics::{BorrowedLoanSource, BorrowedLoanSources};
-            let lender = terminal_semantics::borrowed_loan_sources(
+            let lender = terminal_semantics::borrowed_contents_loan_sources(
                 module,
                 machine,
                 &mut analysis,
@@ -1476,6 +1577,57 @@ fn publish_parents(
     Ok(())
 }
 
+fn contents_query_from_segments(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    root: semantic_vocabulary::PlaceId,
+    root_type: semantic_vocabulary::StructuralTypeId,
+    segments: &[terminal_check_tables::bindings::Segment],
+) -> Option<terminal_semantics::descriptor_results::DescriptorContentsQuery> {
+    use terminal_check_tables::bindings::Segment;
+    use terminal_semantics::descriptor_lifetimes::{DescriptorLocation, descriptor_location_type};
+    use terminal_semantics::descriptor_results::{DescriptorContentsQuery, DescriptorContentsStep};
+    if let Some(location) = DescriptorLocation::captured(root, segments) {
+        return Some(DescriptorContentsQuery::from_location(&location));
+    }
+    let mut query = DescriptorContentsQuery {
+        root,
+        steps: Vec::with_capacity(segments.len()),
+    };
+    let mut tip = root_type;
+    let mut static_prefix = Vec::new();
+    for segment in segments {
+        match segment {
+            Segment::RuntimeIndex { .. } | Segment::AnyElement => {
+                tip = descriptor_location_type(types, tip, &static_prefix)?;
+                query
+                    .steps
+                    .extend(static_prefix.drain(..).map(DescriptorContentsStep::Address));
+                let element = match terminal_psi::find_structural_type(types, tip)?.shape {
+                    terminal_psi::StructuralTypeShape::FixedArray { element, .. }
+                    | terminal_psi::StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                query.steps.push(DescriptorContentsStep::Element {
+                    element,
+                    selector: None,
+                });
+                tip = element;
+            }
+            Segment::Field(_) | Segment::Case(_) | Segment::FixedIndex(_) | Segment::Referent => {
+                static_prefix.push(*segment);
+            }
+            _ => return None,
+        }
+    }
+    query.steps.extend(
+        static_prefix
+            .into_iter()
+            .map(DescriptorContentsStep::Address),
+    );
+    query.validate(types, root_type)?;
+    Some(query)
+}
+
 /// The unclaimed `Loan` row formed at `before` that captures exactly
 /// `source` with `access`, looked up through the pre-indexed loan table.
 fn retained_loan_row_indexed(
@@ -1520,11 +1672,11 @@ fn publish_payload_children(
         semantic_vocabulary::ObligationId,
         Option<(
             terminal_check_tables::ProgramPoint,
-            terminal_semantics::descriptor_lifetimes::DescriptorLocation,
+            terminal_semantics::descriptor_results::DescriptorContentsQuery,
         )>,
     >,
 ) -> Checked<()> {
-    use terminal_semantics::descriptor_lifetimes::descriptor_location;
+    use terminal_semantics::descriptor_results::descriptor_contents_query;
     let unavailable = |reason| refuse(machine.id, Construct::Machine, Unserved::Call(reason));
     let formals =
         formals.ok_or_else(|| unavailable("payload loan has no exact callable contract"))?;
@@ -1547,7 +1699,7 @@ fn publish_payload_children(
         let ty = machine
             .structural_place_type(argument.place)
             .ok_or_else(|| unavailable("payload loan has no source type"))?;
-        let location = descriptor_location(
+        let query = descriptor_contents_query(
             &module.types.structural_types,
             argument.place,
             ty,
@@ -1555,28 +1707,15 @@ fn publish_payload_children(
             None,
         )
         .ok_or_else(|| unavailable("payload loan has no exact source descriptor"))?;
-        let mut found = None;
-        for (_, loan) in loan_index.at(before) {
-            if loan.access != access || claimed.contains(&loan.id) {
-                continue;
-            }
-            if terminal_semantics::descriptor_lifetimes::DescriptorLocation::captured(
-                loan.root, &loan.path,
-            )
-            .as_ref()
-                == Some(&location)
-            {
-                found = Some(loan.id);
-                break;
-            }
-        }
-        let id =
-            found.ok_or_else(|| unavailable("payload call loan has no exact occurrence row"))?;
+        let id = retained_loan_row_indexed(
+            module, machine, loan_index, before, argument, access, &claimed,
+        )
+        .map_err(unavailable)?
+        .ok_or_else(|| unavailable("payload call loan has no exact occurrence row"))?;
         claimed.push(id);
         *children
             .get_mut(id)
-            .ok_or_else(|| unavailable("payload child row disappeared"))? =
-            Some((before, location));
+            .ok_or_else(|| unavailable("payload child row disappeared"))? = Some((before, query));
     }
     Ok(())
 }

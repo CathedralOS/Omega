@@ -1,0 +1,33 @@
+#[path = "../../support/program.rs"]
+mod program;
+#[path = "../../support/mod.rs"]
+mod support;
+
+mod anonymous_integer_landing;
+mod executable_quotients;
+
+#[path = "order/mixed_integer_order.rs"]
+mod mixed_integer_order;
+#[path = "order/order_case_splits.rs"]
+mod order_case_splits;
+#[path = "order/out_of_reach_bound_search.rs"]
+mod out_of_reach_bound_search;
+
+#[path = "words/fixed_word_arithmetic.rs"]
+mod fixed_word_arithmetic;
+#[path = "words/right_shift_tokens.rs"]
+mod right_shift_tokens;
+#[path = "words/wide_width_integers.rs"]
+mod wide_width_integers;
+#[path = "words/width_indexed_calls.rs"]
+mod width_indexed_calls;
+#[path = "words/word_integer_conversions.rs"]
+mod word_integer_conversions;
+#[path = "words/word_saturation.rs"]
+mod word_saturation;
+#[path = "words/word_storage.rs"]
+mod word_storage;
+#[path = "words/word_trapping.rs"]
+mod word_trapping;
+#[path = "words/wrapping_shift_counts.rs"]
+mod wrapping_shift_counts;

@@ -11,6 +11,105 @@ pub(crate) fn plain_owned_shape<'a>(
     owned_shape(types, root, false)
 }
 
+/// Indexed, per-type cached version of [`plain_owned_shape`] using [`StructuralTypeIndex`].
+pub(crate) fn plain_owned_shape_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+) -> bool {
+    fn visit(
+        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        root: StructuralTypeId,
+        active: &mut Vec<StructuralTypeId>,
+        cycle_hit: &mut bool,
+    ) -> bool {
+        if active.contains(&root) {
+            *cycle_hit = true;
+            return false;
+        }
+        let Some(position) = types.unique_position(root) else {
+            return false;
+        };
+        if let Some(&cached) = types.plain_owned_shape_cell(position).get() {
+            return cached;
+        }
+        let declaration = types.get(position);
+        if declaration.has_erased_lifetimes {
+            let _ = types.plain_owned_shape_cell(position).set(false);
+            return false;
+        }
+        active.push(root);
+        let mut local_cycle = false;
+        let mut field_is_owned = |field: &terminal_psi::StructuralFieldDeclaration| {
+            if field.relevance.is_erased() {
+                return matches!(field.field_type, StructuralFieldType::Erased { .. });
+            }
+            match &field.field_type {
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_) => true,
+                StructuralFieldType::Structural(child) => {
+                    visit(types, *child, active, &mut local_cycle)
+                }
+                StructuralFieldType::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. })
+                | StructuralFieldType::PredicateByteSequence {
+                    carrier: ByteSequenceCarrier::BoundedOwned { .. },
+                    ..
+                } => true,
+                StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Erased { .. } => false,
+            }
+        };
+        let supported = match &declaration.shape {
+            StructuralTypeShape::TypeParameter => false,
+            StructuralTypeShape::Opaque => true,
+            StructuralTypeShape::BorrowingOpaque { .. } => false,
+            StructuralTypeShape::PrimitiveScalar(_) => true,
+            StructuralTypeShape::AtomicCell(_) => true,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => true,
+            StructuralTypeShape::ByteSequence(_) => false,
+            StructuralTypeShape::ElementView { .. } => false,
+            StructuralTypeShape::Reference { .. } => false,
+            StructuralTypeShape::Record { fields, .. } => fields.iter().all(&mut field_is_owned),
+            StructuralTypeShape::Sum { cases } => cases
+                .iter()
+                .flat_map(|case| &case.fields)
+                .all(&mut field_is_owned),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => fields
+                .iter()
+                .chain(cases.iter().flat_map(|case| &case.fields))
+                .all(&mut field_is_owned),
+            StructuralTypeShape::FixedArray { element, .. } => {
+                visit(types, *element, active, &mut local_cycle)
+            }
+        };
+        active.pop();
+        if local_cycle {
+            *cycle_hit = true;
+        } else {
+            let _ = types.plain_owned_shape_cell(position).set(supported);
+        }
+        supported
+    }
+    let Some(position) = types.unique_position(root) else {
+        return false;
+    };
+    if let Some(&cached) = types.plain_owned_shape_cell(position).get() {
+        return cached;
+    }
+    let mut active = Vec::new();
+    let mut cycle_hit = false;
+    let supported = visit(types, root, &mut active, &mut cycle_hit);
+    if !cycle_hit {
+        let _ = types.plain_owned_shape_cell(position).set(supported);
+    }
+    supported
+}
+
 pub(crate) fn owned_shared_byte_descriptor_shape<'a>(
     types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
@@ -98,7 +197,8 @@ pub(crate) fn owned_plain_referent_shape<'a>(
                 .iter()
                 .flat_map(|case| &case.fields)
                 .all(&mut field_ok),
-            StructuralTypeShape::Mixed { fields, cases } => fields
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => fields
                 .iter()
                 .chain(cases.iter().flat_map(|case| &case.fields))
                 .all(&mut field_ok),
@@ -195,7 +295,8 @@ fn owned_shape<'a>(
                 .iter()
                 .flat_map(|case| &case.fields)
                 .all(&mut field_is_owned),
-            StructuralTypeShape::Mixed { fields, cases } => fields
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => fields
                 .iter()
                 .chain(cases.iter().flat_map(|case| &case.fields))
                 .all(&mut field_is_owned),

@@ -19,10 +19,12 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `DeadPureScalarElimination` | Psi | Target-independent | Experimental | `--disable-optimization DeadPureScalarElimination` | Required |
 | `ProofCheckElision` | Psi | Target-independent | Experimental | `--disable-optimization ProofCheckElision` | Required |
 | `SelectedIncomingU12ExactAddImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12ExactAddImmediate` | Required |
-| `X86RelaxConditionalBranchesToRel8V1` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86RelaxConditionalBranchesToRel8V1` | Required |
+| `X86RelaxConditionalBranchesToRel8` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86RelaxConditionalBranchesToRel8` | Required |
+| `X86ThreadDirectBranches` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ThreadDirectBranches` | Required |
+| `X86ElideFallthroughJumps` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ElideFallthroughJumps` | Required |
 | `SelectedIncomingU12ExactSubtractImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12ExactSubtractImmediate` | Required |
-| `SharedEntryFixedViewCopyAfterCompareBeforeBranchV1` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization SharedEntryFixedViewCopyAfterCompareBeforeBranchV1` | Required |
-| `ActiveResidentImmediateU64MultiUseRematerializationV1` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization ActiveResidentImmediateU64MultiUseRematerializationV1` | Required |
+| `SharedEntryFixedViewCopyAfterCompareBeforeBranch` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization SharedEntryFixedViewCopyAfterCompareBeforeBranch` | Required |
+| `ActiveResidentImmediateU64MultiUseRematerialization` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization ActiveResidentImmediateU64MultiUseRematerialization` | Required |
 | `SelectedIncomingU12CompareImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12CompareImmediate` | Required |
 | `SelectedIncomingLiteralExtensionElimination` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingLiteralExtensionElimination` | Required |
 | `SelectedIncomingU12Load8IndexedOffset` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12Load8IndexedOffset` | Required |
@@ -47,20 +49,20 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `StateSpecialization` | Psi | Target-independent | Experimental | `--disable-optimization StateSpecialization` | Required |
 | `RepresentationSpecialization` | Psi | Target-independent | Experimental | `--disable-optimization RepresentationSpecialization` | Required |
 | `LoopInvariantScalarMotion` | Psi | Target-independent | Experimental | `--disable-optimization LoopInvariantScalarMotion` | Required |
-| `SelectedSameBlockCopyI64RemovalV1` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedSameBlockCopyI64RemovalV1` | Required |
-| `SelectedRedundantExtensionRemovalV1` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedRedundantExtensionRemovalV1` | Required |
-| `SelectedAddressOffsetFoldV1` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedAddressOffsetFoldV1` | Required |
-| `SelectedConstantBooleanFoldV1` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedConstantBooleanFoldV1` | Required |
-| `SelectedConstantBranchFoldV1` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedConstantBranchFoldV1` | Required |
-| `SelectedDeadCompareRemovalV1` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedDeadCompareRemovalV1` | Required |
-| `SelectedRedundantCompareRemovalV1` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedRedundantCompareRemovalV1` | Required |
-| `SelectedEquivalentCompareRemovalV1` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedEquivalentCompareRemovalV1` | Required |
-| `SelectedCopiedCallOperandFoldV1` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedCopiedCallOperandFoldV1` | Required |
-| `SelectedStoredLoadForwardingV1` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedStoredLoadForwardingV1` | Required |
+| `SelectedSameBlockCopyI64Removal` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedSameBlockCopyI64Removal` | Required |
+| `SelectedRedundantExtensionRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedRedundantExtensionRemoval` | Required |
+| `SelectedAddressOffsetFold` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedAddressOffsetFold` | Required |
+| `SelectedConstantBooleanFold` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedConstantBooleanFold` | Required |
+| `SelectedConstantBranchFold` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedConstantBranchFold` | Required |
+| `SelectedDeadCompareRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedDeadCompareRemoval` | Required |
+| `SelectedRedundantCompareRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedRedundantCompareRemoval` | Required |
+| `SelectedEquivalentCompareRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedEquivalentCompareRemoval` | Required |
+| `SelectedCopiedCallOperandFold` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedCopiedCallOperandFold` | Required |
+| `SelectedStoredLoadForwarding` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedStoredLoadForwarding` | Required |
 | `UnsignedPowerOfTwoRemainderMask` | TargetOperations | Target-independent | Experimental | `--disable-optimization UnsignedPowerOfTwoRemainderMask` | Required |
 | `X86ScaledIndexedLoad` | TargetOperations | x86-64 | Experimental | `--disable-optimization X86ScaledIndexedLoad` | Required |
-| `SelectedAcyclicCallInliningV1` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedAcyclicCallInliningV1` | Required |
-| `SelectedPackedVectorPromotionV1` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedPackedVectorPromotionV1` | Required |
+| `SelectedAcyclicCallInlining` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedAcyclicCallInlining` | Required |
+| `SelectedPackedVectorPromotion` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedPackedVectorPromotion` | Required |
 <!-- exact-rule-inventory:end -->
 
 Names and phases come from the source vocabulary; applicability comes from the
@@ -78,7 +80,9 @@ is gone, so review any change against those sources by hand.
   remaining two (`StateSpecialization`, `RepresentationSpecialization`). The
   native compiler runs no Psi rule.
 - At most one allocation-recovery rule may run before the canonical frame and layout stages.
-- x86-64 branch relaxation runs in the resolved-layout phase.
+- The x86-64 layout phase threads direct branches before choosing short conditional
+  branch encodings, then elides jumps to the following instruction. Each rule is
+  selected independently.
 - The native pipeline rejects selected-lowering rules and retired
   post-allocation machine rewrites. Remaining selected-lowering catalog
   entries mean the rule works in isolation, not in native output.

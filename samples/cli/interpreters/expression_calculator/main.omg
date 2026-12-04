@@ -39,13 +39,13 @@ data ValueStack {
 }
 
 machine value_stack_push(stack: @mutable ValueStack, value: i32 in |numeric_policy|::Wrapping)
-requires stack.count < 16 {
+requires stack.count < 16 terminates?{
     stack.items[stack.count] = value;
     stack.count = stack.count + 1;
 }
 
 machine value_stack_pop(stack: @mutable ValueStack) -> i32 in |numeric_policy|::Wrapping
-requires stack.count >= 1 && stack.count <= 16 {
+requires stack.count >= 1 && stack.count <= 16 terminates?{
     stack.count = stack.count - 1;
     stack.items[stack.count]
 }
@@ -56,82 +56,84 @@ data OperatorStack {
 }
 
 machine operator_stack_push(stack: @mutable OperatorStack, symbol: u8)
-requires stack.count < 16 {
+requires stack.count < 16 terminates?{
     stack.items[stack.count] = symbol;
     stack.count = stack.count + 1;
 }
 
 machine operator_stack_pop(stack: @mutable OperatorStack) -> u8
-requires stack.count >= 1 && stack.count <= 16 {
+requires stack.count >= 1 && stack.count <= 16 terminates?{
     stack.count = stack.count - 1;
     stack.items[stack.count]
 }
 
 machine operator_stack_top(stack: @OperatorStack) -> u8
-requires stack.count >= 1 && stack.count <= 16 {
+requires stack.count >= 1 && stack.count <= 16 terminates?{
     stack.items[stack.count - 1]
 }
 
-machine precedence(symbol: u8) -> u64 {
+machine precedence(symbol: u8) -> u64  terminates?{
     transition symbol == 126 || symbol == 94 {
         true -> tight(symbol),
         _ -> multiplicative(symbol)
     }
-    machine tight(symbol: u8) -> u64 {
+    machine tight(symbol: u8) -> u64  terminates?{
         transition symbol == 126 {
             true -> unary(),
             _ -> power()
         }
     }
-    machine unary() -> u64 { 4 }
-    machine power() -> u64 { 3 }
-    machine multiplicative(symbol: u8) -> u64 {
+    machine unary() -> u64  terminates?{ 4 }
+    machine power() -> u64  terminates?{ 3 }
+    machine multiplicative(symbol: u8) -> u64  terminates?{
         transition symbol == 42 || symbol == 47 || symbol == 37 {
             true -> high(),
             _ -> additive(symbol)
         }
     }
-    machine high() -> u64 { 2 }
-    machine additive(symbol: u8) -> u64 {
+    machine high() -> u64  terminates?{ 2 }
+    machine additive(symbol: u8) -> u64  terminates?{
         transition symbol == 43 || symbol == 45 {
             true -> low(),
             _ -> none()
         }
     }
-    machine low() -> u64 { 1 }
-    machine none() -> u64 { 0 }
+    machine low() -> u64  terminates?{ 1 }
+    machine none() -> u64  terminates?{ 0 }
 }
 
 // Left-associative operators apply on equal precedence. Power and unary
 // minus are right-associative, so an equal incoming operator waits.
-machine binds_tighter(top: u8, incoming: u8) -> bool {
+machine binds_tighter(top: u8, incoming: u8) -> bool  terminates?{
     transition precedence(top) > precedence(incoming) {
         true -> yes(),
         _ -> equal_left(top, incoming)
     }
-    machine yes() -> bool { true }
-    machine equal_left(top: u8, incoming: u8) -> bool {
+    machine yes() -> bool  terminates?{ true }
+    machine equal_left(top: u8, incoming: u8) -> bool  terminates?{
         transition precedence(top) == precedence(incoming) && incoming != 94 && incoming != 126 {
             true -> yes(),
             _ -> no()
         }
     }
-    machine no() -> bool { false }
+    machine no() -> bool  terminates?{ false }
 }
 
 // Repeated multiplication. `remaining` descends to 0; each step is a tail
 // transition back into this machine.
-machine power(left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
-requires right >= 0 && right <= 12 {
+machine power(left: i32 in |numeric_policy|::Wrapping, right: i32) -> i32 in |numeric_policy|::Wrapping
+requires right >= 0 && right <= 12
+terminates? {
     transition { _ -> step(left, right, 1i32 as + |numeric_policy|::Wrapping) }
-    machine step(left: i32 in |numeric_policy|::Wrapping, remaining: i32 in |numeric_policy|::Wrapping, accumulated: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
-    requires remaining >= 0 && remaining <= 12 {
+    machine step(left: i32 in |numeric_policy|::Wrapping, remaining: i32, accumulated: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
+    requires remaining >= 0 && remaining <= 12
+    terminates? {
         transition remaining >= 1 {
             true -> step(left, remaining - 1, accumulated * left),
             _ -> finish(accumulated)
         }
     }
-    machine finish(accumulated: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping { accumulated }
+    machine finish(accumulated: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? { accumulated }
 }
 
 // Where `apply` returns once it has reduced one operator.
@@ -157,20 +159,20 @@ data Main {
     resume: Resume;
 }
 
-machine value_stack(main: @mutable Main) -> @mutable ValueStack {
+machine value_stack(main: @mutable Main) -> @mutable ValueStack  terminates?{
     @mutable main.values
 }
 
-machine operator_stack(main: @Main) -> @OperatorStack {
+machine operator_stack(main: @Main) -> @OperatorStack  terminates?{
     @main.operators
 }
 
 machine token_at(main: @Main) -> Token
-requires main.cursor < main.token_count && main.cursor < 16 {
+requires main.cursor < main.token_count && main.cursor < 16 terminates?{
     main.tokens[main.cursor]
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     main.token_count = 0;
     main.number = 0i32 as + |numeric_policy|::Wrapping;
     main.in_number = false;
@@ -180,7 +182,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     transition { _ -> blocks? read(main) }
 
     // --- tokenize standard input ---
-    machine read(main: @mutable Main) blocks? {
+    machine read(main: @mutable Main) terminates? blocks? {
         let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition input {
             |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
@@ -189,56 +191,56 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine classify(main: @mutable Main, value: i32) blocks? {
+    machine classify(main: @mutable Main, value: i32) terminates? blocks? {
         transition value >= 48 && value <= 57 {
             true -> blocks? digit_or_reject(main, value),
             _ -> blocks? not_digit(main, value)
         }
     }
 
-    machine digit_or_reject(main: @mutable Main, value: i32) blocks? {
+    machine digit_or_reject(main: @mutable Main, value: i32) terminates? blocks? {
         transition main.in_number || main.expect_value {
             true -> blocks? digit(main, value),
             _ -> malformed()
         }
     }
 
-    machine digit(main: @mutable Main, value: i32) blocks? {
+    machine digit(main: @mutable Main, value: i32) terminates? blocks? {
         let digit: i32 in |numeric_policy|::Wrapping = value as i32 + |numeric_policy|::Wrapping;
         main.number = main.number * 10 + digit - 48;
         main.in_number = true;
         transition { _ -> blocks? read(main) }
     }
 
-    machine not_digit(main: @mutable Main, value: i32) blocks? {
+    machine not_digit(main: @mutable Main, value: i32) terminates? blocks? {
         transition value == 10 {
             true -> end_of_input(main),
             _ -> blocks? blank_or_token(main, value)
         }
     }
 
-    machine blank_or_token(main: @mutable Main, value: i32) blocks? {
+    machine blank_or_token(main: @mutable Main, value: i32) terminates? blocks? {
         transition value == 32 || value == 9 {
             true -> blocks? space(main),
             _ -> blocks? flush_then_symbol(main, value)
         }
     }
 
-    machine space(main: @mutable Main) blocks? {
+    machine space(main: @mutable Main) terminates? blocks? {
         transition main.in_number {
             true -> blocks? flush_space(main),
             _ -> blocks? read(main)
         }
     }
 
-    machine flush_space(main: @mutable Main) blocks? {
+    machine flush_space(main: @mutable Main) terminates? blocks? {
         transition main.token_count < 16 {
             true -> blocks? store_space_number(main),
             _ -> malformed()
         }
     }
 
-    machine store_space_number(main: @mutable Main) blocks? {
+    machine store_space_number(main: @mutable Main) terminates? blocks? {
         main.tokens[main.token_count] = Token::Number { value: main.number };
         main.token_count = main.token_count + 1;
         main.number = 0i32 as + |numeric_policy|::Wrapping;
@@ -247,21 +249,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> blocks? read(main) }
     }
 
-    machine flush_then_symbol(main: @mutable Main, value: i32) blocks? {
+    machine flush_then_symbol(main: @mutable Main, value: i32) terminates? blocks? {
         transition main.in_number {
             true -> blocks? flush_number(main, value),
             _ -> blocks? symbol(main, value)
         }
     }
 
-    machine flush_number(main: @mutable Main, value: i32) blocks? {
+    machine flush_number(main: @mutable Main, value: i32) terminates? blocks? {
         transition main.token_count < 16 {
             true -> blocks? store_number(main, value),
             _ -> malformed()
         }
     }
 
-    machine store_number(main: @mutable Main, value: i32) blocks? {
+    machine store_number(main: @mutable Main, value: i32) terminates? blocks? {
         main.tokens[main.token_count] = Token::Number { value: main.number };
         main.token_count = main.token_count + 1;
         main.number = 0i32 as + |numeric_policy|::Wrapping;
@@ -270,42 +272,42 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> blocks? symbol(main, value) }
     }
 
-    machine symbol(main: @mutable Main, value: i32) blocks? {
+    machine symbol(main: @mutable Main, value: i32) terminates? blocks? {
         transition value == 45 && main.expect_value {
             true -> blocks? store_unary(main),
             _ -> blocks? store_binary(main, value)
         }
     }
 
-    machine store_unary(main: @mutable Main) blocks? {
+    machine store_unary(main: @mutable Main) terminates? blocks? {
         transition main.token_count < 16 {
             true -> blocks? stored_unary(main),
             _ -> malformed()
         }
     }
 
-    machine stored_unary(main: @mutable Main) blocks? {
+    machine stored_unary(main: @mutable Main) terminates? blocks? {
         main.tokens[main.token_count] = Token::Operator { symbol: 126 };
         main.token_count = main.token_count + 1;
         main.expect_value = true;
         transition { _ -> blocks? read(main) }
     }
 
-    machine store_binary(main: @mutable Main, value: i32) blocks? {
+    machine store_binary(main: @mutable Main, value: i32) terminates? blocks? {
         transition value == 40 {
             true -> blocks? open_paren(main),
             _ -> blocks? binary_operator(main, value)
         }
     }
 
-    machine open_paren(main: @mutable Main) blocks? {
+    machine open_paren(main: @mutable Main) terminates? blocks? {
         transition main.expect_value && main.token_count < 16 {
             true -> blocks? store_symbol(main, 40),
             _ -> malformed()
         }
     }
 
-    machine binary_operator(main: @mutable Main, value: i32) blocks? {
+    machine binary_operator(main: @mutable Main, value: i32) terminates? blocks? {
         transition !main.expect_value && main.token_count < 16 && value >= 0 && value <= 255
             && (value == 41 || value == 42 || value == 43 || value == 45
                 || value == 37 || value == 47 || value == 94) {
@@ -315,7 +317,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine store_symbol(main: @mutable Main, value: i32)
-    requires value >= 0 && value <= 255 && main.token_count < 16 blocks? {
+    requires value >= 0 && value <= 255 && main.token_count < 16 terminates? blocks? {
         let symbol: u8 = value as u8;
         main.tokens[main.token_count] = Token::Operator { symbol: symbol };
         main.token_count = main.token_count + 1;
@@ -325,38 +327,38 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine after_operand(main: @mutable Main) blocks? {
+    machine after_operand(main: @mutable Main) terminates? blocks? {
         main.expect_value = false;
         transition { _ -> blocks? read(main) }
     }
 
-    machine after_operator(main: @mutable Main) blocks? {
+    machine after_operator(main: @mutable Main) terminates? blocks? {
         main.expect_value = true;
         transition { _ -> blocks? read(main) }
     }
 
-    machine end_of_input(main: @mutable Main) {
+    machine end_of_input(main: @mutable Main) terminates? {
         transition main.in_number {
             true -> final_number(main),
             _ -> end_ready(main)
         }
     }
 
-    machine end_ready(main: @mutable Main) {
+    machine end_ready(main: @mutable Main) terminates? {
         transition main.expect_value && main.token_count != 0 {
             true -> malformed(),
             _ -> evaluate(main)
         }
     }
 
-    machine final_number(main: @mutable Main) {
+    machine final_number(main: @mutable Main) terminates? {
         transition main.token_count < 16 {
             true -> store_final_number(main),
             _ -> malformed()
         }
     }
 
-    machine store_final_number(main: @mutable Main) {
+    machine store_final_number(main: @mutable Main) terminates? {
         main.tokens[main.token_count] = Token::Number { value: main.number };
         main.token_count = main.token_count + 1;
         main.in_number = false;
@@ -365,12 +367,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // --- evaluate the tokens ---
-    machine evaluate(main: @mutable Main) {
+    machine evaluate(main: @mutable Main) terminates? {
         main.cursor = 0;
         transition { _ -> next_token(main) }
     }
 
-    machine next_token(main: @mutable Main) {
+    machine next_token(main: @mutable Main) terminates? {
         transition main.cursor < main.token_count && main.cursor < 16 {
             true -> dispatch(main),
             _ -> drain(main)
@@ -378,36 +380,36 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine dispatch(main: @mutable Main)
-    requires main.cursor < main.token_count && main.cursor < 16 {
+    requires main.cursor < main.token_count && main.cursor < 16 terminates?{
         transition token_at(main) {
             Token::Number { value } -> advance_number(main, value),
             Token::Operator { symbol } -> advance_operator(main, symbol)
         }
     }
 
-    machine advance_number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
+    machine advance_number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) terminates? {
         main.cursor = main.cursor + 1;
         transition { _ -> push_value(main, value) }
     }
 
-    machine advance_operator(main: @mutable Main, symbol: u8) {
+    machine advance_operator(main: @mutable Main, symbol: u8) terminates? {
         main.cursor = main.cursor + 1;
         transition { _ -> operator_token(main, symbol) }
     }
 
-    machine push_value(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
+    machine push_value(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) terminates? {
         transition main.values.count < 16 {
             true -> stored_value(main, value),
             _ -> malformed()
         }
     }
 
-    machine stored_value(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
+    machine stored_value(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) terminates? {
         value_stack_push(value_stack(main), value);
         transition { _ -> next_token(main) }
     }
 
-    machine operator_token(main: @mutable Main, symbol: u8) {
+    machine operator_token(main: @mutable Main, symbol: u8) terminates? {
         main.symbol = symbol;
         transition symbol == 40 {
             true -> push_open(main),
@@ -415,19 +417,19 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine push_open(main: @mutable Main) {
+    machine push_open(main: @mutable Main) terminates? {
         transition main.operators.count < 16 {
             true -> stored_open(main),
             _ -> malformed()
         }
     }
 
-    machine stored_open(main: @mutable Main) {
+    machine stored_open(main: @mutable Main) terminates? {
         operator_stack_push(@mutable main.operators, 40);
         transition { _ -> next_token(main) }
     }
 
-    machine close_or_operator(main: @mutable Main) {
+    machine close_or_operator(main: @mutable Main) terminates? {
         transition main.symbol == 41 {
             true -> close(main),
             _ -> operator(main)
@@ -435,33 +437,33 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // ')' applies stacked operators back to the matching '('.
-    machine close(main: @mutable Main) {
+    machine close(main: @mutable Main) terminates? {
         transition main.operators.count >= 1 && main.operators.count <= 16 {
             true -> close_top(main),
             _ -> malformed()
         }
     }
 
-    machine close_top(main: @mutable Main) {
+    machine close_top(main: @mutable Main) terminates? {
         transition operator_stack_top(operator_stack(main)) == 40 {
             true -> pop_open(main),
             _ -> close_apply(main)
         }
     }
 
-    machine close_apply(main: @mutable Main) {
+    machine close_apply(main: @mutable Main) terminates? {
         main.resume = Resume::Close;
         transition { _ -> apply(main) }
     }
 
-    machine pop_open(main: @mutable Main) {
+    machine pop_open(main: @mutable Main) terminates? {
         transition main.operators.count >= 1 && main.operators.count <= 16 {
             true -> popped_open(main),
             _ -> malformed()
         }
     }
 
-    machine popped_open(main: @mutable Main) {
+    machine popped_open(main: @mutable Main) terminates? {
         _ = operator_stack_pop(@mutable main.operators);
         transition { _ -> next_token(main) }
     }
@@ -469,14 +471,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     // An operator first applies every stacked operator that binds at least as
     // tightly, then stacks itself. Power and unary minus do not apply an
     // equal-precedence operator already on the stack.
-    machine operator(main: @mutable Main) {
+    machine operator(main: @mutable Main) terminates? {
         transition main.operators.count >= 1 && main.operators.count <= 16 {
             true -> operator_top(main),
             _ -> push_operator(main)
         }
     }
 
-    machine operator_top(main: @mutable Main) {
+    machine operator_top(main: @mutable Main) terminates? {
         let top: u8 = operator_stack_top(operator_stack(main));
         transition top != 40 && binds_tighter(top, main.symbol) {
             true -> operator_apply(main),
@@ -484,44 +486,44 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine operator_apply(main: @mutable Main) {
+    machine operator_apply(main: @mutable Main) terminates? {
         main.resume = Resume::Operator;
         transition { _ -> apply(main) }
     }
 
-    machine push_operator(main: @mutable Main) {
+    machine push_operator(main: @mutable Main) terminates? {
         transition main.operators.count < 16 {
             true -> stored_operator(main),
             _ -> malformed()
         }
     }
 
-    machine stored_operator(main: @mutable Main) {
+    machine stored_operator(main: @mutable Main) terminates? {
         operator_stack_push(@mutable main.operators, main.symbol);
         transition { _ -> next_token(main) }
     }
 
     // The end applies every operator still stacked.
-    machine drain(main: @mutable Main) {
+    machine drain(main: @mutable Main) terminates? {
         transition main.operators.count >= 1 {
             true -> drain_apply(main),
             _ -> finish(main)
         }
     }
 
-    machine drain_apply(main: @mutable Main) {
+    machine drain_apply(main: @mutable Main) terminates? {
         main.resume = Resume::Drain;
         transition { _ -> apply(main) }
     }
 
-    machine apply(main: @mutable Main) {
+    machine apply(main: @mutable Main) terminates? {
         transition main.operators.count >= 1 && main.operators.count <= 16 {
             true -> apply_kind(main),
             _ -> malformed()
         }
     }
 
-    machine apply_kind(main: @mutable Main) {
+    machine apply_kind(main: @mutable Main) terminates? {
         let symbol: u8 = operator_stack_top(operator_stack(main));
         transition symbol == 40 {
             true -> malformed(),
@@ -529,21 +531,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine unary_or_binary(main: @mutable Main, symbol: u8) {
+    machine unary_or_binary(main: @mutable Main, symbol: u8) terminates? {
         transition symbol == 126 {
             true -> apply_unary(main),
             _ -> apply_binary(main)
         }
     }
 
-    machine apply_unary(main: @mutable Main) {
+    machine apply_unary(main: @mutable Main) terminates? {
         transition main.values.count >= 1 && main.values.count <= 16 {
             true -> reduce_unary(main),
             _ -> malformed()
         }
     }
 
-    machine apply_binary(main: @mutable Main) {
+    machine apply_binary(main: @mutable Main) terminates? {
         transition main.values.count >= 2 && main.values.count <= 16
             && main.operators.count >= 1 && main.operators.count <= 16 {
             true -> reduce(main),
@@ -553,7 +555,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine reduce_unary(main: @mutable Main)
         requires main.values.count >= 1 && main.values.count <= 16
-            && main.operators.count >= 1 && main.operators.count <= 16 {
+            && main.operators.count >= 1 && main.operators.count <= 16
+        terminates? {
         let value: i32 in |numeric_policy|::Wrapping = value_stack_pop(value_stack(main));
         _ = operator_stack_pop(@mutable main.operators);
         transition { _ -> push_result(main, 0 - value) }
@@ -564,7 +567,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     // every arrival must establish.
     machine reduce(main: @mutable Main)
         requires main.values.count >= 2 && main.values.count <= 16
-            && main.operators.count >= 1 && main.operators.count <= 16 {
+            && main.operators.count >= 1 && main.operators.count <= 16
+        terminates? {
         let right: i32 in |numeric_policy|::Wrapping = value_stack_pop(value_stack(main));
         transition main.values.count >= 1 && main.values.count <= 16 {
             true -> reduce_left(main, right),
@@ -572,7 +576,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine reduce_left(main: @mutable Main, right: i32 in |numeric_policy|::Wrapping) {
+    machine reduce_left(main: @mutable Main, right: i32 in |numeric_policy|::Wrapping) terminates? {
         let left: i32 in |numeric_policy|::Wrapping = value_stack_pop(value_stack(main));
         let symbol: u8 = operator_stack_pop(@mutable main.operators);
         transition symbol == 42 {
@@ -581,14 +585,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine divide_or_rest(main: @mutable Main, symbol: u8, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) {
+    machine divide_or_rest(main: @mutable Main, symbol: u8, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) terminates? {
         transition symbol == 47 {
             true -> try_divide(main, left, right),
             _ -> modulo_or_rest(main, symbol, left, right)
         }
     }
 
-    machine try_divide(main: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) {
+    machine try_divide(main: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) terminates? {
         transition right != 0 {
             true -> divide(main, left, right),
             _ -> malformed()
@@ -596,18 +600,18 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine divide(main: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping)
-    requires right != 0 {
+    requires right != 0 terminates?{
         transition { _ -> push_result(main, left / right) }
     }
 
-    machine modulo_or_rest(main: @mutable Main, symbol: u8, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) {
+    machine modulo_or_rest(main: @mutable Main, symbol: u8, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) terminates? {
         transition symbol == 37 {
             true -> try_modulo(main, left, right),
             _ -> additive_result(main, symbol, left, right)
         }
     }
 
-    machine try_modulo(main: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) {
+    machine try_modulo(main: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) terminates? {
         transition right != 0 {
             true -> modulo(main, left, right),
             _ -> malformed()
@@ -615,44 +619,46 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine modulo(main: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping)
-    requires right != 0 {
+    requires right != 0 terminates?{
         transition { _ -> push_result(main, left % right) }
     }
 
-    machine additive_result(main: @mutable Main, symbol: u8, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) {
+    machine additive_result(main: @mutable Main, symbol: u8, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) terminates? {
         transition symbol == 43 {
             true -> push_result(main, left + right),
             _ -> power_or_subtract(main, symbol, left, right)
         }
     }
 
-    machine power_or_subtract(main: @mutable Main, symbol: u8, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) {
+    machine power_or_subtract(main: @mutable Main, symbol: u8, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) terminates? {
         transition symbol == 94 {
             true -> try_power(main, left, right),
             _ -> push_result(main, left - right)
         }
     }
 
-    machine try_power(main: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) {
-        transition right >= 0 && right <= 12 {
-            true -> raise(main, left, right),
+    machine try_power(main: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) terminates? {
+        let exp: i32 = right as - |numeric_policy|::Wrapping;
+        transition exp >= 0 && exp <= 12 {
+            true -> raise(main, left, exp),
             _ -> malformed()
         }
     }
 
-    machine raise(main: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping)
-    requires right >= 0 && right <= 12 {
+    machine raise(main: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32)
+    requires right >= 0 && right <= 12
+    terminates? {
         transition { _ -> push_result(main, power(left, right)) }
     }
 
-    machine push_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping) {
+    machine push_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping) terminates? {
         transition main.values.count < 16 {
             true -> stored_result(main, result),
             _ -> malformed()
         }
     }
 
-    machine stored_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping) {
+    machine stored_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping) terminates? {
         value_stack_push(value_stack(main), result);
         transition main.resume {
             Resume::Close -> close(main),
@@ -661,25 +667,25 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine finish(main: @mutable Main) {
+    machine finish(main: @mutable Main) terminates? {
         transition main.values.count == 1 {
             true -> report(main),
             _ -> malformed()
         }
     }
 
-    machine report(main: @mutable Main) {
+    machine report(main: @mutable Main) terminates? {
         let result: i32 in |numeric_policy|::Wrapping = value_stack_pop(value_stack(main));
         |process_exit|::ProcessExit::exit_process(result as - |numeric_policy|::Wrapping);
     }
 
-    machine malformed() {
+    machine malformed() terminates? {
         |process_exit|::ProcessExit::exit_process(1);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

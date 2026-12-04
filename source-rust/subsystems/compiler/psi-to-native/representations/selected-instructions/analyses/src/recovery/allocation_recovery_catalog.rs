@@ -54,7 +54,7 @@ pub type AllocationRecoveryRuleCatalogEntry =
 
 pub const ALLOCATION_RECOVERY_RULE_CATALOG: [AllocationRecoveryRuleCatalogEntry; 2] = [
     AllocationRecoveryRuleCatalogEntry::new(
-        Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranchV1,
+        Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch,
         AllocationRecoveryRuleCatalogPayload {
             target: RegisterAllocationRuleTargetApplicability::TargetIndependent,
             availability: AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews,
@@ -64,11 +64,11 @@ pub const ALLOCATION_RECOVERY_RULE_CATALOG: [AllocationRecoveryRuleCatalogEntry;
         },
     ),
     AllocationRecoveryRuleCatalogEntry::new(
-        Optimization::ActiveResidentImmediateU64MultiUseRematerializationV1,
+        Optimization::ActiveResidentImmediateU64MultiUseRematerialization,
         AllocationRecoveryRuleCatalogPayload {
             target: RegisterAllocationRuleTargetApplicability::TargetIndependent,
             availability:
-                AllocatorAvailabilityRequirement::ActiveResidentImmediateU64MultiUseRematerializationV1,
+                AllocatorAvailabilityRequirement::ActiveResidentImmediateU64MultiUseRematerialization,
             rule: AllocationRecoveryRule::PressureRematerialization {
                 choice: SpillChoicePolicy::SingleBlockFarthestEndThenHighestVregV1,
                 classification:

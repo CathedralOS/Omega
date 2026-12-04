@@ -2,6 +2,8 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "argument `value` for state `entry` expects `LayoutStorage<Record, OtherPolicy>`"
+    "LayoutStorage<Record, OtherPolicy>",
+    "LayoutStorage<Record, CAbiPolicy<Record>>",
+    "these types select different implementations"
   ]
 }

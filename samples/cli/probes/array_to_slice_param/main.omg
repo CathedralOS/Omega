@@ -21,8 +21,8 @@ data Main {
 machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let owned: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
-    let from_field: u64 = count(@main.buf);
-    let from_local: u64 = count(@owned);
+    let from_field: u64 = count(@main.buf[..]);
+    let from_local: u64 = count(@owned[..]);
     transition from_field == 8 && from_local == 4 {
         true -> pass(main),
         _ -> fail(main)

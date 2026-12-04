@@ -1,0 +1,170 @@
+// The right operand of a checked literal sum is either a Literal or a WideLiteral.
+machine OmegaScalarCompiler::literal_upper_word(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::WideLiteral -> return self.wide_literal_highs[expression]
+        _ -> return 0
+    }
+}
+
+// Compare the two unsigned limbs of the actual Alpha value. Flipping the
+// sign bit maps unsigned order to the host's signed i32 order.
+machine omega_word_at_most(low: i32, high: i32, maximum: i32, cap_high: i32) -> i32 {
+    transition high == cap_high {
+        true -> return (low ^ -2147483648) <= (maximum ^ -2147483648)
+        _ -> return (high ^ -2147483648) < (cap_high ^ -2147483648)
+    }
+}
+
+machine omega_previous_limb(word: i32) -> i32 {
+    transition word == -2147483648 { true -> return 2147483647 _ -> return word - 1 }
+}
+
+machine omega_previous_high(low: i32, high: i32) -> i32 {
+    transition low == 0 { true -> return omega_previous_limb(high) _ -> return high }
+}
+
+// A guard "x < n" supplies the inclusive ceiling n - 1. A comparison to
+// zero supplies no live strictly-smaller unsigned value.
+machine OmegaScalarCompiler::literal_below_ceiling(
+    @mutable self, expression: i32, maximum: i32, cap_high: i32, strict: i32
+) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Literal -> compare(self.value_payloads[expression], 0)
+        OmegaCheckedValueKind::WideLiteral -> compare(self.value_payloads[expression], self.wide_literal_highs[expression])
+        _ -> return 0
+    }
+    machine compare(low: i32, high: i32) {
+        transition strict {
+            0 -> return omega_word_at_most(low, high, maximum, cap_high)
+            _ -> previous(low, high)
+        }
+    }
+    machine previous(low: i32, high: i32) {
+        return ((low != 0) || (high != 0)) &&
+            (omega_word_at_most(omega_previous_limb(low), omega_previous_high(low, high), maximum, cap_high) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::prove_word_ceiling(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
+    maximum: i32, cap_high: i32, guard: i32, truth: i32
+) -> i32 {
+    let width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+    transition omega_carrier_fits_ceiling(width, maximum, cap_high) {
+        1 -> return 1
+        _ -> checked_value()
+    }
+    machine checked_value() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::MatchExpr -> return self.match_meets_bound(source, state_index, before,
+                self.parser.expressions[expression], OmegaMatchBound::Word(maximum, cap_high))
+            OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::RepresentationCast -> return self.prove_word_ceiling(source, state_index, before,
+                self.value_payloads[expression], maximum, cap_high, guard, truth)
+            OmegaCheckedValueKind::Literal -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
+            OmegaCheckedValueKind::WideLiteral -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
+            OmegaCheckedValueKind::ExactAddition -> arithmetic()
+            OmegaCheckedValueKind::ExactWordArithmetic -> arithmetic()
+            OmegaCheckedValueKind::WidthBoundArithmetic -> arithmetic()
+            _ -> small()
+        }
+    }
+    machine arithmetic() {
+        let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> sum(row)
+            _ -> scale()
+        }
+    }
+    machine sum(row: OmegaBinaryExpressionSyntax) {
+        transition (guard >= 0) && (self.guard_implies(
+            OmegaGuardGoal::SumCeiling(row.left, row.right, maximum, cap_high), guard, truth) == 1) {
+            true -> return 1
+            _ -> scale()
+        }
+    }
+    machine scale() {
+        transition (self.cell_types[49152 + expression] == 32) && (cap_high == 0) && (self.scaled_word_fits(source, state_index, before,
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0], maximum, guard, truth) == 1) {
+            true -> return 1 _ -> small()
+        }
+    }
+    machine small() {
+        return self.prove_bound(source, state_index, before, expression, 0,
+            omega_small_ceiling(maximum, cap_high), guard, truth);
+    }
+    machine place() {
+        transition self.prove_word_place(source, state_index, before, self.place_roots[expression],
+            self.place_offsets[expression], self.place_fields[expression], self.place_types[expression],
+            maximum, cap_high, guard, truth) {
+            1 -> return 1
+            _ -> local(self.place_roots[expression])
+        }
+    }
+    machine local(root: i32) {
+        transition (root >= 16384) && (root < 32768) && (self.place_fields[expression] < 0) &&
+            (self.place_offsets[expression] == 0) {
+            true -> initializer(root - 16384, self.parser.local_data_statements[root - 16384])
+            _ -> return 0
+        }
+    }
+    machine initializer(index: i32, row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
+            true -> return self.prove_word_ceiling(source, state_index, self.local_befores[index],
+                row.initial_value, maximum, cap_high, -1, 0)
+            _ -> return 0
+        }
+    }
+}
+
+// Keep signed and subword reasoning available when it gives a stronger bound.
+machine omega_small_ceiling(low: i32, high: i32) -> i32 {
+    transition (high == 0) && (low >= 0) { true -> return low _ -> return 2147483647 }
+}
+
+machine OmegaScalarCompiler::prove_word_place(
+    @mutable self, source: @[u8], state_index: i32, before: i32, root: i32, offset: i32, field: i32,
+    kind: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32
+) -> i32 {
+    transition self.prove_place_bound(source, state_index, before, root, offset, field, kind,
+        0, omega_small_ceiling(maximum, cap_high), guard, truth) {
+        1 -> return 1
+        _ -> guarded()
+    }
+    machine guarded() {
+        transition self.guard_implies(OmegaGuardGoal::WordCeiling(root, offset, maximum, cap_high), guard, truth) {
+            1 -> return 1
+            _ -> preserved()
+        }
+    }
+    machine preserved() {
+        transition self.preserve_entry_place(state_index, before, root, offset) { 1 -> next(0) _ -> return 0 }
+    }
+    machine next(index: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> bound(index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> return 0
+        }
+    }
+    machine bound(index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::UnsignedCeiling -> check(index, row)
+            _ -> next(index + 1)
+        }
+    }
+    machine check(index: i32, row: OmegaEntryBound) {
+        transition (row.root == root) && (row.offset == offset) &&
+            (omega_word_at_most(row.maximum, row.ceiling_high, maximum, cap_high) == 1) {
+            true -> return 1
+            _ -> next(index + 1)
+        }
+    }
+}
+
+machine omega_carrier_fits_ceiling(width: i32, low: i32, high: i32) -> i32 {
+    transition width {
+        64 -> return (low == -1) && (high == -1)
+        32 -> return omega_word_at_most(-1, 0, low, high)
+        _ -> return (width > 0) && (width <= 31) && (omega_word_at_most(omega_subword_ceiling(width), 0, low, high) == 1)
+    }
+}

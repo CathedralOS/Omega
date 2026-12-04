@@ -27,7 +27,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("shape_area: matches a Shape enum payload and computes that variant's area");
     main.shape = Shape::Rectangle { width: 6, height: 7 };
 
@@ -38,17 +38,17 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // The payload arrives as a plain i32; a guard hop re-establishes its bound on
     // the direct edge into the compute state, whose contract admits it.
-    machine circle(main: @mutable Main, radius: i32) blocks? {
+    machine circle(main: @mutable Main, radius: i32) terminates? blocks? {
         transition radius >= 0 && radius < 101 {
             true -> blocks? circle_area(main, radius),
             _ -> blocks? emit(main)
         }
     }
-    machine circle_area(main: @mutable Main, radius: i32) requires radius >= 0 requires radius < 101 blocks? {
+    machine circle_area(main: @mutable Main, radius: i32) requires radius >= 0 requires radius < 101 terminates? blocks? {
         main.area = radius * radius * 3;
         transition { _ -> blocks? emit(main) }
     }
-    machine rect(main: @mutable Main, width: i32, height: i32) blocks? {
+    machine rect(main: @mutable Main, width: i32, height: i32) terminates? blocks? {
         transition width >= 0 && width < 101 && height >= 0 && height < 101 {
             true -> blocks? rect_area(main, width, height),
             _ -> blocks? emit(main)
@@ -58,11 +58,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     requires width >= 0
     requires width < 101
     requires height >= 0
-    requires height < 101 blocks? {
+    requires height < 101 terminates? blocks? {
         main.area = width * height;
         transition { _ -> blocks? emit(main) }
     }
-    machine emit(main: @mutable Main) blocks? {
+    machine emit(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("result: the matched shape's area, 42 for this 6x7 rectangle (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -71,7 +71,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

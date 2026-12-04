@@ -6,4 +6,5 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "build/build.rs"]
 pub mod build;

@@ -43,7 +43,7 @@ independent of these private implementation groups:
 | [Production](src/production/mod.rs) | Receive the checked source judgment, publish its code and evidence, retain custody, and authenticate compile-time invocation sites. Start at [accepted.rs](src/production/accepted.rs). |
 | [Build](src/build/mod.rs) | Publish companion rows for accepted Build calls and identify the checked host receiver. [bindings.rs](src/build/bindings.rs) defines the retained records; [companions.rs](src/build/companions.rs) fills them. |
 | [Source](src/source/mod.rs) | Retain source selections, publish one shared source artifact, issue entry metadata, and record the source's numeric review requirements. |
-| [Provider supply](src/provider_supply/mod.rs) | Close and publish the checked demand for a deployment target using the existing [provider choice inputs](../../representations/provider-choice-inputs/provider_choice_inputs.rs). |
+| [Provider supply](src/provider_supply/provider_supply.rs) | Close and publish the checked demand for a deployment target using the existing [provider choice inputs](../../representations/provider-choice-inputs/provider_choice_inputs.rs). |
 
 For compile-time calls, publication checks the generated caller against the emitted invocation
 and issues the checked source site together with its executable. Receipt accounting verifies
@@ -58,6 +58,6 @@ It also orders machine selections by operation so publication can look up the ex
 For native compilation, stage 07 publishes the checked provider demand and completed Build bindings for the exact Psi manifest and deployment target. Native stage 00 verifies both before consuming the record. [Published target providers](../../representations/published-target-providers/publication.rs)
 
 Source publication binds no application roots and issues no entry receipt.
-Native preparation [attaches application roots](../../../psi/artifact/codec/src/entry_receipt/application.rs)
-and checks the [entry receipt](../../../psi/artifact/codec/src/entry_receipt.rs)
+Native preparation [attaches application roots](../../../psi/artifact/codec/entry_receipt/application.rs)
+and checks the [entry receipt](../../../psi/artifact/codec/entry_receipt/entry_receipt.rs)
 against its own execution view.

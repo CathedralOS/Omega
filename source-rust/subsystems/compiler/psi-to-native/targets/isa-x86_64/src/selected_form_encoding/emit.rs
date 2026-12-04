@@ -14,6 +14,26 @@ pub(crate) const fn modrm(mode: u8, reg: u8, rm: u8) -> u8 {
     (mode << 6) | ((reg & 7) << 3) | (rm & 7)
 }
 
+/// RBP and R13 need a displacement even at zero. RSP and R12 need a SIB byte.
+pub(crate) fn append_base_displacement(bytes: &mut Vec<u8>, reg: u8, base: u8, disp: i32) {
+    let mode = if disp == 0 && base & 7 != 5 {
+        0
+    } else if i8::try_from(disp).is_ok() {
+        1
+    } else {
+        2
+    };
+    bytes.push(modrm(mode, reg, base));
+    if base & 7 == 4 {
+        bytes.push(0x24);
+    }
+    match mode {
+        0 => {}
+        1 => bytes.push(disp as u8),
+        _ => bytes.extend(disp.to_le_bytes()),
+    }
+}
+
 pub(crate) fn rr64(bytes: &mut Vec<u8>, opcode: u8, reg: u8, rm: u8) {
     bytes.extend([rex64(reg, 0, rm), opcode, modrm(3, reg, rm)]);
 }

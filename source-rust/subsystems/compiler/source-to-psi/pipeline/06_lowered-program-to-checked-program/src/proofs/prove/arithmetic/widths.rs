@@ -43,18 +43,16 @@ use super::super::{
     Direction, ProofNode, Prover, Unproven, chain_math, ends, flip, node, primitive, translate,
 };
 
-/// Whether `integer` expresses its carrier endpoints as `2^N - 1` /
-/// `±2^(N-1)` width-power terms (a parameter width `u<N>`/`i<N>` or a wide
-/// fixed width `N > 128` whose endpoint exceeds compact `IntegerValue`).
+/// Returns true if `integer` uses `2^N - 1` or `±2^(N-1)` power-of-two bounds
+/// (a parameter width `u<N>`/`i<N>` or a fixed width `N > 128` too wide for `IntegerValue`).
 fn has_width_power_endpoint(integer: IntegerType) -> bool {
     integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
         && (integer.minimum_value().is_none() || integer.maximum_value().is_none())
 }
 
-/// Whether `term` names a parameter width or a wide fixed carrier whose
-/// endpoints are width-power terms: a value of such a carrier, or
-/// `2^N`/`2^(N-1)` for a width binder `N` (`width`). A shift of another value
-/// by an open count is an ordinary shift, not a width.
+/// Returns true if `term` refers to a parameter-width or wide fixed integer
+/// type, or `2^N`/`2^(N-1)` for a width parameter `N` (`width`). Shifting any
+/// other value by a variable count is an ordinary shift, not a width bound.
 pub(in crate::proofs::prove) fn mentions_parameter_width(
     term: &IntegerMathTerm,
     width: &dyn Fn(ValueId) -> bool,
@@ -79,7 +77,7 @@ pub(in crate::proofs::prove) fn mentions_parameter_width(
     }
 }
 
-/// The binder `N` of an exponent `N` or `N - 1`.
+/// Extracts width parameter `N` from exponent `N` or `N - 1`.
 fn width_exponent(count: &IntegerMathTerm) -> Option<ValueId> {
     let binder = |term: &IntegerMathTerm| match term {
         IntegerMathTerm::MathValue { source_type, value }
@@ -99,9 +97,9 @@ fn width_exponent(count: &IntegerMathTerm) -> Option<ValueId> {
     }
 }
 
-/// Whether the goal `left <= right` has the form this module proves: one
-/// side a value, a literal, a sum, or a difference of two of them, the other
-/// an endpoint, and a parameter width named somewhere.
+/// Returns true if `left <= right` matches what this module proves: one side
+/// is a value, literal, sum, or difference, the other is a bound, and a
+/// parameter width appears.
 pub(in crate::proofs::prove) fn covered(
     left: &IntegerMathTerm,
     right: &IntegerMathTerm,
@@ -118,8 +116,7 @@ enum WidthExpression<'a> {
     Subtract(&'a IntegerMathTerm, &'a IntegerMathTerm),
 }
 
-/// The bounded expression on one side of a width goal: one leaf, or a sum or
-/// difference of two leaves.
+/// Parses one side of a width goal as a single leaf, sum, or difference.
 fn expression(term: &IntegerMathTerm) -> Option<WidthExpression<'_>> {
     let leaf = |term: &IntegerMathTerm| {
         matches!(
@@ -162,7 +159,7 @@ fn order(low: IntegerMathTerm, high: IntegerMathTerm) -> Proposition {
     Proposition::IntegerMathLessOrEqual(low, high)
 }
 
-/// The exponent of each open power of two in `term`.
+/// Collects the exponent of every symbolic power of two in `term`.
 fn exponents(term: &IntegerMathTerm, found: &mut Vec<IntegerMathTerm>) {
     match term {
         IntegerMathTerm::ShiftLeft { value, count }
@@ -182,7 +179,7 @@ fn exponents(term: &IntegerMathTerm, found: &mut Vec<IntegerMathTerm>) {
 }
 
 impl Prover<'_> {
-    /// The width binders of this machine's parameter-width carriers.
+    /// Collects all width parameters used by this machine's integer types.
     pub(in crate::proofs::prove) fn width_binders(&self) -> Vec<ValueId> {
         let mut binders = Vec::new();
         for position in 0..self.values.count() {
@@ -201,7 +198,7 @@ impl Prover<'_> {
         binders
     }
 
-    /// `left <= right` where a parameter width is named.
+    /// Proves `left <= right` when a parameter width appears.
     pub(in crate::proofs::prove) fn width_goal(
         &mut self,
         left: &IntegerMathTerm,
@@ -294,8 +291,7 @@ impl Prover<'_> {
         None
     }
 
-    /// `operand <= bound` (`bound <= operand` for `Lower`) for each bound
-    /// this module knows.
+    /// Collects known `operand <= bound` (or `bound <= operand` for `Lower`) proofs.
     fn operand_bounds(
         &mut self,
         operand: &IntegerMathTerm,
@@ -335,7 +331,7 @@ impl Prover<'_> {
             let proposition = self.facts[index].proposition().clone();
             let axiom = self.facts[index].axiom;
             match &proposition {
-                // The literal a result equation fixes the value to.
+                // Literal bound from an equality fact.
                 Proposition::Equal(left, literal @ ScalarTerm::Integer { .. })
                     if left == subject =>
                 {
@@ -356,7 +352,7 @@ impl Prover<'_> {
                         },
                     ));
                 }
-                // An exact conversion keeps its operand's value.
+                // Exact cast preserves its operand's value.
                 Proposition::Equal(
                     left,
                     ScalarTerm::IntegerExactCast {
@@ -387,8 +383,7 @@ impl Prover<'_> {
                         ));
                     }
                 }
-                // An order against another value or literal of the carrier,
-                // carried to that partner's bounds.
+                // Ordering against another value or literal, chained to its bounds.
                 Proposition::LessThan(low, high) | Proposition::LessOrEqual(low, high)
                     if low != high && low.scalar_type() == high.scalar_type() =>
                 {
@@ -428,11 +423,10 @@ impl Prover<'_> {
                             target_type,
                             operand,
                         } if matches!(operand.as_ref(), ScalarTerm::Integer { .. }) => {
-                            // `known.rs` unfolds `v_cast < n` into
-                            // `IntegerExactCast(literal) < n`. Rebind the
-                            // relation onto the cast value `v_cast` via
-                            // `ValueEqualityTransport` so its `IntegerCastBound`
-                            // supplies the exact literal bound.
+                            // `known/known.rs` unfolds `v_cast < n` to
+                            // `IntegerExactCast(literal) < n`. Rebind onto
+                            // `v_cast` with `ValueEqualityTransport` so
+                            // `IntegerCastBound` supplies the literal bound.
                             if let Some((cast_value, cast_id, equalities)) =
                                 self.rebind_cast_literal(*source_type, *target_type, operand)
                             {
@@ -501,9 +495,8 @@ impl Prover<'_> {
                         }
                     }
                 }
-                // A mathematical order against a literal or another value of the
-                // carrier (for example from a `requires n >= 0` clause or
-                // mixed-width comparison).
+                // Mathematical ordering against a literal or another integer
+                // value (e.g. from `requires n >= 0` or mixed-width comparisons).
                 Proposition::IntegerMathLessThan(low, high)
                 | Proposition::IntegerMathLessOrEqual(low, high)
                     if low != high =>
@@ -607,8 +600,8 @@ impl Prover<'_> {
         None
     }
 
-    /// `value <= endpoint - 1` from `value < other` and `other <= endpoint`
-    /// (`value <= endpoint` from `value <= other`); the mirror for `Lower`.
+    /// Derives `value <= endpoint - 1` from `value < other <= endpoint` (or
+    /// `value <= endpoint` when non-strict), mirrored for `Lower`.
     fn relational_bound(
         &mut self,
         relation: ProofNode,
@@ -665,7 +658,7 @@ impl Prover<'_> {
         }
     }
 
-    /// The carrier endpoint of `value` in `direction`, as a primitive.
+    /// Proves the type min or max bound of `value` in `direction`.
     fn carrier_endpoint(
         &self,
         value: &IntegerMathTerm,
@@ -688,9 +681,8 @@ impl Prover<'_> {
         ))
     }
 
-    /// A scalar order restated over the mathematical integers: chained with
-    /// the closed `right <= right`, whose conclusion the kernel matches in
-    /// its mathematical reading.
+    /// Converts a scalar `<=` proof to a mathematical integer `<=` proof by
+    /// chaining with reflexive `right <= right`.
     fn mathematical(&self, proof: ProofNode) -> Option<ProofNode> {
         let (left, right) = match &proof.conclusion {
             Proposition::IntegerMathLessOrEqual(..) => return Some(proof),
@@ -707,8 +699,8 @@ impl Prover<'_> {
         ))
     }
 
-    /// The bounds of a sum's operands added: `a + b <= A + B` from
-    /// `a <= A` and `b <= B` (mirrored for `Lower`).
+    /// Adds operand bounds: `a + b <= A + B` from `a <= A` and `b <= B`
+    /// (mirrored for `Lower`).
     fn total_add(
         &mut self,
         first: &ProofNode,
@@ -742,7 +734,7 @@ impl Prover<'_> {
         }
     }
 
-    /// The bounds of a difference's operands combined:
+    /// Combines operand bounds for subtraction:
     /// - `Upper`: `a - b <= A - B` from `a <= A` and `B <= b`
     /// - `Lower`: `A - B <= a - b` from `A <= a` and `b <= B`
     fn total_subtract(
@@ -791,8 +783,8 @@ impl Prover<'_> {
         }
     }
 
-    /// `low <= high` for two terms that differ by a constant, or by a power
-    /// of two the width's lower bound orders.
+    /// Proves `low <= high` when the terms differ by a constant or a
+    /// power of two ordered by the width's lower bound.
     fn width_order(&mut self, low: &IntegerMathTerm, high: &IntegerMathTerm) -> Option<ProofNode> {
         if matches!(compare_integer_math_terms(low, high), Ok(Some(ordering)) if ordering.is_le()) {
             return self.closed(order(low.clone(), high.clone()));
@@ -834,8 +826,7 @@ impl Prover<'_> {
         None
     }
 
-    /// `2^m <= 2^exponent` for the largest `m` the exponent's lower bound
-    /// gives: the exponent is a width `N` or `N - 1`.
+    /// Proves `2^m <= 2^exponent` from the lower bound `m` of width `N` or `N - 1`.
     fn power_order(&mut self, exponent: &IntegerMathTerm) -> Option<ProofNode> {
         let (width, reduced) = match exponent {
             IntegerMathTerm::MathValue { .. } => (exponent, false),
@@ -850,7 +841,7 @@ impl Prover<'_> {
             return None;
         };
         let bound = self.bound(*value, Direction::Lower)?;
-        let least = match bound.literal {
+        let least = match bound.literal.compact()? {
             IntegerValue::Unsigned(least) => i128::try_from(least).ok()?,
             IntegerValue::Signed(least) => least,
         };
@@ -881,7 +872,7 @@ impl Prover<'_> {
     }
 }
 
-/// A scalar operand's mathematical term.
+/// Lifts an integer scalar term into a mathematical integer term.
 fn lift(term: &ScalarTerm) -> IntegerMathTerm {
     IntegerMathTerm::embed(term.clone()).expect("an integer operand")
 }

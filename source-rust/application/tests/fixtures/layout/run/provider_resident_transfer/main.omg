@@ -1,0 +1,172 @@
+use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/content.omg as content;
+use {omega}/language/core/nat.omg as nat;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+data TestMemory {}
+public data Token [linear] dropped by retire_token { id: u64; guard: u64; }
+machine retire_token(token: Token) { let Token { id as _, guard as _ } = move token; }
+
+public data Word { prefix: u64; value: Token; suffix: u64; }
+public data WordStorage = |layout|::LayoutStorage<Word, WordLayout>;
+public domain Word::Placed access WordAccess;
+public data WordPlacement = Word in Word::Placed;
+
+public WordLayout satisfies |layout|::FixedLayout<Word> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 24 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 16 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 32, size_is_dynamic: false, align: 8 }
+    }
+}
+
+public WordAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
+            |layout|::FieldAccess::Stable { read: true, take: true, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Word::value),
+            |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Word::suffix),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
+    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
+    reaches none
+    {
+        let services: [u64; 32];
+        let mutable regions: [|layout|::ResourceRegion; 32];
+        regions[0] = |layout|::ResourceRegion {
+            range: |layout|::RelativeRange { offset: 0, length: storage.length },
+            peer: |layout|::PeerWritability::Exclusive,
+            stable: |layout|::StableCapability::ReadWrite,
+            external: |layout|::ExternalCapability::None,
+            atomic: |layout|::AtomicCapability::None,
+            reach: |layout|::BoundaryReach { services: services, service_count: 0 },
+        };
+        |layout|::ResourceProfile { regions: regions, region_count: 1 }
+    }
+}
+
+boundary trait NativeAllocation {
+    machine allocate(count: u64, width: u64) -> address reaches none;
+}
+
+TestRoots satisfies |extent|::ExtentRootProvider {
+    machine grant(root: |extent|::Extent) -> |extent|::Extent
+    reaches none
+    ensures |extent|::no_wrap(result.base, result.length)
+    crashes? Trap
+    {
+        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
+            true -> ok(root),
+            false -> reject_wrap(root)
+        }
+        machine ok(root: |extent|::Extent) -> |extent|::Extent
+        requires root.length <= 1048576, root.base <= 18446744073708503039
+        ensures |extent|::no_wrap(result.base, result.length)
+        { root }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
+    }
+}
+
+TestVacant satisfies |extent|::VacantContentTransfer {
+    machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
+    reaches none
+    ensures result in |extent|::Extent::Granted,
+        |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+            |extent|::Granted::content(old(@storage)),
+            |extent|::Granted::content(@result)
+        )
+    { storage as - |extent|::Extent::Granted }
+}
+
+const CAPACITY: u64 = 32;
+const MAX_BASE: address = 18446744073709551583;
+
+machine main() crashes? Trap crashes? Abort {
+    let addr: address = NativeAllocation::allocate(1, CAPACITY);
+    transition addr != 0 && addr <= MAX_BASE {
+        true -> allocated(addr),
+        false -> bad()
+    }
+    machine allocated(addr: address) requires addr != 0, addr <= MAX_BASE crashes? Trap crashes? Abort {
+        let granted: |extent|::Extent in |extent|::Extent::Granted =
+            |extent|::ExtentRootProvider::grant(|extent|::Extent { base: addr, length: CAPACITY })
+                as + |extent|::Extent::Granted;
+        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |extent|::VacantContentTransfer::transfer(granted)
+                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
+        let returned: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = exercise(vacant);
+        transition returned.base == addr && returned.length == CAPACITY {
+            true -> done(returned), false -> bad()
+        }
+    }
+    machine done(returned: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) {
+        |process|::ProcessExit::exit_process(0);
+    }
+    machine bad() crashes Trap { crash Trap; }
+}
+
+machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+crashes? Trap {
+    let initial: Word = Word { prefix: 11, value: Token { id: 17, guard: 101 }, suffix: 13 };
+    transition |access|::initialize_owned::<WordPlacement, Word>(vacant, initial) {
+        |layout|::AccessOutcome::Ready { view } -> extract(view),
+        |layout|::AccessOutcome::Rejected { returned, reason } -> bad()
+    }
+    machine extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>)
+        -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    crashes? Trap {
+        let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
+        let view: @mutable WordStorage in Word::Placed =
+            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
+        let removed_prefix: u64 = |layout|::take::<|layout|::Accessor<u64>, u64>(@mutable view.prefix);
+        let original: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.value);
+        |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.value, Token { id: 29, guard: 202 });
+        view.prefix = removed_prefix ^ 64u64;
+        let inspected_length: u64 = inspect_length(@retained);
+        let reopened: @mutable WordStorage in Word::Placed =
+            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
+        let recovered: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable reopened.value);
+        |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable reopened.value, recovered);
+        let displaced: Token = exchange(reopened, Token { id: 43, guard: 303 });
+        let released: |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, Word> =
+            |access|::move_out_owned::<WordPlacement, Word>(retained);
+        transition { _ -> finish(released.source, released.custody, original, displaced, inspected_length) }
+    }
+    machine finish(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, assembled: Word, original: Token, displaced: Token, inspected_length: u64)
+        -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    crashes? Trap {
+        let Word { prefix, value as installed, suffix } = move assembled;
+        let correct: bool = original.id == 17 && original.guard == 101
+            && displaced.id == 29 && displaced.guard == 202
+            && installed.id == 43 && installed.guard == 303
+            && prefix == 75 && suffix == 13 && inspected_length == CAPACITY;
+        retire_token(original);
+        retire_token(displaced);
+        retire_token(installed);
+        transition correct { true -> storage, false -> bad() }
+    }
+    machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes Trap { crash Trap; }
+}
+
+machine exchange(view: @mutable WordStorage in Word::Placed, replacement: Token) -> Token {
+    |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.value, replacement)
+}
+
+machine inspect_length(storage: @|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>) -> u64 {
+    storage.length
+}

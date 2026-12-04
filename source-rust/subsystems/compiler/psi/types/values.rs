@@ -314,7 +314,8 @@ pub(crate) mod places {
                 }
                 Self::ElementViewLength { source }
                 | Self::ElementViewRead { source, .. }
-                | Self::ByteSequenceLength { source } => {
+                | Self::ByteSequenceLength { source }
+                | Self::ByteSequenceRead { source, .. } => {
                     source.place = map(source.place, StructuralAccess::SharedBorrow);
                 }
                 Self::ReleaseReference { source, .. } => {
@@ -334,18 +335,17 @@ pub(crate) mod places {
                 | Self::StructuralCaseMembership { source, .. }
                 | Self::StructuralLeafCopy { source, .. }
                 | Self::StructuralCaseLeafCopy { source, .. }
-                | Self::ByteSequenceRead { source, .. }
                 | Self::BooleanStructuralField { source, .. }
                 | Self::ScalarStructuralField { source, .. } => {
                     *source = map(*source, StructuralAccess::SharedBorrow)
                 }
                 Self::StructuralByteSequenceFieldByteStore { destination, .. }
                 | Self::WriteOnlyPrimitiveStore { destination, .. }
-                | Self::StructuralScalarFieldStore { destination, .. }
-                | Self::ByteSequenceWrite { destination, .. } => {
+                | Self::StructuralScalarFieldStore { destination, .. } => {
                     *destination = map(*destination, StructuralAccess::WriteOnlyBorrow);
                 }
-                Self::ElementViewWrite { destination, .. } => {
+                Self::ElementViewWrite { destination, .. }
+                | Self::ByteSequenceWrite { destination, .. } => {
                     destination.place = map(destination.place, destination.access);
                 }
                 Self::ByteSequenceStore {
@@ -392,7 +392,9 @@ pub(crate) mod places {
                             crate::RecordFieldValue::Structural(value) => {
                                 value.place = map(value.place, value.access);
                             }
-                            crate::RecordFieldValue::Scalar { .. } => {}
+                            crate::RecordFieldValue::Uninitialized
+                            | crate::RecordFieldValue::Scalar { .. }
+                            | crate::RecordFieldValue::PendingScalar { .. } => {}
                         }
                     }
                 }
@@ -534,6 +536,7 @@ pub(crate) mod places {
                 Self::FixedArrayLength { source }
                 | Self::ElementViewLength { source }
                 | Self::ByteSequenceLength { source }
+                | Self::ByteSequenceRead { source, .. }
                 | Self::ByteSequenceSubslice { source, .. }
                 | Self::ElementViewSubslice { source, .. }
                 | Self::ElementViewFixedArray { source, .. } => {
@@ -816,11 +819,8 @@ pub(crate) mod places {
                         Some(Read),
                     );
                 }
-                Self::ByteSequenceRead { source, .. } => {
-                    push(StructuralStorageUse::Place(*source), Some(Read))
-                }
                 Self::ByteSequenceWrite { destination, .. } => {
-                    push(StructuralStorageUse::Place(*destination), Some(Write))
+                    push(argument_projection(destination).into(), Some(Write))
                 }
                 Self::ByteSequenceStore {
                     destination,
@@ -891,6 +891,7 @@ pub(crate) mod places {
                 | Self::ElementViewLength { source }
                 | Self::ElementViewRead { source, .. }
                 | Self::ByteSequenceLength { source }
+                | Self::ByteSequenceRead { source, .. }
                 | Self::ByteSequenceSubslice { source, .. }
                 | Self::ElementViewSubslice { source, .. }
                 | Self::ElementViewFixedArray { source, .. } => {
@@ -921,7 +922,8 @@ pub(crate) mod places {
                     paths.push(&mut source.path);
                     paths.extend(parents.iter_mut().map(|parent| &mut parent.path));
                 }
-                Self::ElementViewWrite { destination, .. } => {
+                Self::ElementViewWrite { destination, .. }
+                | Self::ByteSequenceWrite { destination, .. } => {
                     paths.push(&mut destination.path);
                 }
                 Self::ReleaseReference { path, .. }
@@ -950,7 +952,9 @@ pub(crate) mod places {
                             .iter_mut()
                             .filter_map(|field| match &mut field.value {
                                 crate::RecordFieldValue::Structural(value) => Some(&mut value.path),
-                                crate::RecordFieldValue::Scalar { .. } => None,
+                                crate::RecordFieldValue::Uninitialized
+                                | crate::RecordFieldValue::Scalar { .. }
+                                | crate::RecordFieldValue::PendingScalar { .. } => None,
                             }),
                     );
                 }

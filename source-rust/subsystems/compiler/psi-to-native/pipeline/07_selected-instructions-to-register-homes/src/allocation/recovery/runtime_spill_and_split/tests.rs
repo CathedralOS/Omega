@@ -1,0 +1,1183 @@
+/*
+These tests build small x86-64 selected programs by hand and run the runtime
+recovery rewrites on them directly. Each positive case first shows that home
+assignment refuses the program under register pressure, then that the rewrite
+relieves the pressure and assignment succeeds. Each negative twin changes one
+input and pins the refusal.
+*/
+
+use std::sync::Arc;
+
+use optimization_core::{OptimizationUnitIdentity, OptimizationWorkBudget};
+use register_environment::{
+    ValidatedTargetRegisterEnvironment, baseline_target_register_environment,
+};
+use register_homes::AllocatorAvailabilityPolicy;
+use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+use selected_instructions::{
+    FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
+    SelectedFunction, SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind, SelectedInstructionPlan, SelectedLocalStorageSlot,
+    SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedProgram,
+    SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator, VirtualRegister,
+    VirtualRegisterId, VirtualRegisterOrigin,
+};
+use semantic_vocabulary::{
+    BlockId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, MachineId,
+    OperationId, PlaceId, ScalarType, WorkScheduleIdentity,
+};
+use target::NativeTarget;
+use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
+
+use super::runtime_spill::BlockDominance;
+use crate::allocation::analyses::{
+    analyze_allocation_legality, analyze_live_ranges, analyze_liveness,
+    materialize_allocator_availability,
+};
+use crate::allocation::assignment::runtime_spill::recovery::candidates;
+use crate::allocation::{
+    RegisterHomeError, RuntimeRematerializationError, RuntimeSpillError, RuntimeSpillSpanPolicy,
+    SelectedProgramView, assign_register_homes, rematerialize_selected_runtime_value,
+    spill_selected_runtime_value, spill_selected_runtime_value_with_crossing_status,
+};
+
+fn environment() -> ValidatedTargetRegisterEnvironment {
+    baseline_target_register_environment(NativeTarget::linux_x64()).unwrap()
+}
+
+fn budget() -> OptimizationWorkBudget {
+    OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20).unwrap()
+}
+
+fn unsigned(bits: u16) -> ScalarType {
+    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap())
+}
+
+fn scratch(id: u32, class: RegisterClassId, scalar_type: ScalarType) -> VirtualRegister {
+    VirtualRegister {
+        id: VirtualRegisterId(id),
+        scalar_type,
+        class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(id),
+            operand: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    }
+}
+
+/// Builds instructions whose ids count up from zero, so register `n` can name
+/// the `n`th instruction as its definition.
+struct Body<'environment> {
+    environment: &'environment ValidatedTargetRegisterEnvironment,
+    instructions: Vec<SelectedInstruction>,
+}
+
+impl Body<'_> {
+    fn push(
+        &mut self,
+        kind: SelectedInstructionKind,
+        key: RegisterConstraintKey,
+        registers: &[u32],
+    ) -> SelectedInstructionId {
+        let id = SelectedInstructionId(self.instructions.len() as u32);
+        let row = self.environment.constraint(key).unwrap();
+        let registers: Vec<_> = registers.iter().copied().map(VirtualRegisterId).collect();
+        self.instructions
+            .push(crate::allocation::rewrites::instruction(
+                id, kind, row, &registers,
+            ));
+        id
+    }
+}
+
+fn program(
+    environment: &ValidatedTargetRegisterEnvironment,
+    local_storage_slots: Vec<SelectedLocalStorageSlot>,
+    virtual_registers: Vec<VirtualRegister>,
+    body: Body<'_>,
+    memory_accesses: Vec<SelectedMemoryAccess>,
+) -> SelectedProgram {
+    let instructions = body.instructions;
+    let return_row = environment
+        .constraint(environment.selected_keys().return_unit)
+        .unwrap();
+    let terminator = crate::allocation::rewrites::instruction(
+        SelectedInstructionId(instructions.len() as u32),
+        SelectedInstructionKind::ReturnUnit,
+        return_row,
+        &[],
+    );
+    let function = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots,
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses,
+            boundary_settlements: Vec::new(),
+            virtual_registers,
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions,
+            terminator: SelectedTerminator::Return {
+                instruction: terminator,
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]
+        .into(),
+    };
+    let plan = SelectedInstructionPlan {
+        contracts: Default::default(),
+        psi: TerminalPsiIdentity {
+            vocabulary_marker: VocabularyMarker::CURRENT,
+            program_fingerprint: SemanticFingerprint::from_bytes([7; 32]),
+        },
+        work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+        target: environment.target(),
+        entry: MachineId::new(1).unwrap(),
+        functions: vec![function].into(),
+    };
+    SelectedProgram {
+        plan: Arc::new(plan),
+        optimization_unit: OptimizationUnitIdentity::from_bytes([3; 32]),
+        work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+    }
+}
+
+/// Analyze the program from scratch and assign homes for every register.
+fn assign(
+    environment: &ValidatedTargetRegisterEnvironment,
+    selected: &impl SelectedProgramView,
+) -> Result<(), RegisterHomeError> {
+    let keys = environment.allocation_constraint_keys();
+    let availability = materialize_allocator_availability(
+        environment.identity(),
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &keys,
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+    )
+    .unwrap();
+    let liveness = analyze_liveness(selected).unwrap();
+    let ranges = analyze_live_ranges(selected, &liveness).unwrap();
+    let legality = analyze_allocation_legality(
+        &ranges,
+        &availability,
+        environment.identity(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &keys,
+    )
+    .unwrap();
+    assign_register_homes(&legality, &ranges, environment).map(|_| ())
+}
+
+/// How many registers of `class` home assignment may choose from.
+fn homes_in(environment: &ValidatedTargetRegisterEnvironment, class: RegisterClassId) -> usize {
+    let physical = environment.physical().model();
+    let reserved = environment.reservations().reserved_units();
+    let class = physical.classes.iter().find(|row| row.id == class).unwrap();
+    class
+        .views
+        .iter()
+        .filter(|view| {
+            let view = &physical.views[usize::from(view.0)];
+            view.allocatable
+                && view
+                    .units
+                    .iter()
+                    .chain(&view.write_units)
+                    .all(|unit| reserved.binary_search(unit).is_err())
+        })
+        .count()
+}
+
+fn dominance(selected: &SelectedProgram) -> BlockDominance {
+    BlockDominance::of_function(0, &selected.plan().functions[0]).unwrap()
+}
+
+fn slot_of(slot: LocalStorageSlotId) -> FrameStorageSlotId {
+    FrameStorageSlotId::Local(slot)
+}
+
+const VECTORS: u32 = 17;
+
+/// Seventeen packed vectors are all live at once, one more than x86-64 has
+/// `xmm` registers. Vector promotion creates exactly this shape: zeroed
+/// `VECTOR128` scratch registers stored to a local array afterwards, last
+/// vector first, so vector 0 lives longest.
+fn seventeen_live_vectors(
+    vector_type: ScalarType,
+) -> (ValidatedTargetRegisterEnvironment, SelectedProgram) {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let zero = keys.packed_materialize_zero.unwrap();
+    let store = keys.packed_store_128.unwrap();
+    let frame_address = keys.frame_address.unwrap();
+    let vector_class = environment.constraint(zero).unwrap().operands[0].class;
+    let pointer_class = environment.constraint(frame_address).unwrap().operands[0].class;
+    assert_eq!(homes_in(&environment, vector_class), 16);
+    let array = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let mut registers = Vec::new();
+    for vector in 0..VECTORS {
+        body.push(
+            SelectedInstructionKind::PackedMaterializeZero,
+            zero,
+            &[vector],
+        );
+        registers.push(scratch(vector, vector_class, vector_type));
+    }
+    let pointer = VECTORS;
+    body.push(
+        SelectedInstructionKind::FrameAddress {
+            slot: slot_of(array),
+            byte_offset: 0,
+        },
+        frame_address,
+        &[pointer],
+    );
+    registers.push(scratch(pointer, pointer_class, unsigned(64)));
+    for vector in (0..VECTORS).rev() {
+        body.push(
+            SelectedInstructionKind::PackedStore128 {
+                byte_offset: 16 * vector,
+            },
+            store,
+            &[pointer, vector],
+        );
+    }
+    let slots = vec![SelectedLocalStorageSlot {
+        id: array,
+        byte_size: 16 * VECTORS,
+        alignment: 16,
+    }];
+    let selected = program(&environment, slots, registers, body, Vec::new());
+    (environment, selected)
+}
+
+#[test]
+fn seventeen_live_packed_vectors_spill_whole_through_a_sixteen_byte_slot() {
+    let (environment, selected) = seventeen_live_vectors(unsigned(128));
+    assert!(matches!(
+        assign(&environment, &selected),
+        Err(RegisterHomeError::NoCompatibleHome { function: 0, .. })
+    ));
+    let victim = VirtualRegisterId(0);
+    assert!(candidates(selected.plan(), 0).contains(&(0, victim)));
+
+    let spilled = spill_selected_runtime_value(
+        &selected,
+        0,
+        victim,
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .unwrap();
+    let function = &spilled.selected_plan().functions[0];
+    let spill_slot = LocalStorageSlotId::Spill { register: victim };
+    let home = function
+        .local_storage_slots
+        .iter()
+        .find(|slot| slot.id == spill_slot)
+        .unwrap();
+    assert_eq!((home.byte_size, home.alignment), (16, 16));
+
+    // The store and the reload each move all 16 bytes through a pointer to the
+    // spill slot; no 8-byte move touches the vector.
+    let instructions = &function.blocks[0].instructions;
+    let address_of = |register: VirtualRegisterId| {
+        instructions
+            .iter()
+            .find(|row| {
+                row.operands.first().map(|operand| operand.virtual_register) == Some(register)
+                    && matches!(row.kind, SelectedInstructionKind::FrameAddress { .. })
+            })
+            .map(|row| row.kind)
+    };
+    let spill_address = Some(SelectedInstructionKind::FrameAddress {
+        slot: slot_of(spill_slot),
+        byte_offset: 0,
+    });
+    let store = instructions
+        .iter()
+        .find(|row| {
+            row.kind == SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
+                && row.operands[1].virtual_register == victim
+        })
+        .unwrap();
+    assert_eq!(
+        address_of(store.operands[0].virtual_register),
+        spill_address
+    );
+    let reload = instructions
+        .iter()
+        .find(|row| row.kind == SelectedInstructionKind::PackedLoad128 { byte_offset: 0 })
+        .unwrap();
+    assert_eq!(
+        address_of(reload.operands[0].virtual_register),
+        spill_address
+    );
+    let reloaded = function
+        .virtual_register(reload.operands[1].virtual_register)
+        .unwrap();
+    assert_eq!(reloaded.scalar_type, unsigned(128));
+    assert_eq!(
+        reloaded.origin,
+        VirtualRegisterOrigin::InstructionScratch {
+            instruction: reload.id,
+            operand: 1,
+        }
+    );
+    let last_store = instructions.last().unwrap();
+    assert_eq!(
+        last_store.kind,
+        SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
+    );
+    assert_eq!(last_store.operands[1].virtual_register, reloaded.id);
+    assert!(!instructions.iter().any(|row| matches!(
+        row.kind,
+        SelectedInstructionKind::Load64 { .. } | SelectedInstructionKind::Store64 { .. }
+    )));
+
+    assign(&environment, &spilled).unwrap();
+}
+
+#[test]
+fn a_vector_register_typed_as_a_word_is_refused_instead_of_spilling_half() {
+    // Vector promotion used to type these registers `f64`. Spilling by that type
+    // would store only the low 8 bytes, so the spill refuses scratch that does
+    // not state a whole 128-bit vector, and recovery never offers it.
+    let (environment, selected) =
+        seventeen_live_vectors(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64));
+    let victim = VirtualRegisterId(0);
+    assert!(!candidates(selected.plan(), 0).contains(&(0, victim)));
+    assert_eq!(
+        spill_selected_runtime_value(
+            &selected,
+            0,
+            victim,
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .err(),
+        Some(RuntimeSpillError::UnsupportedValue)
+    );
+}
+
+#[test]
+fn general_purpose_integer_scratch_spills_as_a_word_while_vector_class_word_scratch_refuses() {
+    // Wide-width integer lowering produces 64-bit general-purpose scratch limbs
+    // that must spill through an 8-byte slot under register pressure.
+    let (environment, selected) = vector_through_bits(NativeTarget::linux_x64());
+    let gpr_scratch = VirtualRegisterId(0);
+    assert!(candidates(selected.plan(), 0).contains(&(0, gpr_scratch)));
+    let spilled = spill_selected_runtime_value(
+        &selected,
+        0,
+        gpr_scratch,
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .expect("64-bit integer scratch in the general-purpose carrier class must spill");
+    let instructions = &spilled.selected_plan().functions[0].blocks[0].instructions;
+    assert!(
+        instructions
+            .iter()
+            .any(|row| matches!(row.kind, SelectedInstructionKind::Store64 { .. }))
+            && instructions
+                .iter()
+                .any(|row| matches!(row.kind, SelectedInstructionKind::Load64 { .. }))
+    );
+    assign(&environment, &spilled).unwrap();
+
+    // Negative twin: a vector-class scratch register typed as `u64` must still
+    // be refused so spilling never truncates a 128-bit vector to 8 bytes.
+    let (environment, vector_as_u64) = seventeen_live_vectors(unsigned(64));
+    assert_eq!(
+        spill_selected_runtime_value(
+            &vector_as_u64,
+            0,
+            VirtualRegisterId(0),
+            &environment,
+            budget(),
+            &dominance(&vector_as_u64),
+        )
+        .err(),
+        Some(RuntimeSpillError::UnsupportedValue)
+    );
+}
+
+/// One 128-bit value moves from a word into its vector class and back. Only
+/// the target differs between the twins.
+fn vector_through_bits(
+    target: NativeTarget,
+) -> (ValidatedTargetRegisterEnvironment, SelectedProgram) {
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let to_vector = keys.bits_to_float64.unwrap();
+    let to_word = keys.float64_to_bits.unwrap();
+    let word_class = environment.constraint(to_vector).unwrap().operands[0].class;
+    let vector_class = environment.constraint(to_vector).unwrap().operands[1].class;
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    body.push(
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(7),
+        },
+        keys.materialize_i64,
+        &[0],
+    );
+    body.push(SelectedInstructionKind::BitsToFloat64, to_vector, &[0, 1]);
+    body.push(SelectedInstructionKind::Float64ToBits, to_word, &[1, 2]);
+    let defined_as_result = |register: VirtualRegister| VirtualRegister {
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(register.id.0),
+            operand: 1,
+        },
+        ..register
+    };
+    let registers = vec![
+        scratch(0, word_class, unsigned(64)),
+        defined_as_result(scratch(1, vector_class, unsigned(128))),
+        defined_as_result(scratch(2, word_class, unsigned(64))),
+    ];
+    let selected = program(&environment, Vec::new(), registers, body, Vec::new());
+    (environment, selected)
+}
+
+#[test]
+fn a_target_without_sixteen_byte_packed_moves_refuses_to_spill_a_vector() {
+    // Targets with 16-byte packed moves spill the 128-bit vector through a
+    // 16-byte slot; a synthetic environment without `packed_load_128`/
+    // `packed_store_128` refuses the spill instead of falling back to 8 bytes.
+    let spill_with = |environment: ValidatedTargetRegisterEnvironment| {
+        let keys = environment.selected_keys();
+        let to_vector = keys.bits_to_float64.unwrap();
+        let to_word = keys.float64_to_bits.unwrap();
+        let word_class = environment.constraint(to_vector).unwrap().operands[0].class;
+        let vector_class = environment.constraint(to_vector).unwrap().operands[1].class;
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(7),
+            },
+            keys.materialize_i64,
+            &[0],
+        );
+        body.push(SelectedInstructionKind::BitsToFloat64, to_vector, &[0, 1]);
+        body.push(SelectedInstructionKind::Float64ToBits, to_word, &[1, 2]);
+        let defined_as_result = |register: VirtualRegister| VirtualRegister {
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(register.id.0),
+                operand: 1,
+            },
+            ..register
+        };
+        let registers = vec![
+            scratch(0, word_class, unsigned(64)),
+            defined_as_result(scratch(1, vector_class, unsigned(128))),
+            defined_as_result(scratch(2, word_class, unsigned(64))),
+        ];
+        let selected = program(&environment, Vec::new(), registers, body, Vec::new());
+        spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+    };
+    let x64_env = environment();
+    let x64_spilled = spill_with(x64_env.clone()).unwrap();
+    assert!(
+        x64_spilled.selected_plan().functions[0]
+            .local_storage_slots
+            .iter()
+            .any(|slot| slot.byte_size == 16)
+    );
+    let mut keys_without_packed = x64_env.selected_keys();
+    keys_without_packed.packed_load_128 = None;
+    keys_without_packed.packed_store_128 = None;
+    let without_packed = x64_env.with_selected_keys_for_test(keys_without_packed);
+    assert_eq!(
+        spill_with(without_packed).err(),
+        Some(RuntimeSpillError::UnsupportedValue)
+    );
+}
+
+/// A pointer to a local array stays live while every general-purpose register
+/// holds another value, and is used once afterwards.
+fn pointer_live_across_pressure(
+    evidence: Option<SelectedMemoryAccessOrigin>,
+    transport: Option<(PlaceId, u32)>,
+) -> (ValidatedTargetRegisterEnvironment, SelectedProgram) {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let frame_address = keys.frame_address.unwrap();
+    let materialize = keys.materialize_i64;
+    let store = keys.store.unwrap();
+    let pointer_class = environment.constraint(frame_address).unwrap().operands[0].class;
+    let values = homes_in(&environment, pointer_class) as u32;
+    let array = match transport {
+        Some((place, _)) => LocalStorageSlotId::StructuralBlockParameter {
+            block: BlockId::new(2).unwrap(),
+            place,
+        },
+        None => LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        },
+    };
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let offset = transport.map_or(0, |(_, offset)| offset);
+    let pointer = body.push(
+        SelectedInstructionKind::FrameAddress {
+            slot: slot_of(array),
+            byte_offset: offset,
+        },
+        frame_address,
+        &[0],
+    );
+    let mut registers = vec![scratch(0, pointer_class, unsigned(64))];
+    if let Some((place, byte_offset)) = transport {
+        registers[0].origin = VirtualRegisterOrigin::AbiTransport {
+            instruction: pointer,
+            place,
+            byte_offset,
+        };
+    }
+    for value in 1..=values {
+        body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(u128::from(value)),
+            },
+            materialize,
+            &[value],
+        );
+        registers.push(scratch(value, pointer_class, unsigned(64)));
+    }
+    // Each value is consumed by storing it through itself, so the values die
+    // before the pointer's one use and leave a free register behind.
+    for value in 1..=values {
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            store,
+            &[value, value],
+        );
+    }
+    body.push(
+        SelectedInstructionKind::Store {
+            byte_offset: 0,
+            byte_size: 8,
+        },
+        store,
+        &[0, 0],
+    );
+    let memory_accesses = if let Some(origin) = evidence {
+        vec![SelectedMemoryAccess {
+            instruction: pointer,
+            origin,
+            place: transport.map_or(PlaceId::new(1).unwrap(), |(place, _)| place),
+            byte_offset: offset,
+            byte_count: 8,
+            role: SelectedMemoryAccessRole::AddressLocal { slot: array },
+        }]
+    } else {
+        Vec::new()
+    };
+    let slots = vec![SelectedLocalStorageSlot {
+        id: array,
+        byte_size: 8 + offset,
+        alignment: 8,
+    }];
+    let selected = program(&environment, slots, registers, body, memory_accesses);
+    (environment, selected)
+}
+
+#[test]
+fn a_frame_address_under_pressure_is_rematerialized_before_its_use_not_spilled() {
+    assert_address_recovery(None);
+}
+
+#[test]
+fn an_abi_transport_frame_address_retains_its_place_and_offset_after_recovery() {
+    assert_address_recovery(Some((PlaceId::new(13).unwrap(), 8)));
+}
+
+fn assert_address_recovery(transport: Option<(PlaceId, u32)>) {
+    let (environment, selected) = pointer_live_across_pressure(
+        transport.map(|_| SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap())),
+        transport,
+    );
+    assert!(matches!(
+        assign(&environment, &selected),
+        Err(RegisterHomeError::NoCompatibleHome { function: 0, .. })
+    ));
+    let victim = VirtualRegisterId(0);
+    assert!(candidates(selected.plan(), 0).contains(&(0, victim)));
+
+    let rematerialized = rematerialize_selected_runtime_value(
+        &selected,
+        0,
+        victim,
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .unwrap();
+    let function = &rematerialized.selected_plan().functions[0];
+    assert_eq!(
+        function.local_storage_slots,
+        selected.plan().functions[0].local_storage_slots
+    );
+    // Each use operand of the final store reads its own copy of the address,
+    // defined just before the store by the same `FrameAddress`.
+    let instructions = &function.blocks[0].instructions;
+    let original = &instructions[0];
+    assert_eq!(
+        original,
+        &selected.plan().functions[0].blocks[0].instructions[0]
+    );
+    assert_eq!(
+        function.memory_accesses,
+        selected.plan().functions[0].memory_accesses
+    );
+    let (last_store, before) = instructions.split_last().unwrap();
+    let copies = &before[before.len() - last_store.operands.len()..];
+    for (operand, copy) in last_store.operands.iter().zip(copies) {
+        assert_eq!(
+            (copy.kind, copy.constraint),
+            (original.kind, original.constraint)
+        );
+        assert_eq!(copy.operands[0].access, RegisterOperandAccess::Def);
+        let regenerated = copy.operands[0].virtual_register;
+        assert_ne!(regenerated, victim);
+        assert_eq!(operand.virtual_register, regenerated);
+        assert_eq!(
+            function.virtual_register(regenerated).unwrap().origin,
+            match transport {
+                Some((place, byte_offset)) => VirtualRegisterOrigin::AbiTransport {
+                    instruction: copy.id,
+                    place,
+                    byte_offset,
+                },
+                None => VirtualRegisterOrigin::InstructionScratch {
+                    instruction: copy.id,
+                    operand: 0,
+                },
+            }
+        );
+    }
+
+    assign(&environment, &rematerialized).unwrap();
+}
+
+#[test]
+fn an_operation_owned_frame_address_keeps_its_one_instruction() {
+    for transport in [None, Some((PlaceId::new(13).unwrap(), 8))] {
+        // The row ties the address to its defining instruction's identity, which a
+        // copy would not carry.
+        let (environment, selected) = pointer_live_across_pressure(
+            Some(SelectedMemoryAccessOrigin::Operation(
+                OperationId::new(1).unwrap(),
+            )),
+            transport,
+        );
+        assert_eq!(
+            rematerialize_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(0),
+                &environment,
+                budget(),
+                &dominance(&selected),
+            )
+            .err(),
+            Some(RuntimeRematerializationError::UnsupportedValue)
+        );
+    }
+}
+
+/// A loop can pass a descriptor back in the slot it already occupies.
+/// Selection keeps the binding as evidence but emits no copy on that edge.
+#[test]
+fn a_resident_descriptor_edge_keeps_its_original_address_evidence() {
+    use selected_instructions::{SelectedStructuralBinding, SelectedStructuralTransport};
+
+    let target = BlockId::new(2).unwrap();
+    let edge = EdgeId::new(2).unwrap();
+    let place = PlaceId::new(13).unwrap();
+    let (environment, mut selected) = pointer_live_across_pressure(
+        Some(SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap())),
+        Some((place, 0)),
+    );
+    let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
+    let mut entry = function.blocks[0].clone();
+    let ret = entry.terminator.clone();
+    let successor = |role, block, structural_bindings| SelectedSuccessor {
+        role,
+        psi_edge: Some(edge),
+        block: SelectedBlockId(block),
+        source_target: target,
+        bindings: Vec::new(),
+        structural_bindings,
+        structural_case: None,
+        work: Vec::new(),
+    };
+    let jump = |id, successor| SelectedTerminator::Jump {
+        instruction: crate::allocation::rewrites::instruction(
+            SelectedInstructionId(id),
+            SelectedInstructionKind::Jump,
+            environment
+                .constraint(environment.selected_keys().jump)
+                .unwrap(),
+            &[],
+        ),
+        successor,
+    };
+    let first_free = selected_instructions::terminator_instruction(&ret).id.0 + 1;
+    entry.terminator = jump(
+        first_free,
+        successor(SelectedSuccessorRole::Semantic, 1, vec![]),
+    );
+    let victim = VirtualRegisterId(0);
+    let binding = SelectedStructuralBinding {
+        semantic: operation_operands::values::AbstractStructuralBinding {
+            parameter: place,
+            argument: terminal_psi::StructuralArgument::whole(
+                place,
+                terminal_psi::StructuralAccess::SharedBorrow,
+            ),
+        },
+        transport: SelectedStructuralTransport::WholeValue {
+            argument: victim,
+            source_byte_offset: 0,
+            destination: function.local_storage_slots[0].id,
+            byte_size: 8,
+            alignment: 8,
+        },
+        source_indices: vec![],
+    };
+    // Other bindings may still need work on this edge.
+    let unrelated = crate::allocation::rewrites::instruction(
+        SelectedInstructionId(first_free + 2),
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(0),
+        },
+        environment
+            .constraint(environment.selected_keys().materialize_i64)
+            .unwrap(),
+        &[VirtualRegisterId(function.virtual_registers.len() as u32)],
+    );
+    function.virtual_registers.push(VirtualRegister {
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: unrelated.id,
+            operand: 0,
+        },
+        ..scratch(
+            unrelated.operands[0].virtual_register.0,
+            unrelated.operands[0].class,
+            unsigned(64),
+        )
+    });
+    let transfer = SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::EdgeTransfer { edge, target },
+        instructions: vec![unrelated],
+        terminator: jump(
+            first_free + 1,
+            successor(
+                SelectedSuccessorRole::EdgeTransferContinuation,
+                2,
+                vec![binding],
+            ),
+        ),
+    };
+    let end = SelectedBlock {
+        id: SelectedBlockId(2),
+        origin: SelectedBlockOrigin::Source(target),
+        instructions: vec![],
+        terminator: ret,
+    };
+    function.blocks = vec![entry, transfer.clone(), end].into();
+    assert!(matches!(
+        assign(&environment, &selected),
+        Err(RegisterHomeError::NoCompatibleHome { .. })
+    ));
+    let recovered = rematerialize_selected_runtime_value(
+        &selected,
+        0,
+        victim,
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .unwrap();
+    assert_eq!(recovered.selected_plan().functions[0].blocks[1], transfer);
+    assign(&environment, &recovered).unwrap();
+
+    let spilled = spill_selected_runtime_value(
+        &selected,
+        0,
+        victim,
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .unwrap();
+    assert_eq!(spilled.selected_plan().functions[0].blocks[1], transfer);
+    assign(&environment, &spilled).unwrap();
+
+    let mut term = transfer.terminator.clone();
+    let SelectedTerminator::Jump { successor, .. } = &mut term else {
+        unreachable!()
+    };
+    let SelectedStructuralTransport::WholeValue {
+        source_byte_offset, ..
+    } = &mut successor.structural_bindings[0].transport
+    else {
+        unreachable!()
+    };
+    *source_byte_offset = 8;
+    Arc::make_mut(&mut selected.plan).functions[0]
+        .blocks
+        .replace_block_contents(1, transfer.instructions, term);
+    assert_eq!(
+        rematerialize_selected_runtime_value(
+            &selected,
+            0,
+            victim,
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .err(),
+        Some(RuntimeRematerializationError::UnsupportedUse)
+    );
+    assert_eq!(
+        spill_selected_runtime_value(
+            &selected,
+            0,
+            victim,
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .err(),
+        Some(RuntimeSpillError::UnsupportedUse)
+    );
+}
+
+/// The dominator tree must answer exactly what "every path from the entry to
+/// `block` passes through `anchor`" means, including on a loop and for a block
+/// the entry never reaches.
+#[test]
+fn block_dominance_matches_paths_that_avoid_the_anchor() {
+    // 0 -> {1, 2}; 1 -> 3; 2 -> 3; 3 -> {4, 1}; 4 returns; 5 -> 3 is unreachable.
+    let edges: [&[u32]; 6] = [&[1, 2], &[3], &[3], &[4, 1], &[], &[3]];
+    let environment = environment();
+    let return_row = environment
+        .constraint(environment.selected_keys().return_unit)
+        .unwrap();
+    let successor = |block: u32| SelectedSuccessor {
+        role: SelectedSuccessorRole::Semantic,
+        psi_edge: Some(EdgeId::new(u64::from(block) + 1).unwrap()),
+        block: SelectedBlockId(block),
+        source_target: BlockId::new(u64::from(block) + 1).unwrap(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+    let blocks: Vec<SelectedBlock> = edges
+        .iter()
+        .enumerate()
+        .map(|(index, targets)| {
+            let instruction = crate::allocation::rewrites::instruction(
+                SelectedInstructionId(index as u32),
+                SelectedInstructionKind::ReturnUnit,
+                return_row,
+                &[],
+            );
+            let terminator = match **targets {
+                [] => SelectedTerminator::Return {
+                    instruction,
+                    psi_return_edge: EdgeId::new(99).unwrap(),
+                },
+                [only] => SelectedTerminator::Jump {
+                    instruction,
+                    successor: successor(only),
+                },
+                [first, second] => SelectedTerminator::ConditionalBranch {
+                    instruction,
+                    when_nonzero: successor(first),
+                    when_zero: successor(second),
+                },
+                _ => unreachable!(),
+            };
+            SelectedBlock {
+                id: SelectedBlockId(index as u32),
+                origin: SelectedBlockOrigin::Source(BlockId::new(index as u64 + 1).unwrap()),
+                instructions: Vec::new(),
+                terminator,
+            }
+        })
+        .collect();
+    let (_, selected) = pointer_live_across_pressure(None, None);
+    let mut function = selected.plan().functions[0].clone();
+    function.blocks = blocks.into();
+    let dominance = BlockDominance::of_function(0, &function).unwrap();
+
+    let reaches_avoiding = |avoid: Option<usize>, target: usize| {
+        let mut seen = [false; 6];
+        let mut pending = vec![0usize];
+        while let Some(block) = pending.pop() {
+            if Some(block) == avoid || seen[block] {
+                continue;
+            }
+            seen[block] = true;
+            pending.extend(edges[block].iter().map(|&next| next as usize));
+        }
+        seen[target]
+    };
+    for anchor in 0..edges.len() {
+        for block in 0..edges.len() {
+            let expected = reaches_avoiding(None, block)
+                && (anchor == block || !reaches_avoiding(Some(anchor), block));
+            assert_eq!(
+                dominance.dominates(anchor, block),
+                expected,
+                "{anchor} dominates {block}"
+            );
+        }
+    }
+}
+
+/// On AArch64, `FrameAddress`, `Load64`, and `Store` have no unit-write
+/// clobbers, so shared reloads inside a straight-line basic block span from
+/// the first use all the way to the last use. When more values than allocatable
+/// GPRs are all used twice across the same block, shared-reload spills do not
+/// reduce peak pressure across the gap; retrying recovery with
+/// `RuntimeSpillSpanPolicy::PerUse` emits short per-use reloads and succeeds.
+#[test]
+fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+    let keys = environment.selected_keys();
+    let frame_address = keys.frame_address.unwrap();
+    let load64 = keys.load64.unwrap();
+    let store = keys.store.unwrap();
+    let gpr_class = environment.constraint(frame_address).unwrap().operands[0].class;
+    let allocatable_gprs = homes_in(&environment, gpr_class);
+    let value_count = (allocatable_gprs + 2) as u32;
+
+    let src_slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let dst_a_slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 1,
+    };
+    let dst_b_slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 2,
+    };
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let mut registers = Vec::new();
+    let src_ptr = 0u32;
+    let dst_a_ptr = 1u32;
+    let dst_b_ptr = 2u32;
+    for (reg, slot) in [
+        (src_ptr, src_slot),
+        (dst_a_ptr, dst_a_slot),
+        (dst_b_ptr, dst_b_slot),
+    ] {
+        body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(slot),
+                byte_offset: 0,
+            },
+            frame_address,
+            &[reg],
+        );
+        registers.push(scratch(reg, gpr_class, unsigned(64)));
+    }
+    let first_val = 3u32;
+    for i in 0..value_count {
+        let reg = first_val + i;
+        let inst_id = body.instructions.len() as u32;
+        body.push(
+            SelectedInstructionKind::Load64 { byte_offset: 8 * i },
+            load64,
+            &[src_ptr, reg],
+        );
+        registers.push(VirtualRegister {
+            id: VirtualRegisterId(reg),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::StructuralObservation {
+                instruction: SelectedInstructionId(inst_id),
+                place: PlaceId::new(1).unwrap(),
+                byte_offset: 8 * i,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    }
+    // First pass: store every loaded value to dst_a.
+    for i in 0..value_count {
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 8 * i,
+                byte_size: 8,
+            },
+            store,
+            &[dst_a_ptr, first_val + i],
+        );
+    }
+    // Second pass: store every loaded value to dst_b (no unit-writes between passes).
+    for i in 0..value_count {
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 8 * i,
+                byte_size: 8,
+            },
+            store,
+            &[dst_b_ptr, first_val + i],
+        );
+    }
+    let byte_size = 8 * value_count;
+    let slots = vec![
+        SelectedLocalStorageSlot {
+            id: src_slot,
+            byte_size,
+            alignment: 8,
+        },
+        SelectedLocalStorageSlot {
+            id: dst_a_slot,
+            byte_size,
+            alignment: 8,
+        },
+        SelectedLocalStorageSlot {
+            id: dst_b_slot,
+            byte_size,
+            alignment: 8,
+        },
+    ];
+    let selected = program(&environment, slots, registers, body, Vec::new());
+
+    // Initial assignment must refuse with NoCompatibleHome.
+    let initial_err = assign(&environment, &selected).unwrap_err();
+    assert!(matches!(
+        initial_err,
+        RegisterHomeError::NoCompatibleHome { function: 0, .. }
+    ));
+
+    // A PerUse spill emits two distinct reloads for the two uses (one before each store).
+    let victim = VirtualRegisterId(first_val);
+    let (per_use_spilled, _) = spill_selected_runtime_value_with_crossing_status(
+        &selected,
+        0,
+        victim,
+        &environment,
+        budget(),
+        RuntimeSpillSpanPolicy::PerUse,
+        &dominance(&selected),
+    )
+    .unwrap();
+    let spill_loads = per_use_spilled.selected_plan().functions[0].blocks[0]
+        .instructions
+        .iter()
+        .filter(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
+                    ..
+                } if register == victim
+            )
+        })
+        .count();
+    assert_eq!(spill_loads, 2, "expected one dedicated reload per use");
+
+    // Full single-function recovery succeeds via the PerUse fallback pass.
+    let alloc_keys = environment.allocation_constraint_keys();
+    let availability = materialize_allocator_availability(
+        environment.identity(),
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &alloc_keys,
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+    )
+    .unwrap();
+    let liveness = analyze_liveness(&selected).unwrap();
+    let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
+    let legality = analyze_allocation_legality(
+        &ranges,
+        &availability,
+        environment.identity(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &alloc_keys,
+    )
+    .unwrap();
+    let initial_facts = selected_instruction_analyses::UnsealedRecoveryFacts::from_validated(
+        &liveness, &ranges, &legality,
+    );
+    let recovered = crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
+        0,
+        selected,
+        initial_facts,
+        initial_err,
+        Vec::new(),
+        &environment,
+        &availability,
+        budget(),
+    );
+    assert!(
+        recovered.is_ok(),
+        "expected PerUse fallback recovery to succeed on AArch64, got: {:?}",
+        recovered.err()
+    );
+}

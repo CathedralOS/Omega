@@ -642,8 +642,11 @@ fn runtime_profile_compatibility_matches_normalized_coverage_and_congruence() {
             0,
             FieldAccess::Stable {
                 transfer_width_bits: 64,
-                read: true,
-                write: true,
+                operations: access_vocabulary::StablePermissions {
+                    read: true,
+                    write: true,
+                    ..Default::default()
+                },
                 exposure,
             },
         ),
@@ -651,8 +654,11 @@ fn runtime_profile_compatibility_matches_normalized_coverage_and_congruence() {
             3,
             FieldAccess::Stable {
                 transfer_width_bits: 32,
-                read: true,
-                write: false,
+                operations: access_vocabulary::StablePermissions {
+                    read: true,
+                    write: false,
+                    ..Default::default()
+                },
                 exposure,
             },
         ),

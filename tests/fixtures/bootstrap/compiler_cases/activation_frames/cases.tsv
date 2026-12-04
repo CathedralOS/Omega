@@ -1,0 +1,12 @@
+recursive-owned-record	exit	42
+aggregate-arguments	exit	42
+ordinary-local-loan	exit	42
+recursive-array	exit	42
+recursive-write-through-loan	exit	42
+tail-forwards-parent-loan	exit	42
+cross-owner-tail-restores-caller	exit	42
+cross-owner-tail-arguments	exit	42
+recursive-import	exit	42
+owned-local-tail-transfer	exit	42
+conflicting-call-loans	refuse	1
+scalar-argument-snapshot	exit	42

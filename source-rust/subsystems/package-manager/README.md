@@ -1,23 +1,21 @@
 # Omega Package Manager
 
-The [package manager](package_manager.rs) admits sources, gathers review decisions
-and publishes the accepted project files. The [transaction](transaction/mod.rs)
-holds the project lock while its caller executes each requested Build and returns
-its evidence. The application’s Build host still needs to connect that loop to
-the relocated compiler.
+The [package manager](package_manager.rs) resolves sources, collects review
+decisions, and writes accepted project files. The
+[transaction](transaction/transaction.rs) holds the project lock while its
+caller runs each Build and returns compiler findings (the application's Build
+host still needs wiring to the relocated compiler).
 
-[Source selection](../../../wiki/spec/packages/sources.md) owns the
-requester-local graph and workspace-member contract. Acquisition enforces the
+[Source selection](../../../wiki/spec/packages/sources.md) defines the
+requester-local graph and workspace-member rules; acquisition enforces the
 [resolver security boundary](../../../wiki/spec/packages/resolver_security.md).
 
-The ratified design is Cargo-like install and update from repositories, with
-review of reachability, unsafe API and assumptions that the compiler derives.
-The lock records pins, the graph, accepted policy, the compilation inputs of
-each occurrence, and decisions; the project trusts whoever lands it. No sealed
-or certified `PackageInstance` or certificate of lock acceptance is needed.
-Publishing source uses the checked review and exact project decisions directly.
-The compiler's proof and reach checks and native artifact validation stay
-independent of installation.
+Omega follows a Cargo-style install/update model from repositories, adding
+review of compiler-derived reachability, unsafe APIs, and assumptions. The lock
+stores pins, the dependency graph, accepted policy, per-occurrence compilation
+inputs, and decisions, trusting whoever lands it—no certified `PackageInstance`
+or lock-acceptance certificate exists. Compiler proof/reach checks and native
+artifact checks remain independent of installation.
 
 ```text
 package-manager/
@@ -30,334 +28,252 @@ package-manager/
 └── source-acquisition/  source acquisition
 ```
 
-`PackageCommandTransaction` holds the project lock and the review-file root
-while application Build runs the admitted target requests. Before it writes
-decision documents or publishes accepted files, completion needs every target
-from that admission. The original proposal handle stays borrowed throughout,
-so completion checks the file admission read, not a replacement. The package manager discovers bindings, reuses matching reviews within
-this invocation and compares the resulting policies. The [project module](project/mod.rs) resolves the dependencies that Build
-requests. It reuses each workspace member's first Build result, looks up
-providers by their Build-scoped aliases, and prepares dependencies for the
-host or deployment target. Compilation calls `project::open_products`. Package
-review uses `project::resolve_build_sources` to resolve the same graph. Build
-executes the declarations and the compiler produces the requested artifacts.
-The independent [declaration](../compiler/build/inputs/declarations/README.md),
-[output](../compiler/build/inputs/trees/README.md) and [compilation-input](../compiler/build/inputs/README.md)
-packages sit below both the compiler and this crate, so the compiler does not
-depend on install/update code. Source acquisition creates input custody, the
-compiler records the exact source units it used, and review joins both to
-package policy.
+`PackageCommandTransaction` holds the project lock and review directory while
+Build runs the requested targets, requiring every target to finish before
+writing decisions or publishing files. Keeping the original proposal handle
+borrowed ensures completion verifies the file admission actually read. The
+manager discovers bindings, reuses matching reviews within one run, and compares
+policies. The [project module](project/project.rs) resolves Build dependencies,
+reusing each workspace member's first Build result, looking up providers by
+Build aliases, and preparing dependencies for the host or deployment target.
+Compilation calls `project::open_products` while review calls
+`project::resolve_build_sources` over the same graph; Build runs declarations
+and the compiler builds artifacts. Independent
+[declaration](../compiler/build/inputs/declarations/README.md),
+[output](../compiler/build/inputs/trees/README.md), and
+[compilation-input](../compiler/build/inputs/README.md) crates sit below both
+the compiler and this crate so the compiler never depends on install/update.
+Acquisition tracks frozen source trees, the compiler records consumed units, and
+review joins both to package policy.
 
-[`PackageInspectionTransaction`](review/inspect_packages/README.md)
-runs `omega packages audit`. It checks the current project source and pinned
-dependencies, collects fresh compiler findings and compares them with accepted
-policy, without publishing changes. The default summary is readable; `--details`
-prints the complete normalized policy.
-`dependencies::stage_build_dependency_edit` applies the declaration planner's
-edit to a proposed source snapshot without writing the live `build.omg`. It
-accepts only an automatic replacement and checks the planner's digest of the
-old file. The staged local project resolver reads the proposed declaration but
-keeps the original root path and context for package identity and relative
-dependency lookup. The edit plan and original identity are kept through review
-and publication. The pin-aware staged resolver takes `GitDependencyPins`
-from the accepted source graph and exact selected package keys. Unchanged Git
-locator/revision requests keep their recorded commit, tree, and content; an
-empty update selection preserves all existing Git requests for installation.
-Selected Git repositories refresh as a unit, including their reachable workspace
-members and relative Path edges. Unrelated repositories, including unchanged
-transitive requests, stay pinned. New or changed requests resolve normally.
-A preserved pin whose content is missing either fails offline or fetches its
-exact commit, never a fresh selector. This changes resolution, not accepted
-policy.
+[`PackageInspectionTransaction`](review/inspect_packages/README.md) implements
+`omega packages audit`: it checks current source and pinned dependencies,
+collects fresh findings, and compares them with accepted policy without writing
+changes (`--details` prints full normalized policy).
+`dependencies::stage_build_dependency_edit` applies an automatic declaration
+edit to a proposed snapshot without touching live `build.omg`, checking the old
+file's digest. The staged local resolver reads the proposed declaration while
+keeping the original root path and context for identity and relative lookups.
+The pin-aware resolver takes `GitDependencyPins` from the accepted graph and
+selected package keys: unchanged Git requests keep their commit, tree, and
+content (an empty update selection preserves all pins for install), selected Git
+repos refresh together with reachable workspace members and relative Path edges,
+unrelated repos stay pinned, and new or changed requests resolve normally. A
+preserved pin with missing content fails offline or fetches its exact commit
+without refreshing selectors.
 
-`GitResolutionOptions::offline` forbids all fresh Git selection, including
-new transitive requests, and overrides permission to fetch preserved pins. The
-CLI's `--offline` applies it to install and update and reuses proposed pins on
-resume. Missing old source bytes only limit code diffs, not lock policy
-comparison; historical recovery also respects the network restriction.
+`GitResolutionOptions::offline` blocks all fresh Git resolution and overrides
+fetching of preserved pins. CLI `--offline` applies this to install/update and
+reuses proposed pins on resume. Missing old source bytes limit code diffs only,
+not policy comparison, and historical lookup respects offline mode.
 
-`review::review_package_change_reusing` checks an already-resolved candidate for
-one exact target (Psi checking rejects broken contract obligations) and
-compares its risk-bearing rows with an optional accepted lock section. No
-baseline means a fresh review; old source is not needed for the comparison.
-The resulting `PackageChangeReview` gives the compiler findings and the input
-for the editable review document. It needs no reconstruction, native artifact
-or evidence promotion.
+`review::review_package_change_reusing` checks a resolved candidate for one
+target (Psi checking rejects broken contracts) and compares its risk-bearing
+rows against an optional lock baseline (no baseline means fresh review; old
+source is unnecessary). `PackageChangeReview` provides findings and input for
+the editable review file without reconstruction, native artifacts, or evidence
+promotion.
 
-Once the comparison is resolved, `propose_lock_target` requires every choice
-to be accept, rechecks the retained source snapshots and selections, and builds
-the proposed target from compact candidate acceptance rows and the decision
-history. It keeps each review's exact semantic bindings and compiler input
-identity, captured before checking and rechecked after it and before the
-proposal. The identity combines the compiler's embedded build-input digest
-with the selected toolchain library content; it catches stale inputs and does
-not attest to a compiler run or audit. Rejected, foreign or stale choices
-produce no proposal. The result is an unwritten `PackageLockTarget`, not
-permission to publish. `publish_reviewed_package_change` joins the staged edit and all
-retained target reviews to exact current project bytes, then records commit
-intent and publishes the pair under a project mutex. After an interruption,
-recovery only completes the write, from the recorded old and new contents;
-unrelated edits stop it. Ordinary project preparation settles pending state
-before taking a snapshot. See [publication](lockfile/publication/README.md) for the
-file protocol and platform limits. The [command operation](#install-and-update)
-owns package/alias selection, persisted per-target findings, exact candidate
-resume, and reviewed publication for `omega packages install` and `omega packages update`.
+Once resolved, `propose_lock_target` requires every choice to be accept,
+rechecks source snapshots and selections, and builds an unwritten
+`PackageLockTarget` from compact acceptance rows, decision history, semantic
+bindings, and compiler input identity (captured before checking and rechecked
+after). That identity combines the compiler's embedded build-input digest with
+selected toolchain library content to catch stale inputs, not to vouch for a
+run or audit. Rejected, foreign, or stale choices produce no proposal.
+`publish_reviewed_package_change` matches the staged edit and target reviews to
+live project bytes, writes commit intent, and publishes the pair under a project
+mutex. After interruption, recovery finishes the write from recorded old/new
+bytes unless unrelated edits occurred; ordinary preparation settles pending
+writes before snapshotting. See [publication](lockfile/publication/README.md)
+for file protocol details and [install and update](#install-and-update) for CLI
+commands (`omega packages install`, `omega packages update`).
 
-`begin_local_project_preparation` opens recovery and snapshot policy before
-the application resolves the source graph. Accepted discovery keeps dependency
-pins and fetches only recorded commits when needed. Accepted compilation needs
-exact source identities for every occurrence, including the local root, plus
-the dependency projections, identities, roles and selected edges. After a
-source edit, even to the root, `omega packages update` must review it before
-ordinary accepted compilation. Local package identity stays tied to its
-canonical path.
+`begin_local_project_preparation` runs recovery and snapshot setup before source
+resolution. Accepted discovery preserves pins and fetches only recorded commits.
+Accepted compilation requires exact source identities for every occurrence
+(including the local root), dependency projections, roles, and edges; any source
+edit requires `omega packages update` before ordinary compilation. Local package
+identity stays tied to its canonical path.
 
-The application's `BuildRequest` accepts `offline` for one invocation. Cached
-accepted Git pins and unlocked local-only graphs stay usable; missing recorded
-Git content fails without network access. Offline mode keeps source and
-compiler identity matching and the lock format unchanged.
+`BuildRequest` supports per-run `offline` mode: cached Git pins and unlocked
+local graphs work, missing Git content fails without network access, and source,
+compiler-identity, and lock formats stay unchanged.
 
-Per the owner ruling of 2026-10-03, ordinary checks and native builds use
-accepted compilation, not candidate review. [Build](../compiler/build/README.md) owns execution of accepted compilation requests,
-including inspection and SDK consumers. Package management's
-`admit_project_compilation` returns ordered requests and a completion owner that
-holds staging, total sponsors and source custody. Completion maps occurrence
-failures back to packages, checks compiler-library identity and reports
-disposal failures. Neither step runs the compiler.
-Every accepted occurrence's source and compiler input identities must match its
-lock record before Build execution. A match supplies the exact accepted semantic
-bindings for that occurrence; a mismatch rejects with the package name and
-`omega packages update`. Neither route performs an inline audit or rewrites acceptance.
-Dependency product checking follows the consumer's `use` items and their
-transitive module closure rather than compiling each dependency's package root.
-The requested root source entry, scoped Build execution, generated-source custody,
-ordinary trust settlement, and requested compiler observations remain intact.
-Reporting uses the retained checked root; it does not run Build again.
+Per the 2026-10-03 owner ruling, ordinary checks and native builds use accepted
+compilation rather than candidate review. [Build](../compiler/build/README.md)
+runs accepted compilation requests (including inspection and SDK callers).
+`admit_project_compilation` returns ordered requests and a completion handle
+holding staging, sponsors, and source trees; completion maps occurrence failures
+to packages, checks compiler-library identity, and reports cleanup errors
+without running the compiler. Every accepted occurrence's source and compiler
+identities must match its lock record before Build runs: matches supply stored
+semantic bindings; mismatches fail with the package name and
+`omega packages update`, never running inline audits or rewriting locks.
+Dependency checking follows the consumer's `use` items and transitive module
+closure rather than compiling every dependency's package root, keeping root
+entry, scoped Build execution, generated-source tracking, trust checks, and
+observations intact without re-running Build for reporting.
 
-Checking and native compilation without a lock are allowed, including
-`omega run`, but create no accepted state and supply no accepted bindings,
-restricted-build grants or root terminal permissions
-(`admit_accepted_contexts` passes no terminal permissions when there is no
-lock). Malformed and older locks are rejected, not treated as missing. Full-package discovery and bound review happen only in an explicit
-review, acceptance or update operation.
+Checking and native compilation without a lock (including `omega run`) work,
+creating no accepted state and passing no accepted bindings, restricted-build
+grants, or root terminal permissions (`admit_accepted_contexts` passes none).
+Malformed or obsolete locks fail rather than acting as missing. Full discovery
+and review happen only in explicit review, acceptance, or update commands.
 
-Candidate checking runs the scoped build evaluator, so it has side effects:
-it can read package inputs, write disposable outputs and log, even when later
-checking fails. Runtime boundary services are
-rejected before authored build execution. Package runtime capability decisions
-do not grant additional build or resolver authority. Accepted project files are
-not modified by this operation.
+Candidate checking runs the scoped build evaluator and may read inputs, write
+disposable outputs, and log even when checking later fails. Runtime boundary
+services fail before authored builds run, package runtime decisions grant no
+build/resolver permissions, and accepted files stay untouched.
 
-Compilation checks opaque declaration visibility, selected conformance
-validity and by-value representation demands without reading a review
-projection. The consumer's Build selects the representation for the
-combined source compilation; a dependency's historical root-build choice is
-not a second selection. Independently compiled artifact composition is a
-different boundary and still requires representation agreement.
+Compilation checks opaque visibility, conformance validity, and by-value
+representation demands directly without reading review projections. The
+consumer's Build chooses representations for combined source compilation; a
+dependency's historical root-build choice does not compete. Separate artifact
+composition still requires representation agreement.
 
-A package-aware native build takes a `PreparedLocalProject` with the source
-closure and the accepted `omega.lock` section for one exact target. Without
-acceptance it fails before Build. When source and compiler identities match,
-it uses the kept occurrence bindings with no fresh review or second approval
-file; a mismatch tells the user to run `omega packages update`. Native
-compilation never writes acceptance. Source-only changes remain visible
-in explicit package inspection and review. Retained permissions still constrain
-production, while receiving permission policy remains a separate input.
+Package-aware native builds take a `PreparedLocalProject` with the source
+closure and accepted `omega.lock` target section, failing before Build if
+unaccepted. Matching source and compiler identities reuse stored bindings with
+no fresh review or second approval file; mismatches prompt for
+`omega packages update`. Native builds never modify acceptance, keep source-only
+edits visible in audit/review, and constrain production by retained permissions
+while leaving receiver policy separate.
 
-The CLI update/resume regression test reaches the independent native
-publication gate. Executable publication is still blocked: nothing produces
-the function-validation evidence tracked under
+The CLI update/resume regression test reaches the independent native publication
+gate, though executable publication remains blocked until function-validation
+evidence lands under
 [`TARGET-MATRICES`](../../../TASKS_OPTIMIZER.md#verification-and-rollout).
-Native artifact validation does not mean publication succeeded.
+Native artifact validation does not imply publication succeeded.
 
-`declarations` reads the statically checked package declarations in
-`build.omg`; Omega has no second package manifest. `resolution` binds them to
-immutable sources and settles one exact closure. `review` turns that closure
-into compiler-issued facts and decisions owned by the root, with no separate
-initial-conflict comparison or second approval. Psi's call and normal-exit
-checks, including returns through tail calls, judge source contracts; the
-result is review and policy state.
+`declarations` reads statically checked package declarations from `build.omg`
+(Omega has no second manifest); `resolution` binds immutable sources into one
+closure; `review` derives compiler facts and root-owned decisions without a
+second approval pass. Psi's call and normal-exit checks (including tail calls)
+judge source contracts and feed review policy.
 
-Ordinary accepted compilation consumes accepted package inputs without
-repeating review: the driver reads the lock's Terminal permission rows
-directly. Build-host permissions never project into the product's native
-authority, even when both roles use the same target. Changed requirements need
-ordinary project review.
+Ordinary accepted compilation reads lock Terminal permission rows directly
+without repeating review. Build-host permissions never leak into product native
+permissions even on the same target; changed requirements need ordinary review.
 
-Only explicit artifact admission gives a receiving-policy verdict; ordinary
-package and native builds do not. Without a receiver policy, nothing is
-claimed about receiver admission: production is not blocked and no execution
-grant is invented. Install/update must
-separately surface and accept restricted build requests before execution, retain decisions in the lock,
-and require actual host grants under
+Only explicit artifact admission renders a receiver-policy verdict; ordinary
+builds make no receiver claim, neither blocking production nor inventing grants.
+Install/update surfaces restricted build requests before execution, stores
+decisions in the lock, and requires live host grants under
 [restricted-build acceptance](../../../wiki/spec/packages/acceptance.md#restricted-build-acceptance).
+Reading captured source/named inputs with bounded private staging needs no
+restricted decision (owned and cleaned up by the filesystem sponsor; generic
+directory sponsors get no exemption), while broader host scopes raise restricted
+requests whose lock records stay distinct from live invocation grants.
 
-Reading captured source and named inputs, with bounded private output
-staging, needs no restricted-action decision. The filesystem sponsor owns that
-fresh staging session and its cleanup; generic sponsors for supplied
-directories get no such exemption. Broader host scopes still raise restricted
-requests, and what the lock records for them differs from the grants an
-invocation actually receives.
-
-The package manager reads the accepted root Product's terminal permissions
-after verifying the requested target, current compiler, source closure and
-dependency bindings. Saved Psi hosts can open a separately pinned application
-lock and recover its reviewed providers through
+The manager reads the root Product's terminal permissions after verifying
+target, compiler, source closure, and bindings. Saved Psi hosts can open a
+pinned application lock and recover reviewed providers via
 [`ReviewedHostPackages`](dependencies/reviewed_host_packages.rs).
 
-Candidate review visits the Product and Build occurrences in dependency order.
-Each occurrence opens a Product from the Build that resolved its sources.
-The compiler checks the declarations a package publishes, including unused
-exports, and selects providers for the requested target. A consumer whose
-semantic bindings change during discovery is checked with the settled bindings.
-[Review passes](review/candidate/passes.rs)
+Candidate review visits Product and Build occurrences in dependency order,
+opening each Product from the Build that resolved its sources, checking all
+published declarations (including unused exports), and selecting target
+providers. Consumers whose bindings change during discovery are rechecked with
+settled bindings ([review passes](review/candidate/candidate.rs)). On a second
+pass within the same review, a package reuses its first result if entry, inputs,
+Build observations, permissions, and target handoff still match; later
+invocations start fresh. The closure caps canonical policy data at 64 MiB
+([occurrence review](review/candidate/occurrences.rs)).
 
-When the same review makes a second pass, it can carry a package's first
-result if the selected entry, inputs, Build observations, permissions and
-target handoff still match. A later invocation starts a fresh review of the
-acquired source. The closure retains up to 64 MiB of canonical policy data.
-[Occurrence review](review/candidate/passes/occurrences.rs)
+Acquisition ties each declaration and dependency ledger to the immutable capture
+that ran its Build so a staged Build can reference the captured package; later
+stages keep that selection only after source assembly rejoins typed sources, and
+workspace membership requires that Build to finish.
 
-Acquisition binds each returned package declaration and dependency ledger to
-the same immutable capture that admitted its Build. A staged Build can name
-the captured package while running. Later stages retain the original selection
-only when source assembly has rejoined it to the actual typed sources. Workspace
-membership also requires completion of that Build.
+Install and update live in `package_manager.rs`, recording baselines and
+decisions directly without certifying anything.
 
-Install and update live in `package_manager.rs`, which records accepted
-baselines and decisions directly and certifies nothing; the source and review
-modules serve it.
+`lock/decisions` records choices against the full canonical source subject.
+`HistoricalPackagePolicyDecisions::capture_policy` takes the policy comparison
+and resolved choices; version 2 keeps the comparison digest, optional prior
+source link, and typed row, root-role, and source-replacement subjects without
+indexing removed packages into the candidate graph. Recovery checks the record
+against its source subject and comparison digest; decisions stay trusted project
+records, not fresh authorization or audit proof.
 
-`lock/decisions` records past choices against the complete canonical source
-subject. `HistoricalPackagePolicyDecisions::capture_policy` takes the
-complete-policy comparison and its exact resolved project choices. Version 2
-keeps the comparison identity, an optional link to the prior source, and typed
-row, root-role and source-replacement subjects. Decisions about removed
-packages do not index the candidate-only graph. Recovery checks the current decision record against its retained source subject
-and comparison identity. Acceptances and rejections stay
-trusted project records, not fresh authorization or audit evidence.
-
-`lock::PackageLock` composes that history with the immutable source graph and
-one `PackagePolicyOccurrence` per source-package/purpose pair. Each contains
+`lock::PackageLock` combines that history with the immutable source graph and
+one `PackagePolicyOccurrence` per source-package/purpose pair, each holding
 compact `PackagePolicyAcceptance` and required `AcceptedPackageCompilation`
-with the accepted compiler identity and exact semantic binding roster. Exact target
-sections are sorted by canonical target identity and must agree on the same
-target-independent source graph. Each baseline matches its source package and
-target; decisions match the complete target-bound source subject. They are
-trusted project inputs: using them requires matching current source and
-compiler identities, not a fresh review or attestation.
+(compiler identity and semantic bindings). Target sections sort by canonical
+target identity, share one target-independent source graph, and match baselines
+and decisions to their source subjects; using them checks current source and
+compiler identities rather than repeating review. Acceptance keeps full readable
+canonical rows for admission-claim and external-implementation callables,
+external supplies, dangerous capabilities, and terminal permissions—not a
+recovered `PackagePolicyBaseline` or fresh evidence. Full APIs, ordinary
+callables, provider tables, representations, semantic dependencies, and symbolic
+demands stay in explicit review/audit; binding inputs store only role/owner/declaration,
+schema and plan digests, and terminal permissions.
 
-Acceptance retains complete readable canonical rows for admission-claim and
-external-realization callables, external supplies, dangerous capabilities, and
-terminal permissions. It is not a recovered `PackagePolicyBaseline` or fresh
-compiler evidence. The complete API, ordinary checked callables, provider tables,
-representations, semantic dependencies, and symbolic demands remain in explicit
-whole-candidate review and audit, not in the lock. Retained binding inputs include
-only exact semantic role/owner/declaration, schema and selected-plan digests,
-and explicit terminal permissions; they are not these full review tables.
+Version 4 `omega.lock` text frames source, compact acceptance, accepted
+compilation, and decision sections by explicit byte length; older versions
+(including version 3) fail rather than guessing inputs. Loading needs no
+checkout, acquisition, compiler run, proof certificate, or native replay,
+validating framing, canonical meaning, and links under
+`PackageLockRecoveryLimits` (bounding input, owned storage including scratch,
+targets, package rows, dependency requests, policy/binding/permission/class
+items, semantic identity nodes, and decisions—shared across targets, excluding
+allocator overhead and borrowed input). Serialization enforces the same
+per-section limits, freeing scratch between sections. Install/update preserves
+all accepted targets when publishing.
 
-Version 4 `omega.lock` text holds canonical source, compact acceptance,
-required accepted-compilation and historical-decision sections, each with an
-explicit byte length. Older versions, including version 3, are rejected rather
-than guessing compiler identity or bindings. The compact acceptance section
-uses the current policy row schema. Loading requires no checkout,
-source acquisition, compiler run, proof certificate, or native replay. Recovery
-checks outer framing and every child's canonical meaning and associations.
-`PackageLockRecoveryLimits` bounds the entire input, requested owned storage
-(including validation scratch), target sections, package rows, authored and
-selected dependency requests, policy/binding/permission/class sequence elements, semantic identity
-traversal nodes, and decisions. Child
-usage is deducted from the same aggregate limits rather than reset per target.
-Allocator overhead and already borrowed input are not part of owned-storage
-accounting. Reviewed publication owns recoverable pair writes; install/update
-commands retain all accepted targets when publishing.
-Serialization applies the same recovery accounting one section at a time,
-freeing scratch before the next, so it refuses output that exceeds the
-recovery limits even when the text fits. This is a resource check, not a
-second compiler review or proof that project choices are correct.
-
-Command source diffs get old source from
-the exact old Git commit, verified cached local snapshots, matching current
-custody or the unchanged live root. Historical local lookup uses the current resolver-known
-origin and accepted content pin, not a filesystem path decoded from the lock.
-Missing or corrupt old bytes produce explicit standalone-candidate output.
-This diagnostic recovery does not relax live-source checks for compilation.
-Optional model wiring is separate.
+Source diffs read old bytes from the recorded Git commit, verified cached local
+snapshots, matching current trees, or an unchanged live root—looking up local
+history by resolver-known origin and content pin rather than a path from the
+lock. Missing or corrupt old bytes fall back to standalone candidate output
+without relaxing live-source checks for compilation.
 
 `review::compare_package_policy_changes` compares an optional accepted target
-with a freshly checked candidate and its exact current source closure. An absent
-baseline is explicit initial review. Comparison joins the union of exact package
-keys and complete canonical risk-bearing rows, including removed packages whose
-old source no longer exists. Old and new resolutions and dependency paths remain
-separate; a removed package has no invented candidate source or path. Same-named
-packages from different source lineages do not merge.
+against a freshly checked candidate (absent baseline = initial review), joining
+the union of exact package keys and risk-bearing rows including removed packages
+without inventing candidate paths or merging same-named packages across
+lineages. Capability comparison builds one borrowed predecessor tree for
+shortest explanation paths (ties broken by edge order, purpose, and ordinal),
+stopping early on one-off queries.
 
-Detailed capability comparison builds one borrowed predecessor tree for the
-candidate closure. Explanation paths keep shortest-path selection, ties broken
-by authored edge order, purpose and dependency ordinal; only final paths copy
-keys and aliases. A one-off path query stops when it finds its target.
+Root-role changes record directional compatibility findings (package to
+application breaks dependency compatibility; application to package breaks
+activation) requiring a decision on the same root; changing root identity needs
+a source-replacement decision. Dependency replacements pair requester key and
+local alias and flag differing selected keys across all occurrences (including
+transitive/diamond uses) alongside row changes. `source_replacements()` orders
+the root first, then requester/alias bindings canonically. Revision updates
+keeping the key, declaration reorders, and alias renames keeping the package are
+not replacements; separate aliases stay separate adds/removes, and unrelated
+packages are never paired by name or position. Replacements share the
+changed-row count and context-byte caps.
 
-Root role changes retain their directional compatibility finding: package to
-application breaks dependency compatibility, while application to package
-breaks application activation. Both require a decision for the same exact root.
-Changing root identity requires a separate source-replacement decision.
-Dependency replacements pair the exact requester key and resolved local alias,
-then report different old/new selected keys. Each occurrence remains distinct,
-including transitive and diamond uses; added/removed policy rows still apply.
-These are source-selection decisions, not proof claims or new capabilities.
+Reports list added, removed, and changed rows with full old/new meanings,
+required decisions, and audit recommendations, keeping unchanged dangerous
+permissions, external supplies, slack, and source edits visible. Source
+subjects, policies, and fresh compiler/source/build digests feed versioned
+comparison fingerprints; old policy never becomes a compiler review, and both
+graphs share one resource budget. Pure API/representation rebuilds need no
+approval; risk rows, source replacements, and root-role changes each need a
+decision; source edits recommend audit without compiling old source.
 
-`source_replacements()` orders the root first, followed by requester/alias
-bindings in canonical order. Full old/new keys and the complete comparison
-context identify each finding. A revision change preserving the key is not a
-replacement. Reordering declarations or renaming an alias while keeping its
-package does not manufacture a replacement either. Different aliases remain
-separate graph additions/removals. Changing both alias and source can use those
-ordinary findings, with full review of the new package; no special paired-edit
-command is required. Never pair unrelated packages by name or authored row
-position. Replacement findings share the changed-row count
-ceiling; their retained keys and binding scratch use the context-byte ceiling.
+`review::resolve_package_policy_decisions` checks that every required row,
+root-role change, and source replacement has one accept or reject choice (empty
+set allowed when none required), rejecting missing, duplicate, unknown,
+advisory-only, or wrong-comparison choices without needing old checkouts or
+candidate indices for removed packages. Choices sort canonically and keep
+rejections without certifying an audit.
 
-The report lists added, removed and changed rows with full readable old and
-new meaning, required decisions and audit recommendations. Unchanged
-candidate packages stay visible for kept dangerous authority, external
-supplies and slack, and source changes stay reviewable. Complete source
-subjects, normalized policies and fresh candidate compiler, source and build
-commitments feed the versioned comparison fingerprints; old policy is never
-turned into an invented compiler review or execution receipt. Both graphs
-share one set of resource limits, not a fresh budget per package.
-
-API and representation changes that only need a rebuild need no approval.
-Risk-row changes, source replacements and root-role changes each need their
-exact decision. Source changes are audit recommendations; neither comparison
-nor lock recovery compiles old source.
-
-`review::resolve_package_policy_decisions` takes that report and the digest
-kept with the project's choices. Each required row, root-role change and
-source replacement needs exactly one accept or reject choice. Rows for removed
-packages need neither the old checkout nor a candidate-graph package index.
-Missing, duplicate, unknown, advisory-only and wrong-comparison choices are
-rejected. The result stores choices in canonical subject order and keeps
-rejections; a comparison with no required choices accepts an empty set. It
-uses the checked report directly, with no compiler reconstruction, and records
-decisions, not whether an audit happened.
-
-`review::render_package_policy_review` places editable `pending` decisions beside
-the complete comparison's readable before/after policy rows, source replacements,
-and root-role changes. Source pins and dependency paths identify each side;
-audit recommendations also remain visible when no choice is required. Package
-prose never enters this document. Source identifiers are quoted data and policy
-strings use the evidence codec's escaping.
-
-`review::recover_package_policy_review` accepts only per-change `accept` or
-`reject` edits. It regenerates the findings from the current comparison and
-requires unchanged framing, identifiers, and displayed meaning before resolving
-all choices. The versioned text uses LF and a caller-selected byte ceiling for
-both rendering and recovery. This is ordinary resume consistency, not an audit
-certificate, reviewer receipt, or authentication of the project author.
-
-`all_required_changes_accepted` reports only on the recorded choices; it is
-not permission to publish. Reviewed publication combines the choices with
-candidate and project-file checks. The commands load review files and resume.
+`review::render_package_policy_review` writes editable `pending` decisions beside
+before/after rows, source replacements, root-role changes, pins, dependency
+paths, and audit recommendations. Package prose is excluded, source IDs are
+quoted, and policy strings use codec escaping.
+`review::recover_package_policy_review` accepts only `accept`/`reject` edits,
+regenerating findings to confirm unchanged framing and meaning under LF text and
+caller byte limits—checking resume consistency, not certifying review or author
+identity. `all_required_changes_accepted` checks choices only; publication still
+runs candidate and project-file checks.
 
 Related contracts and usage:
 
@@ -369,16 +285,15 @@ Related contracts and usage:
 
 ## Install and update
 
-Enter through the [package transaction](transaction/mod.rs), which also
-declares the commands and outcomes. The CLI at
-`../../application/src/arguments/packages.rs` parses arguments; this operation owns resolution,
-checking, review, and publication.
+Enter through [package transaction](transaction/transaction.rs). CLI parsing
+lives in `../../application/src/arguments/packages.rs`; this crate owns
+resolution, checking, review, and publication.
 
 ```text
-transaction/mod.rs            command admission, decision join and publication
+transaction/transaction.rs            command admission, decision join and publication
 transaction/planning.rs      dependency edits and exact update selections
 transaction/change_decisions.rs    review findings and project decisions
-transaction/source_review.rs       bounded source diagnostics
+transaction/source_review/source_review.rs       bounded source diagnostics
 transaction/state.rs       retained proposal and review files
 transaction/proposal.rs    restart record and bounded framing
 ```
@@ -391,130 +306,101 @@ omega packages update --resume
 omega <install|update> --discard-review
 ```
 
-Both commands accept `--project <dir>` (default current directory). New commands
-accept repeated `--target <name>`; they retain every existing lock target and
-add requested ones. First acceptance defaults to the host when none is named.
-The project must already have a valid `build.omg`.
+Both commands accept `--project <dir>` (default `.`) and repeated
+`--target <name>`, retaining existing lock targets and adding new ones (first
+acceptance defaults to host). The project needs a valid `build.omg`.
 
-New commands also accept repeated `--build-input <path>` and
-`--optional-build-input <path>`, using the same root-relative immutable inventory
-as compilation and package audit. Include all root source files, including
-`build.omg`; directories include their admitted subtrees. Only the root's view
-is selected: dependency builds keep their own inventories. Missing required
-inputs fail before the affected build executes. Neither option grants host
-access or accepts policy.
+New commands also take repeated `--build-input <path>` and
+`--optional-build-input <path>` matching compilation and audit: list all root
+source files including `build.omg` (directories include subtrees); dependencies
+keep their own inventories. Missing required inputs fail before Build runs, and
+neither flag grants host access or accepts policy. Pending reviews preserve this
+selection across targets and passes; `--resume` reuses it, rechecks frozen
+source, and recompiles fresh without widening the view. Resume and discard
+reject input flags—discard and restart to change inputs. Proposal format 2
+stores this intent; discard older proposals (existing locks are unaffected).
 
-A pending review keeps that selection for every target and both review
-passes. `--resume` uses it, rechecks source custody and compiles fresh before
-applying decisions; it never widens the view. Resume
-and discard reject input flags. To change inputs or their bytes, discard the
-proposal and start a fresh command. Proposal format 2 records this intent;
-older pending proposals must be discarded and recreated. Existing accepted locks
-are unchanged by this proposal-format revision.
+`--offline` blocks network acquisition: local work and cached accepted/proposed
+Git pins keep working, missing recorded content fails without modifying accepted
+files, and new or explicitly refreshed Git requests fail even if a moving ref
+was cached. `omega packages update --offline` will not silently keep repos it
+was asked to update; resolve online first, then finish with
+`omega packages update --resume --offline` (likewise for install/resume and
+workspace packages). `--offline` also stops old-source diff fetching (falling
+back to standalone candidate diffs while lock policy supplies capability
+comparison) without disabling checking, scoped build outputs, review decisions,
+or publication recovery. It is not a runtime sandbox.
 
-`--offline` restricts repository acquisition for this invocation. Local source
-work and cached accepted/proposed Git pins remain usable; missing recorded
-content fails without fetching or changing accepted files. New or explicitly
-refreshed Git requests reject even if a moving selector was cached earlier.
-In particular, `omega packages update --offline` does not silently preserve the Git
-repositories it was asked to update. Resolve an update online first, then use
-`omega packages update --resume --offline` to finish its review from cached proposed pins.
-The same applies to install/resume, including named workspace packages.
-
-This option also prevents old-source diff recovery from fetching. Missing old
-bytes produce standalone candidate diagnostics; accepted lock policy still
-supplies the capability comparison. Offline mode does not disable compiler
-checking, scoped build outputs, review decisions, or publication recovery.
-It is not a sandbox for a program later executed by the user.
-
-Install supports Git HTTPS/SSH and local sources.
-The fetched `build.omg` supplies the package name and default import alias;
-`--as` is an optional local override. Git defaults to `HEAD` when `--rev` is
-omitted. `--package <declared-name>` selects one Git workspace member by its own
-package declaration. The resolver discovers the member inside the verified
-workspace; no member path is accepted. Omission keeps root selection, and local
-sources use their package directory directly. The member's declared name still
-supplies its default alias; `--as` overrides only that local alias. Unknown or
-duplicate declared names reject before publication. For example:
+Install accepts Git HTTPS/SSH and local paths. Fetched `build.omg` sets the
+package name and default alias; `--as` overrides the local alias, and Git
+defaults to `HEAD` without `--rev`. `--package <declared-name>` selects a Git
+workspace member by its declared name inside the verified workspace (no member
+paths; omitted = root; local sources use their directory directly). Unknown or
+duplicate names fail before publication:
 
 ```text
 omega packages install https://example.org/team/libraries.git --package exact-math
 omega packages install https://example.org/team/libraries.git --package exact-math --as math
 ```
 
-Selection stays in the proposed declaration and source graph during review.
-Resume uses it without repeating `--package`. Automatic additions stay in the
-direct build entry, before any transfer or nested states. Ambiguous inline
-placement and other complex declaration layouts receive a manual-patch diagnostic
-rather than an unsafe automatic rewrite.
+Selection persists through review so resume needs no `--package`. Automatic
+edits stay in the direct build entry before transfers or nested states; complex
+layouts emit a manual-patch diagnostic instead of risking a bad rewrite.
 
-Update without selections refreshes the graph. Selections resolve a root alias
-first, otherwise a unique package name. Selected Git repository members move
-together; unrelated repositories keep exact pins. `--to` requires one selection
-with a root-authored Git request. A missing lock requires an unselected update
-and fresh graph review; unsupported lock formats reject before acquisition.
-Existing review files do not supply a missing lock baseline or automatically
-approve the fresh review. Dangerous dependencies still require their exact
-decisions before a new lock is published.
+Unselected update refreshes the graph. Selections match a root alias first, else
+a unique package name; selected Git repos update together while unrelated repos
+keep exact pins. `--to` requires one root-authored Git selection. A missing lock
+needs an unselected update and fresh review; unsupported lock formats fail
+before acquisition. Old review files never substitute for a lock baseline or
+auto-approve dangerous dependencies.
 
-Blocking findings return exit status 3 and leave accepted project files intact.
-In the reported review files, change each `pending` decision to `accept` or
-`reject` (nothing else is editable), then run the matching command with
-`--resume`. A rejection keeps the proposal unpublished. Findings hold the
-compiler's complete policy changes and audit recommendations, not package
-prose or proof that anyone audited the source. Nonblocking candidates publish
-directly; retained dangerous authority still recommends an audit on upgrades.
+Blocking findings exit 3 without changing accepted files. Edit each `pending` to
+`accept` or `reject` (nothing else) in the reported review files, then rerun
+with `--resume`; any rejection stops publication. Findings hold complete
+compiler policy changes and audit recommendations, not package prose or audit
+proof. Nonblocking updates publish immediately, while retained dangerous
+permissions still recommend audit on upgrades.
 
-Compiler failures return status 1 with the package, failed phase, and diagnostic
-reasons on stderr. Diagnostics use escaped text, not editable review records.
-Output shows at most 16 diagnostics and 4 KiB of input bytes per message;
-package names abbreviate after 256 bytes. Every omission is explicit. Available
-source-unit byte spans are retained; filenames already present in messages are
-preserved, but the error API has no source map for reconstructing missing paths
-or line numbers. Rejection does not publish dependency or lock changes.
+Compiler failures exit 1 with package, phase, and escaped stderr diagnostics
+(capped at 16 diagnostics, 4 KiB per message, 256-byte package names, with
+explicit omission markers, keeping available byte spans and filenames without a
+source map to invent missing paths/lines) and publish nothing.
 
-Ignored `build/package-manager/` contains:
+Ignored `build/package-manager/` holds:
 
-- `proposal`: candidate pins, proposed build bytes, targets, root input selection,
-  and original project-file/source identities needed to resume.
-- `review-<target>.txt`: compiler-rendered findings and editable decisions.
-- `source-diff.txt`: separate, escaped source-code patches, regenerated on resume.
-  Its contents are hostile source data and cannot supply project decisions.
+- `proposal`: candidate pins, proposed build bytes, targets, root inputs, and
+  original file/source identities for resume.
+- `review-<target>.txt`: compiler findings and editable decisions.
+- `source-diff.txt`: separate escaped source patches regenerated on resume
+  (untrusted source data, never decision input).
 - `check-<target>/`: disposable compiler/build outputs.
-- `transaction.lock` and `pending`: the separate publication mutex and
-  commit-intent journal, owned by [publication](lockfile/publication/README.md).
+- `transaction.lock` and `pending`: publication mutex and commit journal owned
+  by [publication](lockfile/publication/README.md).
 
-Resume fetches only the proposed exact pins, when needed and not offline,
-recompiles, and rejects any change in source, graph, accepted files or
-findings. Source diagnostics recover recorded
-Git commits and named members without refreshing selectors. Changed local
-sources use verified historical snapshots from the existing cache; lookup binds
-the known local origin to the accepted content pin. Unchanged candidate custody
-or an exact live local root can also supply the baseline. Missing or corrupt old
-snapshots receive standalone candidate output while policy comparison continues.
-The report names unavailable old source, binary content,
-and rendering limits explicitly. Source patches share an 8 MiB output ceiling
-and the renderer's independent per-package limits; they never enter capability
-review or decision recovery.
+Resume fetches only proposed exact pins (when needed and online), recompiles,
+and rejects any change in source, graph, accepted files, or findings. Source
+diffs recover recorded Git commits/members without refreshing selectors and read
+changed local sources from verified cache snapshots (matching local origin and
+content pin), unchanged candidate trees, or an exact live root. Missing/corrupt
+old snapshots produce standalone output while policy comparison continues,
+explicitly noting unavailable old source, binary files, and rendering caps
+(8 MiB shared patch cap plus per-package caps; never enters capability review or
+decisions).
 
-`--discard-review` removes the proposal, leaving review files as diagnostics.
-It does not roll back accepted files or discard publication recovery. Every
-operation recovers pending commit intent before using the accepted pair.
+`--discard-review` deletes the proposal while leaving review files as
+diagnostics and leaving accepted files and publication recovery intact. Every
+operation recovers pending commit intent before reading accepted files.
 
-The application coordinator submits dependency requests as Build execution emits
-them; package management does not run or scan Build source to discover a graph.
-It resolves and reviews each immutable request before an implementation can be
-installed as a typed Build binding. The graph becomes complete only when every
-Build has returned and all outstanding requests join. A missing transitive
-package may therefore reject after earlier benign Build observations or
-disposable staging writes, but no failed graph publishes a result.
-Runtime boundary services and resolver credentials are not supplied to builds.
-Source and output paths stay relative to their compiler-supplied roots; absolute
-paths and parent traversal reject. Publication checks build-input content even
-when changing an input would leave the generated source and policy unchanged.
-Generated machines may combine retained service identities into new normalized
-reach rows while preserving every existing row ID and meaning. They receive
-ordinary final effect checking and capability review. Broader generated
-declaration shapes remain subject to the compiler's supported continuation;
-accepting a review decision cannot enable an unsupported compiler case.
-Separate compiler/native admission policy remains outside this transaction.
+The application coordinator submits dependency requests as Build emits them;
+package management never scans Build source to discover a graph. Each immutable
+request resolves and passes review before installing as a typed Build binding,
+completing the graph only after every Build returns and all requests join (so a
+missing transitive package can fail after earlier benign observations or staging
+writes, without publishing). Builds never receive runtime boundary services or
+resolver credentials, and paths stay relative to compiler-supplied roots (no
+absolute paths or `..`). Publication verifies build-input bytes even when edits
+leave generated source and policy unchanged. Generated machines can combine
+service identities into new reach rows while keeping existing row IDs and
+meanings under normal effect and capability review, subject to compiler support;
+accepting a review cannot enable unsupported compiler cases, and separate
+native/compiler acceptance policy remains outside this transaction.

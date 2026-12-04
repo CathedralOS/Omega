@@ -39,7 +39,7 @@ requires self.i >= 0 && self.i <= 6
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("sensor_min_max: track running min/max/range over [20.5, 18, 24.5, 22, 19.5, 26]");
     main.nums[0] = 20.5;
     main.nums[1] = 18.0;
@@ -58,7 +58,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // Loop head: fold readings until every element has been visited.
-    machine step(main: @mutable Main) blocks? {
+    machine step(main: @mutable Main) terminates? blocks? {
         transition main.i < 6 {
             true -> blocks? body(main),
             _ -> blocks? done(main)
@@ -67,7 +67,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // The extremes update unconditionally: `min`/`max` ARE the branch, applied
     // straight to floats (the minsd/maxsd path, not an abs/clamp desugar).
-    machine body(main: @mutable Main) blocks? {
+    machine body(main: @mutable Main) terminates? blocks? {
         main.cur = main.nums[main.i];
         main.lo = |math|::min_f64(main.lo, main.cur);
         main.hi = |math|::max_f64(main.hi, main.cur);
@@ -78,21 +78,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // Re-guard before the increment: the `i < 6` fact on the DIRECT edge into
     // `bump` proves `i + 1` cannot overflow -- fully Exact, no domain.
-    machine advance(main: @mutable Main) blocks? {
+    machine advance(main: @mutable Main) terminates? blocks? {
         transition main.i < 6 {
             true -> blocks? bump(main),
             _ -> blocks? step(main)
         }
     }
 
-    machine bump(main: @mutable Main) blocks? {
+    machine bump(main: @mutable Main) terminates? blocks? {
         main.i = main.i + 1;
         transition {
             _ -> blocks? step(main)
         }
     }
 
-    machine done(main: @mutable Main) blocks? {
+    machine done(main: @mutable Main) terminates? blocks? {
         // range = hi - lo = 26 - 18 = 8.
         main.range = main.hi - main.lo;
         // A float clamp with float bounds: clamp(26, 0, 25) = 25 (clamps down).
@@ -111,7 +111,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

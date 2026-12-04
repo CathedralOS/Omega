@@ -1,0 +1,63 @@
+; Observe both the sparse representation and the value seen through a held store.
+(def scalar_test_array () EpsilonType
+  (EpsilonArrayType 0 3 (EpsilonU8Type 0 1) (EpsilonIntegerSpan 2 3 4)))
+
+(def scalar_test_home ((index Int)) EpsilonRuntimePlace
+  (EpsilonRuntimePlaceAt 0
+    (MoreEpsilonRuntimePath (EpsilonRuntimeIndex index) NoEpsilonRuntimePath)
+    (EpsilonU8Type 0 1)))
+
+(def scalar_test_read ((store EpsilonRuntimeStore)) Int
+  (match (epsilon_runtime_read (scalar_test_home 2) store)
+    (NoEpsilonRuntimeValue -1)
+    ((SomeEpsilonRuntimeValue v)
+      (match v
+        ((EpsilonRuntimeInteger n) n)
+        ((EpsilonRuntimeAggregate t children) -2)
+        ((EpsilonRuntimeViewValue view) -2)
+        ((EpsilonRuntimeSumValue tag payloads) -2)))))
+
+(def scalar_test_sparse ((store EpsilonRuntimeStore)) Int
+  (match (epsilon_runtime_read (EpsilonRuntimePlaceAt 0 NoEpsilonRuntimePath (scalar_test_array)) store)
+    (NoEpsilonRuntimeValue 0)
+    ((SomeEpsilonRuntimeValue v)
+      (match v
+        ((EpsilonRuntimeAggregate t children)
+          (match children
+            (NoEpsilonRuntimeChildren 1)
+            ((EpsilonRuntimeRecordChildren fields) 0)
+            ((EpsilonRuntimeIndexedChildren extent array) 0)))
+        ((EpsilonRuntimeInteger n) 0)
+        ((EpsilonRuntimeViewValue view) 0)
+        ((EpsilonRuntimeSumValue tag payloads) 0)))))
+
+(def scalar_test_sequence ((store EpsilonRuntimeStore)) Int
+  (match (epsilon_runtime_write (scalar_test_home 2) (EpsilonRuntimeInteger 0) store)
+    ((EpsilonRuntimeStoreUpdated zero)
+      (match (epsilon_runtime_write (scalar_test_home 2) (EpsilonRuntimeInteger 42) zero)
+        ((EpsilonRuntimeStoreUpdated changed)
+          (* (scalar_test_sparse zero)
+            (* (eq (scalar_test_read zero) 0) (eq (scalar_test_read changed) 42))))
+        (EpsilonRuntimeStoreInternal 0)
+        ((EpsilonRuntimeStoreTrapped code) 0)))
+    (EpsilonRuntimeStoreInternal 0)
+    ((EpsilonRuntimeStoreTrapped code) 0)))
+
+(def scalar_test_status ((outcome EpsilonRuntimeStoreOutcome)) Int
+  (match outcome
+    (EpsilonRuntimeStoreInternal 1)
+    ((EpsilonRuntimeStoreTrapped code) code)
+    ((EpsilonRuntimeStoreUpdated store) 0)))
+
+(def main ((input Bytes)) Bytes
+  (let empty EpsilonRuntimeStore
+    (EpsilonRuntimeStoreState 0 NoEpsilonRuntimeRoots (EpsilonRuntimeConsoleInputAt input 0))
+    (match (epsilon_runtime_allocate (epsilon_runtime_zero_value (scalar_test_array)) empty)
+      ((EpsilonRuntimeAllocated id store)
+        (bytes_concat (bytes_single (scalar_test_sequence store))
+          (bytes_concat (bytes_single (scalar_test_status
+                (epsilon_runtime_write (scalar_test_home 2) (EpsilonRuntimeInteger 0) empty)))
+            (bytes_concat (bytes_single (scalar_test_status
+                  (epsilon_runtime_write (scalar_test_home 4) (EpsilonRuntimeInteger 0) store)))
+              (bytes_single (scalar_test_status
+                (epsilon_runtime_write (scalar_test_home 2) (EpsilonRuntimeInteger 256) store))))))))))

@@ -1,129 +1,33 @@
 # Package compilation inputs
 
-This package decides which inputs a compilation uses and records where each
-came from. Compilation, build evaluation, realization and the package commands
-share it; it does not install packages or run the compiler. Neither this package nor its sibling input
-packages depend on the `package-manager` application or the `compiler` crate.
+This package selects compilation inputs and tracks where each file came from. Compilation, build evaluation, native lowering, and package commands all use it; it neither installs packages nor runs the compiler. Neither this package nor its sibling input packages depend on `package-manager` or `compiler`.
 
-Start at [package.rs](package.rs): it builds the
-package graph, checks source roots and dependency bindings, and separates
-shared source from target-specific attachments.
+Start at [package/package.rs](package/package.rs), which builds the package graph, checks source roots and dependency bindings, and separates shared source from target-specific files.
 
-[Source assembly](source/assembly/mod.rs) builds a parsed forest from captured files, scoped imports and generated sources. [Scoped source selection](source/assembly/scoped_sources.rs) adds the invoker's supplied libraries before the compiler checks the Build. It also selects the source needed to describe a Product's declarations. [The checkpoint](source/assembly/checkpoint.rs) keeps Product roots deferred until the Build settles. A dependency wait resumes the same [checked Build program](../../../../../wiki/spec/build/scoped_execution.md#checked-build-stages).
+[Source assembly](source/assembly/assembly.rs) builds a parsed forest from captured files, scoped imports, and generated sources. [Scoped source selection](source/assembly/scoped_sources.rs) adds caller-supplied libraries before the compiler checks Build, and selects the source needed for a Product's declarations. [The checkpoint](source/assembly/checkpoint.rs) defers Product roots until Build completes; waiting on a dependency resumes the same [checked Build program](../../../../../wiki/spec/build/scoped_execution.md#checked-build-stages).
 
-[build_execution/build_admission.rs](build_execution/build_admission.rs)
-selects the Build machine the source declares, rejects reach into runtime
-services, and accepts its initial value and filesystem mode from the
-captured package scope. The compiler runs Psi preparation and reach inference
-first and keeps the prepared program with its entry token; this module does
-not run it.
+[build_execution/build_admission.rs](build_execution/build_admission.rs) selects the declared Build machine, rejects reach into runtime services, and validates its initial value and filesystem mode from the captured package scope. The compiler runs Psi preparation and reach inference first and keeps the prepared program with its entry token; this module does not run it.
 
-[build_execution/build_value.rs](build_execution/build_value.rs) handles
-the Build value: it checks the vocabulary, initializes the activation's
-facets, and decodes normalized settings after interpretation. `initial`
-builds the private facets, `vocabulary` checks declarations exactly,
-`optimization` accepts and decodes counters, and `configuration` produces the
-application, deployment, optimization and privileged-service settings. The
-compiler keeps this result whole, apart from provider, root and trust
-receipts; the interpreter runs elsewhere.
+[build_execution/build_value/build_value.rs](build_execution/build_value/build_value.rs) manages the Build value: it validates declarations, initializes activation facets, and decodes normalized settings after interpretation. `initial` builds private facets, `vocabulary` checks declarations exactly, `optimization` checks and decodes counters, and `configuration` produces application, deployment, optimization, and privileged-service settings. The compiler keeps this result intact apart from provider, root, and trust receipts; the interpreter runs elsewhere.
 
-[source_imports.rs](source/source_imports.rs) resolves imports by logical
-declaration and module identity. `package_selection` checks requester-local
-aliases and Build/Product dependency permissions. The [inventory](source/source_imports/logical.rs)
-groups each package’s captured files by their parent directory relative to
-the package root. Files directly under that root share the root namespace.
-See [directory namespaces](../../../../../wiki/spec/language/modules.md#directory-namespaces).
+[source_imports.rs](source/source_imports/source_imports.rs) resolves imports by logical declaration and module identity. `package_selection` checks requester-local aliases and Build/Product dependency permissions. The [inventory](source/source_imports/logical.rs) groups captured package files by parent directory relative to the package root; files directly under the root share the root namespace (see [directory namespaces](../../../../../wiki/spec/language/modules.md#directory-namespaces)).
 
-Discovery runs the ordinary parser on each unit and retains its syntax page.
-When admission selects the same bytes, it adopts that page under the admitted
-source identity. Admission assigns the owner, scope and bindings. Discovery
-excludes the Build entry and directories owned by other packages.
+Discovery parses each unit with the ordinary parser and caches its syntax page. When acceptance selects those exact bytes, it adopts the cached page under the accepted source identity and assigns owner, scope, and bindings. Discovery skips the Build entry and directories owned by other packages.
 
-A selected namespace pulls in its module groups, including descendants used
-by qualified references. Ordinary Product sources also pull in siblings from
-their own module. Build sources discover namespaces through explicit imports.
-The inventory refreshes when the captured
-filesystem or excluded roots change. Discovery currently parses every
-owned source unit in full before selecting groups.
+A selected namespace pulls in its module groups, including descendants referenced by qualified paths. Ordinary Product sources also pull in siblings from their own module, while Build sources discover namespaces only through explicit imports. The inventory refreshes when the captured filesystem or excluded roots change. Discovery currently parses every owned source unit before selecting groups.
 
-`bindings` joins each authored import to one unambiguous checked-package
-anchor. Psi then resolves the declaration or namespace in that package, enforcing visibility, temporal scope, overload ownership and
-file-local exposure. Pulling in a module group does not import all its names.
-An authored `use` never falls back to a filename; direct source inputs the
-compiler issues are tracked separately.
+`bindings` links each authored import to one unambiguous checked-package anchor. Psi then resolves the declaration or namespace there, enforcing visibility, phase scope, overload ownership, and file-local exposure. Loading a module group does not import all its names. An authored `use` never falls back to a filename; compiler-issued direct source inputs are tracked separately.
 
-[Entry-contract seeds](source/source_imports/entry_contract_seed.rs) load each
-bound target profile's exact file into Product scope. Declaration queries and
-products with no entry use their own source closures. An implicit main keeps
-every profile available until its deployments are chosen. When a resolved
-package in the package graph supplies the target's exact contract closure,
-seeding uses that package directly under its resolved owner regardless of
-package name or directory path. Otherwise, seeding mounts the compiler's own
-embedded target-contract closure in memory under a disjoint toolchain root
-without requiring an installed `system` directory on disk. The source, its
-checked schema and its content commitment identify the entry through
-publication and native planning.
+[Entry-contract seeds](source/source_imports/package_selection/entry_contract_seed.rs) load each bound target profile's exact file into Product scope. Declaration queries and entry-free products use their own source closures, while an implicit main keeps every profile available until deployments are chosen. If a package in the package graph provides the target's exact contract closure, seeding uses it directly under its resolved owner regardless of package name or path; otherwise seeding mounts the compiler's embedded closure in memory under a separate toolchain root with no `system` directory needed on disk. Source bytes, checked schema, and content digest identify the entry through publication and native planning.
 
-[Build prelude preparation](source/source_imports/build_prelude.rs) selects
-the toolchain Build source and its scoped aliases. An authored Build in the
-selected build source turns off injection; an unrelated product-local Build
-keeps its own identity. The declarations come from `build-declarations`;
-source assembly feeds them through the same loading and parsing stages.
+[Build prelude preparation](source/source_imports/build_library/build_prelude.rs) selects the toolchain Build source and its scoped aliases. An authored Build in the selected build source disables prelude injection, while an unrelated product-local Build keeps its own identity. Declarations come from `build-declarations` and pass through the same loading and parsing stages.
 
-[toolchain_library.rs](source/toolchain_library.rs) selects the installed
-or development library and verifies release-library digests, which this
-package's `build.rs` records along with the development root. Import discovery
-never replaces those bundled toolchain sources with requester-local
-content.
+[toolchain_library.rs](source/toolchain_library.rs) selects the installed or development library and verifies release-library digests recorded by `build.rs` alongside the development root. Import discovery never lets requester-local files override bundled toolchain sources.
 
-[source_snapshot.rs](source/source_snapshot.rs) captures complete physical
-roots and serves retained Build inventories through Psi's neutral
-snapshot-read protocol: metadata rows, canonical modes, bounded traversal and
-byte-content commitments. Retained acquisition storage supplies package
-source bytes without reopening the root; otherwise a physical adapter captures
-sealed roots. A matching file length is not a
-matching snapshot.
+[source_snapshot.rs](source/source_snapshot/source_snapshot.rs) captures full physical roots and serves retained Build inventories through Psi's snapshot-read protocol (metadata rows, canonical modes, bounded traversal, and byte digests). Retained acquisition storage supplies package source bytes without reopening the root; otherwise a physical adapter captures sealed roots. Matching file lengths do not prove matching snapshots.
 
-[source_consumption.rs](source/source_consumption.rs) records which
-package sources were consumed and tracks generated source. Exact source-unit
-identity and canonical encoding live in the shared
-[source foundation](../../foundation/source-provenance/source_provenance.rs), so
-early Psi jobs and package review use the same protocol without Psi depending
-on package management. This is not the complete root build evaluation sees.
-[BuildSourceCustody](source/source_consumption_checked_sources.rs) accepts
-the current activation's generated extension: package context, exact root and
-source positions, checked source counts, and the record of generated output.
-Empty output needs no package context; a rejection changes nothing. The
-compiler then schedules parsing, resolution and typing and
-returns the program for source sealing.
-[Source-consumption accounting](source/source_consumption.rs) joins that source record to
-the selected Build identity, validated execution accounting, exact observation,
-and target. It owns their canonical byte order; compiler reports bind the
-result to an artifact under their versioned manifest domain. No artifact
-producer or compiler report type enters this package.
-[Provider acceptance](../providers/acceptance.rs) holds accepted nominal
-identities for receiving-policy services.
+[source_consumption.rs](source/source_consumption/source_consumption.rs) tracks which package sources were read and records generated source. Exact source-unit identity and canonical encoding live in [source foundation](../../foundation/source-provenance/source_provenance.rs), so early Psi stages and package review share one protocol without Psi depending on package management. This record is narrower than the full root seen by build evaluation. [BuildSourceCustody](source/source_consumption_checked_sources.rs) accepts the current activation's generated output (package context, root and source positions, checked source counts, and generated files); empty output needs no package context, and a rejection leaves state unchanged. The compiler then schedules parsing, resolution, and typing and returns the program for source sealing. [Source-consumption accounting](source/source_consumption/source_consumption.rs) combines that source record with the Build identity, validated execution accounting, exact observations, and target in canonical byte order; compiler reports bind it to an artifact under their versioned manifest domain without pulling artifact producer or report types into this package. [Provider acceptance](../providers/acceptance.rs) stores accepted nominal identities for receiving-policy services.
 
-[Build execution](build_execution.rs) prepares immutable input roots, records
-filesystem observations and settles required files after the Build returns.
-Product imports read regular Omega files from the selected, frozen source
-directory. A completed artifact outside that directory stays an export.
-[Product source views](../../../../../wiki/spec/build/execution.md#generated-source-boundary)
-describe the source handoff.
-The filesystem scope checks physical output roots for overlap.
-The [completed output module](build_execution/completed_outputs.rs)
-selects only settled required files, commits their manifest, and publishes or
-verifies their content-addressed set. Publication is recorded only once the
-files and manifest succeed; compiler reports cannot claim a directory for
-it. Scratch files and generated source are not products.
-See [observation custody](observation_custody.md) for the retained contract.
+[Build execution](build_execution/build_execution.rs) prepares immutable input roots, records filesystem observations, and finalizes required files after Build returns. Product imports read regular Omega files from the chosen frozen source directory; completed artifacts outside that directory remain exports (see [Product source views](../../../../../wiki/spec/build/execution.md#generated-source-boundary)). The filesystem scope rejects overlapping physical output roots. The [completed output module](build_execution/completed_outputs/completed_outputs.rs) selects only finalized required files, commits their manifest, and publishes or verifies their content-addressed set, recording publication only after files and manifest succeed. Compiler reports cannot claim a directory on its behalf; scratch files and generated source are not products. See [observation custody](observation_custody.md) for the retained contract.
 
-[Native Build output](package/native_bindings.rs) extends the existing
-generated-source bundle's record of package, purpose, target, execution
-profile, consumed sources and dependency closure. It carries checked source
-formations and the completed native intent, including an empty roster.
-Product imports consume only their relative Product outputs; a Build-role
-instance cannot supply native bindings to Product. The final checked Product
-resolves exact requirements once, including private ones in the supplier's
-scope. These outputs are inert choices: they neither prove
-foreign behavior nor grant permission to execute.
+[Native Build output](package/native_bindings.rs) extends the generated-source bundle's record of package, purpose, target, execution profile, consumed sources, and dependency closure with checked source formations and the completed native intent (including an empty list). Product imports read only their relative Product outputs—a Build-role instance cannot supply native bindings to Product. The checked Product resolves exact requirements once, including private ones in the supplier's scope. These outputs are inert selections that neither prove foreign behavior nor grant permission to run.

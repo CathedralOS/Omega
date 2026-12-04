@@ -74,10 +74,15 @@ pub fn layout_target_scopes(
                 if !entries.contains(&binding.implementation_symbol) {
                     entries.push(binding.implementation_symbol);
                 }
+                let boundary_schema = profile
+                    .entry_slot_for_binding(&binding.slot)
+                    .and_then(|slot| slot.boundary_schema);
                 if checked_targets.contains(&profile.name)
                     && let Some(schema) =
                         super::super::entries::entry_contracts::selected_program_entry_schema_symbol(
-                            typed, profile,
+                            typed,
+                            profile,
+                            boundary_schema,
                         )
                     && !entries.contains(&schema)
                 {

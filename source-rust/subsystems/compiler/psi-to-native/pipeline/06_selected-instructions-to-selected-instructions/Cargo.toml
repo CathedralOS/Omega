@@ -4,7 +4,12 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[lib]
+path = "optimize_selected_instructions.rs"
+
 [dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../foundation/worker-budget" }
 selected-body = { path = "../../representations/selected-instructions/published" }
 selected-body-issuer = { path = "../../representations/selected-instructions/published/issuer" }
 operation-evidence = { path = "../../representations/operation-evidence" }

@@ -1,0 +1,14 @@
+no-routes	exit	42
+trap	exit	42
+abort	exit	42
+both	exit	42
+unused-must-crash	exit	42
+unreported-abort	refuse	2
+wrong-cause	refuse	2
+missing-one-cause	refuse	2
+private-direct	refuse	1
+nested-direct	refuse	1
+must-may-return	refuse	2
+must-wrong-cause	refuse	2
+retired-empty	refuse	1
+unknown-cause	refuse	1

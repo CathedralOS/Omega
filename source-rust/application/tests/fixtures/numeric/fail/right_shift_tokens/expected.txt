@@ -1,1 +1,1 @@
-main.omg:5:83: expected expression
+main.omg:5:70: expected expression

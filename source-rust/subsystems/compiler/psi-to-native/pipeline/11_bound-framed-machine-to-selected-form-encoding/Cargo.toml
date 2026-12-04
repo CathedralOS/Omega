@@ -5,6 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [lib]
+path = "src/encode.rs"
 name = "native_encoding"
 
 [features]

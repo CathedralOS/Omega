@@ -13,7 +13,7 @@ pub use boundary_reach::{BoundaryReach, BoundaryServiceReachId};
 pub use diagnostic::AccessPlanDiagnostic;
 pub use fields::{
     AccessExposure, AccessPermissions, AtomicPermissions, ExternalRead, FieldAccess,
-    ObservationModel,
+    ObservationModel, StablePermissions,
 };
 pub(crate) use normalized_identity::normalized_identity;
 pub use observation::ObservationDemand;

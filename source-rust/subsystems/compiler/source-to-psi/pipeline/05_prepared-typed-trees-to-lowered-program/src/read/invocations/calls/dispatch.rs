@@ -1,50 +1,6 @@
 use super::*;
 
 impl<'t> Program<'t> {
-    pub(in crate::read) fn call(
-        &mut self,
-        id: MachineId,
-        slots: &[Slot],
-        target: SymbolHandle,
-        arguments: &[ExpressionHandle],
-        source: SourceOrigin,
-        expected: Option<crate::body::ValueType>,
-    ) -> Checked<Expression> {
-        self.call_from(id, slots, target, arguments, source, expected, None)
-    }
-
-    pub(in crate::read) fn call_selected(
-        &mut self,
-        id: MachineId,
-        slots: &[Slot],
-        target: SymbolHandle,
-        arguments: &[ExpressionHandle],
-        source: SourceOrigin,
-        expected: Option<crate::body::ValueType>,
-        selection: Option<StaticMachineTarget>,
-    ) -> Checked<Expression> {
-        self.call_selected_in_slot(
-            id, slots, None, target, arguments, source, expected, selection,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::read) fn call_selected_in_slot(
-        &mut self,
-        id: MachineId,
-        slots: &[Slot],
-        slot: Option<SymbolHandle>,
-        target: SymbolHandle,
-        arguments: &[ExpressionHandle],
-        source: SourceOrigin,
-        expected: Option<crate::body::ValueType>,
-        selection: Option<StaticMachineTarget>,
-    ) -> Checked<Expression> {
-        self.call_from_in_slot(
-            id, slots, slot, target, arguments, source, expected, selection,
-        )
-    }
-
     pub(super) fn check_lent_actuals(
         &self,
         id: MachineId,
@@ -56,6 +12,19 @@ impl<'t> Program<'t> {
             read,
             &self.captures,
             |place| place.result.is_some_and(|held| self.is_borrowed_view(held)),
+            |actual| {
+                let Some(ValueType::Record(row, _, regions)) = actual.result else {
+                    return false;
+                };
+                regions == crate::body::Regions::NONE
+                    && self.records.get(row).is_some_and(|record| {
+                        record.is_copyable()
+                            && matches!(
+                                record.shape,
+                                crate::StorageShape::Record(_) | crate::StorageShape::Sum(_)
+                            )
+                    })
+            },
             |slot| {
                 slots
                     .get(slot)
@@ -357,6 +326,29 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::MovemaskU8x16 => crate::body::PackedIntegerOperation::Unary(
                 PackedIntegerUnaryOperation::MovemaskU8x16,
             ),
+            PackedIntegerPrimitive::LoadLeU32x4 => {
+                crate::body::PackedIntegerOperation::Unary(PackedIntegerUnaryOperation::LoadLeU32x4)
+            }
+            PackedIntegerPrimitive::UnpackLowDoublewordsU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighDoublewordsU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4,
+                )
+            }
+            PackedIntegerPrimitive::UnpackLowQuadwordsU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighQuadwordsU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4,
+                )
+            }
             PackedIntegerPrimitive::ShiftLeftU32x4 => {
                 let [count] = indices.as_slice() else {
                     return Err(refuse_at(
@@ -391,6 +383,19 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::BitOrU32x4 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrU32x4,
             ),
+            PackedIntegerPrimitive::Dot1F32x8 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8,
+            ),
+            PackedIntegerPrimitive::Dot1F32x64 => {
+                crate::body::PackedIntegerOperation::FloatTernary(
+                    semantic_vocabulary::PackedFloatTernaryOperation::Dot1F32x64,
+                )
+            }
+            PackedIntegerPrimitive::Dot4F32x1024x2048 => {
+                crate::body::PackedIntegerOperation::FloatTernary(
+                    semantic_vocabulary::PackedFloatTernaryOperation::Dot4F32x1024x2048,
+                )
+            }
         };
         let free = self.machine_lifetimes(target);
         let mut bound = crate::read::regions::Substitution::new();
@@ -435,150 +440,6 @@ impl<'t> Program<'t> {
                 operands,
             },
         })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn call_from(
-        &mut self,
-        id: MachineId,
-        slots: &[Slot],
-        target: SymbolHandle,
-        arguments: &[ExpressionHandle],
-        source: SourceOrigin,
-        expected: Option<crate::body::ValueType>,
-        selection: Option<StaticMachineTarget>,
-    ) -> Checked<Expression> {
-        self.call_from_in_slot(
-            id, slots, None, target, arguments, source, expected, selection,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn call_from_in_slot(
-        &mut self,
-        id: MachineId,
-        slots: &[Slot],
-        slot: Option<SymbolHandle>,
-        target: SymbolHandle,
-        arguments: &[ExpressionHandle],
-        source: SourceOrigin,
-        expected: Option<crate::body::ValueType>,
-        selection: Option<StaticMachineTarget>,
-    ) -> Checked<Expression> {
-        if selection.is_some_and(|selection| selection.target != target) {
-            return Err(refuse_at(
-                id,
-                Unserved::Call("static call changed its selected target"),
-            ));
-        }
-        if !target.is_valid() {
-            return Err(refuse_at(id, Unserved::Spelling("callee without a symbol")));
-        }
-        // Resolve executable entries to their machine owner. Trait requirements
-        // also use state symbols, but keep their own signature identity.
-        let target = if self.typed.machine_by_own_or_state_symbol(target).is_some() {
-            self.call_target_symbol(id, target)?
-        } else {
-            target
-        };
-        match selection {
-            Some(selection) => {
-                let occurrence = self
-                    .typed
-                    .authored_declaration_selections()
-                    .get(selection.occurrence)
-                    .ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Call("static call argument lost its authored selection"),
-                        )
-                    })?;
-                self.visible_to_from(id, target, Some(*occurrence))?;
-            }
-            None => self.visible_to(id, target)?,
-        }
-        if let Some(fence) = self.atomic_fence(id, slots, target, arguments, source)? {
-            return Ok(fence);
-        }
-        if let Some(observation) = self.byte_observation(id, slots, target, arguments, source)? {
-            return Ok(observation);
-        }
-        if let Some((boundary, signature)) =
-            self.read_slot_boundary_declaration(id, slot, target)?
-        {
-            return self.call_with_signature(
-                id,
-                slots,
-                (
-                    CallTarget::Boundary {
-                        boundary,
-                        installed_interrupt: None,
-                    },
-                    None,
-                ),
-                signature,
-                arguments,
-                source,
-                expected,
-            );
-        }
-        // The callee's formals are the arguments' expected types, so its
-        // signature is read first; reading order is not evaluation order.
-        if let Some(applied) = self.inherited_application_arguments(id, target)? {
-            let callee = self.application(
-                id,
-                target,
-                ApplicationTypes::Machine(applied.types, applied.type_sources),
-            )?;
-            let operands = self.const_operands(id, slots, &applied.values, source)?;
-            self.call_of_values(
-                id,
-                slots,
-                (callee.into(), None),
-                arguments,
-                source,
-                expected,
-                &operands,
-                &applied.const_sources,
-            )
-        } else {
-            let boundary_provider = selection.and_then(|selected| {
-                let parameter = self.typed.data_type_parameter_by_symbol(selected.binder)?;
-                let crate::source_state::data::TypeParameterKind::Machine {
-                    contract:
-                        crate::source_state::data::MachineParameterContract::Nominal {
-                            trait_definition,
-                            requirement,
-                            ..
-                        },
-                } = &parameter.kind
-                else {
-                    return None;
-                };
-                self.typed
-                    .trait_definition_by_symbol(*trait_definition)
-                    .filter(|owner| owner.is_boundary)?;
-                Some((*trait_definition, *requirement))
-            });
-            let callee = if let Some((declaring_trait, required)) = boundary_provider
-                && let Some(declared) = self.typed.machine_by_symbol(target)
-                && let Some((owner, conformed)) = self.conformer_requirement(id, declared)?
-                && owner == declaring_trait
-                && self.applies_requirement(conformed.symbol, required)
-            {
-                self.provider(target, owner, conformed.symbol)?
-            } else {
-                self.machine(target)?
-            };
-            self.call_of(
-                id,
-                slots,
-                (callee.into(), None),
-                arguments,
-                source,
-                expected,
-            )
-        }
     }
 
     /// A lexical helper uses its enclosing declaration's exact static binders.

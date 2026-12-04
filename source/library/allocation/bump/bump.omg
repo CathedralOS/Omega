@@ -3,10 +3,10 @@ use {allocation_bump}/bump/bump.omg as allocator;
 use {omega}/language/core/extent.omg as range;
 
 
-// Only the tail is allocatable. Original geometry is a reset obligation,
-// not authority: every byte belongs to the tail or an issued linear extent.
-// The capacity endpoint uses the proof-integer definition of extent::no_wrap.
-// Empty tails retain a representable base rather than a one-past address.
+// Only `tail` can be carved for new allocations. The recorded original base
+// and length are kept only to check `reset`: every byte belongs either to
+// `tail` or to an issued linear extent. The capacity endpoint uses
+// `extent::no_wrap`, and an empty tail keeps a valid representable base.
 public data Bump
 requires
     self.remaining == self.tail.length,
@@ -20,7 +20,7 @@ requires
     capacity: u64;
 }
 
-// Keep these public records owned by allocation while delegation transfers the whole linear tail.
+// Public bump allocator types wrapping the implementation in `allocation_bump`.
 machine restore(value: |allocator|::Bump) -> Bump
 ensures result.base == value.base, result.capacity == value.capacity,
     result.remaining == value.remaining, result.tail.base == value.tail.base,
@@ -53,8 +53,8 @@ public data Attempt {
     case Exhausted;
 }
 
-// The exclusive strategy loan ends on return, so issued allocations coexist.
-// Exhaustion leaves both the tail and the original reset obligation unchanged.
+// The mutable borrow of `Bump` ends on return, so multiple carved extents
+// can be held at once. Running out of space leaves `Bump` unchanged.
 public machine try_allocate(strategy: @mutable Bump, length: u64) -> Attempt {
     let available: u64 = strategy.remaining;
     transition length <= available {
@@ -63,8 +63,8 @@ public machine try_allocate(strategy: @mutable Bump, length: u64) -> Attempt {
     }
 }
 
-// Publish the position needed to rejoin issued neighbors at release. An empty
-// tail has no one-past address obligation, so its base supplies no such equation.
+// Records the split position so adjacent issued extents can be merged back
+// together before `reset`.
 public machine allocate(strategy: @mutable Bump, length: u64, available: u64) -> |backing|::VacantStorage
 requires
     available == strategy.remaining,
@@ -93,9 +93,9 @@ public machine check_extent_length(extent: @|backing|::VacantStorage, expected: 
 requires extent.length == expected
 {}
 
-// Release never rewinds the cursor. The caller retains the cleaned extent
-// and combines returned neighbors using merge_vacant_extents. Neither a
-// scalar count nor release can replace an outstanding resident.
+// Releasing a bump allocation does not rewind the cursor: the caller keeps
+// the vacant extent and merges adjacent freed extents with
+// `merge_vacant_extents` before resetting.
 public data Released {
     strategy: Bump;
     retired_storage: |backing|::VacantStorage;
@@ -113,10 +113,10 @@ ensures
     Released { strategy: strategy, retired_storage: returned }
 }
 
-// The returned prefix represents every issued extent, regardless of count.
-// Checked content conservation forbids holes, overlap, lost claims and live
-// residents. Original geometry prevents treating a returned suffix as a full
-// reset. No boundary, allocation, or new grant occurs here.
+// Rejoins the merged prefix of all issued extents with the remaining tail
+// to reset the bump allocator to its original range. Interval conservation
+// prevents gaps, overlaps, missing extents, or live values, and checking the
+// original base and length prevents resetting with only a partial range.
 public machine reset(strategy: Bump, retired: |backing|::VacantStorage) -> Bump
 requires
     retired.base == strategy.base,

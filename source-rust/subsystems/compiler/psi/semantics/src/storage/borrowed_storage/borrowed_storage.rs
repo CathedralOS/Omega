@@ -1,0 +1,1888 @@
+mod write_frames;
+pub use write_frames::{
+    DirectWriteFrameDependency, DirectWriteFrameRequest, ForwardedWriteFrameSite, WriteFrameError,
+    direct_write_frame_dependencies, inferred_published_write_frames, inferred_write_frames,
+    portable_write_frame, portable_write_frame_dependency, portable_write_path,
+    validate_write_frames,
+};
+
+use semantic_vocabulary::{BlockId, PlaceId, ValueId};
+use std::collections::{BTreeMap, BTreeSet};
+use terminal_psi::StructuralPathSegment;
+
+pub type Position = (BlockId, u32);
+pub(crate) type AliasSources = BTreeMap<PlaceId, Vec<(PlaceId, Projection)>>;
+
+/// Writable referents carried by a call argument, split into exact static
+/// paths and writable `ElementView` descriptors, whose elements and anything
+/// those elements carry are invalidated through their resolved backings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CarriedWritableReferents {
+    pub exact: Vec<Vec<terminal_psi::ResolvedStructuralPathSegment>>,
+    pub element_views: Vec<Vec<terminal_psi::ResolvedStructuralPathSegment>>,
+}
+
+impl CarriedWritableReferents {
+    pub fn is_empty(&self) -> bool {
+        self.exact.is_empty() && self.element_views.is_empty()
+    }
+}
+
+/// The referents a callee can store into through the `@mutable` references
+/// carried by a value it receives with `access`: exact paths relative to the
+/// value and ending in `Referent` (outermost first), plus any writable
+/// `ElementView` descriptors, whose elements the callee can store into.
+/// Lowering writes each of them at a call that has no narrower frame,
+/// and the checker derives the same rows, because a caller's fact
+/// survives a call only when its storage is disjoint from the callee's
+/// frame, "aliases included" (dependent_values.md, "Mutation frames").
+/// A shared or write-only borrow of the value grants no store through
+/// what it carries, and a shared reference grants none beneath it
+/// (loans.md, "Reborrow lineage and access"). `None` when the referents
+/// are not a finite list of exact paths or view descriptors: a recursive
+/// type or an array of open extent carrying references.
+pub fn carried_exclusive_referents(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    access: terminal_psi::StructuralAccess,
+) -> Option<CarriedWritableReferents> {
+    carried_writable_referents(types, structural_type, access, false)
+}
+
+pub fn carried_writable_referents(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    access: terminal_psi::StructuralAccess,
+    upgrade: bool,
+) -> Option<CarriedWritableReferents> {
+    use terminal_psi::{
+        ResolvedStructuralPathSegment as Segment, StructuralAccess, StructuralFieldType,
+        StructuralTypeShape,
+    };
+
+    fn walk(
+        types: &[terminal_psi::StructuralTypeDeclaration],
+        structural_type: semantic_vocabulary::StructuralTypeId,
+        active: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+        upgrade: bool,
+    ) -> Option<CarriedWritableReferents> {
+        if active.contains(&structural_type) || active.len() > 64 {
+            return None;
+        }
+        let declaration = crate::exactly_one::exactly_one(types.iter(), |declaration| {
+            declaration.id == structural_type
+        })?;
+        active.push(structural_type);
+        let mut found = CarriedWritableReferents::default();
+        let beneath = |prefix: &[Segment],
+                       child: CarriedWritableReferents,
+                       found: &mut CarriedWritableReferents| {
+            found.exact.extend(
+                child
+                    .exact
+                    .into_iter()
+                    .map(|path| prefix.iter().copied().chain(path).collect()),
+            );
+            found.element_views.extend(
+                child
+                    .element_views
+                    .into_iter()
+                    .map(|path| prefix.iter().copied().chain(path).collect()),
+            );
+        };
+        match &declaration.shape {
+            StructuralTypeShape::Reference { referent, access } => match access {
+                StructuralAccess::MutableBorrow | StructuralAccess::SharedBorrow
+                    if upgrade || *access == StructuralAccess::MutableBorrow =>
+                {
+                    found.exact.push(vec![Segment::Referent]);
+                    let paths = walk(types, *referent, active, upgrade)?;
+                    beneath(&[Segment::Referent], paths, &mut found);
+                }
+                StructuralAccess::WriteOnlyBorrow => found.exact.push(vec![Segment::Referent]),
+                _ => {}
+            },
+            StructuralTypeShape::FixedArray { element, length } => {
+                let element = walk(types, *element, active, upgrade)?;
+                if !element.is_empty() {
+                    let length = length.literal().filter(|length| *length <= 4096)?;
+                    for index in 0..length {
+                        for path in &element.exact {
+                            found.exact.push(
+                                [Segment::FixedIndex(index)]
+                                    .into_iter()
+                                    .chain(path.iter().copied())
+                                    .collect(),
+                            );
+                        }
+                        for path in &element.element_views {
+                            found.element_views.push(
+                                [Segment::FixedIndex(index)]
+                                    .into_iter()
+                                    .chain(path.iter().copied())
+                                    .collect(),
+                            );
+                        }
+                    }
+                }
+            }
+            StructuralTypeShape::ElementView {
+                element,
+                access: Some(access),
+            } if upgrade || *access == StructuralAccess::MutableBorrow => {
+                // The callee can store into the view's own elements, as
+                // `emit` stores into `partitions[selected].records`, even
+                // when those elements carry no references of their own. The
+                // element walk still refuses an element type whose
+                // referents have no finite list.
+                walk(types, *element, active, upgrade)?;
+                found.element_views.push(Vec::new());
+            }
+            _ => {}
+        }
+        for (case, field) in declaration.shape.fields_with_case() {
+            let StructuralFieldType::Structural(child) = field.field_type else {
+                continue;
+            };
+            if field.relevance.is_erased() {
+                continue;
+            }
+            let prefix: &[Segment] = match case {
+                Some(case) => &[Segment::Case(case.id), Segment::Field(field.id)],
+                None => &[Segment::Field(field.id)],
+            };
+            let paths = walk(types, child, active, upgrade)?;
+            beneath(prefix, paths, &mut found);
+        }
+        active.pop();
+        Some(found)
+    }
+
+    match access {
+        StructuralAccess::MutableBorrow
+        | StructuralAccess::Owned
+        | StructuralAccess::SharedBorrow
+            if upgrade || access != StructuralAccess::SharedBorrow =>
+        {
+            walk(types, structural_type, &mut Vec::new(), upgrade)
+        }
+        _ => Some(CarriedWritableReferents::default()),
+    }
+}
+
+/// The checked formal identifies how the callee can change this region. A
+/// shared formal with only inline atomic mutation cannot replace the storage.
+pub struct CallWriteRegion {
+    pub region: Region,
+    pub shared_atomic: bool,
+}
+
+/// Substitute a published frame through the call's already evaluated
+/// operands. These are invalidation regions, not new borrows or move
+/// permissions. An unserved reference origin retains the call ceiling.
+pub fn call_write_regions(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+) -> Result<Option<Vec<CallWriteRegion>>, String> {
+    use semantic_vocabulary::CanonicalStructuralPathSegment;
+
+    let Some(call) = terminal_psi::direct_call_parts(&operation.kind) else {
+        return Ok(None);
+    };
+    let mut callees = module
+        .machines
+        .iter()
+        .filter(|callee| callee.id == call.callee);
+    let callee = callees.next().ok_or("write-frame call has no callee")?;
+    if callees.next().is_some() {
+        return Err("write-frame call has an ambiguous callee".to_owned());
+    }
+    let Some(frame) = &callee.contract.published_writes else {
+        return Ok(None);
+    };
+    if call.structural_arguments.len() != callee.structural_parameters.len() {
+        return Err("write-frame actuals do not match the structural telescope".to_owned());
+    }
+    let mut regions = Vec::with_capacity(frame.len());
+    for (ordinal, fields) in frame {
+        let (kind, parameter) = callee
+            .contract
+            .write_formal(*ordinal)
+            .ok_or("write frame names a missing formal")?;
+        if kind == terminal_psi::BoundaryParameterKind::Scalar {
+            if !fields.is_empty() {
+                return Err("native address write frame cannot carry structural fields".to_owned());
+            }
+            let actual = call
+                .arguments
+                .get(parameter)
+                .ok_or("write frame has no scalar actual")?;
+            let address = crate::storage::native_borrows::address_origin(module, caller, *actual);
+            if address.expired
+                || address.opaque
+                || address.sources.is_empty()
+                || !address.parameters.is_empty()
+            {
+                return Ok(None);
+            }
+            for (at, source) in address.observed_sources() {
+                // A scalar actual retains the storage observed by address_of,
+                // even if its temporary descriptor has since been released.
+                let mut projection = Projection::new(&source.path);
+                projection.captured_at = Some(at);
+                regions.push(CallWriteRegion {
+                    region: Region {
+                        root: Some(source.place),
+                        projection,
+                    },
+                    shared_atomic: false,
+                });
+            }
+            continue;
+        }
+        let formal = callee
+            .structural_parameters
+            .get(parameter)
+            .ok_or("write frame names a missing structural formal")?;
+        let actual = call
+            .structural_arguments
+            .get(parameter)
+            .ok_or("write frame has no evaluated actual")?;
+        let root = caller
+            .structural_place_type(actual.place)
+            .ok_or("write-frame actual has no declared root")?;
+        let selected = crate::runtime_structural_path_tip(
+            module.types.structural_types.iter(),
+            root,
+            &actual.path,
+        )
+        .map(|declaration| declaration.id)
+        .or_else(|| {
+            crate::borrowed_primitive_projection_declaration(
+                module.types.structural_types.iter(),
+                root,
+                &actual.path,
+                Some(formal.structural_type),
+            )
+        });
+        if selected != Some(formal.structural_type) {
+            let actual_declaration = selected
+                .and_then(|ty| module.structural_type(ty))
+                .map(|ty| ty.declaration_identity);
+            let formal_declaration = module
+                .structural_type(formal.structural_type)
+                .map(|ty| ty.declaration_identity);
+            if actual_declaration.is_some_and(|identity| !identity.is_absent())
+                && actual_declaration == formal_declaration
+            {
+                // Distinct applications can assign different local field IDs.
+                // Keep the full borrow ceiling until the frame's fields can
+                // be mapped to the actual type. Call checking still verifies
+                // the exact type and its const arguments.
+                return Ok(None);
+            }
+            return Err("write-frame actual does not have its formal's exact type".to_owned());
+        }
+        let mut path = actual.path.clone();
+        if let Some((last, prefix)) = fields.split_last() {
+            let prefix: Vec<_> = prefix
+                .iter()
+                .copied()
+                .map(CanonicalStructuralPathSegment::Field)
+                .collect();
+            let relative = crate::canonical_field_storage_region(
+                module.types.structural_types.iter(),
+                formal.structural_type,
+                &prefix,
+                *last,
+            );
+            if relative.len() != fields.len() {
+                return Err("write frame does not follow its formal's declared fields".to_owned());
+            }
+            path.extend(relative);
+        }
+        let field_path: Vec<_> = fields
+            .iter()
+            .copied()
+            .map(CanonicalStructuralPathSegment::Field)
+            .collect();
+        let mutation = crate::shared_mutation(
+            module.types.structural_types.iter(),
+            formal.structural_type,
+            &field_path,
+        );
+        if mutation == crate::SharedMutation::Unbounded
+            || crate::canonical_structural_path_tip(
+                module.types.structural_types.iter(),
+                formal.structural_type,
+                &field_path,
+            )
+            .is_some_and(|declaration| {
+                matches!(
+                    declaration.shape,
+                    terminal_psi::StructuralTypeShape::Reference { .. }
+                        | terminal_psi::StructuralTypeShape::ElementView { .. }
+                        | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                )
+            })
+        {
+            return Ok(None);
+        }
+        if path.iter().any(|step| {
+            matches!(
+                step,
+                StructuralPathSegment::Referent | StructuralPathSegment::RepresentationView { .. }
+            )
+        }) {
+            return Ok(None);
+        }
+        let region = crate::projected_storage_region(
+            module.types.structural_types.iter(),
+            root,
+            &path,
+            None,
+        );
+        if region.indirect {
+            return Ok(None);
+        }
+        regions.push(CallWriteRegion {
+            region: Region {
+                root: Some(actual.place),
+                projection: Projection::new(&region.path),
+            },
+            shared_atomic: formal.access == terminal_psi::StructuralAccess::SharedBorrow
+                && actual.access == formal.access
+                && mutation == crate::SharedMutation::Inline,
+        });
+    }
+    Ok(Some(regions))
+}
+
+/// Like [`call_write_regions`], but for direct calls whose callee body lives in
+/// `module` and has a checked `published_writes` frame, retains sum-case
+/// payload subpaths from the internal transitive write frame. Writes beneath a
+/// sum case invalidate that payload without claiming the sum's discriminant
+/// changed. A shared formal qualifies when the write is an inline atomic cell
+/// of the payload, the only change a shared borrow permits. Falls back to
+/// [`call_write_regions`] whenever no case-payload write
+/// appears or any target cannot be projected precisely.
+pub fn precise_call_write_regions(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    analysis: &mut crate::descriptors::replay::DescriptorAnalysis<'_>,
+) -> Result<Option<Vec<CallWriteRegion>>, String> {
+    use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
+    use crate::descriptors::replay::StorageWriteTarget;
+    use semantic_vocabulary::CanonicalStructuralPathSegment;
+
+    let Some(call) = terminal_psi::direct_call_parts(&operation.kind) else {
+        return Ok(None);
+    };
+    let mut callees = module
+        .machines
+        .iter()
+        .filter(|callee| callee.id == call.callee);
+    let callee = callees.next().ok_or("write-frame call has no callee")?;
+    if callees.next().is_some() {
+        return Err("write-frame call has an ambiguous callee".to_owned());
+    }
+    if callee
+        .contract
+        .published_writes
+        .as_ref()
+        .is_none_or(Vec::is_empty)
+        || callee.blocks.is_empty()
+    {
+        return call_write_regions(module, caller, operation);
+    }
+    let Some(targets) = analysis
+        .precise_write_frame(callee.id)
+        .map_err(str::to_owned)?
+    else {
+        return call_write_regions(module, caller, operation);
+    };
+    let has_case_write = targets.iter().any(|target| {
+        matches!(
+            target,
+            StorageWriteTarget::Storage(location)
+                if location
+                    .path
+                    .iter()
+                    .any(|segment| matches!(segment, DescriptorPathSegment::Case(_)))
+        )
+    });
+    if !has_case_write {
+        return call_write_regions(module, caller, operation);
+    }
+    if call.structural_arguments.len() != callee.structural_parameters.len() {
+        return Err("write-frame actuals do not match the structural telescope".to_owned());
+    }
+    let mut regions = Vec::with_capacity(targets.len());
+    for target in targets {
+        match target {
+            StorageWriteTarget::Unlocated => return call_write_regions(module, caller, operation),
+            StorageWriteTarget::NativeAddress(formal) => {
+                let Some(parameter) = callee
+                    .parameters
+                    .iter()
+                    .position(|parameter| parameter.id == formal)
+                else {
+                    return call_write_regions(module, caller, operation);
+                };
+                let actual = call
+                    .arguments
+                    .get(parameter)
+                    .ok_or("write frame has no scalar actual")?;
+                let address =
+                    crate::storage::native_borrows::address_origin(module, caller, *actual);
+                if address.expired
+                    || address.opaque
+                    || address.sources.is_empty()
+                    || !address.parameters.is_empty()
+                {
+                    return Ok(None);
+                }
+                for (at, source) in address.observed_sources() {
+                    let mut projection = Projection::new(&source.path);
+                    projection.captured_at = Some(at);
+                    regions.push(CallWriteRegion {
+                        region: Region {
+                            root: Some(source.place),
+                            projection,
+                        },
+                        shared_atomic: false,
+                    });
+                }
+            }
+            StorageWriteTarget::Storage(location) => {
+                let mut parameters = callee
+                    .structural_parameters
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, parameter)| parameter.place == location.root);
+                let (Some((position, formal)), None) = (parameters.next(), parameters.next())
+                else {
+                    return call_write_regions(module, caller, operation);
+                };
+                let actual = call
+                    .structural_arguments
+                    .get(position)
+                    .ok_or("write frame has no evaluated actual")?;
+                let root = caller
+                    .structural_place_type(actual.place)
+                    .ok_or("write-frame actual has no declared root")?;
+                let selected = crate::runtime_structural_path_tip(
+                    module.types.structural_types.iter(),
+                    root,
+                    &actual.path,
+                )
+                .map(|declaration| declaration.id)
+                .or_else(|| {
+                    crate::borrowed_primitive_projection_declaration(
+                        module.types.structural_types.iter(),
+                        root,
+                        &actual.path,
+                        Some(formal.structural_type),
+                    )
+                });
+                if selected != Some(formal.structural_type) {
+                    let actual_declaration = selected
+                        .and_then(|ty| module.structural_type(ty))
+                        .map(|ty| ty.declaration_identity);
+                    let formal_declaration = module
+                        .structural_type(formal.structural_type)
+                        .map(|ty| ty.declaration_identity);
+                    if actual_declaration.is_some_and(|identity| !identity.is_absent())
+                        && actual_declaration == formal_declaration
+                    {
+                        return Ok(None);
+                    }
+                    return Err(
+                        "write-frame actual does not have its formal's exact type".to_owned()
+                    );
+                }
+                if location
+                    .path
+                    .iter()
+                    .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
+                {
+                    return call_write_regions(module, caller, operation);
+                }
+                let mut canonical_path = Vec::with_capacity(location.path.len());
+                for segment in &location.path {
+                    match segment {
+                        DescriptorPathSegment::Field(field) => {
+                            canonical_path.push(CanonicalStructuralPathSegment::Field(*field));
+                        }
+                        DescriptorPathSegment::Case(case) => {
+                            canonical_path.push(CanonicalStructuralPathSegment::Case(*case));
+                        }
+                        DescriptorPathSegment::FixedIndex(index) => {
+                            canonical_path.push(CanonicalStructuralPathSegment::FixedIndex(*index));
+                        }
+                        _ => break,
+                    }
+                }
+                while canonical_path.last().is_some_and(|segment| {
+                    matches!(segment, CanonicalStructuralPathSegment::Case(_))
+                }) {
+                    canonical_path.pop();
+                }
+                let Some(relative) = crate::canonical_storage_region(
+                    &module.types.structural_types,
+                    formal.structural_type,
+                    &canonical_path,
+                ) else {
+                    return call_write_regions(module, caller, operation);
+                };
+                let mutation = crate::shared_mutation(
+                    module.types.structural_types.iter(),
+                    formal.structural_type,
+                    &canonical_path,
+                );
+                // A callee can change a shared formal only through an inline
+                // atomic cell. Any other write keeps the whole-formal frame.
+                let shared = formal.access == terminal_psi::StructuralAccess::SharedBorrow;
+                if shared && mutation != crate::SharedMutation::Inline {
+                    return call_write_regions(module, caller, operation);
+                }
+                if mutation == crate::SharedMutation::Unbounded
+                    || crate::canonical_structural_path_tip(
+                        module.types.structural_types.iter(),
+                        formal.structural_type,
+                        &canonical_path,
+                    )
+                    .is_some_and(|declaration| {
+                        matches!(
+                            declaration.shape,
+                            terminal_psi::StructuralTypeShape::Reference { .. }
+                                | terminal_psi::StructuralTypeShape::ElementView { .. }
+                                | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                        )
+                    })
+                {
+                    return Ok(None);
+                }
+                let mut path = actual.path.clone();
+                path.extend(relative);
+                if path.iter().any(|step| {
+                    matches!(
+                        step,
+                        StructuralPathSegment::Referent
+                            | StructuralPathSegment::RepresentationView { .. }
+                    )
+                }) {
+                    return Ok(None);
+                }
+                let region = crate::projected_storage_region(
+                    module.types.structural_types.iter(),
+                    root,
+                    &path,
+                    None,
+                );
+                if region.indirect {
+                    return Ok(None);
+                }
+                regions.push(CallWriteRegion {
+                    region: Region {
+                        root: Some(actual.place),
+                        projection: Projection::new(&region.path),
+                    },
+                    shared_atomic: shared && actual.access == formal.access,
+                });
+            }
+        }
+    }
+    Ok(Some(regions))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Projection {
+    address: Option<Vec<AddressStep>>,
+    descriptor: DescriptorPrefix,
+    /// The derivation includes a checked upgrade of this backing.
+    pub(crate) upgraded_mutability: bool,
+    /// This storage bounds the lifetime of a native borrow; its static layout
+    /// need not describe the address or type used to access the native value.
+    native_enclosing_storage: bool,
+    /// This storage bounds a `WithinRegion` public call result to its enclosing
+    /// input descriptor without asserting an exact inline sub-field address.
+    within_region_enclosing_storage: bool,
+    /// Formed by `view_resident_mut` over a resident `Extent`: borrows the
+    /// `Extent` for loan soundness, while writes through the view mutate the
+    /// resident payload memory rather than the `Extent` descriptor itself.
+    resident_extent_view: bool,
+    pub path: Vec<StructuralPathSegment>,
+    pub exact: bool,
+    pub indirect: bool,
+    pub window: Option<(ValueId, ValueId)>,
+    pub captured_at: Option<Position>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum DescriptorPrefix {
+    Open(Vec<StructuralPathSegment>),
+    Closed(Vec<StructuralPathSegment>),
+    Unknown,
+}
+
+/// One step of a projection's captured address. Stripping runtime
+/// coordinates for publication erases each runtime selector to a
+/// coordinate-free step rather than forgetting the whole address, so a
+/// returned view of one runtime element still names the storage after
+/// that element (`cells[*].x`) instead of the whole array it lies in.
+/// A forgotten public region has no address at all, which keeps the
+/// two kinds of inexact bound apart.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum AddressStep {
+    Path(Vec<StructuralPathSegment>, Option<Position>),
+    Window {
+        start: ValueId,
+        end: ValueId,
+        at: Position,
+        /// The same instruction selected this window from a previous
+        /// result of itself. Each selection stays inside its predecessor,
+        /// but a single execution's offsets cannot identify the result.
+        repeated: bool,
+    },
+    /// A callee's ordinal cannot be used as a caller-local scalar. Only an
+    /// index captured at a live producer instruction can name a returned element.
+    ErasedElement {
+        captured: bool,
+    },
+    /// A runtime window whose bounds were stripped. It selects some part of
+    /// the storage the steps before it name, so that storage bounds it:
+    /// "unresolved callee-local range coordinates retain the whole enclosing
+    /// backing conservatively" (byte_views.md). `interval` keeps bounds that
+    /// were constants at the window's producer, for the readers that can
+    /// use an exact range.
+    ErasedWindow {
+        interval: Option<(u64, u64)>,
+    },
+}
+
+fn fixed_byte_array_length(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    root_type: semantic_vocabulary::StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Option<u64> {
+    if !crate::projection_stays_in_inline_storage(types.iter(), root_type, path) {
+        return None;
+    }
+    let array = crate::runtime_structural_path_tip(types.iter(), root_type, path)?;
+    if !matches!(
+        array.shape,
+        terminal_psi::StructuralTypeShape::FixedArray { .. }
+    ) {
+        return None;
+    }
+    crate::fixed_byte_extent(types.iter(), array.id)
+}
+
+impl Projection {
+    pub fn new(path: &[StructuralPathSegment]) -> Self {
+        let length = path
+            .iter()
+            .position(|segment| {
+                !matches!(
+                    segment,
+                    StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::Case(_)
+                        | StructuralPathSegment::FixedIndex(_)
+                        | StructuralPathSegment::RepresentationView { .. }
+                )
+            })
+            .unwrap_or(path.len());
+        let bounded_length = length
+            + usize::from(matches!(
+                path.get(length),
+                Some(
+                    StructuralPathSegment::FixedRange { .. }
+                        | StructuralPathSegment::RuntimeIndex { .. }
+                )
+            ));
+        Self {
+            upgraded_mutability: false,
+            native_enclosing_storage: false,
+            within_region_enclosing_storage: false,
+            resident_extent_view: false,
+            descriptor: if length == path.len() {
+                DescriptorPrefix::Open(path.to_vec())
+            } else {
+                DescriptorPrefix::Unknown
+            },
+            address: Some(if path.is_empty() {
+                Vec::new()
+            } else {
+                vec![AddressStep::Path(path.to_vec(), None)]
+            }),
+            path: path[..bounded_length].to_vec(),
+            exact: length == path.len(),
+            indirect: crate::crosses_unaliased_reference(path),
+            window: None,
+            captured_at: None,
+        }
+    }
+
+    /// An exclusive reborrow of exactly the same storage, formed by the
+    /// checked mutability upgrade operation.
+    pub fn upgraded() -> Self {
+        Self {
+            upgraded_mutability: true,
+            ..Self::new(&[])
+        }
+    }
+
+    pub(crate) fn erased_element() -> Self {
+        Self {
+            upgraded_mutability: false,
+            native_enclosing_storage: false,
+            within_region_enclosing_storage: false,
+            resident_extent_view: false,
+            descriptor: DescriptorPrefix::Unknown,
+            address: Some(vec![AddressStep::ErasedElement { captured: false }]),
+            path: Vec::new(),
+            exact: false,
+            indirect: false,
+            window: None,
+            captured_at: None,
+        }
+    }
+
+    /// The selected address within an admitted invocation's region is unknown,
+    /// while the typed path named by the public header is retained in full.
+    pub(crate) fn declared_reference_region(path: &[StructuralPathSegment]) -> Self {
+        let mut projection = Self::new(path);
+        projection.forget_address();
+        projection.descriptor = DescriptorPrefix::Closed(path.to_vec());
+        projection
+    }
+
+    pub(crate) fn declared_reference_path(&self) -> Option<&[StructuralPathSegment]> {
+        match &self.descriptor {
+            DescriptorPrefix::Closed(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn into_native_enclosing_storage(mut self) -> Self {
+        self.native_enclosing_storage = true;
+        self
+    }
+
+    pub fn is_native_enclosing_storage(&self) -> bool {
+        self.native_enclosing_storage
+    }
+
+    pub(crate) fn into_within_region_enclosing_storage(mut self) -> Self {
+        self.within_region_enclosing_storage = true;
+        self
+    }
+
+    /// True when this projection bounds a `WithinRegion` public call result to
+    /// its enclosing input descriptor path (`!indirect && !exact`).
+    pub fn is_within_region_enclosing_storage(&self) -> bool {
+        self.within_region_enclosing_storage
+            && self.address.is_none()
+            && self.original_descriptor_path().is_some()
+    }
+
+    pub(crate) fn into_resident_extent_view(mut self) -> Self {
+        self.resident_extent_view = true;
+        self
+    }
+
+    pub fn is_resident_extent_view(&self) -> bool {
+        self.resident_extent_view
+    }
+
+    pub fn at(mut self, position: Position) -> Self {
+        if let Some(steps) = &mut self.address {
+            for step in steps {
+                if let AddressStep::Path(path, captured @ None) = step
+                    && path.iter().any(|segment| segment.runtime_index().is_some())
+                {
+                    *captured = Some(position);
+                }
+            }
+        }
+        if self.window.is_some()
+            || self
+                .path
+                .iter()
+                .any(|segment| segment.runtime_index().is_some())
+        {
+            self.captured_at = Some(position);
+        }
+        self
+    }
+
+    pub(crate) fn is_captured_element(&self) -> bool {
+        matches!(self.address.as_deref(), Some([AddressStep::Path(steps, Some(_))])
+            if matches!(steps.as_slice(), [StructuralPathSegment::RuntimeIndex { .. }]))
+    }
+
+    /// Recover the complete captured address, including fields after a
+    /// dynamic selector. A widened region or a window has no single such
+    /// path; a dynamic coordinate must retain its formation point.
+    pub fn captured_storage_path(&self) -> Option<Vec<StructuralPathSegment>> {
+        if self.indirect || self.window.is_some() {
+            return None;
+        }
+        let mut result = Vec::new();
+        for step in self.address.as_ref()? {
+            let AddressStep::Path(path, at) = step else {
+                return None;
+            };
+            if path.iter().any(|segment| segment.runtime_index().is_some()) && at.is_none() {
+                return None;
+            }
+            result.extend_from_slice(path);
+        }
+        Some(result)
+    }
+
+    /// Access rules name the field that an operation uses. A case payload
+    /// retains this address even though its alias bound includes the whole sum.
+    pub(crate) fn static_access_path(
+        &self,
+    ) -> Option<std::borrow::Cow<'_, [StructuralPathSegment]>> {
+        if self.indirect || self.window.is_some() || self.captured_at.is_some() {
+            return None;
+        }
+        if self.exact {
+            return Some(std::borrow::Cow::Borrowed(&self.path));
+        }
+        let path = self.captured_storage_path()?;
+        path.iter()
+            .all(|step| {
+                matches!(
+                    step,
+                    StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::Case(_)
+                        | StructuralPathSegment::FixedIndex(_)
+                        | StructuralPathSegment::RepresentationView { .. }
+                )
+            })
+            .then_some(std::borrow::Cow::Owned(path))
+    }
+
+    /// A window changes the origin of an index but preserves its element
+    /// type. Its selections can inventory carriers without identifying a
+    /// physical location. The depth of the last window distinguishes a
+    /// subview from a complete element selected within it. A reference
+    /// crossing may introduce another lender.
+    pub(crate) fn captured_window_carrier_path(
+        &self,
+    ) -> Option<(Vec<StructuralPathSegment>, usize)> {
+        let mut path = Vec::new();
+        let mut window_depth = None;
+        for step in self.address.as_ref()? {
+            match step {
+                AddressStep::Path(segments, _)
+                    if !segments.contains(&StructuralPathSegment::Referent) =>
+                {
+                    path.extend_from_slice(segments);
+                }
+                AddressStep::Window { .. } | AddressStep::ErasedWindow { .. } => {
+                    window_depth = Some(path.len())
+                }
+                _ => return None,
+            }
+        }
+        Some((path, window_depth?))
+    }
+
+    /// Validate the complete retained address without erasing dynamic
+    /// capture coordinates. A window is complete but not a single path. An
+    /// erased window is one too: it lies in the storage named before it,
+    /// whichever part it selects. An erased element selector or a forgotten
+    /// address never forms a complete storage family.
+    pub fn validate_captured_storage_address(
+        &self,
+        mut position_exists: impl FnMut(Position) -> bool,
+    ) -> Result<Option<Vec<StructuralPathSegment>>, &'static str> {
+        let steps = self
+            .address
+            .as_ref()
+            .ok_or("captured storage address was forgotten")?;
+        let mut path = Vec::new();
+        let mut window = false;
+        for step in steps {
+            match step {
+                AddressStep::Path(segments, at) => {
+                    if segments.iter().any(|step| step.runtime_index().is_some()) && at.is_none() {
+                        return Err("captured storage selector has no formation position");
+                    }
+                    if at.is_some_and(|at| !position_exists(at)) {
+                        return Err("captured storage selector formation position is stale");
+                    }
+                    path.extend_from_slice(segments);
+                }
+                AddressStep::Window { at, .. } => {
+                    if !position_exists(*at) {
+                        return Err("captured storage window formation position is stale");
+                    }
+                    window = true;
+                }
+                AddressStep::ErasedWindow { .. } => window = true,
+                AddressStep::ErasedElement { .. } => {
+                    return Err("captured storage address has an erased element selector");
+                }
+            }
+        }
+        Ok((!window).then_some(path))
+    }
+
+    /// Reference completeness must inspect every captured crossing. The
+    /// overlap-oriented `indirect` flag intentionally skips a leading
+    /// Referent and cannot authenticate that descriptor's entry identity.
+    pub(crate) fn has_captured_reference_crossing(&self) -> Result<bool, &'static str> {
+        self.validate_captured_storage_address(|_| true)?;
+        Ok(self.address.as_ref().ok_or("captured storage address was forgotten")?.iter().any(|step| {
+            matches!(step, AddressStep::Path(path, _) if path.contains(&StructuralPathSegment::Referent))
+        }))
+    }
+
+    /// The complete finite captured path, including Referent crossings.
+    /// Unlike captured_storage_path, this grants no inline-storage or loan
+    /// permission. Windows retain an address account but are not one path.
+    pub fn captured_address_path(&self) -> Result<Vec<StructuralPathSegment>, &'static str> {
+        self.validate_captured_storage_address(|_| true)?
+            .ok_or("captured storage window is not a finite structural path")
+    }
+
+    /// A checked fixed array supplies its declared length. Each subsequent
+    /// captured slice supplies its own length within the preceding window.
+    pub(crate) fn fixed_byte_view_extent(
+        &self,
+        types: &[terminal_psi::StructuralTypeDeclaration],
+        root_type: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<u64> {
+        if self.indirect || self.native_enclosing_storage {
+            return None;
+        }
+        let mut prefix = Vec::new();
+        let mut extent = None;
+        for step in self.address.as_ref()? {
+            let captured;
+            let segments = match step {
+                AddressStep::Path(path, _) => path.as_slice(),
+                AddressStep::ErasedWindow {
+                    interval: Some((start, end)),
+                } => {
+                    captured = StructuralPathSegment::FixedRange {
+                        start: *start,
+                        end: *end,
+                    };
+                    std::slice::from_ref(&captured)
+                }
+                _ => return None,
+            };
+            for segment in segments {
+                match segment {
+                    StructuralPathSegment::FixedRange { start, end } => {
+                        let size = extent
+                            .or_else(|| fixed_byte_array_length(types, root_type, &prefix))?;
+                        if *end > size {
+                            return None;
+                        }
+                        extent = Some(end.checked_sub(*start)?);
+                    }
+                    StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                        if extent.is_none() =>
+                    {
+                        prefix.push(segment.clone())
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        extent.or_else(|| fixed_byte_array_length(types, root_type, &prefix))
+    }
+
+    /// A callee returned one element of this finite input region. Keep the
+    /// suffix selecting storage inside that element, and enforce each nested
+    /// slice's original bounds before translating its offset.
+    pub(crate) fn returned_element_addresses(
+        &self,
+        types: &[terminal_psi::StructuralTypeDeclaration],
+        source: PlaceId,
+        root_type: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<Vec<Vec<StructuralPathSegment>>> {
+        let mut prefix = Vec::new();
+        let mut suffix = None;
+        let mut interval: Option<std::ops::Range<u64>> = None;
+        for step in self.address.as_ref()? {
+            let window;
+            let segments = match step {
+                AddressStep::ErasedElement { captured: true } if suffix.is_none() => {
+                    suffix = Some(Vec::new());
+                    continue;
+                }
+                AddressStep::ErasedWindow {
+                    interval: Some((start, end)),
+                } => {
+                    window = StructuralPathSegment::FixedRange {
+                        start: *start,
+                        end: *end,
+                    };
+                    std::slice::from_ref(&window)
+                }
+                AddressStep::Path(segments, _) => segments.as_slice(),
+                _ => return None,
+            };
+            for segment in segments {
+                match segment {
+                    StructuralPathSegment::FixedRange { start, end }
+                        if suffix.is_none() && start <= end =>
+                    {
+                        interval = Some(match interval {
+                            Some(enclosing) if *end <= enclosing.end - enclosing.start => {
+                                enclosing.start + *start..enclosing.start + *end
+                            }
+                            None => *start..*end,
+                            _ => return None,
+                        });
+                    }
+                    StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                    | StructuralPathSegment::RepresentationView { .. } => {
+                        if let Some(suffix) = &mut suffix {
+                            suffix.push(segment.clone());
+                        } else if interval.is_none() {
+                            prefix.push(segment.clone());
+                        } else {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        let suffix = suffix?;
+        let paths = crate::descriptor_lifetimes::locations::fixed_element_paths(
+            types, source, root_type, &prefix, &suffix, interval,
+        )?;
+        // A bounded descriptor can describe the extent of another object's
+        // storage. Only an inline member belongs to this captured source.
+        paths
+            .map(|path| {
+                crate::projection_stays_in_inline_storage(types.iter(), root_type, &path)
+                    .then_some(path)
+            })
+            .collect()
+    }
+
+    /// Each runtime index keeps the instruction that captured it, including
+    /// indices inherited from a parent projection.
+    pub fn index_captures(&self) -> impl Iterator<Item = (ValueId, Position)> + '_ {
+        self.address
+            .iter()
+            .flatten()
+            .filter_map(|step| match step {
+                AddressStep::Path(path, Some(at)) => Some((path, *at)),
+                _ => None,
+            })
+            .flat_map(|(path, at)| {
+                path.iter()
+                    .filter_map(move |step| step.runtime_index().map(|(value, _)| (value, at)))
+            })
+    }
+
+    /// Compare complete addresses while keeping each runtime selector's
+    /// capture position. A loop can execute a position more than once. Callers
+    /// comparing physical addresses must account for the lifetime of those indices.
+    pub fn captured_address_is_prefix_of(&self, other: &Self) -> bool {
+        let (Some(parent), Some(child)) = (&self.address, &other.address) else {
+            return false;
+        };
+        let complete = |steps: &[AddressStep]| {
+            steps.iter().all(|step| match step {
+                AddressStep::Path(path, at) => path.iter().all(|segment| match segment {
+                    StructuralPathSegment::RuntimeIndex { .. } => at.is_some(),
+                    StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                    | StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::RepresentationView { .. }
+                    | StructuralPathSegment::Referent => true,
+                    StructuralPathSegment::AllElements
+                    | StructuralPathSegment::FixedRange { .. } => false,
+                }),
+                AddressStep::Window { .. }
+                | AddressStep::ErasedElement { .. }
+                | AddressStep::ErasedWindow { .. } => false,
+            })
+        };
+        if !complete(parent) || !complete(child) {
+            return false;
+        }
+        // Step boundaries can differ after composition. Compare the retained
+        // segments directly; both lists were checked as complete paths above.
+        fn segments(
+            steps: &[AddressStep],
+        ) -> impl Iterator<Item = (&StructuralPathSegment, Option<Position>)> {
+            steps
+                .iter()
+                .filter_map(|step| match step {
+                    AddressStep::Path(path, at) => Some((path.as_slice(), *at)),
+                    _ => None,
+                })
+                .flat_map(|(path, at)| path.iter().map(move |segment| (segment, at)))
+        }
+        let mut child = segments(child);
+        segments(parent).all(|(segment, at)| {
+            child.next().is_some_and(|(selected, captured)| {
+                segment == selected && (segment.runtime_index().is_none() || at == captured)
+            })
+        })
+    }
+
+    pub fn window(start: ValueId, end: ValueId, position: Position) -> Self {
+        Self::new(&[]).with_window(start, end, position)
+    }
+
+    /// The input field still bounds every byte in a checked slice. Selecting
+    /// another field or element after slicing no longer denotes that field.
+    pub(crate) fn captured_window_input_path(
+        &self,
+        mut position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<&[StructuralPathSegment]> {
+        if self.indirect || self.is_native_enclosing_storage() {
+            return None;
+        }
+        let address = self.address.as_deref()?;
+        let start = address
+            .iter()
+            .position(|step| matches!(step, AddressStep::Window { .. }))?;
+        let (first, windows) = address.split_at(start);
+        if !windows
+            .iter()
+            .all(|step| matches!(step, AddressStep::Window { at, .. } if position_exists(*at)))
+        {
+            return None;
+        }
+        match first {
+            [] => Some(&[]),
+            [AddressStep::Path(path, None)]
+                if path.iter().all(|step| {
+                    matches!(
+                        step,
+                        StructuralPathSegment::Field(_)
+                            | StructuralPathSegment::Case(_)
+                            | StructuralPathSegment::FixedIndex(_)
+                    )
+                }) =>
+            {
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_captured_whole_descriptor_window(&self) -> bool {
+        self.original_descriptor_path() == Some(&[])
+            && self.captured_window_input_path(|_| true) == Some(&[])
+    }
+
+    pub(crate) fn with_window(mut self, start: ValueId, end: ValueId, position: Position) -> Self {
+        if self.original_descriptor_path().is_none() {
+            self.descriptor = DescriptorPrefix::Unknown;
+        }
+        if let DescriptorPrefix::Open(path) = &self.descriptor {
+            self.descriptor = DescriptorPrefix::Closed(path.clone());
+        }
+        if let Some(steps) = &mut self.address {
+            steps.push(AddressStep::Window {
+                start,
+                end,
+                at: position,
+                repeated: false,
+            });
+        }
+        self.exact = false;
+        self.window = Some((start, end));
+        self.captured_at = Some(position);
+        self
+    }
+
+    pub fn without_runtime_coordinates(self) -> Self {
+        self.without_runtime_coordinates_checked(|_| None, |_| false, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn without_runtime_coordinates_with(
+        self,
+        known_index: impl Fn(ValueId) -> Option<u64>,
+        producer_position: impl Fn(Position) -> bool,
+    ) -> Self {
+        self.without_runtime_coordinates_checked(known_index, producer_position, None)
+    }
+
+    pub(crate) fn without_runtime_coordinates_in_type(
+        self,
+        known_index: impl Fn(ValueId) -> Option<u64>,
+        producer_position: impl Fn(Position) -> bool,
+        bounds: Option<(
+            &[terminal_psi::StructuralTypeDeclaration],
+            semantic_vocabulary::StructuralTypeId,
+        )>,
+    ) -> Self {
+        self.without_runtime_coordinates_checked(known_index, producer_position, bounds)
+    }
+
+    fn without_runtime_coordinates_checked(
+        mut self,
+        known_index: impl Fn(ValueId) -> Option<u64>,
+        producer_position: impl Fn(Position) -> bool,
+        bounds: Option<(
+            &[terminal_psi::StructuralTypeDeclaration],
+            semantic_vocabulary::StructuralTypeId,
+        )>,
+    ) -> Self {
+        use terminal_psi::ReferenceOriginProjection;
+        let has_window = self.window.is_some()
+            || self
+                .path
+                .iter()
+                .any(|step| matches!(step, StructuralPathSegment::FixedRange { .. }));
+        if has_window
+            && let Some(path) = self.fixed_storage_path_with(|at, index| {
+                producer_position(at).then(|| known_index(index)).flatten()
+            })
+            && fixed_path_within_extents(bounds, &path)
+        {
+            // A sequence of slices followed by selection names one offset in
+            // the original backing. Each window and element still owes its
+            // own bounds check. The descriptor that supplied it stays intact.
+            let fixed = Self::new(&path);
+            self.address = fixed.address;
+            self.path = fixed.path;
+            self.exact = fixed.exact;
+            self.window = None;
+            self.captured_at = None;
+            return self;
+        }
+        let mut resolved_index = false;
+        let mut prefix = Vec::new();
+        let mut in_window = false;
+        if let Some(steps) = self.address.take() {
+            let mut erased = Vec::with_capacity(steps.len());
+            for step in steps {
+                match step {
+                    AddressStep::Window {
+                        start,
+                        end,
+                        at,
+                        repeated,
+                    } => {
+                        in_window = true;
+                        let interval = (!repeated && producer_position(at))
+                            .then(|| known_index(start).zip(known_index(end)))
+                            .flatten();
+                        erased.push(AddressStep::ErasedWindow { interval });
+                    }
+                    AddressStep::Path(path, at) => {
+                        let mut run = Vec::new();
+                        for segment in path {
+                            if let Some((value, _)) = segment.runtime_index() {
+                                if !in_window
+                                    && at.is_some_and(&producer_position)
+                                    && let Some(index) = known_index(value)
+                                    && index_within_fixed_extent(bounds, &prefix, index)
+                                {
+                                    resolved_index = true;
+                                    let fixed = StructuralPathSegment::FixedIndex(index);
+                                    prefix.push(ReferenceOriginProjection::Exact(fixed.clone()));
+                                    run.push(fixed);
+                                    continue;
+                                }
+                                in_window = false;
+                                prefix.push(ReferenceOriginProjection::Element);
+                                if !run.is_empty() {
+                                    erased.push(AddressStep::Path(std::mem::take(&mut run), None));
+                                }
+                                erased.push(AddressStep::ErasedElement {
+                                    captured: at.is_some_and(&producer_position),
+                                });
+                            } else {
+                                if matches!(segment, StructuralPathSegment::FixedRange { .. }) {
+                                    in_window = true;
+                                } else {
+                                    prefix.push(ReferenceOriginProjection::Exact(segment.clone()));
+                                }
+                                run.push(segment);
+                            }
+                        }
+                        if !run.is_empty() {
+                            erased.push(AddressStep::Path(run, None));
+                        }
+                    }
+                    step @ AddressStep::ErasedWindow { .. } => {
+                        in_window = true;
+                        erased.push(step);
+                    }
+                    step @ AddressStep::ErasedElement { .. } => {
+                        in_window = false;
+                        prefix.push(ReferenceOriginProjection::Element);
+                        erased.push(step);
+                    }
+                }
+            }
+            self.address = Some(erased);
+        }
+        if resolved_index && let Ok(path) = self.captured_address_path() {
+            // All selectors in this address survived as fixed ordinals. Publish
+            // the resulting child path using the ordinary static-path rules.
+            let fixed = Self::new(&path);
+            self.path = fixed.path;
+            self.exact = fixed.exact;
+        } else if let Some(position) = self
+            .path
+            .iter()
+            .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
+        {
+            self.path.truncate(position);
+            self.exact = false;
+        }
+        self.window = None;
+        self.captured_at = None;
+        self
+    }
+
+    pub fn enclosing_storage(&self) -> Option<Self> {
+        if self.indirect {
+            return None;
+        }
+        let mut length = self
+            .path
+            .iter()
+            .take_while(|segment| {
+                matches!(
+                    segment,
+                    StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::Case(_)
+                        | StructuralPathSegment::FixedIndex(_)
+                )
+            })
+            .count();
+        while length > 0 && matches!(self.path[length - 1], StructuralPathSegment::Case(_)) {
+            length -= 1;
+        }
+        Some(Self::new(&self.path[..length]))
+    }
+
+    pub(crate) fn without_captured_address(mut self) -> Self {
+        self.address = None;
+        self
+    }
+
+    pub fn forget_address(&mut self) {
+        if self.original_descriptor_path().is_none() {
+            self.descriptor = DescriptorPrefix::Unknown;
+        }
+        if let DescriptorPrefix::Open(path) = &self.descriptor {
+            self.descriptor = DescriptorPrefix::Closed(path.clone());
+        }
+        self.exact = false;
+        self.address = None;
+    }
+
+    /// Keep the input field that supplied a view after its address is
+    /// forgotten. Selecting another field after slicing loses that
+    /// identity, even though `path` still describes overlapping storage.
+    pub(crate) fn original_descriptor_path(&self) -> Option<&[StructuralPathSegment]> {
+        match &self.descriptor {
+            DescriptorPrefix::Open(path) if self.exact && *path == self.path && !self.indirect => {
+                Some(path)
+            }
+            DescriptorPrefix::Closed(path)
+                if !self.exact && *path == self.path && !self.indirect =>
+            {
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+
+    /// The coordinate-free origin of a projection whose runtime
+    /// coordinates were stripped: each erased element selector becomes
+    /// `Element`, and the storage named after it stays exact. `None` for
+    /// a projection with no erased coordinate, an unaddressed (forgotten)
+    /// region, or a stripped window not narrowed back to one element,
+    /// whose start is unknown.
+    pub fn stripped_origin_path(&self) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
+        if !self.address.as_ref()?.iter().any(|step| {
+            matches!(
+                step,
+                AddressStep::ErasedElement { .. } | AddressStep::ErasedWindow { .. }
+            )
+        }) {
+            return None;
+        }
+        self.origin_path_with(|_, _| None)
+    }
+
+    /// Coordinate-free origin path for an erased-element projection that
+    /// crosses a reference stored inside a collection element.
+    pub fn stripped_reference_origin_path(
+        &self,
+    ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
+        use terminal_psi::ReferenceOriginProjection::{Element, Exact};
+        let steps = self.address.as_ref()?;
+        if !steps
+            .iter()
+            .any(|step| matches!(step, AddressStep::ErasedElement { .. }))
+        {
+            return None;
+        }
+        let mut result = Vec::new();
+        for step in steps {
+            match step {
+                AddressStep::ErasedElement { .. } => result.push(Element),
+                AddressStep::Path(path, _) => {
+                    for segment in path {
+                        match segment {
+                            StructuralPathSegment::Field(_)
+                            | StructuralPathSegment::Case(_)
+                            | StructuralPathSegment::FixedIndex(_)
+                            | StructuralPathSegment::Referent
+                            | StructuralPathSegment::RepresentationView { .. } => {
+                                result.push(Exact(segment.clone()))
+                            }
+                            StructuralPathSegment::RuntimeIndex { .. } => result.push(Element),
+                            _ => return None,
+                        }
+                    }
+                }
+                AddressStep::Window { .. } | AddressStep::ErasedWindow { .. } => return None,
+            }
+        }
+        Some(result)
+    }
+
+    /// Resolve every coordinate of one captured address. A window must select
+    /// an element, and both its start and its selector must have fixed values
+    /// at their capture points. Bounds are judged on the original descriptor.
+    pub fn fixed_storage_path_with(
+        &self,
+        known_unsigned: impl Fn(Position, ValueId) -> Option<u64>,
+    ) -> Option<Vec<StructuralPathSegment>> {
+        self.origin_path_with(known_unsigned)?
+            .into_iter()
+            .map(|segment| match segment {
+                terminal_psi::ReferenceOriginProjection::Exact(step) => Some(step),
+                terminal_psi::ReferenceOriginProjection::Element => None,
+            })
+            .collect()
+    }
+
+    fn origin_path_with(
+        &self,
+        known_unsigned: impl Fn(Position, ValueId) -> Option<u64>,
+    ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
+        use terminal_psi::ReferenceOriginProjection::{Element, Exact};
+        if self.indirect {
+            return None;
+        }
+        let mut result = Vec::new();
+        let mut window: Option<(Option<u64>, Option<u64>)> = None;
+        let append_window = |window: &mut Option<(Option<u64>, Option<u64>)>,
+                             start: Option<u64>,
+                             end: Option<u64>|
+         -> Option<()> {
+            let length = match (start, end) {
+                (Some(start), Some(end)) => Some(end.checked_sub(start)?),
+                _ => None,
+            };
+            let (enclosing_start, enclosing_length) = window.unwrap_or((Some(0), None));
+            if let Some(enclosing_length) = enclosing_length {
+                if let Some(end) = end
+                    && end > enclosing_length
+                {
+                    return None;
+                }
+                if let Some(start) = start
+                    && start > enclosing_length
+                {
+                    return None;
+                }
+            }
+            let next_start = match (enclosing_start, start) {
+                (Some(left), Some(right)) => Some(left.checked_add(right)?),
+                _ => None,
+            };
+            let next_length = match (length, enclosing_length, start) {
+                (Some(length), _, _) => Some(length),
+                (None, Some(enclosing_length), Some(start)) => {
+                    Some(enclosing_length.checked_sub(start)?)
+                }
+                _ => None,
+            };
+            *window = Some((next_start, next_length));
+            Some(())
+        };
+        for step in self.address.as_ref()? {
+            match step {
+                AddressStep::Window {
+                    start,
+                    end,
+                    at,
+                    repeated,
+                } => {
+                    let start = (!repeated).then(|| known_unsigned(*at, *start)).flatten();
+                    let end = (!repeated).then(|| known_unsigned(*at, *end)).flatten();
+                    append_window(&mut window, start, end)?
+                }
+                AddressStep::ErasedWindow { .. } => append_window(&mut window, None, None)?,
+                AddressStep::ErasedElement { .. } => {
+                    window = None;
+                    result.push(Element);
+                }
+                AddressStep::Path(path, at) => {
+                    for segment in path {
+                        match segment {
+                            StructuralPathSegment::FixedRange { start, end } => {
+                                append_window(&mut window, Some(*start), Some(*end))?
+                            }
+                            StructuralPathSegment::FixedIndex(_)
+                            | StructuralPathSegment::RuntimeIndex { .. } => {
+                                let index = match segment {
+                                    StructuralPathSegment::FixedIndex(index) => Some(*index),
+                                    StructuralPathSegment::RuntimeIndex { index, .. } => {
+                                        known_unsigned((*at)?, *index)
+                                    }
+                                    _ => unreachable!(),
+                                };
+                                let (start, length) = window.take().unwrap_or((Some(0), None));
+                                if let (Some(index), Some(length)) = (index, length)
+                                    && index >= length
+                                {
+                                    return None;
+                                }
+                                result.push(match (start, index) {
+                                    (Some(start), Some(index)) => {
+                                        Exact(StructuralPathSegment::FixedIndex(
+                                            start.checked_add(index)?,
+                                        ))
+                                    }
+                                    _ => Element,
+                                });
+                            }
+                            StructuralPathSegment::Field(_)
+                            | StructuralPathSegment::Case(_)
+                            | StructuralPathSegment::RepresentationView { .. }
+                                if window.is_none() =>
+                            {
+                                result.push(Exact(segment.clone()))
+                            }
+                            _ => return None,
+                        }
+                    }
+                }
+            }
+        }
+        window.is_none().then_some(result)
+    }
+
+    pub fn then(&self, suffix: &Self) -> Self {
+        let mut composed = self.clone();
+        if self.native_enclosing_storage {
+            return self.clone();
+        }
+        if suffix.upgraded_mutability && suffix == &Self::upgraded() {
+            // Upgrading changes the access of this same captured payload.
+            // Preserve its original descriptor, index observations and window.
+            composed.upgraded_mutability = true;
+            return composed;
+        }
+        composed.native_enclosing_storage |= suffix.native_enclosing_storage;
+        composed.within_region_enclosing_storage |= suffix.within_region_enclosing_storage;
+        composed.resident_extent_view |= suffix.resident_extent_view;
+        composed.upgraded_mutability |= suffix.upgraded_mutability;
+        composed.descriptor = match (
+            self.original_descriptor_path(),
+            suffix.original_descriptor_path(),
+        ) {
+            (Some(prefix), Some(tail)) => match (&self.descriptor, &suffix.descriptor) {
+                (DescriptorPrefix::Open(_), DescriptorPrefix::Open(_)) => {
+                    DescriptorPrefix::Open(prefix.iter().chain(tail).cloned().collect())
+                }
+                (DescriptorPrefix::Open(_), DescriptorPrefix::Closed(_)) => {
+                    DescriptorPrefix::Closed(prefix.iter().chain(tail).cloned().collect())
+                }
+                (DescriptorPrefix::Closed(_), _) if tail.is_empty() => {
+                    DescriptorPrefix::Closed(prefix.to_vec())
+                }
+                _ => DescriptorPrefix::Unknown,
+            },
+            _ => DescriptorPrefix::Unknown,
+        };
+        composed.address =
+            self.address
+                .as_ref()
+                .zip(suffix.address.as_ref())
+                .and_then(|(prefix, suffix)| {
+                    let work = prefix.iter().chain(suffix).try_fold(0usize, |used, step| {
+                        used.checked_add(match step {
+                            AddressStep::Path(path, _) => path.len(),
+                            AddressStep::Window { .. }
+                            | AddressStep::ErasedElement { .. }
+                            | AddressStep::ErasedWindow { .. } => 1,
+                        })
+                    })?;
+                    if work > 4096 {
+                        return None;
+                    }
+                    let mut steps = prefix.to_vec();
+                    for step in suffix {
+                        if let AddressStep::Window { start, end, at, .. } = step {
+                            if let Some(AddressStep::Window {
+                                start: previous_start,
+                                end: previous_end,
+                                at: previous_at,
+                                repeated,
+                            }) = steps.last_mut()
+                                && (*previous_start, *previous_end, *previous_at) == (*start, *end, *at)
+                            {
+                                *repeated = true;
+                                continue;
+                            }
+                            if steps.iter().any(|prior| {
+                                matches!(prior, AddressStep::Window { at: previous, .. } if previous == at)
+                            })
+                            {
+                                return None;
+                            }
+                        }
+                        if let AddressStep::Path(path, Some(at)) = step
+                            && steps.iter().any(|prior| {
+                                let AddressStep::Path(previous, Some(before)) = prior else {
+                                    return false;
+                                };
+                                at == before && path.iter()
+                                    .filter_map(StructuralPathSegment::runtime_index)
+                                    .any(|selector| previous.iter().any(|segment| {
+                                        segment.runtime_index() == Some(selector)
+                                    }))
+                            })
+                        {
+                            return None;
+                        }
+                        if let AddressStep::Path(path, at) = step
+                            && let Some(AddressStep::Path(previous, captured)) =
+                                steps.last_mut()
+                            && (captured == at
+                                || captured.is_none()
+                                    && !previous
+                                        .iter()
+                                        .any(|segment| segment.runtime_index().is_some())
+                                || at.is_none()
+                                    && !path
+                                        .iter()
+                                        .any(|segment| segment.runtime_index().is_some()))
+                        {
+                            previous.extend_from_slice(path);
+                            *captured = (*captured).or(*at);
+                        } else {
+                            steps.push(step.clone());
+                        }
+                    }
+                    Some(steps)
+                });
+        composed.indirect |= suffix.indirect;
+        if composed.exact {
+            composed.path.extend_from_slice(&suffix.path);
+            composed.exact = suffix.exact;
+            composed.window = suffix.window;
+            composed.captured_at = suffix.captured_at;
+        }
+        if composed.address.as_ref().is_some_and(|steps| {
+            steps
+                .iter()
+                .any(|step| matches!(step, AddressStep::Window { repeated: true, .. }))
+        }) {
+            // A later pass can give the same instruction different bounds.
+            composed.captured_at = None;
+        }
+        composed
+    }
+}
+
+#[test]
+fn upgrading_a_view_preserves_its_captured_window_and_its_original_descriptor() {
+    let position = (semantic_vocabulary::BlockId::new(1).unwrap(), 2);
+    let start = ValueId::new(1).unwrap();
+    let end = ValueId::new(2).unwrap();
+    let field = terminal_psi::TerminalIdentityIndex(1);
+    let window =
+        Projection::new(&[StructuralPathSegment::Field(field)]).with_window(start, end, position);
+    let mut expected = window.clone();
+    expected.upgraded_mutability = true;
+    assert_eq!(window.then(&Projection::upgraded()), expected);
+}
+
+#[cfg(test)]
+#[test]
+fn exact_storage_projection_keeps_the_view_between_its_prefix_and_suffix() {
+    let prefix = StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex(31));
+    let view = StructuralPathSegment::RepresentationView {
+        structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+        stored_scalar: None,
+    };
+    let suffix = StructuralPathSegment::FixedIndex(3);
+    let projection = Projection::new(std::slice::from_ref(&prefix))
+        .then(&Projection::new(std::slice::from_ref(&view)))
+        .then(&Projection::new(std::slice::from_ref(&suffix)));
+    assert!(projection.exact);
+    assert!(!projection.indirect);
+    assert_eq!(projection.path, [prefix, view, suffix]);
+}
+
+#[derive(Clone)]
+pub struct Region {
+    pub root: Option<PlaceId>,
+    pub projection: Projection,
+}
+
+impl Region {
+    /// A logical write names its captured storage when retained. Alias
+    /// bounds may widen a case payload to its containing sum; that bound
+    /// remains the safe write footprint when the address was forgotten.
+    pub fn written_storage_path(&self) -> Vec<StructuralPathSegment> {
+        self.projection
+            .captured_storage_path()
+            .unwrap_or_else(|| self.projection.path.clone())
+    }
+
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.projection.indirect
+            || other.projection.indirect
+            || self.root.is_none()
+            || other.root.is_none()
+            || (self.root == other.root
+                && crate::structural_paths_may_overlap(
+                    &self.projection.path,
+                    &other.projection.path,
+                ))
+    }
+}
+
+pub fn resolve(aliases: &AliasSources, root: PlaceId, projection: Projection) -> Vec<Region> {
+    let mut result = Vec::new();
+    let mut pending = vec![(root, projection, BTreeSet::new())];
+    let mut expanded = BTreeSet::new();
+    while let Some((place, projection, mut visited)) = pending.pop() {
+        if !visited.insert(place) {
+            continue;
+        }
+        let key = (place, projection.clone());
+        if !expanded.insert(key) {
+            continue;
+        }
+        match aliases.get(&place) {
+            Some(sources) => {
+                for (source, prefix) in sources {
+                    pending.push((*source, prefix.then(&projection), visited.clone()));
+                }
+            }
+            None => result.push(Region {
+                root: Some(place),
+                projection,
+            }),
+        }
+    }
+    if result.is_empty() {
+        result.push(Region {
+            root: None,
+            projection: Projection::new(&[]),
+        });
+    }
+    result
+}
+fn fixed_path_within_extents(
+    bounds: Option<(
+        &[terminal_psi::StructuralTypeDeclaration],
+        semantic_vocabulary::StructuralTypeId,
+    )>,
+    path: &[StructuralPathSegment],
+) -> bool {
+    use terminal_psi::ReferenceOriginProjection;
+    let Some((types, root)) = bounds else {
+        return true;
+    };
+    let mut prefix = Vec::with_capacity(path.len());
+    for segment in path {
+        if let StructuralPathSegment::FixedIndex(index) = *segment
+            && !index_within_fixed_extent(Some((types, root)), &prefix, index)
+        {
+            return false;
+        }
+        prefix.push(match segment {
+            StructuralPathSegment::RuntimeIndex { .. } => ReferenceOriginProjection::Element,
+            other => ReferenceOriginProjection::Exact(other.clone()),
+        });
+    }
+    true
+}
+
+fn index_within_fixed_extent(
+    bounds: Option<(
+        &[terminal_psi::StructuralTypeDeclaration],
+        semantic_vocabulary::StructuralTypeId,
+    )>,
+    prefix: &[terminal_psi::ReferenceOriginProjection],
+    index: u64,
+) -> bool {
+    let Some((types, root)) = bounds else {
+        return true;
+    };
+    if let Some(collection_id) = crate::reference_origin_type(types.iter(), root, prefix) {
+        let mut current = collection_id;
+        for _ in 0..=types.len() {
+            let Some(collection) = crate::structural_declaration(types.iter(), current) else {
+                return true;
+            };
+            match collection.shape {
+                terminal_psi::StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                    ..
+                } => return index < length,
+                terminal_psi::StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. }
+                    | terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity },
+                ) => return index < capacity,
+                terminal_psi::StructuralTypeShape::Reference { referent, .. } => {
+                    current = referent;
+                }
+                _ => return true,
+            }
+        }
+        return true;
+    }
+    let exact: Option<Vec<StructuralPathSegment>> = prefix
+        .iter()
+        .map(|segment| match segment {
+            terminal_psi::ReferenceOriginProjection::Exact(step) => Some(step.clone()),
+            terminal_psi::ReferenceOriginProjection::Element => None,
+        })
+        .collect();
+    if let Some(exact) = exact
+        && let Some(field) = crate::runtime_structural_field(types.iter(), root, &exact)
+        && let Some(
+            terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. }
+            | terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity },
+        ) = field.field_type.byte_sequence_carrier()
+    {
+        return index < capacity;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests;

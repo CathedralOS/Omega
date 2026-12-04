@@ -23,7 +23,12 @@ impl<'a> super::super::Storage<'a> {
         {
             return false;
         }
-        let (Some(source), Some(live)) = (&call.from, &carrier.lifetime) else {
+        let (Some(source), Some(live)) = (
+            call.from.as_ref().and_then(
+                terminal_semantics::descriptor_results::DescriptorContentsQuery::exact_location,
+            ),
+            &carrier.lifetime,
+        ) else {
             return false;
         };
         let [
@@ -85,6 +90,104 @@ impl<'a> super::super::Storage<'a> {
             && parent.strictly_contains(&slot)
     }
 
+    /// A view stored in a field of a captured element lends its payload by
+    /// the permission the view itself holds, as `records` of the captured
+    /// `partitions[selected]` does. The captured element's exclusive loan
+    /// covers the field holding that view, not the payload behind it, so
+    /// the two loans name different storage. This recognizes the payload
+    /// loan by its formation: its descriptor is an inline field path
+    /// beneath a root the carrier's loan authorizes where the payload loan
+    /// forms. A reborrow of the carrier, such as the local
+    /// `output = @mutable partitions[..]`, may hold that root instead: it
+    /// lends the carrier's own storage, so it authorizes for the carrier.
+    pub(super) fn borrows_stored_view_through(
+        &self,
+        payload: &Formed,
+        carrier: &Formed,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+    ) -> bool {
+        use terminal_semantics::descriptor_lifetimes::DescriptorContentsStep;
+        if payload.invocation.is_some()
+            || payload.returned_by.is_some()
+            || payload.lender != Lender::Incoming
+            || !payload.permitted
+            || carrier.invocation.is_some()
+            || carrier.access != ReferenceAccess::Mutable
+            || carrier.obligation == payload.obligation
+        {
+            return false;
+        }
+        let Some(descriptor) = &payload.from else {
+            return false;
+        };
+        let inline = descriptor
+            .steps
+            .iter()
+            .take_while(|step| {
+                matches!(
+                    step,
+                    DescriptorContentsStep::Address(
+                        DescriptorPathSegment::Field(_)
+                            | DescriptorPathSegment::Case(_)
+                            | DescriptorPathSegment::FixedIndex(_)
+                    )
+                )
+            })
+            .count();
+        // The slot lies in the carrier's own storage, and nothing but the
+        // selection of the view's element follows it.
+        if inline == 0
+            || !descriptor.steps[inline..]
+                .iter()
+                .all(|step| matches!(step, DescriptorContentsStep::Element { .. }))
+        {
+            return false;
+        }
+        let Ok(structural_type) = self.root_type(descriptor.root, Construct::Machine) else {
+            return false;
+        };
+        let slot = descriptor.steps[..inline]
+            .iter()
+            .filter_map(|step| match step {
+                DescriptorContentsStep::Address(segment) => Some(*segment),
+                DescriptorContentsStep::Element { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        if !terminal_semantics::descriptor_lifetimes::descriptor_location_type(
+            self.types,
+            structural_type,
+            &slot,
+        )
+        .and_then(|slot| self.declaration(slot, Construct::Machine).ok())
+        .is_some_and(|slot| slot.shape.is_view_descriptor())
+        {
+            return false;
+        }
+        let holder = DescriptorLocation::whole(descriptor.root);
+        let holds = |loan: &Formed| {
+            loan.lifetime.as_ref().is_some_and(|live| {
+                live.authorized
+                    .get(&payload.at)
+                    .is_some_and(|names| names.contains(&holder))
+                    && live
+                        .surviving
+                        .get(&payload.at)
+                        .is_some_and(|names| names.contains(&holder))
+            })
+        };
+        holds(carrier)
+            || formed.iter().any(|reborrow| {
+                reborrow.invocation.is_none()
+                    && reborrow.access == ReferenceAccess::Mutable
+                    && reborrow.obligation != payload.obligation
+                    && holds(reborrow)
+                    && self
+                        .descends(reborrow, carrier, formed, by_obligation)
+                        .unwrap_or(false)
+            })
+    }
+
     pub(in crate::storage::places) fn borrowed_resource(
         &self,
         parameter: &terminal_psi::StructuralParameterDeclaration,
@@ -122,7 +225,11 @@ impl<'a> super::super::Storage<'a> {
                     root: raw.root,
                     segments: raw.segments[..position].to_vec(),
                 };
-                let mut captured = self.capture_payload(references, &prefix, at, concerns)?;
+                let prefix_path = path.get(..position).ok_or_else(|| {
+                    self.foreign(concerns, "indexed borrow lost its canonical source path")
+                })?;
+                let mut captured =
+                    self.capture_payload(references, &prefix, prefix_path, at, concerns)?;
                 if captured.exact && matches!(captured.region, LoanRegion::Storage(_)) {
                     if path.len() != raw.segments.len() {
                         return Err(
@@ -147,7 +254,7 @@ impl<'a> super::super::Storage<'a> {
             }
             return self.storage_loan_region(references, raw, at, concerns);
         }
-        self.capture_payload(references, raw, at, concerns)
+        self.capture_payload(references, raw, path, at, concerns)
             .map(|capture| capture.region)
     }
 
@@ -155,17 +262,25 @@ impl<'a> super::super::Storage<'a> {
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
         raw: &super::super::Lineage,
+        path: &[terminal_psi::StructuralPathSegment],
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
         concerns: Construct,
     ) -> Checked<PayloadCapture> {
         use terminal_semantics::descriptor_results::{
-            DescriptorCallOrigin, DescriptorSourceOrigin,
+            DescriptorCallOrigin, DescriptorSourceOrigin, descriptor_contents_query,
         };
-        let location = raw.descriptor_location().ok_or_else(|| {
+        let query = descriptor_contents_query(
+            self.types,
+            raw.root,
+            self.root_type(raw.root, concerns)?,
+            path,
+            None,
+        )
+        .ok_or_else(|| {
             self.unsupported(concerns, "view loan has no exact descriptor coordinate")
         })?;
         let origins = references
-            .try_symbolic_source_origins(self.machine, at, &location)
+            .try_symbolic_contents_origins(self.machine, at, &query)
             .map_err(|detail| self.unsupported(concerns, &detail))?;
         if origins.is_empty() {
             return Err(
@@ -194,6 +309,12 @@ impl<'a> super::super::Storage<'a> {
             .iter()
             .all(|source| matches!(source, DescriptorSourceOrigin::Provider(_)))
         {
+            let location = query.exact_location().ok_or_else(|| {
+                self.unsupported(
+                    concerns,
+                    "provider payload has no exact descriptor coordinate",
+                )
+            })?;
             return self
                 .provider_permission(
                     references,
@@ -244,8 +365,10 @@ impl<'a> super::super::Storage<'a> {
                     if matches!(origin, DescriptorSourceOrigin::OwnerBacking(_)) {
                         exact = false;
                     }
-                    if let DescriptorSourceOrigin::IncomingContents { projection, .. } = &origin {
-                        exact &= projection.captured_storage_path().is_some();
+                    if let DescriptorSourceOrigin::IncomingContents { query, projection } = &origin
+                    {
+                        exact &= query.exact_location().is_some()
+                            && projection.captured_storage_path().is_some();
                     }
                     Backing::direct(self.incoming_view_backing(&origin, concerns)?)
                 }
@@ -459,9 +582,12 @@ impl<'a> super::super::Storage<'a> {
     ) -> Checked<(
         Option<Lender>,
         Option<ReferenceAccess>,
-        Option<terminal_semantics::descriptor_lifetimes::DescriptorLocation>,
+        Option<terminal_semantics::descriptor_results::DescriptorContentsQuery>,
         bool,
     )> {
+        use terminal_semantics::descriptor_results::{
+            DescriptorContentsQuery, descriptor_contents_query,
+        };
         let permitted = if let StructuralPlaceKind::ByteSequenceLiteral {
             structural_type, ..
         } = self.root_kind(raw.root, concerns)?
@@ -513,17 +639,20 @@ impl<'a> super::super::Storage<'a> {
                     )
                 })?
             };
-            return Ok((
+            let query = descriptor_contents_query(
+                self.types,
+                raw.root,
+                self.root_type(raw.root, concerns)?,
+                path,
                 None,
-                reference_access(parent),
-                Some(raw.descriptor_location().ok_or_else(|| {
-                    self.unsupported(
-                        concerns,
-                        "view payload loan has no exact authorizing descriptor",
-                    )
-                })?),
-                permitted,
-            ));
+            )
+            .ok_or_else(|| {
+                self.unsupported(
+                    concerns,
+                    "view payload loan has no exact authorizing descriptor",
+                )
+            })?;
+            return Ok((None, reference_access(parent), Some(query), permitted));
         }
         let element = terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
             self.types,
@@ -555,17 +684,23 @@ impl<'a> super::super::Storage<'a> {
                     self.unsupported(concerns, "view element has no source permission")
                 })?
             };
+            let location = descriptor.descriptor_location().ok_or_else(|| {
+                self.unsupported(concerns, "view element has no exact authorizing descriptor")
+            })?;
             return Ok((
                 None,
                 reference_access(parent),
-                Some(descriptor.descriptor_location().ok_or_else(|| {
-                    self.unsupported(concerns, "view element has no exact authorizing descriptor")
-                })?),
+                Some(DescriptorContentsQuery::from_location(&location)),
                 permitted,
             ));
         }
         if let Some((parent, _, descriptor)) = self.reference_parent(raw, concerns)? {
-            return Ok((None, reference_access(parent), Some(descriptor), permitted));
+            return Ok((
+                None,
+                reference_access(parent),
+                Some(DescriptorContentsQuery::from_location(&descriptor)),
+                permitted,
+            ));
         }
         if let Some(parent) = self.incoming(raw.root) {
             if matches!(
@@ -575,11 +710,11 @@ impl<'a> super::super::Storage<'a> {
                 return Ok((
                     None,
                     reference_access(parent),
-                    Some(
-                        terminal_semantics::descriptor_lifetimes::DescriptorLocation::whole(
+                    Some(DescriptorContentsQuery::from_location(
+                        &terminal_semantics::descriptor_lifetimes::DescriptorLocation::whole(
                             raw.root,
                         ),
-                    ),
+                    )),
                     permitted,
                 ));
             }

@@ -23,7 +23,7 @@ machine exercise() reaches Magnitude + Offset crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 machine entry_start() reaches Magnitude + Offset crashes? Trap {

@@ -1,6 +1,6 @@
 use windows_filesystem_paths.omg as codec;
 
-machine main() crashes? Trap {
+machine main() crashes? Trap terminates? {
     let mutable input: [u8; 32770];
     input[0] = 92;
     input[1] = 92;
@@ -23,10 +23,10 @@ machine main() crashes? Trap {
         true -> extra(@input, @mutable output),
         false -> bad()
     }
-    machine fill(input: @mutable [u8; 32770], position: u64) {
+    machine fill(input: @mutable [u8; 32770], position: u64) terminates? {
         transition position < 32765 { true -> byte(input, position), false -> done() }
     }
-    machine byte(input: @mutable [u8; 32770], position: u64) requires position < 32765 {
+    machine byte(input: @mutable [u8; 32770], position: u64) requires position < 32765 terminates? {
         input[position] = component(position);
         transition { _ -> fill(input, position + 1) }
     }

@@ -1,7 +1,6 @@
 impl crate::source_state::TypedTrees {
-    /// Land a static scalar at its binder's carrier before either describing
-    /// or specializing the application. Names arrive already resolved; only
-    /// the canonical value codec, never a rendered decimal name, supplies a value.
+    /// Lands a static scalar in its parameter's type before describing or
+    /// specializing an application, reading values only from the canonical codec.
     pub fn prepare_callable_scalar_argument(
         &self,
         primitive: crate::source_state::types::PrimitiveType,
@@ -10,10 +9,8 @@ impl crate::source_state::TypedTrees {
         self.prepare_callable_scalar_argument_in(primitive, None, argument)
     }
 
-    /// Like [`Self::prepare_callable_scalar_argument`], preserving the exact
-    /// declared carrier (including any domain qualifications) so a named
-    /// constant must match that carrier and a bare literal cannot silently
-    /// enter a domain without checked evaluation.
+    /// Like [`Self::prepare_callable_scalar_argument`], preserving domain
+    /// qualifications so named constants match and bare literals cannot bypass checks.
     pub fn prepare_callable_scalar_argument_for_carrier(
         &self,
         carrier: crate::source_state::types::TypeReferenceHandle,
@@ -131,6 +128,13 @@ impl crate::source_state::TypedTrees {
                     if let ExpressionNode::Boolean(value) = self.expression_table.expression(*value)
                     {
                         Some(CanonicalConstValue::boolean(*value))
+                    } else if !has_declared_domains {
+                        expected_carrier
+                            .and_then(|carrier| {
+                                self.decode_closed_const_aggregate_expression(carrier, *value)
+                                    .ok()
+                            })
+                            .and_then(|decoded| CanonicalConstValue::from_decoded(&decoded, ""))
                     } else {
                         None
                     }
@@ -168,7 +172,7 @@ impl crate::source_state::TypedTrees {
         }
     }
 
-    /// The checked scalar value at a callable binder's declared carrier.
+    /// Returns the checked scalar value in its parameter's declared type.
     pub fn callable_scalar_value(
         &self,
         primitive: crate::source_state::types::PrimitiveType,
@@ -191,8 +195,8 @@ impl crate::source_state::TypedTrees {
         }
     }
 
-    /// The ordinary schema of a const operation-record parameter. This does
-    /// not admit its construction or provide callable refinement evidence.
+    /// Returns the schema of a const operation-record parameter without checking
+    /// construction or callable refinement.
     pub fn static_record_schema(
         &self,
         reference: crate::source_state::types::TypeReferenceHandle,
@@ -212,9 +216,8 @@ impl crate::source_state::TypedTrees {
         )
     }
 
-    /// The one canonical callable atom producer. Both named operation-record
-    /// fields and retained machine values supply the same exact code, static
-    /// application and requirement coordinates here.
+    /// Builds a canonical callable atom from its declaration, static application,
+    /// and optional requirement identity.
     pub fn canonical_callable_selection_value(
         &self,
         selected: &crate::source_state::expression::StaticMachineArgument,
@@ -280,9 +283,8 @@ impl crate::source_state::TypedTrees {
         )
     }
 
-    /// Read an existing checked machine-value selection as a canonical atom.
-    /// Its stored requirement is checked through its exact source row; encoding
-    /// the identity neither forms a new descriptor nor supplies refinement.
+    /// Encodes an existing checked machine value as a canonical atom after
+    /// verifying its stored requirement row.
     pub fn canonical_static_callable_value(
         &self,
         value: &crate::source_state::callable_values::MachineValue,
@@ -357,8 +359,8 @@ impl crate::source_state::TypedTrees {
             )
     }
 
-    /// Decode a closed struct literal expression (such as `Configuration { minimum: 7 }`)
-    /// into its canonical static aggregate value in `declared_type`.
+    /// Decodes a closed struct literal (such as `Configuration { minimum: 7 }`)
+    /// into its canonical static value in `declared_type`.
     fn canonical_struct_literal_value(
         &self,
         declared_type: crate::source_state::types::TypeReferenceHandle,
@@ -375,11 +377,36 @@ impl crate::source_state::TypedTrees {
         expression: crate::source_state::expression::ExpressionHandle,
     ) -> Result<application_identity::const_value::DecodedCanonicalConstValue, &'static str> {
         use crate::source_state::expression::ExpressionNode;
-        use crate::source_state::types::PrimitiveType;
+        use crate::source_state::types::{PrimitiveType, TypeReferenceNode};
         use application_identity::const_value::DecodedCanonicalConstValue;
 
         if !self.expression_table.expression_is_valid(expression) {
             return Err("a static aggregate lost its expression");
+        }
+        // Resolve closed field (`CONFIG.minimum`) and array element (`ARR[1]`) projections.
+        if let ExpressionNode::Member(member) = self.expression_table.expression(expression) {
+            let receiver = self.decode_closed_const_untyped(member.receiver)?;
+            let DecodedCanonicalConstValue::Record { fields, .. } = receiver else {
+                return Err("a static field projection requires a closed record value");
+            };
+            let field_name = member.member.as_str();
+            let (_, value) = fields
+                .into_iter()
+                .find(|(name, _)| name == field_name)
+                .ok_or("a static field projection names an absent field")?;
+            return self.verify_decoded_const_carrier(declared_type, value);
+        }
+        if let ExpressionNode::Indexed(indexed) = self.expression_table.expression(expression) {
+            let receiver = self.decode_closed_const_untyped(indexed.collection)?;
+            let DecodedCanonicalConstValue::Array { values, .. } = receiver else {
+                return Err("a static element projection requires a closed array value");
+            };
+            let index = self.decode_closed_const_index(indexed.index)?;
+            let value = values
+                .into_iter()
+                .nth(index)
+                .ok_or("a static element projection is outside the declared array extent")?;
+            return self.verify_decoded_const_carrier(declared_type, value);
         }
         if let Some(primitive) = self.primitive_type_reference(declared_type) {
             return match self.expression_table.expression(expression) {
@@ -403,12 +430,70 @@ impl crate::source_state::TypedTrees {
                     let canonical =
                         crate::source_state::canonical_const_declaration_value(self, path.symbol)
                             .ok_or("a static aggregate field constant has no evaluated value")?;
-                    canonical
+                    let decoded = canonical
                         .decode_encoding()
-                        .ok_or("a static aggregate field constant has a malformed encoding")
+                        .ok_or("a static aggregate field constant has a malformed encoding")?;
+                    self.verify_decoded_const_carrier(declared_type, decoded)
+                }
+                ExpressionNode::Binary(_) => {
+                    let landed_type = primitive
+                        .computational_integer()
+                        .ok_or("an integer expression requires an integer carrier")?;
+                    let value = self.eval_closed_const_integer(expression)?;
+                    if !landed_type.admits(&value) {
+                        return Err("a static integer expression is outside its declared carrier");
+                    }
+                    Ok(DecodedCanonicalConstValue::Integer {
+                        integer_type: landed_type,
+                        value,
+                    })
                 }
                 _ => Err("a static aggregate field requires a closed value"),
             };
+        }
+        if let ExpressionNode::Name(path) = self.expression_table.expression(expression)
+            && path.symbol.is_valid()
+            && !path.static_application.is_valid()
+            && let Some(declaration) = self.const_declaration_by_symbol(path.symbol)
+        {
+            if self.normalized_type_identity(declaration.declared_type)
+                != self.normalized_type_identity(declared_type)
+            {
+                return Err("a static aggregate constant has another declared carrier");
+            }
+            let canonical =
+                crate::source_state::canonical_const_declaration_value(self, declaration.symbol)
+                    .ok_or("a static aggregate constant has no evaluated value")?;
+            return canonical
+                .decode_encoding()
+                .ok_or("a static aggregate constant has a malformed encoding");
+        }
+        let unwrapped = self
+            .unwrapped_type_reference(declared_type)
+            .ok_or("a static aggregate lost its declared carrier")?;
+        if let TypeReferenceNode::FixedArray { element_type, .. } =
+            *self.type_reference_node(unwrapped)
+        {
+            let ExpressionNode::ArrayLiteral(elements) =
+                self.expression_table.expression(expression)
+            else {
+                return Err("a static array requires a closed array literal");
+            };
+            let expected_len = self
+                .closed_fixed_array_length(unwrapped)
+                .ok_or("a static array carrier has no closed extent")?;
+            let handles = self.expression_table.expression_handles(*elements);
+            if handles.len() != expected_len {
+                return Err("a static array literal does not match its declared extent");
+            }
+            let mut values = Vec::with_capacity(handles.len());
+            for &element in handles {
+                values.push(self.decode_closed_const_aggregate_expression(element_type, element)?);
+            }
+            return Ok(DecodedCanonicalConstValue::Array {
+                type_name: self.display_type_reference(unwrapped),
+                values,
+            });
         }
         let ExpressionNode::StructLiteral(literal) = self.expression_table.expression(expression)
         else {
@@ -417,9 +502,6 @@ impl crate::source_state::TypedTrees {
         if literal.case_symbol.is_some() {
             return Err("variant struct literal is not supported as an anonymous static record");
         }
-        let unwrapped = self
-            .unwrapped_type_reference(declared_type)
-            .ok_or("a static aggregate lost its declared carrier")?;
         let definition = self
             .closed_data_definition(unwrapped)
             .or_else(|| {
@@ -460,8 +542,293 @@ impl crate::source_state::TypedTrees {
         })
     }
 
-    /// Retain every field of an already evaluated aggregate value. The source
-    /// constant's declared carrier, rather than its display name, owns typing.
+    fn verify_decoded_const_carrier(
+        &self,
+        declared_type: crate::source_state::types::TypeReferenceHandle,
+        value: application_identity::const_value::DecodedCanonicalConstValue,
+    ) -> Result<application_identity::const_value::DecodedCanonicalConstValue, &'static str> {
+        use crate::source_state::types::{PrimitiveType, TypeReferenceNode};
+        use application_identity::const_value::DecodedCanonicalConstValue;
+        if let Some(primitive) = self.primitive_type_reference(declared_type) {
+            return match value {
+                DecodedCanonicalConstValue::Integer {
+                    integer_type,
+                    value,
+                } if primitive.computational_integer() == Some(integer_type) => {
+                    Ok(DecodedCanonicalConstValue::Integer {
+                        integer_type,
+                        value,
+                    })
+                }
+                DecodedCanonicalConstValue::Boolean(flag) if primitive == PrimitiveType::Bool => {
+                    Ok(DecodedCanonicalConstValue::Boolean(flag))
+                }
+                _ => Err("a projected static value does not match its declared carrier"),
+            };
+        }
+        let unwrapped = self
+            .unwrapped_type_reference(declared_type)
+            .ok_or("a projected static value lost its declared carrier")?;
+        if let TypeReferenceNode::FixedArray { element_type, .. } =
+            *self.type_reference_node(unwrapped)
+        {
+            let expected_len = self
+                .closed_fixed_array_length(unwrapped)
+                .ok_or("a projected static array carrier has no closed extent")?;
+            let DecodedCanonicalConstValue::Array { values, .. } = value else {
+                return Err("a projected static value is not an array");
+            };
+            if values.len() != expected_len {
+                return Err("a projected static array does not match its declared extent");
+            }
+            let mut checked = Vec::with_capacity(values.len());
+            for element in values {
+                checked.push(self.verify_decoded_const_carrier(element_type, element)?);
+            }
+            return Ok(DecodedCanonicalConstValue::Array {
+                type_name: self.display_type_reference(unwrapped),
+                values: checked,
+            });
+        }
+        if let Some(definition) = self.closed_data_definition(unwrapped).or_else(|| {
+            self.type_reference_node(unwrapped)
+                .as_named_symbol()
+                .and_then(|symbol| self.data_definition_by_symbol(symbol))
+        }) {
+            let DecodedCanonicalConstValue::Record { type_name, fields } = value else {
+                return Err("a projected static value is not a record");
+            };
+            if type_name != definition.name.as_str() {
+                return Err("a projected static record has another declared carrier");
+            }
+            return Ok(DecodedCanonicalConstValue::Record { type_name, fields });
+        }
+        Err("a projected static value has an unsupported carrier")
+    }
+
+    fn decode_closed_const_untyped(
+        &self,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> Result<application_identity::const_value::DecodedCanonicalConstValue, &'static str> {
+        use crate::source_state::expression::ExpressionNode;
+        use application_identity::const_value::DecodedCanonicalConstValue;
+
+        if !self.expression_table.expression_is_valid(expression) {
+            return Err("a static projection lost its receiver expression");
+        }
+        match self.expression_table.expression(expression) {
+            ExpressionNode::Name(path) if path.symbol.is_valid() => {
+                let canonical =
+                    crate::source_state::canonical_const_declaration_value(self, path.symbol)
+                        .ok_or("a static projection receiver constant has no evaluated value")?;
+                canonical
+                    .decode_encoding()
+                    .ok_or("a static projection receiver constant has a malformed encoding")
+            }
+            ExpressionNode::Member(member) => {
+                let receiver = self.decode_closed_const_untyped(member.receiver)?;
+                let DecodedCanonicalConstValue::Record { fields, .. } = receiver else {
+                    return Err("a static field projection requires a closed record value");
+                };
+                let field_name = member.member.as_str();
+                fields
+                    .into_iter()
+                    .find(|(name, _)| name == field_name)
+                    .map(|(_, value)| value)
+                    .ok_or("a static field projection names an absent field")
+            }
+            ExpressionNode::Indexed(indexed) => {
+                let receiver = self.decode_closed_const_untyped(indexed.collection)?;
+                let DecodedCanonicalConstValue::Array { values, .. } = receiver else {
+                    return Err("a static element projection requires a closed array value");
+                };
+                let index = self.decode_closed_const_index(indexed.index)?;
+                values
+                    .into_iter()
+                    .nth(index)
+                    .ok_or("a static element projection is outside the declared array extent")
+            }
+            ExpressionNode::StructLiteral(literal) if literal.case_symbol.is_none() => {
+                let carrier = if literal.application_type.is_valid() {
+                    literal.application_type
+                } else {
+                    self.type_reference_table
+                        .find_named_type_reference(literal.type_symbol)
+                        .ok_or("a static struct literal has no retained carrier")?
+                };
+                self.decode_closed_const_aggregate_expression(carrier, expression)
+            }
+            ExpressionNode::ArrayLiteral(elements) => {
+                let carrier = self
+                    .expression_table
+                    .constructed_value_type_reference(expression);
+                if carrier.is_valid() && self.type_reference_table.contains_type_reference(carrier)
+                {
+                    return self.decode_closed_const_aggregate_expression(carrier, expression);
+                }
+                let handles = self.expression_table.expression_handles(*elements);
+                let mut values = Vec::with_capacity(handles.len());
+                for &element in handles {
+                    values.push(self.decode_closed_const_untyped(element)?);
+                }
+                Ok(DecodedCanonicalConstValue::Array {
+                    type_name: String::new(),
+                    values,
+                })
+            }
+            ExpressionNode::Integer(literal) => {
+                let landed_type = literal
+                    .landing()
+                    .map(|l| l.landed_type)
+                    .ok_or("an unlanded integer has no static carrier")?;
+                let value = literal
+                    .value_bignum()
+                    .ok_or("a static integer has no value")?;
+                Ok(DecodedCanonicalConstValue::Integer {
+                    integer_type: landed_type,
+                    value,
+                })
+            }
+            ExpressionNode::Boolean(flag) => Ok(DecodedCanonicalConstValue::Boolean(*flag)),
+            _ => Err("a static projection requires a closed constant expression"),
+        }
+    }
+
+    fn decode_closed_const_index(
+        &self,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> Result<usize, &'static str> {
+        let value = self.eval_closed_const_integer(expression)?;
+        value
+            .to_u64()
+            .and_then(|v| usize::try_from(v).ok())
+            .ok_or("a static array index must be a non-negative integer")
+    }
+
+    fn eval_closed_const_integer(
+        &self,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> Result<bignum::BigInt, &'static str> {
+        use crate::source_state::const_integer::ExactInteger;
+        use crate::source_state::expression::ExpressionNode;
+        use application_identity::const_value::DecodedCanonicalConstValue;
+        use numerics::arithmetic::ArithmeticDomain;
+
+        if !self.expression_table.expression_is_valid(expression) {
+            return Err("a static integer expression is invalid");
+        }
+        match self.expression_table.expression(expression) {
+            ExpressionNode::Integer(literal) => literal
+                .value_bignum()
+                .ok_or("a static integer literal has no value"),
+            ExpressionNode::Name(path) if path.symbol.is_valid() => {
+                let canonical =
+                    crate::source_state::canonical_const_declaration_value(self, path.symbol)
+                        .ok_or("a static integer constant has no evaluated value")?;
+                match canonical
+                    .decode_encoding()
+                    .ok_or("a static integer constant has a malformed encoding")?
+                {
+                    DecodedCanonicalConstValue::Integer { value, .. } => Ok(value),
+                    _ => Err("a static integer constant is not an integer"),
+                }
+            }
+            ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
+                match self.decode_closed_const_untyped(expression)? {
+                    DecodedCanonicalConstValue::Integer { value, .. } => Ok(value),
+                    _ => Err("a projected static integer is not an integer"),
+                }
+            }
+            ExpressionNode::Binary(binary)
+                if binary.policy == ArithmeticDomain::Exact
+                    && matches!(
+                        binary.operator,
+                        crate::source_state::expression::BinaryOperator::Add
+                            | crate::source_state::expression::BinaryOperator::Subtract
+                            | crate::source_state::expression::BinaryOperator::Multiply
+                            | crate::source_state::expression::BinaryOperator::Divide
+                            | crate::source_state::expression::BinaryOperator::Modulo
+                    ) =>
+            {
+                let (left_val, left_landing) =
+                    self.eval_closed_const_integer_with_landing(binary.left)?;
+                let (right_val, right_landing) =
+                    self.eval_closed_const_integer_with_landing(binary.right)?;
+                match crate::source_state::const_integer::apply(
+                    binary.operator,
+                    (left_val, left_landing),
+                    (right_val, right_landing),
+                ) {
+                    ExactInteger::Value { value, .. } => Ok(value),
+                    ExactInteger::Undecided | ExactInteger::Refused(_) => {
+                        Err("a static integer expression has no exact value")
+                    }
+                }
+            }
+            _ => Err("a static integer expression requires a closed value"),
+        }
+    }
+
+    fn eval_closed_const_integer_with_landing(
+        &self,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> Result<(bignum::BigInt, Option<numeric_literals::IntegerLanding>), &'static str> {
+        use crate::source_state::expression::ExpressionNode;
+        use application_identity::const_value::DecodedCanonicalConstValue;
+        use numeric_literals::IntegerLanding;
+        use numerics::arithmetic::ArithmeticDomain;
+
+        if !self.expression_table.expression_is_valid(expression) {
+            return Err("a static integer expression is invalid");
+        }
+        match self.expression_table.expression(expression) {
+            ExpressionNode::Integer(literal) => Ok((
+                literal
+                    .value_bignum()
+                    .ok_or("a static integer literal has no value")?,
+                literal.landing(),
+            )),
+            ExpressionNode::Name(path) if path.symbol.is_valid() => {
+                let canonical =
+                    crate::source_state::canonical_const_declaration_value(self, path.symbol)
+                        .ok_or("a static integer constant has no evaluated value")?;
+                match canonical
+                    .decode_encoding()
+                    .ok_or("a static integer constant has a malformed encoding")?
+                {
+                    DecodedCanonicalConstValue::Integer {
+                        integer_type,
+                        value,
+                    } => Ok((
+                        value,
+                        Some(IntegerLanding {
+                            landed_type: integer_type,
+                            domain: ArithmeticDomain::Exact,
+                        }),
+                    )),
+                    _ => Err("a static integer constant is not an integer"),
+                }
+            }
+            ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
+                match self.decode_closed_const_untyped(expression)? {
+                    DecodedCanonicalConstValue::Integer {
+                        integer_type,
+                        value,
+                    } => Ok((
+                        value,
+                        Some(IntegerLanding {
+                            landed_type: integer_type,
+                            domain: ArithmeticDomain::Exact,
+                        }),
+                    )),
+                    _ => Err("a projected static integer is not an integer"),
+                }
+            }
+            _ => Ok((self.eval_closed_const_integer(expression)?, None)),
+        }
+    }
+
+    /// Encodes an evaluated aggregate argument using the constant's declared type.
     pub fn canonical_aggregate_argument(
         &self,
         declared_type: crate::source_state::types::TypeReferenceHandle,
@@ -513,9 +880,8 @@ impl crate::source_state::TypedTrees {
         Ok(value)
     }
 
-    /// Describe the resulting named record value in schema declaration order.
-    /// Construction and member refinement remain with ordinary source checking;
-    /// the canonical value retains the exact selections instead of its alias.
+    /// Encodes a named operation-record value in schema field order, retaining
+    /// concrete selections rather than aliases.
     pub fn canonical_operation_record_value(
         &self,
         symbol: symbols::SymbolHandle,
@@ -529,9 +895,8 @@ impl crate::source_state::TypedTrees {
         .map_err(|_| "a canonical operation record lost its finite selected-value identity")
     }
 
-    /// Like `canonical_operation_record_value`, for an invocation-scoped module
-    /// whose declarations may live in an anonymous source with no package or
-    /// toolchain owner.
+    /// Like `canonical_operation_record_value`, for invocation-scoped modules
+    /// whose declarations may live in an anonymous source.
     pub fn invocation_operation_record_value(
         &self,
         symbol: symbols::SymbolHandle,
@@ -549,8 +914,7 @@ impl crate::source_state::TypedTrees {
         .map_err(|_| "a canonical operation record lost its finite selected-value identity")
     }
 
-    /// Describe either a named implementation or a boundary-slot view of an
-    /// inherited ordinary parent as one canonical static record value.
+    /// Encodes a named implementation or boundary-slot view as one static record value.
     pub fn canonical_static_record_target_value(
         &self,
         target: crate::source_state::trait_definition::StaticRecordTarget,
@@ -567,9 +931,8 @@ impl crate::source_state::TypedTrees {
         }
     }
 
-    /// Like `canonical_static_record_target_value`, for Stage 04 preparation
-    /// and invocation-scoped modules whose implementations may live in an
-    /// anonymous source before publication mode is selected.
+    /// Like `canonical_static_record_target_value`, for Stage 04 preparation and
+    /// invocation-scoped modules before publication mode is chosen.
     pub fn invocation_static_record_target_value(
         &self,
         target: crate::source_state::trait_definition::StaticRecordTarget,
@@ -586,9 +949,8 @@ impl crate::source_state::TypedTrees {
         }
     }
 
-    /// Describe a boundary-slot view as a canonical static operation-record
-    /// value whose identity is `(boundary_slot, parent_application, member_mapping)`.
-    /// The selected provider is never part of this identity.
+    /// Encodes a boundary-slot view by `(boundary_slot, parent_application, member_mapping)`'s
+    /// identity; the selected provider is excluded.
     pub fn canonical_boundary_slot_view_value(
         &self,
         slot: symbols::SymbolHandle,
@@ -785,9 +1147,8 @@ impl crate::source_state::TypedTrees {
         .ok_or("a canonical operation record exceeds the admitted static value profile")
     }
 
-    /// Form the declaration's complete supported tuple without requesting an
-    /// executable instance. The generic type node retains the selected owner
-    /// and arguments in that owner's exact binder order, including landed values.
+    /// Builds the declaration's static argument tuple in binder order without
+    /// instantiating an executable machine.
     pub(crate) fn prepare_callable_operand_application(
         &mut self,
         selected: &crate::source_state::expression::StaticMachineArgument,

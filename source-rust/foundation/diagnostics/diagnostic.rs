@@ -19,7 +19,8 @@ pub use refusal_kind::{
     ResolutionRefusalKind, TypingRefusalKind,
 };
 pub use text::{
-    WriteDiagnosticList, write_bounded_diagnostics, write_diagnostics, write_one_diagnostic,
+    WriteDiagnosticList, display_diagnostic_path, write_bounded_diagnostics, write_diagnostics,
+    write_full_diagnostic, write_one_diagnostic,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

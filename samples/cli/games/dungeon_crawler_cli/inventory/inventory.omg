@@ -15,7 +15,7 @@ machine add_reward(
     inventory_system: @mutable InventorySystem,
     inventory: @mutable |items|::Inventory,
     reward: |rewards|::Reward
-) {
+) terminates? {
     transition reward.kind {
         |rewards|::RewardKind::None -> {},
         |rewards|::RewardKind::Gold -> add_gold(inventory_system, inventory, reward.gold),
@@ -28,7 +28,7 @@ machine add_reward(
         inventory_system: @mutable InventorySystem,
         inventory: @mutable |items|::Inventory,
         amount: u32 in |numeric_policy|::Wrapping
-    ) {
+    ) terminates? {
         inventory_system_add_gold(inventory, amount);
     }
 
@@ -36,7 +36,7 @@ machine add_reward(
         inventory_system: @mutable InventorySystem,
         inventory: @mutable |items|::Inventory,
         kind: |items|::ItemKind
-    ) {
+    ) terminates? {
         inventory_system_add_item(inventory_system, inventory, kind);
     }
 
@@ -44,7 +44,7 @@ machine add_reward(
         inventory_system: @mutable InventorySystem,
         inventory: @mutable |items|::Inventory,
         reward: |rewards|::Reward
-    ) {
+    ) terminates? {
         inventory_system_add_gold(inventory, reward.gold);
         inventory_system_add_item(inventory_system, inventory, reward.item);
     }
@@ -59,7 +59,7 @@ machine inventory_system_add_item(
     inventory_system: @mutable InventorySystem,
     inventory: @mutable |items|::Inventory,
     kind: |items|::ItemKind
-) {
+) terminates? {
     // Sentinel search: an index past the 32-slot capacity means "not found".
     // (Optional<T> case payloads are not used here yet; the old
     // `Optional<u64>` + `is_some()`/`unwrap()` spelling resolved to NOTHING and
@@ -77,7 +77,7 @@ machine inventory_system_add_item(
         inventory: @mutable |items|::Inventory,
         kind: |items|::ItemKind,
         index: u64 in |numeric_policy|::Wrapping
-    ) {
+    ) terminates? {
         transition index < 32 {
             true -> increment_item(inventory_system, @mutable inventory.items[index as - |numeric_policy|::Wrapping], 1u32 as + |numeric_policy|::Wrapping),
             false -> append_item(inventory_system, inventory, kind)
@@ -88,7 +88,7 @@ machine inventory_system_add_item(
         inventory_system: @mutable InventorySystem,
         inventory: @mutable |items|::Inventory,
         kind: |items|::ItemKind
-    ) {
+    ) terminates? {
         inventory_system_append_item(inventory, kind);
     }
 
@@ -96,7 +96,7 @@ machine inventory_system_add_item(
         inventory_system: @mutable InventorySystem,
         item: @mutable |items|::InventoryItem,
         amount: u32 in |numeric_policy|::Wrapping
-    ) {
+    ) terminates? {
         inventory_system_increment_item(item, amount);
     }
 }
@@ -123,7 +123,7 @@ machine find_item(
     inventory_system: @mutable InventorySystem,
     inventory: @|items|::Inventory,
     kind: |items|::ItemKind
-    ) -> u64 {
+    ) -> u64 terminates? {
     let count: u64 = |math|::min_u64(inventory.item_count as - |numeric_policy|::Wrapping, inventory.items.length);
     let items: @[|items|::InventoryItem] = @inventory.items[..count];
     find_item_at(items, kind, 0u64 as + |numeric_policy|::Wrapping)
@@ -131,7 +131,7 @@ machine find_item(
 
 machine find_item_at(items: @[|items|::InventoryItem],
     kind: |items|::ItemKind,
-    index: u64 in |numeric_policy|::Wrapping) -> u64 {
+    index: u64 in |numeric_policy|::Wrapping) -> u64 terminates? {
     transition index < items.length {
         true -> inspect_item(items, kind, index),
         false -> (32)
@@ -141,7 +141,7 @@ machine find_item_at(items: @[|items|::InventoryItem],
     machine inspect_item(items: @[|items|::InventoryItem],
         kind: |items|::ItemKind,
         index: u64 in |numeric_policy|::Wrapping) -> u64
-    requires index < items.length {
+    requires index < items.length terminates? {
         let found: bool = items[index as - |numeric_policy|::Wrapping].kind == kind;
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
 
@@ -155,7 +155,7 @@ machine find_item_at(items: @[|items|::InventoryItem],
     // admits each read; terminal cycle lowering preserves constant stack use.
     machine scan_next(items: @[|items|::InventoryItem],
         kind: |items|::ItemKind,
-        next_index: u64 in |numeric_policy|::Wrapping) -> u64 {
+        next_index: u64 in |numeric_policy|::Wrapping) -> u64 terminates? {
         transition next_index < items.length {
             true -> inspect_item(items, kind, next_index),
             false -> (32)

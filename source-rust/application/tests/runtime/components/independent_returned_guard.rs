@@ -1,0 +1,381 @@
+//! A public result may carry a borrow of storage containing an atomic word.
+//! Its boundary still owes the input lifetime of the returned field.
+
+use super::project;
+
+use terminal_psi::{BoundaryLifetimeDependency, StructuralAccess, StructuralPathSegment};
+
+const BUILD: &str = r#"machine build(build: @mutable BuildPlan) {
+    build.product = BuildProduct::Package { name: "cells" };
+}"#;
+
+const SOURCE: &str = r#"public data Cell { word: AtomicU32; }
+public data BorrowedCell<'storage> { cell: @'storage Cell; }
+
+public boundary trait Loan {
+    machine lend<'storage>(cell: @'storage Cell) -> BorrowedCell<'storage> reaches none;
+}
+
+public CellLoans satisfies Loan {
+    machine lend<'storage>(cell: @'storage Cell) -> BorrowedCell<'storage> {
+        BorrowedCell { cell: cell }
+    }
+}"#;
+
+#[test]
+fn returned_borrow_keeps_its_input_lifetime_across_atomic_storage() {
+    let scratch = project::stage(
+        "borrow-of-atomic-storage",
+        &[("build.omg", BUILD), ("main.omg", SOURCE)],
+    );
+    let publish = ["--emit-psi", "cells.psi", "build.omg"];
+    let (built, report) = project::status(&project::omega(scratch.path(), &publish));
+    assert!(built, "{report}");
+    let bytes = std::fs::read(scratch.path().join("cells.psi")).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let module = artifact.semantic_module();
+    let [requirement] = module.interfaces.boundary_machines.as_slice() else {
+        panic!("one published loan requirement");
+    };
+    let [group] = requirement.result_lifetimes.as_deref().unwrap() else {
+        panic!("the returned field has one declared lifetime");
+    };
+    assert_eq!(
+        group.inputs,
+        [BoundaryLifetimeDependency::Referent {
+            argument_index: 0,
+            access: StructuralAccess::SharedBorrow,
+        }]
+    );
+    let [path] = group.results.as_slice() else {
+        panic!("one borrowed result field");
+    };
+    assert!(matches!(path.as_slice(), [StructuralPathSegment::Field(_)]));
+
+    let [provider] = module.interfaces.provider_candidates.as_slice() else {
+        panic!("one independently published loan provider");
+    };
+    let body = module.machine(provider.candidate).unwrap();
+    let [field] = body
+        .result
+        .structural()
+        .unwrap()
+        .reference_sources
+        .as_slice()
+    else {
+        panic!("one reference field in the checked result");
+    };
+    assert_eq!(&field.path, path);
+    let [origin] = field.sources.as_slice() else {
+        panic!("the returned field has one source");
+    };
+    let input = origin.parameter().unwrap();
+    assert_eq!(input.place, body.structural_parameters[0].place);
+    assert_eq!(input.access, StructuralAccess::SharedBorrow);
+    assert_eq!(
+        input.extent,
+        semantic_vocabulary::ReferenceOriginExtent::Projected
+    );
+
+    let bad = SOURCE.replace(
+        "BorrowedCell { cell: cell }",
+        "let mutable local: Cell; BorrowedCell { cell: @local }",
+    );
+    let (built, report) = project::check(
+        "invocation-local-atomic-storage",
+        &[("build.omg", BUILD), ("main.omg", &bad)],
+        &publish,
+    );
+    assert!(
+        !built && report.contains("local storage cannot establish that promise"),
+        "{report}"
+    );
+}
+
+const LOCK_USER: &str = r#"use {cells}/main.omg as cells;
+machine acquire(cell: @|cells|::Cell) terminates? {
+    let prior: u32 = cell.word.swap(1, ReceivePublish);
+    transition prior == 1 { true -> acquire(cell), _ -> done() }
+    machine done() {}
+}
+machine main() reaches |cells|::Loan terminates? {
+    let mutable first: |cells|::Cell;
+    let borrowed: |cells|::BorrowedCell = |cells|::Loan::lend(@first);
+    acquire(borrowed.cell);
+    first.word.store(0, Publish);
+    acquire(@first);
+}
+"#;
+
+fn with_cell_provider(
+    provider: &str,
+    consumer: &str,
+    target: &str,
+    check: impl FnOnce(&std::path::Path),
+) {
+    let build =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../tests/fixtures/synchronization/run/independent_wait/application/build.omg",
+        ))
+        .unwrap()
+        .replace("{signals}", "{cells}")
+        .replace("::Wait,", "::Loan,")
+        .replace("::ObservedWait>", "::CellLoans>")
+        .replace("linux_x86_64", target);
+    let scratch = project::stage(
+        "independent-returned-cell",
+        &[
+            ("supplier/build.omg", BUILD),
+            ("supplier/main.omg", provider),
+            ("application/build.omg", &build),
+            ("application/main.omg", consumer),
+        ],
+    );
+    let app = scratch.path().join("application");
+    check(&app);
+}
+
+fn forwarding_cell_provider() -> String {
+    SOURCE.replace("BorrowedCell { cell: cell }", "view(cell)")
+        + "\nmachine view<'s>(cell: @'s Cell) -> BorrowedCell<'s> { BorrowedCell { cell: cell } }"
+}
+
+#[test]
+fn returned_cell_and_its_input_share_the_same_lock_state() {
+    let target = target::TargetProfile::host().target_name();
+    let forwarded = forwarding_cell_provider();
+    let retake_returned = LOCK_USER.replace("acquire(@first);", "acquire(borrowed.cell);");
+    let release_returned = LOCK_USER
+        .replace("acquire(borrowed.cell);", "acquire(@first);")
+        .replace("first.word.store", "borrowed.cell.word.store");
+    let missing_release = LOCK_USER.replace("first.word.store(0, Publish);", "");
+    let already_held = SOURCE.replace(
+        "BorrowedCell { cell: cell }",
+        "cell.word.store(1, Publish); BorrowedCell { cell: cell }",
+    );
+    let choose_input = SOURCE.replace(
+        "lend<'storage>(cell: @'storage Cell)",
+        "lend<'storage>(cell: @'storage Cell, sibling: @'storage Cell)",
+    );
+    let choose_sibling = choose_input.replace(
+        "BorrowedCell { cell: cell }",
+        "BorrowedCell { cell: sibling }",
+    );
+    let two_inputs = retake_returned
+        .replace(
+            "    let borrowed:",
+            "    let mutable sibling: |cells|::Cell;\n    let borrowed:",
+        )
+        .replace("lend(@first)", "lend(@first, @sibling)");
+    let distinct_fields = choose_input
+        .replace(
+            "cell: @'storage Cell; }",
+            "cell: @'storage Cell; other: @'storage Cell; }",
+        )
+        .replace(
+            "BorrowedCell { cell: cell }",
+            "BorrowedCell { cell: cell, other: sibling }",
+        );
+    let shared_fields = distinct_fields.replace("other: sibling", "other: cell");
+    let release_first_field = two_inputs
+        .replace("acquire(borrowed.cell);", "acquire(borrowed.other);")
+        .replace("first.word.store", "borrowed.cell.word.store");
+    let release_sibling =
+        release_first_field.replace("borrowed.cell.word.store", "sibling.word.store");
+    for (name, provider, consumer, stuck) in [
+        ("release through input", SOURCE, LOCK_USER, false),
+        (
+            "reacquire through returned field",
+            SOURCE,
+            retake_returned.as_str(),
+            false,
+        ),
+        (
+            "release through returned field",
+            SOURCE,
+            release_returned.as_str(),
+            false,
+        ),
+        ("forwarded return", forwarded.as_str(), LOCK_USER, false),
+        (
+            "provider returns released input",
+            choose_input.as_str(),
+            two_inputs.as_str(),
+            false,
+        ),
+        (
+            "provider returns held sibling",
+            choose_sibling.as_str(),
+            two_inputs.as_str(),
+            true,
+        ),
+        (
+            "returned fields name the same lock",
+            shared_fields.as_str(),
+            release_first_field.as_str(),
+            false,
+        ),
+        (
+            "release through a different returned lock",
+            distinct_fields.as_str(),
+            release_first_field.as_str(),
+            true,
+        ),
+        (
+            "second returned field selects the sibling",
+            distinct_fields.as_str(),
+            release_sibling.as_str(),
+            false,
+        ),
+        ("missing release", SOURCE, missing_release.as_str(), true),
+        ("provider sets held", already_held.as_str(), LOCK_USER, true),
+    ] {
+        with_cell_provider(provider, consumer, target, |app| {
+            let (built, report) = project::status(&project::omega(
+                app,
+                &["--target", target, "--build-dir", "out", "build.omg"],
+            ));
+            assert_eq!(built, !stuck, "{name}: {report}");
+            if stuck {
+                assert!(
+                    report.contains("synchronization deadlock"),
+                    "{name}: {report}"
+                );
+            } else {
+                let executable = format!("omega-program{}", std::env::consts::EXE_SUFFIX);
+                project::assert_native_returns(&app.join("out").join(executable), name);
+                let (ran, report) = project::status(&project::omega(
+                    app,
+                    &[
+                        "run",
+                        "--target",
+                        target,
+                        "--psi-work-budget",
+                        "10000",
+                        "build.omg",
+                    ],
+                ));
+                assert!(ran && report.contains("Psi exit 0"), "{name}: {report}");
+            }
+        });
+    }
+}
+
+#[test]
+fn psi_runs_the_worker_using_the_returned_cell() {
+    for provider in [SOURCE, forwarding_cell_provider().as_str()] {
+        with_cell_provider(provider, LOCK_USER, "linux_x86_64", |app| {
+            let (ran, report) = project::status(&project::omega(
+                app,
+                &[
+                    "run",
+                    "--target",
+                    "linux_x86_64",
+                    "--psi-work-budget",
+                    "10000",
+                    "build.omg",
+                ],
+            ));
+            assert!(ran && report.contains("Psi exit 0"), "{report}");
+        });
+    }
+}
+
+#[test]
+fn returned_guards_publish_their_destructor_and_its_called_body() {
+    let source = SOURCE.replace(
+        "BorrowedCell<'storage> { cell:",
+        "BorrowedCell<'storage> dropped by unlock { cell:",
+    );
+    let source = format!(
+        "{source}\nmachine unlock<'storage>(guard: BorrowedCell<'storage>) {{
+            let {{ cell }} = move guard;
+            release(cell);
+        }}
+        machine release(cell: @Cell) {{ cell.word.store(0, Publish); }}"
+    );
+    let scratch = project::stage(
+        "guard-returning-provider",
+        &[("build.omg", BUILD), ("main.omg", &source)],
+    );
+    let (built, report) = project::status(&project::omega(
+        scratch.path(),
+        &["--emit-psi", "provider.psi", "build.omg"],
+    ));
+    assert!(built, "{report}");
+    let bytes = std::fs::read(scratch.path().join("provider.psi")).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let module = artifact.semantic_module();
+    let destructor = module
+        .types
+        .structural_types
+        .iter()
+        .find_map(|ty| ty.nominal_cleanup.as_ref())
+        .unwrap();
+    let unlock = module.machine(destructor.cleanup_machine).unwrap();
+    assert!(unlock.module_invocations().any(|call| {
+        module.machine(call.inputs.callee).is_some_and(|helper| {
+            helper.operations().any(|op| {
+                matches!(
+                    op.kind,
+                    terminal_psi::OperationKind::AtomicAccess {
+                        event: terminal_psi::AtomicAccessEvent::Store { .. },
+                        ..
+                    }
+                )
+            })
+        })
+    }));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn an_independent_native_call_accepts_its_declared_borrow_lifetime() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/synchronization/run/independent_wait");
+    let build = std::fs::read_to_string(fixtures.join("application/build.omg"))
+        .unwrap()
+        .replace("::Wait,", "::Loan,")
+        .replace("::ObservedWait>", "::CellLoans>");
+    let package = std::fs::read_to_string(fixtures.join("supplier/build.omg")).unwrap();
+    let supplier = r#"public data Cell { word: u32; }
+public boundary trait Loan {
+    machine read<'storage>(cell: @'storage Cell) -> u32 reaches none;
+}
+public CellLoans satisfies Loan {
+    machine read<'storage>(cell: @'storage Cell) -> u32 { cell.word }
+}"#;
+    let main = r#"use {signals}/main.omg as cells;
+machine main() reaches |cells|::Loan {
+    let cell: |cells|::Cell = |cells|::Cell { word: 31 };
+    let value: u32 = |cells|::Loan::read(@cell);
+}"#;
+    let scratch = project::stage(
+        "named-independent-abi",
+        &[
+            ("supplier/build.omg", &package),
+            ("supplier/main.omg", supplier),
+            ("application/build.omg", &build),
+            ("application/main.omg", main),
+        ],
+    );
+    let root = scratch.path().join("application");
+    let (built, report) = project::status(&project::omega(
+        &root,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    ));
+    assert!(built, "{report}");
+    let components = std::fs::read_to_string(root.join("out/omega-components.tsv")).unwrap();
+    assert!(components.contains(".so"), "{components}");
+    let ran = std::process::Command::new(root.join("out/omega-program"))
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+}

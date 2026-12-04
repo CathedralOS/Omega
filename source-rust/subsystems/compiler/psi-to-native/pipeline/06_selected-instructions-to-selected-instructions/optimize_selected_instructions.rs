@@ -1,0 +1,478 @@
+/*
+Selected optimization runs the requested structural rewrites and catalog slice,
+then publishes the current instructions and completed analyses as `SelectedBody`.
+An identity run publishes liveness and live ranges; a catalog slice also publishes
+its allocation legality. The native driver keeps optional `SelectedOptimizationReplay`
+evidence separately. Its validator re-executes the producer to check determinism
+and checks that the allocation history names this run; it does not independently
+establish the correctness of every rewrite.
+*/
+
+#![forbid(unsafe_code)]
+
+#[macro_use]
+extern crate selected_instruction_analyses;
+
+mod optimization_output;
+#[path = "src/selected_rewrites/mod.rs"]
+mod selected_rewrites;
+
+pub use optimization_output::{
+    SelectedInstructionOptimizationError, SelectedInstructionOptimizationOutput,
+    SelectedOptimizationReplay,
+};
+pub use selected_rewrites::{StructuralRewriteError, StructuralRewriteValidationError};
+
+use crate::selected_rewrites::structural_rewrites::{
+    is_structural, run_structural_rewrites, run_structural_rewrites_without_replay,
+};
+use crate::selected_rewrites::{
+    SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput, SelectedProgramView,
+    SelectedStageRuleRows, run_pre_allocation_optimizations, run_selected_lowering_optimizations,
+    stage_optimized_live_ranges, stage_optimized_liveness,
+};
+use optimization_core::{OptimizationExecutionPhase, OptimizationSelections};
+use optimization_output::CompletedRun;
+use selected_instruction_analyses::{
+    AllocatorAvailabilityRequirement, SelectedOptimizationRecord, SelectedProgramRef,
+    StagedOptimizedAllocationLegality, ValidatedAllocationLegality, ValidatedLiveRanges,
+    ValidatedLiveness, admit_optimized_allocation_legality, admit_optimized_live_ranges,
+    admit_optimized_liveness, publish_legality, publish_live_ranges,
+    stage_optimized_allocation_legality,
+};
+use selected_instructions::SelectedProgram;
+
+/// A caller must supply the result issued by instruction selection.
+///
+/// ```compile_fail,E0308
+/// fn bypass(bare: selected_instruction_analyses::SelectedOptimizationInput) {
+///     let _ = selected_instructions_to_selected_instructions::optimize_selected_instructions(bare);
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// fn bypass_parts(parts: selected_instruction_body::SelectedInstructionParts) {
+///     let _ = selected_instructions_to_selected_instructions::optimize_selected_instructions(parts);
+/// }
+/// ```
+pub fn optimize_selected_instructions(
+    selected: selected_instruction_body::SelectedInstructionBody,
+) -> Result<SelectedInstructionOptimizationOutput, SelectedInstructionOptimizationError> {
+    let selected_instruction_body::SelectedInstructionParts {
+        body,
+        program,
+        custody,
+        register_environment,
+        selections,
+        budget_per_pass,
+    } = selected.into_parts();
+    let (structural, program, record) = if body.retains_stage_inputs() {
+        let structural =
+            run_structural_rewrites(&program, custody, &register_environment, &selections)
+                .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+        let (program, record) = match &structural {
+            Some(run) => (
+                run.output_program(&program),
+                SelectedOptimizationRecord {
+                    selected_lowering_output: Some(
+                        selected_instructions::SelectedInstructionPlanHandle::of(run.output()),
+                    ),
+                    ..SelectedOptimizationRecord::default()
+                },
+            ),
+            None => (program, SelectedOptimizationRecord::default()),
+        };
+        (structural, program, record)
+    } else {
+        let output = run_structural_rewrites_without_replay(
+            &program,
+            custody,
+            &register_environment,
+            &selections,
+        )
+        .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+        let (program, record) = match output {
+            Some(plan) => (
+                SelectedProgram {
+                    plan: std::sync::Arc::clone(&plan),
+                    optimization_unit: program.optimization_unit,
+                    work_schedule: program.work_schedule,
+                },
+                SelectedOptimizationRecord {
+                    selected_lowering_output: Some(
+                        selected_instructions::SelectedInstructionPlanHandle::of(&plan),
+                    ),
+                    ..SelectedOptimizationRecord::default()
+                },
+            ),
+            None => (program, SelectedOptimizationRecord::default()),
+        };
+        (None, program, record)
+    };
+    let input = SelectedOptimizationInput {
+        program,
+        custody,
+        register_environment,
+        selections,
+        budget_per_pass,
+        record,
+    };
+    let liveness =
+        stage_optimized_liveness(input).map_err(SelectedInstructionOptimizationError::Liveness)?;
+    let ranges = stage_optimized_live_ranges(liveness)
+        .map_err(SelectedInstructionOptimizationError::LiveRanges)?;
+    let selections = ranges.selections();
+    if !has_executed_selections(selections) {
+        return Ok(SelectedInstructionOptimizationOutput::new(
+            body,
+            publish_live_ranges(ranges),
+            None,
+            structural,
+        ));
+    }
+    if unexecutable_catalog_composition(selections).is_some() {
+        return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
+    }
+    let mut executed = executed_slice_phases().filter(|phase| slice_selected(selections, *phase));
+    let phase = executed
+        .next()
+        .expect("executed selections exist past the identity check");
+    if executed.next().is_some() {
+        return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
+    }
+    let availability = availability_for_phase(phase)?;
+    let legality = stage_optimized_allocation_legality(ranges, availability)
+        .map_err(SelectedInstructionOptimizationError::Legality)?;
+    let run = match phase {
+        OptimizationExecutionPhase::SelectedLowering => CompletedRun::SelectedLowering(
+            run_selected_lowering_optimizations(legality)
+                .map_err(SelectedInstructionOptimizationError::Rewrite)?,
+        ),
+        OptimizationExecutionPhase::PreAllocation => CompletedRun::PreAllocation(
+            run_pre_allocation_optimizations(legality)
+                .map_err(SelectedInstructionOptimizationError::PreAllocation)?,
+        ),
+        _ => return Err(SelectedInstructionOptimizationError::UnsupportedComposition),
+    };
+    let current = match &run {
+        CompletedRun::SelectedLowering(run) => run
+            .current()
+            .restage(run.source_legality_stage(), run.record())?,
+        CompletedRun::PreAllocation(run) => run
+            .rewritten()
+            .restage(run.source_legality_stage(), run.record())?,
+    };
+    Ok(SelectedInstructionOptimizationOutput::new(
+        body,
+        publish_legality(current),
+        Some(run),
+        structural,
+    ))
+}
+
+/// The program a rewrite run ended with and the analyses the run validated
+/// for it.
+pub(crate) struct RewrittenProgram<'run> {
+    pub(crate) selected: SelectedProgramRef<'run>,
+    pub(crate) liveness: &'run ValidatedLiveness,
+    pub(crate) ranges: &'run ValidatedLiveRanges,
+    pub(crate) legality: &'run ValidatedAllocationLegality,
+}
+
+impl RewrittenProgram<'_> {
+    /// Stage the rewritten program for allocation under the run's own
+    /// custody, registers, selections and allocator availability, reusing the
+    /// run's analyses. Each analysis must name the exact program and analysis
+    /// before it, so nothing is recomputed and nothing unrelated is admitted.
+    fn restage(
+        &self,
+        source: &StagedOptimizedAllocationLegality,
+        record: SelectedOptimizationRecord,
+    ) -> Result<StagedOptimizedAllocationLegality, SelectedInstructionOptimizationError> {
+        let input = SelectedOptimizationInput {
+            program: SelectedProgram {
+                plan: self.selected.shared_selected_plan(),
+                optimization_unit: self.selected.optimization_unit_identity(),
+                work_schedule: self.selected.work_schedule_identity(),
+            },
+            custody: source.custody().core(),
+            register_environment: source.register_environment().clone(),
+            selections: source.selections().clone(),
+            budget_per_pass: source.budget_per_pass(),
+            record,
+        };
+        let liveness = admit_optimized_liveness(input, self.liveness.clone())
+            .map_err(SelectedInstructionOptimizationError::Liveness)?;
+        let ranges = admit_optimized_live_ranges(liveness, self.ranges.clone())
+            .map_err(SelectedInstructionOptimizationError::LiveRanges)?;
+        admit_optimized_allocation_legality(
+            ranges,
+            source.allocator_availability().clone(),
+            self.legality.clone(),
+        )
+        .map_err(SelectedInstructionOptimizationError::Legality)
+    }
+}
+
+fn slice_executes_at_stage(rows: SelectedStageRuleRows) -> bool {
+    matches!(
+        rows,
+        SelectedStageRuleRows::SelectedLowering(_) | SelectedStageRuleRows::PreAllocation(_)
+    )
+}
+
+pub(crate) fn executed_slice_phases() -> impl Iterator<Item = OptimizationExecutionPhase> {
+    SELECTED_STAGE_RULE_CATALOG
+        .iter()
+        .filter(|slice| slice_executes_at_stage(slice.rows()))
+        .map(|slice| slice.phase())
+}
+
+/// Whether the selection names a rule of this catalog slice. The structural
+/// rewrites ran already and do not start the `SelectedLowering` fixed point.
+fn slice_selected(selections: &OptimizationSelections, phase: OptimizationExecutionPhase) -> bool {
+    selections
+        .for_phase(phase)
+        .as_slice()
+        .iter()
+        .any(|optimization| !is_structural(*optimization))
+}
+
+fn has_executed_selections(selections: &OptimizationSelections) -> bool {
+    executed_slice_phases().any(|phase| slice_selected(selections, phase))
+}
+
+fn availability_for_phase(
+    phase: OptimizationExecutionPhase,
+) -> Result<AllocatorAvailabilityRequirement, SelectedInstructionOptimizationError> {
+    match phase {
+        OptimizationExecutionPhase::PreAllocation
+        | OptimizationExecutionPhase::SelectedLowering => {
+            Ok(AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews)
+        }
+        _ => Err(SelectedInstructionOptimizationError::UnsupportedComposition),
+    }
+}
+
+fn unexecutable_catalog_composition(
+    selections: &OptimizationSelections,
+) -> Option<OptimizationExecutionPhase> {
+    if !has_executed_selections(selections) {
+        return None;
+    }
+    SELECTED_STAGE_RULE_CATALOG
+        .iter()
+        .filter(|slice| !slice_executes_at_stage(slice.rows()))
+        .map(|slice| slice.phase())
+        .find(|phase| !selections.for_phase(*phase).is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selected_rewrites::{CallerAndCallee, caller_and_callee};
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use optimization_core::{
+        AcceptedObligationFactIdentity, Optimization, OptimizationSelectionIdentity,
+        OptimizationWorkBudget,
+    };
+    use register_environment::baseline_target_register_environment;
+    use selected_instruction_analyses::rewriting::selected_operands::selected_operand;
+    use selected_instructions::{
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, StagedOptimizedCustodyCore, VirtualRegister,
+        VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{IntegerValue, ObligationId, OperationId, ScalarType, ValueId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    /// A `SelectedIncoming*` fold must work on a non-leaf function that keeps a
+    /// virtual register live across a call (requiring callee-saved availability)
+    /// and must fold `MaterializeI64` + `ExactAddI64` on x86-64 even though
+    /// x86-64 `MaterializeI64` has a flags-clobbering zero alternative.
+    #[test]
+    fn selected_lowering_handles_call_crossing_live_register_and_folds_x86_immediate() {
+        let environment =
+            baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let CallerAndCallee {
+            mut caller,
+            mut callee,
+            ..
+        } = caller_and_callee(&environment);
+        Arc::make_mut(&mut callee.contracts).virtual_registers[0].entry_fixed_view = None;
+
+        let lit_row = environment.constraint(keys.materialize_i64).unwrap();
+        let add_row = environment.constraint(keys.add_i64).unwrap();
+        let gp_class = add_row.operands[0].class;
+        let u64_type = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let caller_arg = VirtualRegisterId(0);
+        let lit_reg = VirtualRegisterId(2);
+        let sum_reg = VirtualRegisterId(3);
+        let lit_id = SelectedInstructionId(3);
+        let add_id = SelectedInstructionId(4);
+        let lit_op = OperationId::new(30).unwrap();
+        let add_op = OperationId::new(31).unwrap();
+        let lit_val = ValueId::new(30).unwrap();
+        let sum_val = ValueId::new(31).unwrap();
+
+        let contracts = Arc::make_mut(&mut caller.contracts);
+        contracts.provenance.operations.extend([lit_op, add_op]);
+        contracts.virtual_registers.extend([
+            VirtualRegister {
+                id: lit_reg,
+                scalar_type: u64_type,
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: lit_id,
+                    source_value: lit_val,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: sum_reg,
+                scalar_type: u64_type,
+                class: gp_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: add_id,
+                    source_value: sum_val,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ]);
+
+        // Place `MaterializeI64(5)` and `ExactAddI64(caller_arg, lit_reg)` in
+        // block 1 after the call in block 0, so `caller_arg` is live across the
+        // call and `sum_reg` is returned.
+        let lit_inst = SelectedInstruction {
+            id: lit_id,
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(5),
+            },
+            constraint: lit_row.key,
+            operands: vec![selected_operand(&lit_row.operands[0], lit_reg)],
+            implicit_uses: lit_row.implicit_uses.clone(),
+            implicit_defs: lit_row.implicit_defs.clone(),
+            clobbers: lit_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![lit_op],
+                    values: vec![lit_val],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(lit_op),
+                        units: 1,
+                    }],
+                },
+            ),
+        };
+        let add_inst = SelectedInstruction {
+            id: add_id,
+            kind: SelectedInstructionKind::ExactAddI64 {
+                obligation: ObligationId::new(1).unwrap(),
+                accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+            },
+            constraint: add_row.key,
+            operands: vec![
+                selected_operand(&add_row.operands[0], caller_arg),
+                selected_operand(&add_row.operands[1], lit_reg),
+                selected_operand(&add_row.operands[2], sum_reg),
+            ],
+            implicit_uses: add_row.implicit_uses.clone(),
+            implicit_defs: add_row.implicit_defs.clone(),
+            clobbers: add_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![add_op],
+                    values: vec![sum_val],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(add_op),
+                        units: 1,
+                    }],
+                },
+            ),
+        };
+        caller.blocks[1].instructions.extend([lit_inst, add_inst]);
+        // Renumber caller instructions densely: block 0 has call (0), branch (1);
+        // block 1 has lit (2), add (3), return (4).
+        caller.blocks[1].instructions[0].id = SelectedInstructionId(2);
+        caller.blocks[1].instructions[1].id = SelectedInstructionId(3);
+        if let selected_instructions::SelectedTerminator::Return { instruction, .. } =
+            &mut caller.blocks[1].terminator
+        {
+            instruction.operands[0].virtual_register = sum_reg;
+            instruction.id = SelectedInstructionId(4);
+        }
+        let contracts = Arc::make_mut(&mut caller.contracts);
+        contracts.virtual_registers[2].origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(2),
+            source_value: lit_val,
+        };
+        contracts.virtual_registers[3].origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(3),
+            source_value: sum_val,
+        };
+
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = NativeTarget::windows_x64();
+        plan.entry = caller.machine;
+        plan.functions = vec![caller, callee].into();
+        let program = SelectedProgram {
+            work_schedule: plan.work_schedule,
+            plan: Arc::new(plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+        };
+        let selections =
+            OptimizationSelections::new([Optimization::SelectedIncomingU12ExactAddImmediate])
+                .unwrap();
+        let budget = OptimizationWorkBudget::new(1000, 1000, 10000, 1000, 1000).unwrap();
+        let custody = StagedOptimizedCustodyCore {
+            psi: program.plan.psi,
+            target: program.plan.target,
+            entry: program.plan.entry,
+            selection: OptimizationSelectionIdentity::from_bytes([3; 32]),
+            budget_per_pass: budget,
+            optimization_unit: program.optimization_unit,
+            work_schedule: program.work_schedule,
+            register_environment: environment.identity(),
+        };
+        let input = SelectedOptimizationInput {
+            program,
+            custody,
+            register_environment: environment,
+            selections,
+            budget_per_pass: budget,
+            record: SelectedOptimizationRecord::default(),
+        };
+        let liveness = stage_optimized_liveness(input).unwrap();
+        let ranges = stage_optimized_live_ranges(liveness).unwrap();
+        let availability =
+            availability_for_phase(OptimizationExecutionPhase::SelectedLowering).unwrap();
+        let legality = stage_optimized_allocation_legality(ranges, availability).unwrap();
+        let run = run_selected_lowering_optimizations(legality).unwrap();
+        let current = run.current();
+        let rewritten_plan = current.selected.selected_plan();
+        assert!(
+            rewritten_plan.functions[0].blocks[1]
+                .instructions
+                .iter()
+                .any(|inst| matches!(
+                    inst.kind,
+                    SelectedInstructionKind::ExactAddI64Immediate {
+                        immediate: IntegerValue::Unsigned(5),
+                        ..
+                    }
+                )),
+            "expected MaterializeI64(5) + ExactAddI64 to fold into ExactAddI64Immediate(5)"
+        );
+    }
+}

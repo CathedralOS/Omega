@@ -444,8 +444,11 @@ impl<'a> BlockCtx<'a> {
                                 continue;
                             }
                         }
-                    } else if matches!(inst.kind, SelectedInstructionKind::Load64 { .. })
-                        && inst.operands.len() == 2
+                    } else if matches!(
+                        inst.kind,
+                        SelectedInstructionKind::Load64 { .. }
+                            | SelectedInstructionKind::Load32 { .. }
+                    ) && inst.operands.len() == 2
                         && is_pure_provenance(&inst.provenance)
                         && let Some(PtrOrigin::External { base, offset }) =
                             self.resolve_ptr(inst.operands[0].virtual_register)
@@ -459,14 +462,54 @@ impl<'a> BlockCtx<'a> {
                                 u64::from(eff_off),
                             )
                         {
-                            self.ext_load8_origin.insert(
-                                dst,
-                                ExtLoad8Origin {
-                                    base,
-                                    offset: eff_off,
-                                    inst_id: inst.id,
-                                },
-                            );
+                            let orig = ExtLoad8Origin {
+                                base,
+                                offset: eff_off,
+                                inst_id: inst.id,
+                            };
+                            if matches!(inst.kind, SelectedInstructionKind::Load64 { .. }) {
+                                self.ext_load8_origin.insert(dst, orig);
+                            } else {
+                                self.ext_load4_origin.insert(dst, orig);
+                            }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::BitsToFloat32 => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&src)
+                            && !self.multi_def_vregs.contains(&dst)
+                        {
+                            self.bits_to_f32_origin.insert(dst, src);
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::Float32ToBits => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst) {
+                            if let Some(&g_raw) = self.bits_to_f32_origin.get(&src)
+                                && !self.multi_def_vregs.contains(&g_raw)
+                            {
+                                let bytes = self.gpr_bytes_or_symbolic(g_raw);
+                                self.gpr_bytes.insert(dst, bytes);
+                                if let Some(&orig) = self.ext_load4_origin.get(&g_raw) {
+                                    self.ext_load4_origin.insert(dst, orig);
+                                }
+                            } else if !self.multi_def_vregs.contains(&src) {
+                                // Unify repeated Float32ToBits of the same f32 vreg so `[x, x, x, x]`
+                                // splat patterns see identical GPR bytes across all 4 lanes.
+                                let canon = *self.bits_to_f32_origin.entry(src).or_insert(dst);
+                                if canon != dst {
+                                    let bytes = self.gpr_bytes_or_symbolic(canon);
+                                    self.gpr_bytes.insert(dst, bytes);
+                                }
+                            }
                         }
                     }
                     out.push(inst.clone());

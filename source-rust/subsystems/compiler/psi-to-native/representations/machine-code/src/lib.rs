@@ -32,12 +32,16 @@
 
 pub mod boundary;
 pub mod calls;
+#[path = "encoding/encoding.rs"]
 pub mod encoding;
+#[path = "fragments/fragments.rs"]
 pub mod fragments;
 pub mod functions;
 mod identity_encoding;
+#[path = "layout/layout.rs"]
 pub mod layout;
 pub mod provenance;
+#[path = "storage/storage.rs"]
 pub mod storage;
 #[cfg(feature = "test-support")]
 pub mod test_support;

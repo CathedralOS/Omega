@@ -447,6 +447,7 @@ impl FrameTypeMap {
                 package_witnesses,
                 fields,
                 erased,
+                ..
             } => {
                 for witness in package_witnesses {
                     *witness = self.structural_type(*witness);

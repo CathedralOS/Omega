@@ -6,7 +6,7 @@ version.workspace = true
 
 
 [lib]
-path = "execution.rs"
+path = "evaluation.rs"
 
 [dependencies]
 build-time-evaluation = { path = "../build-time" }

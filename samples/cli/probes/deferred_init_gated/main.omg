@@ -29,5 +29,5 @@ machine deferred_init_gated() crashes? Trap {
     }
 
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

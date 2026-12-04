@@ -1,5 +1,5 @@
-//! Byte literals and views use Terminal's byte carrier and real immutable
-//! backing. They have no nominal data declaration or layout authority.
+//! Byte literals and views use Terminal's byte representation with immutable
+//! backing and no nominal data declaration.
 use crate::read::refuse_at;
 
 use crate::body::Qualification;
@@ -16,15 +16,12 @@ use crate::{
     Expression, ExpressionKind, RecordType, SourceOrigin, StorageShape, Unserved, ValueType,
 };
 
-// The reader and source export use the same reference/region owner. A shape
-// tag or an arbitrary valid type reference cannot establish byte provenance.
+// Share the same reference/region owner between reading and source export; a
+// shape tag alone cannot establish byte origin.
 //
-// The owner of the lifetime a view names is the typed trees' answer for that
-// occurrence when they retained one. They retain none for a type written in
-// a declaration, whose lexical owner is that declaration (lifetimes.md: a
-// field's lifetimes are "binders declared in the lexical owner"), so the
-// reader passes the data declaration whose field it is reading as
-// `lexical_owner`, the rule `value_type` applies to `Inner<'a>` in a field.
+// Use the occurrence's retained lifetime owner when typed trees have one;
+// otherwise fall back to `lexical_owner` (the declaring data type for fields,
+// per lifetimes.md).
 pub(in crate::read) fn source_byte_view(
     typed: &crate::source_state::TypedTrees,
     view: &crate::source_state::SourceSliceApplication,
@@ -61,10 +58,8 @@ pub(in crate::read) fn source_byte_view(
         ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,
         ReferenceAccess::WriteOnly => return Err(fail("write-only byte view")),
     };
-    // structural_access.md: "Qualified mutable, write-only, and
-    // access-unspecified view fields remain unsupported". A write through a
-    // mutable view would have to preserve the predicates of every place
-    // that lent it, which nothing here follows.
+    // Reject domain-qualified mutable views (structural_access.md): writes would
+    // need to preserve predicates on every lending place.
     if access != StructuralAccess::SharedBorrow && !domains.is_empty() {
         return Err(fail("mutable byte view that carries a domain"));
     }
@@ -81,9 +76,8 @@ pub(in crate::read) fn source_byte_view(
         view.reference.reference,
         owner,
     )?;
-    // The carrier's identity: a view with domains stores the same
-    // descriptor as the view without them, so both are one row and the
-    // domains are the value's qualification (`view_type`).
+    // Qualified and unqualified views share one descriptor row; domains stay on
+    // the value's qualification (`view_type`).
     let identity = view
         .reference
         .scope
@@ -101,8 +95,7 @@ pub(in crate::read) fn source_byte_view(
     }))
 }
 
-/// A byte view type as the reader keeps it: the descriptor's carrier, the
-/// identity of its row, and the domains displayed on its referent.
+/// Parsed byte view metadata: descriptor kind, row identity, and referent domains.
 pub(in crate::read) struct SourceByteView {
     pub(in crate::read) carrier: ByteSequenceCarrier,
     pub(in crate::read) identity: String,
@@ -110,9 +103,8 @@ pub(in crate::read) struct SourceByteView {
     pub(in crate::read) element_type: TypeReferenceHandle,
 }
 
-/// Authenticate the source type against the byte carrier the reader emitted.
-/// A mutable formal keeps its loan access beside the slice carrier; an owned
-/// descriptor keeps that access on the carrier itself.
+/// Verifies the source type matches the emitted byte view descriptor.
+/// Mutable formals keep loan access beside the slice; owned descriptors keep it inside.
 pub(in crate::read) fn byte_view_matches_carrier(
     typed: &crate::source_state::TypedTrees,
     machine: MachineId,
@@ -143,8 +135,7 @@ pub(in crate::read) fn byte_view_matches_carrier(
     )
 }
 
-/// Reuse the exact source row that produced a byte record, including its role.
-/// Equal descriptor geometry alone cannot establish source correspondence.
+/// Matches a byte record back to its exact source row and role, not just geometry.
 pub(in crate::read) fn byte_record_source_matches(
     typed: &crate::source_state::TypedTrees,
     machine: MachineId,
@@ -171,8 +162,7 @@ pub(in crate::read) fn byte_record_source_matches(
     }
 }
 
-// Both the formal and its source record use the declared slice's identity.
-// The parameter owns the access and region of this loan.
+// Formal and source record share the slice identity; the parameter owns access and region.
 pub(in crate::read) fn mutable_byte_formal_identity(
     typed: &crate::source_state::TypedTrees,
     machine: MachineId,
@@ -197,13 +187,11 @@ pub(in crate::read) fn mutable_byte_formal_identity(
     Ok(identity)
 }
 
-/// The type beneath the domains displayed on a view's referent, and those
-/// domains in written order.
+/// Reads the declared domains on a view's referent in written order.
 ///
-/// Domain names remain attached to the exact view type. Primitive byte
-/// predicates use their compact byte judgment; other declarations contribute
-/// ordinary structural predicates at casts, calls and storage uses.
-fn byte_view_domains(
+/// Primitive byte predicates use compact byte checks; other domains contribute
+/// normal structural predicates at casts, calls, and storage uses.
+pub(in crate::read) fn byte_view_domains(
     typed: &crate::source_state::TypedTrees,
     referee: &crate::source_state::SourceTypeApplication,
     machine: MachineId,
@@ -272,9 +260,8 @@ fn byte_view_domains(
 }
 
 impl Program<'_> {
-    /// Whether `record` is a borrowed byte view whose bytes can be read:
-    /// shared, or exclusive (byte_views.md: "An available shared or exact
-    /// mutable view").
+    /// Returns true if `record` is a readable borrowed byte view (shared or mutable,
+    /// per byte_views.md).
     pub(in crate::read) fn is_readable_byte_view(
         &self,
         machine: MachineId,
@@ -289,9 +276,8 @@ impl Program<'_> {
         ))
     }
 
-    /// Whether a value of this type is a readable borrowed byte view with no
-    /// domain: domains.md, "Operands": "Builtin operators and comparisons
-    /// ... accept unqualified operands only."
+    /// Returns true if `value` is an unqualified readable byte view (domains.md:
+    /// builtin operators and comparisons require unqualified operands).
     pub(in crate::read) fn is_plain_readable_bytes(
         &self,
         machine: MachineId,
@@ -305,10 +291,42 @@ impl Program<'_> {
         }
     }
 
-    /// `view[index]`: one byte of a borrowed byte view. The index is a
-    /// `u64` (byte_views.md, `ByteSequenceRead`: "`u64` index and length"),
-    /// and whether it lies inside the view is the checker's judgment, not
-    /// this reading's.
+    /// Converts any plain fixed-width integer index or bound to `u64` for Terminal
+    /// Psi slice/byte ops. Narrower unsigned types widen; signed or wider types emit
+    /// an exact cast proving `0 <= value <= u64::MAX`.
+    pub(in crate::read) fn exact_collection_count(
+        &self,
+        machine: MachineId,
+        operand: Expression,
+        detail: &'static str,
+    ) -> Checked<Expression> {
+        use semantic_vocabulary::{IntegerCarrier, IntegerSign, IntegerType, ScalarType};
+        let count_int = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+        let count = ScalarType::Integer(count_int);
+        let Some(ValueType::Scalar(ScalarType::Integer(integer), qualification)) = operand.result
+        else {
+            return Err(refuse_at(machine, Unserved::Typing(detail)));
+        };
+        if !qualification.is_none() || integer.carrier() != IntegerCarrier::Fixed {
+            return Err(refuse_at(machine, Unserved::Typing(detail)));
+        }
+        if integer == count_int {
+            return Ok(operand);
+        }
+        if !integer.can_widen_to(count_int) && !integer.can_exact_cast_to(count_int) {
+            return Err(refuse_at(machine, Unserved::Typing(detail)));
+        }
+        let source = operand.source;
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::Cast(Box::new(operand)),
+            result: Some(ValueType::plain(count)),
+            source,
+        })
+    }
+
+    /// Lowers `view[index]` to a `u64`-indexed byte read (`byte_views.md`, `ByteSequenceRead`),
+    /// casting other plain fixed integers to `u64` before bounds checking.
     pub(in crate::read) fn byte_element(
         &mut self,
         machine: MachineId,
@@ -324,12 +342,11 @@ impl Program<'_> {
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).expect("valid width"))
         };
         let index = self.expression(machine, slots, index, Some(ValueType::plain(scalar(64))))?;
-        if index.result.and_then(ValueType::scalar) != Some(scalar(64)) {
-            return Err(refuse_at(
-                machine,
-                Unserved::Typing("byte view index that is not a u64"),
-            ));
-        }
+        let index = self.exact_collection_count(
+            machine,
+            index,
+            "byte view index that is not a plain fixed integer",
+        )?;
         let primitive = match access {
             crate::read::authority::Access::Read => CollectionPrimitive::Read,
             crate::read::authority::Access::Borrow => CollectionPrimitive::Borrow,
@@ -465,9 +482,8 @@ impl Program<'_> {
             .type_reference_table
             .contains_type_reference(selected)
         {
-            // Typing retains the shared view only after selecting the builtin
-            // range with the collection's exact source type. Its shape does
-            // not carry the operand's domain onto the new window.
+            // Typing retains the shared view only for the builtin range; the new window
+            // drops the operand's domain qualifications.
             let Some(ValueType::Record(view, Qualification::NONE, _)) =
                 self.view_type(machine, selected)?
             else {
@@ -494,9 +510,8 @@ impl Program<'_> {
         self.collection_window(machine, slots, base, range, source)
     }
 
-    /// The `[start, end)` window of a shared descriptor whose builtin range
-    /// selection is already checked. Both endpoint legs are relative to the
-    /// captured descriptor's own length.
+    /// Lowers a `[start, end)` subslice over a checked shared descriptor, with
+    /// endpoints relative to that descriptor's length.
     pub(in crate::read) fn collection_window(
         &mut self,
         machine: MachineId,
@@ -516,9 +531,11 @@ impl Program<'_> {
         let mut endpoint = |handle: crate::source_state::expression::ExpressionHandle| -> Checked<Option<Box<Expression>>> {
             if !handle.is_valid() { return Ok(None); }
             let value = self.expression(machine, slots, handle, Some(ValueType::plain(count)))?;
-            if value.result != Some(ValueType::plain(count)) {
-                return Err(unavailable("range endpoint that is not a plain u64"));
-            }
+            let value = self.exact_collection_count(
+                machine,
+                value,
+                "range endpoint that is not a plain fixed integer",
+            )?;
             Ok(Some(Box::new(value)))
         };
         let start = endpoint(range.start)?;
@@ -593,8 +610,8 @@ impl Program<'_> {
         self.measured_collection(machine, base, measure, source)
     }
 
-    /// Every length consumer uses the same readable collection formation.
-    /// A ranking clause does not make a scalar or write-only view readable.
+    /// Reads a collection's length; ranking clauses cannot make scalars or
+    /// write-only views readable.
     pub(in crate::read) fn measured_collection(
         &mut self,
         machine: MachineId,
@@ -640,8 +657,7 @@ impl Program<'_> {
         })
     }
 
-    /// Whether the type is a borrowed byte or typed view. Its complete
-    /// region tuple belongs to the value type, never to its storage row.
+    /// Returns true for borrowed byte or typed views (regions stay on the value type).
     pub(in crate::read) fn is_borrowed_view(&self, value_type: ValueType) -> bool {
         let ValueType::Record(row, _, _) = value_type else {
             return false;
@@ -660,9 +676,8 @@ impl Program<'_> {
         })
     }
 
-    /// An incoming mutable view lends backing for the call. Keeping it in an
-    /// aggregate requires an owned child descriptor, not a move out of the
-    /// formal's storage. Establish that ordinary reborrow at any value use.
+    /// Reborrows a mutable view parameter into a child descriptor when stored in an
+    /// aggregate, instead of moving out of the parameter's storage.
     pub(in crate::read) fn retain_view_input(
         &mut self,
         machine: MachineId,
@@ -729,9 +744,8 @@ impl Program<'_> {
         })
     }
 
-    /// Storage rows erase regions and retain their first source occurrence.
-    /// Re-read that occurrence in its own declaration, never in a later user's
-    /// scope: a field's named lifetime belongs to its data declaration.
+    /// Re-reads a byte view's element type in its original declaration scope so
+    /// named field lifetimes resolve against their declaring data type.
     pub(in crate::read) fn byte_view_element_type(
         &self,
         machine: MachineId,
@@ -793,9 +807,7 @@ impl Program<'_> {
             return self.sequence_type(machine, view, formal_access).map(Some);
         };
         let (carrier, identity) = (*carrier, identity.clone());
-        // Keep the domains on the actual view type in every placement.
-        // Signature clauses and checked establishments owe their predicates;
-        // reading this type supplies no proof of those predicates.
+        // Keep domains on the view value type; reading the type does not prove them.
         let mut qualification = Qualification::NONE;
         for domain in domains {
             qualification.domains = qualification.domains.with(*domain).ok_or_else(|| {
@@ -871,9 +883,8 @@ impl Program<'_> {
                     ));
                 }
             } else {
-                // A field can introduce this domain into a generic check form
-                // before any direct declaration read. Check its source range
-                // operator when its byte predicate enters the form.
+                // A field can introduce this domain before a direct read; check its source
+                // range operator when registering the byte predicate.
                 self.declared_predicates(machine, definition)?;
                 self.byte_domains.push(row);
             }
@@ -892,20 +903,16 @@ impl Program<'_> {
         let carrier = ByteSequenceCarrier::BorrowedView {
             access: Some(StructuralAccess::SharedBorrow),
         };
-        // A literal's bytes are immutable program data that outlive every
-        // region, so it is a view of whichever region the place it stands
-        // for is valid for.
+        // Byte literals live in static immutable data and fit any target region.
         let (row, regions) = match expected {
             Some(ValueType::Record(row, _, regions))
                 if self.data_type(machine, row)?.shape == StorageShape::ByteSequence(carrier) =>
             {
                 (row, regions)
             }
-            // data_and_literals.md, "Quoted bytes": "A quoted literal
-            // contains bytes, has ordinary shared byte-view type `@[u8]`".
-            // A scalar is never that type, so the literal is wrong for a
-            // scalar place in every program. A record destination (another
-            // view, a view under a domain) stays a refusal.
+            // Quoted literals have shared byte-view type `@[u8]` (data_and_literals.md).
+            // Reject scalar destinations immediately; incompatible record destinations
+            // return an unserved refusal.
             Some(ValueType::Scalar(scalar, _)) => {
                 return Err(crate::reject(
                     machine,
@@ -930,8 +937,7 @@ impl Program<'_> {
             ),
         };
         let regions = if regions == crate::body::Regions::NONE {
-            // A projection can be the first use of a literal. Its immutable
-            // image backing satisfies the lifetime that projection infers.
+            // Give standalone literals a fresh region when used before any expected type.
             let lifetime = self.fresh_region();
             self.intern_regions(vec![lifetime])
         } else {
@@ -945,9 +951,8 @@ impl Program<'_> {
         })
     }
 
-    /// A quoted value and an authored byte view have the same structural type.
-    /// Its region and domains stay on the value. If a literal first introduced
-    /// the row, retain the first authored reference when one becomes available.
+    /// Returns the shared structural row for a byte view. If a literal created the
+    /// row first, attach the first authored type reference once seen.
     fn byte_view_record(
         &mut self,
         carrier: ByteSequenceCarrier,
@@ -1001,7 +1006,7 @@ impl Program<'_> {
             identity,
             shape: StorageShape::ByteSequence(carrier),
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };
@@ -1018,9 +1023,8 @@ impl Program<'_> {
         self.push_record_row(record_type, source)
     }
 
-    /// A slice domain has an unsized logical subject. Its length is observed
-    /// through a shared descriptor, without constructing owned slice storage.
-    /// A supplied descriptor must still display that exact byte carrier.
+    /// Resolves the shared byte descriptor used to observe an unsized slice domain's
+    /// length, requiring any supplied descriptor to match that exact byte view.
     pub(in crate::read) fn logical_byte_domain_carrier(
         &mut self,
         machine: MachineId,
@@ -1081,9 +1085,8 @@ impl Program<'_> {
         ))))
     }
 
-    /// The primitive byte predicates of a value's type: one for each domain
-    /// a byte view carries. Ordinary domain clauses retain their separate
-    /// structural qualification and are not summarized by this bit set.
+    /// Returns the primitive byte predicate bitset for `value_type`; ordinary
+    /// domain clauses remain as separate structural qualifications.
     pub(in crate::read) fn view_predicates(
         &self,
         machine: MachineId,
@@ -1102,8 +1105,7 @@ impl Program<'_> {
         self.byte_qualification_predicates(machine, qualification)
     }
 
-    /// Pure byte predicates named by exact domain applications. The caller
-    /// owns the byte carrier's shape; this query supplies no value proof.
+    /// Extracts primitive byte predicates from domain applications without proving them.
     pub(in crate::read) fn byte_qualification_predicates(
         &self,
         machine: MachineId,
@@ -1129,8 +1131,7 @@ impl Program<'_> {
             {
                 predicates.insert(predicate);
             }
-            // An ordinary domain is proved by its structural clauses, never
-            // by a primitive predicate inferred from its spelling.
+            // Ordinary domains are proved from structural clauses, never inferred by name.
         }
         Ok(predicates)
     }
@@ -1145,8 +1146,7 @@ mod tests {
 
     #[test]
     fn byte_views_keep_region_owners_and_export_the_exact_reference() {
-        // This is a typed-reference control, not source or authority admission.
-        // Equal carrier geometry cannot substitute for the declared region.
+        // Typed-reference test only: matching descriptor layout cannot replace region identity.
         let mut symbols = SymbolTableBuilder::default();
         let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
         let children = symbols.insert_children(
@@ -1244,8 +1244,7 @@ mod tests {
         assert_ne!(program.view_type(machine, b).unwrap(), Some(a));
         assert_ne!(program.view_type(machine, c).unwrap(), Some(a));
         assert!(program.view_type(machine, missing).is_err());
-        // The sequence uses `b`; its shared physical byte row was first read
-        // for `a`. The two values retain distinct regions above.
+        // `arguments` uses `b` while sharing the physical row from `a`; regions stay distinct.
         let ValueType::Record(arguments_row, _, _) =
             program.view_type(machine, arguments).unwrap().unwrap()
         else {
@@ -1288,8 +1287,8 @@ mod tests {
         use crate::source_state::expression::{ExpressionNode, TableNamePath};
         use crate::source_state::signature::StateParameter;
 
-        // Keep the source type metadata that specialization copies. Without it
-        // the operator reader would use its separate no-metadata path.
+        // Preserve the source type metadata that specialization copies so operator
+        // lookup does not fall back to its no-metadata path.
         let mut symbols = SymbolTableBuilder::default();
         let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
         let children = symbols.insert_children(

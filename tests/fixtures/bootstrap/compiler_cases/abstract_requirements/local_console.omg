@@ -1,0 +1,5 @@
+public boundary trait Console {
+    machine send(value: u8) reaches none;
+}
+
+machine main() -> u8 { 42 }

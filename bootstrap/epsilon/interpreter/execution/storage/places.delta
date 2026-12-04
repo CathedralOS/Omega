@@ -28,26 +28,41 @@
         ((SomeEpsilonRuntimeValue child)
           (epsilon_runtime_read_path child rest))))))
 
+(def epsilon_runtime_same_integer ((previous EpsilonRuntimeValue) (value EpsilonRuntimeValue)) Int
+  (match value
+    ((EpsilonRuntimeInteger n)
+      (match previous
+        ((EpsilonRuntimeInteger old) (eq n old))
+        ((EpsilonRuntimeAggregate typeValue children) 0)
+        ((EpsilonRuntimeViewValue view) 0)
+        ((EpsilonRuntimeSumValue tag payloads) 0)))
+    ((EpsilonRuntimeAggregate typeValue children) 0)
+    ((EpsilonRuntimeViewValue view) 0)
+    ((EpsilonRuntimeSumValue tag payloads) 0)))
+
 ; Parent snapshots and the selected projection form an explicit reconstruction
 ; stack. Neither path length nor sparse-child width retains recursive frames.
 (def epsilon_runtime_rebuild_parents ((value EpsilonRuntimeValue)
-  (parents EpsilonRuntimeParents)) EpsilonRuntimeValueLookup
+  (parents EpsilonRuntimeParents)) EpsilonRuntimePathUpdate
   (match parents
-    (NoEpsilonRuntimeParents (SomeEpsilonRuntimeValue value))
+    (NoEpsilonRuntimeParents (EpsilonRuntimePathChanged value))
     ((MoreEpsilonRuntimeParents projection parent rest)
-      (match (epsilon_runtime_with_child parent projection value)
-        (NoEpsilonRuntimeValue NoEpsilonRuntimeValue)
+      (match (epsilon_runtime_rebuild_child parent projection value)
+        (NoEpsilonRuntimeValue EpsilonRuntimePathInvalid)
         ((SomeEpsilonRuntimeValue updated)
           (epsilon_runtime_rebuild_parents updated rest))))))
 
 (def epsilon_runtime_replace_path ((previous EpsilonRuntimeValue)
   (path EpsilonRuntimePath) (value EpsilonRuntimeValue)
-  (parents EpsilonRuntimeParents)) EpsilonRuntimeValueLookup
+  (parents EpsilonRuntimeParents)) EpsilonRuntimePathUpdate
   (match path
-    (NoEpsilonRuntimePath (epsilon_runtime_rebuild_parents value parents))
+    (NoEpsilonRuntimePath
+      (if (epsilon_runtime_same_integer previous value)
+        EpsilonRuntimePathUnchanged
+        (epsilon_runtime_rebuild_parents value parents)))
     ((MoreEpsilonRuntimePath projection rest)
       (match (epsilon_runtime_project previous projection)
-        (NoEpsilonRuntimeValue NoEpsilonRuntimeValue)
+        (NoEpsilonRuntimeValue EpsilonRuntimePathInvalid)
         ((SomeEpsilonRuntimeValue child)
           (epsilon_runtime_replace_path child rest value
             (MoreEpsilonRuntimeParents projection previous parents)))))))

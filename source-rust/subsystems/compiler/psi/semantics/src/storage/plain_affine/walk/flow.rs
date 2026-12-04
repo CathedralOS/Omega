@@ -1,0 +1,1082 @@
+use super::*;
+
+impl<'a> Analysis<'a> {
+    pub(super) fn prepare_residences(
+        &mut self,
+        module: &terminal_psi::TerminalModule,
+    ) -> Result<(), Error> {
+        use crate::descriptor_lifetimes::{
+            DescriptorLocation, descriptor_residence_live_positions,
+        };
+        let body = self
+            .body
+            .ok_or(Error::malformed("a residence has no machine"))?;
+        let mut rules = crate::descriptor_results::terminal_residence_rules(module, body).ok_or(
+            Error::unsupported("captured storage has no complete residence rules"),
+        )?;
+        let flow = self
+            .references
+            .as_mut()
+            .ok_or(Error::malformed("a residence has no reference analysis"))?
+            .residence_flow(body.id, &mut rules)
+            .map_err(|failure| Error::Unsupported {
+                detail: failure
+                    .detail()
+                    .unwrap_or("captured storage has no complete residence flow"),
+                site: (failure.machine() == body.id)
+                    .then(|| failure.operation(module))
+                    .flatten()
+                    .map(Site::Operation),
+            })?;
+        let mut births = vec![None; self.roots.len()];
+        let mut dispositions = std::collections::BTreeSet::new();
+        for parameter in &body.structural_parameters {
+            births[index(parameter.place.get())?] = Some(((body.entry, 0), true));
+        }
+        for block in &body.blocks {
+            for parameter in &block.structural_parameters {
+                births[index(parameter.place.get())?] = Some(((block.id, 0), true));
+            }
+            if matches!(
+                block.terminator,
+                terminal_psi::Terminator::ReturnStructural { .. }
+            ) {
+                dispositions.insert((
+                    block.id,
+                    u32::try_from(block.operations.len())
+                        .map_err(|_| Error::malformed("residence terminal position overflows"))?,
+                ));
+            }
+            for (ordinal, operation) in block.operations.iter().enumerate() {
+                if matches!(
+                    operation.kind,
+                    terminal_psi::OperationKind::ReleaseReference { .. }
+                ) {
+                    dispositions.insert((
+                        block.id,
+                        u32::try_from(ordinal).map_err(|_| {
+                            Error::malformed("residence release position overflows")
+                        })?,
+                    ));
+                }
+                if let Some(result) = operation.result.as_structural() {
+                    births[index(result.place.get())?] = Some((
+                        (
+                            block.id,
+                            u32::try_from(ordinal)
+                                .map_err(|_| Error::malformed("residence position overflows"))?,
+                        ),
+                        false,
+                    ));
+                }
+            }
+        }
+        let mut captured = rules
+            .captures
+            .iter()
+            .map(|(_, source, _)| source.clone())
+            .collect::<Vec<_>>();
+        captured.sort();
+        captured.dedup();
+        let mut residences = (0..self.roots.len())
+            .map(|_| Vec::new())
+            .collect::<Vec<_>>();
+        for source in captured {
+            let Some(root) = self.root(source.root)?.filter(|root| root.owned) else {
+                continue;
+            };
+            // A captured path that still crosses `Referent` after resolution
+            // points into caller-owned storage (via an incoming machine or
+            // block reference parameter), not an inline region of this frame.
+            if source
+                .path
+                .contains(&crate::descriptor_lifetimes::DescriptorPathSegment::Referent)
+            {
+                continue;
+            }
+            let raw = index(source.root.get())?;
+            let (birth, at_entry) = births[raw].ok_or(Error::unsupported(
+                "a captured home has no exact establishment",
+            ))?;
+            let path = crate::descriptor_lifetimes::descriptor_path(
+                self.types,
+                root.structural_type,
+                &source.path,
+            )
+            .and_then(|path| {
+                crate::canonical_inline_region(self.types.iter(), root.structural_type, &path)
+            })
+            .ok_or(Error::unsupported(
+                "a captured home has no exact inline region",
+            ))?;
+            let live = descriptor_residence_live_positions(
+                &flow,
+                &rules,
+                birth,
+                &source,
+                at_entry,
+                |at, _: &DescriptorLocation| dispositions.contains(&at),
+            );
+            residences[raw].push(Residence { path, live });
+        }
+        self.residences = residences;
+        Ok(())
+    }
+
+    /// The storage holding an open borrowed-storage window at the current
+    /// position, if any: a home captured by a live reference whose captured
+    /// region is not available, or a lent affine parameter that is not whole.
+    /// Every fence on an open window asks this one question.
+    pub(super) fn open_window(&self, state: &State) -> Result<Option<PlaceId>, Error> {
+        if let Some(place) = state.residents.vacant_owner() {
+            return Ok(Some(place));
+        }
+        let raw = self
+            .residences
+            .iter()
+            .enumerate()
+            .find(|(raw, captures)| {
+                captures.iter().any(|capture| {
+                    self.position.is_some_and(|at| capture.live.contains(&at))
+                        && state.regions[*raw]
+                            .as_ref()
+                            .is_none_or(|region| !region.available(&capture.path))
+                })
+            })
+            .map(|(raw, _)| raw)
+            .or_else(|| {
+                self.roots.iter().enumerate().find_map(|(raw, root)| {
+                    state.regions[raw].as_ref().and_then(|region| {
+                        (region.initializing_at(&[])
+                            || root.as_ref().is_some_and(|root| {
+                                root.parameter
+                                    && !root.owned
+                                    && (root.affine || self.placed_transfers)
+                                    && !region.whole
+                            }))
+                        .then_some(raw)
+                    })
+                })
+            });
+        raw.map(|raw| {
+            u64::try_from(raw)
+                .ok()
+                .and_then(|raw| raw.checked_add(1))
+                .and_then(PlaceId::new)
+                .ok_or(Error::malformed("place position is outside its identity"))
+        })
+        .transpose()
+    }
+
+    /// A call made while a window is open, unless the callee's contract
+    /// rules out observing the incomplete owner (`fences`). The arguments
+    /// are judged by the ordinary use check of the call itself. Without the
+    /// module the callee's contract is unknown, and the call is not served.
+    pub(super) fn fenced(
+        &self,
+        state: &State,
+        reach: fences::Reach,
+        site: Site,
+    ) -> Result<Option<Unavailable>, Error> {
+        if matches!(reach, fences::Reach::Plain) {
+            return Ok(None);
+        }
+        let Some(place) = self.open_window(state)? else {
+            return Ok(None);
+        };
+        let fences = || {
+            self.fences.ok_or(
+                Error::unsupported(
+                    "a call while an owned value is out of borrowed storage needs its exact module",
+                )
+                .at(site),
+            )
+        };
+        let fence = match reach {
+            fences::Reach::Plain => None,
+            fences::Reach::Calls(callee) => fences()?.machine(callee),
+            fences::Reach::Boundary(boundary) => fences()?.boundary(boundary),
+            fences::Reach::Fenced(fence) => Some(fence),
+        };
+        Ok(fence.map(|fence| Unavailable {
+            site,
+            place,
+            reason: if state.regions[index(place.get()).expect("open window named a valid place")]
+                .as_ref()
+                .is_some_and(|region| region.initializing_at(&[]))
+            {
+                UnavailableReason::Uninitialized
+            } else {
+                UnavailableReason::FencedCall(fence)
+            },
+        }))
+    }
+
+    /// Returning a reference returns the captured region, rather than just
+    /// disposing a pointer-sized carrier. Availability is read from the same
+    /// frontier that the extraction and receiving store update.
+    pub(super) fn restore_reference(
+        &mut self,
+        state: &State,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+        site: Site,
+    ) -> Result<(), Error> {
+        if self.references.is_none() {
+            return Ok(());
+        }
+        let mut referent = path.to_vec();
+        referent.push(StructuralPathSegment::Referent);
+        let backings = self.backings(state, source, &referent, site, Some(path))?;
+        for (root, captured) in backings.targets() {
+            if self.root(*root)?.is_none() {
+                continue;
+            }
+            let (captured, inline) = self.observed(*root, captured)?;
+            // Indirect storage cannot hold a tracked vacancy. Its loan
+            // still has to pass the reference checker's restoration rules.
+            let available = if inline {
+                let block = self.position.map(|(block, _)| block);
+                let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+                state.regions[index(root.get())?]
+                    .as_ref()
+                    .is_some_and(|region| region.available_with(&captured, &mut rel))
+            } else {
+                true
+            };
+            if inline && !available {
+                self.unavailable.push(Unavailable {
+                    site,
+                    place: *root,
+                    reason: UnavailableReason::Unrestored,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn end_references(
+        &mut self,
+        state: &mut State,
+        at: crate::descriptor_lifetimes::DescriptorPosition,
+        site: Site,
+    ) -> Result<(), Error> {
+        let Some(candidates) = self
+            .reference_candidates
+            .and_then(|candidates| candidates.get(&at))
+        else {
+            return Ok(());
+        };
+        for candidate in candidates {
+            let argument = &candidate.argument;
+            let Some(root) = self.root(argument.place)?.filter(|root| root.owned) else {
+                continue;
+            };
+            let structural_type = root.structural_type;
+            let path = self.canonical(argument.place, &argument.path)?;
+            let affine = static_path(&path);
+            if !state.regions[index(argument.place.get())?]
+                .as_ref()
+                .is_some_and(|region| region.available(&path) && !region.initializing_at(&affine))
+            {
+                continue;
+            }
+            // An intact nominal wrapper still owes its complete selected
+            // consumer. Ending one dead descriptor would create an unauthorized
+            // partial value before that ordinary owned call can receive it.
+            if !self.nominal_ancestors_partitioned(state, argument.place, &affine)? {
+                continue;
+            }
+            if candidate.unproved_case.is_some() {
+                return Err(Error::unsupported(
+                    "last-use reference disposition needs an established active case",
+                ));
+            }
+            self.restore_reference_leaves(state, argument.place, &argument.path, site)?;
+            self.vacate(state, argument.place, &affine)?;
+            self.reference_ends.push(ReferenceEnd {
+                at,
+                source: argument.clone(),
+                structural_type,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn restore_reference_leaves(
+        &mut self,
+        state: &State,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+        site: Site,
+    ) -> Result<(), Error> {
+        if self.references.is_none() {
+            return Ok(());
+        }
+        let body = self
+            .body
+            .ok_or(Error::malformed("reference closure has no machine"))?;
+        let root_type = body
+            .structural_place_type(source)
+            .ok_or(Error::malformed("reference closure has no carrier type"))?;
+        let selected = match crate::runtime_read_projection_tip(self.types.iter(), root_type, path)
+        {
+            Some(crate::Position::Declared(ty)) => ty,
+            Some(crate::Position::ScalarField(_) | crate::Position::ByteElement) => return Ok(()),
+            None => {
+                return Err(Error::unsupported(
+                    "reference closure has no selected carrier type",
+                ));
+            }
+        };
+        let inventory =
+            crate::ReferenceInventory::for_restoration(self.types, body, source, path, selected)
+                .ok_or(Error::unsupported(
+                    "reference closure has no complete contents inventory",
+                ))?;
+        for unknown in inventory.unknown_contents {
+            let mut carrier = path.to_vec();
+            carrier.extend(unknown.path);
+            // A call borrows hidden contents as a whole. Check each possible
+            // lender before handing it on, including a lender reached through
+            // a field that holds a reference.
+            let backing = self.backings(state, source, &carrier, site, None)?;
+            for (root, path) in backing.targets() {
+                let (region, _) = self.observed(*root, path)?;
+                let block = self.position.map(|(block, _)| block);
+                let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+                if !state.regions[index(root.get())?]
+                    .as_ref()
+                    .is_some_and(|stored| stored.available_with(&region, &mut rel))
+                {
+                    self.unavailable.push(Unavailable {
+                        site,
+                        place: *root,
+                        reason: UnavailableReason::Unrestored,
+                    });
+                }
+            }
+        }
+        for leaf in inventory.references {
+            let declaration = self
+                .types
+                .get(index(leaf.structural_type.get())?)
+                .filter(|declaration| declaration.id == leaf.structural_type)
+                .ok_or(Error::malformed(
+                    "reference closure lost the leaf declaration",
+                ))?;
+            // Only a mutable loan can leave a hole. Shared byte recasts
+            // retain the lender's storage through loan checking, without
+            // turning their alternate presentation into an owned path.
+            if !matches!(
+                declaration.shape,
+                StructuralTypeShape::Reference {
+                    access: StructuralAccess::MutableBorrow,
+                    ..
+                }
+            ) {
+                continue;
+            }
+            let mut exact = path.to_vec();
+            exact.extend(leaf.path);
+            self.restore_reference(state, source, &exact, site)?;
+        }
+        Ok(())
+    }
+
+    /// Walks one block from `state` and returns its normal edges, each with
+    /// the frontier it carries and the disposals it performs. An unread root
+    /// is disposed of only when its remaining value permits implicit cleanup;
+    /// other obligations remain live across internal edges. With
+    /// `entering`, the fixpoint's frontiers, a root the successor reads but
+    /// does not own is disposed of too: another arrival transferred it.
+    pub(super) fn walk(
+        &mut self,
+        machine: &TerminalMachine,
+        block_id: semantic_vocabulary::BlockId,
+        mut state: State,
+        live: &[IdSet<PlaceId>],
+        bound_output: bool,
+        pass: FrontierPass<'_>,
+    ) -> Result<Vec<Arrival>, Error> {
+        use terminal_psi::Terminator;
+        self.successor = None;
+        let block = machine
+            .blocks
+            .get(index(block_id.get())?)
+            .filter(|block| block.id == block_id)
+            .ok_or(Error::malformed("block is not at its identity"))?;
+        for (ordinal, operation) in block.operations.iter().enumerate() {
+            let at = (
+                block.id,
+                u32::try_from(ordinal)
+                    .map_err(|_| Error::malformed("operation position overflows"))?,
+            );
+            self.position = Some(at);
+            let site = Site::Operation(operation.id);
+            self.end_references(&mut state, at, site)
+                .map_err(|error| error.at(site))?;
+            // "Suspension must retain the exclusive loan, exact hole,
+            // removed-value custody, and restoration obligation without
+            // exposing the incomplete owner. Its resume and cancellation
+            // paths must satisfy their ordinary carry and cleanup contracts;
+            // otherwise suspension with the window open rejects." A
+            // suspension plan states none of that yet, so a crossing reached
+            // with lent storage partly vacant is not served.
+            if operation.suspension_crossing.is_some() && self.open_window(&state)?.is_some() {
+                return Err(Error::unsupported(
+                    "a possibly suspending call while an owned value is out of borrowed storage",
+                )
+                .at(site));
+            }
+            // Judged on the frontier the call starts from, reported after
+            // the call's own argument uses, which name the storage directly.
+            let fence = if self.placed_transfers
+                && self.module.is_some_and(|module| {
+                    placed::stable_accessor(module, &operation.kind).is_some()
+                }) {
+                fences::Reach::Plain
+            } else {
+                fences::operation(&operation.kind)
+            };
+            let fenced = self.fenced(&state, fence, site)?;
+            self.operation(&mut state, operation, pass.settled())
+                .map_err(|error| error.at(site))?;
+            state.residents.check_claims(&state.claims)?;
+            self.unavailable.extend(fenced);
+        }
+        let at = (
+            block.id,
+            u32::try_from(block.operations.len())
+                .map_err(|_| Error::malformed("terminal position overflows"))?,
+        );
+        self.position = Some(at);
+        let site = Site::Edge(
+            block
+                .terminator
+                .edges()
+                .next()
+                .ok_or(Error::malformed("terminator has no edge"))?,
+        );
+        let fenced = self.fenced(&state, fences::terminator(&block.terminator), site)?;
+        self.unavailable.extend(fenced);
+        if matches!(
+            block.terminator,
+            Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+        ) && let Some(place) = state.residents.vacant_owner()
+        {
+            return Err(Error::Unavailable(Unavailable {
+                place,
+                site,
+                reason: UnavailableReason::Unrestored,
+            }));
+        }
+        if let Some(flow) = &mut self.claim_flow {
+            flow.terminal(&mut state.claims, &block.terminator, pass.settled())
+                .map_err(|error| error.at(site))?;
+        }
+        // End dead descriptors before a successor or non-returning call borrows
+        // their lenders. The flow observes every edge argument here, so a
+        // descriptor transferred or used on any successor stays available.
+        if matches!(
+            block.terminator,
+            Terminator::Jump { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::StructuralCase { .. }
+                | Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::ExternalCompletion { .. }
+        ) {
+            self.end_references(&mut state, at, site)?;
+        }
+        match &block.terminator {
+            Terminator::StructuralCase {
+                source,
+                path,
+                cases,
+            } => {
+                if self.root(*source)?.is_some() {
+                    let (mut selected, exact) = self
+                        .observed(*source, path)
+                        .map_err(|error| error.at(site))?;
+                    if exact {
+                        // Moving a payload field leaves its sum's tag intact. Each arm
+                        // still needs the scalar fields it passes to its successor.
+                        let block = self.position.map(|(block, _)| block);
+                        let (tag_ok, initializing) = {
+                            let mut rel =
+                                Self::relation_fn(&mut self.index_relations, self.body, block);
+                            state
+                                .regions
+                                .get(index(source.get())?)
+                                .and_then(Option::as_ref)
+                                .map_or((false, false), |region| {
+                                    (
+                                        region.tag_available_with(&selected, &mut rel),
+                                        region.initializing_with(&selected, &mut rel),
+                                    )
+                                })
+                        };
+                        let unavailable = if initializing {
+                            Some(UnavailableReason::Uninitialized)
+                        } else if !tag_ok {
+                            Some(UnavailableReason::Use)
+                        } else {
+                            None
+                        };
+                        self.record_read_result(*source, site, unavailable)?;
+                        for case in cases {
+                            selected.push(AffineSegment::Static(Segment::Case(case.case)));
+                            for field in &case.payload_fields {
+                                selected.push(AffineSegment::Static(Segment::Field(*field)));
+                                self.read(&state, *source, &selected, Site::Edge(case.edge))?;
+                                selected.pop();
+                            }
+                            selected.pop();
+                        }
+                    } else {
+                        self.read(&state, *source, &selected, site)?;
+                    }
+                }
+            }
+            Terminator::EliminateEmpty { source, path, .. } => {
+                let observed = crate::inhabitation::observed_storage_path(path);
+                self.argument(
+                    &mut state,
+                    &StructuralArgument {
+                        place: *source,
+                        path: observed.to_vec(),
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                    site,
+                    false,
+                )?;
+            }
+            Terminator::ReturnStructural { source, .. } => {
+                self.argument(
+                    &mut state,
+                    &StructuralArgument::whole(*source, StructuralAccess::Owned),
+                    site,
+                    true,
+                )?;
+            }
+            Terminator::InvokeNoNormal {
+                structural_arguments,
+                ..
+            }
+            | Terminator::ExternalCompletion {
+                structural_arguments,
+                ..
+            } => {
+                for argument in structural_arguments {
+                    self.resident_call_argument(&mut state, argument, site)?;
+                    self.restore_reference_leaves(&state, argument.place, &argument.path, site)?;
+                    self.argument(&mut state, argument, site, true)?;
+                }
+            }
+            Terminator::Jump { .. }
+            | Terminator::Conditional { .. }
+            | Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::Crash { .. } => {}
+        }
+        if matches!(
+            block.terminator,
+            Terminator::Crash { .. }
+                | Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::ExternalCompletion { .. }
+        ) {
+            return Ok(Vec::new());
+        }
+        // Edge IDs are machine-wide and untrusted here. Index only the
+        // actual local successors, never allocate up to a serialized raw ID.
+        let successors = block.terminator.successor_edges();
+        let arguments = block.terminator.successor_block_arguments();
+        if successors.len() != arguments.len() {
+            return Err(Error::malformed(
+                "successor bindings have no complete edge roster",
+            ));
+        }
+        let mut targets = successors
+            .into_iter()
+            .zip(arguments)
+            .map(|((edge, target), arguments)| (edge, target, arguments))
+            .collect::<Vec<_>>();
+        targets.sort_by_key(|(edge, _, _)| *edge);
+        if targets.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(Error::malformed("successor edge has two binding rosters"));
+        }
+        let rosters = block.terminator.cleanup_rosters().collect::<Vec<_>>();
+        let mut arrivals = Vec::with_capacity(rosters.len());
+        for (ordinal, (edge, supplied)) in rosters.iter().copied().enumerate() {
+            let mut residual_budget = if bound_output {
+                supplied
+                    .iter()
+                    .filter(|action| {
+                        matches!(
+                            action,
+                            TerminalAffineCleanupAction::DiscardResidual(_)
+                                | TerminalAffineCleanupAction::InvokeOwned(_)
+                        )
+                    })
+                    .count()
+            } else {
+                usize::MAX
+            };
+            let mut outgoing = if ordinal + 1 == rosters.len() {
+                std::mem::take(&mut state)
+            } else {
+                state.clone()
+            };
+            if let Some(flow) = &self.claim_flow {
+                flow.select_case(&mut outgoing.claims, &block.terminator, edge)?;
+            }
+            let successor = targets
+                .binary_search_by_key(&edge, |(edge, _, _)| *edge)
+                .ok()
+                .map(|position| targets[position]);
+            self.successor = successor.map(|_| (ordinal, edge));
+            let target = successor.map(|(_, target, _)| target);
+            if let Some((_, target, arguments)) = successor {
+                self.capture_successor(machine, &mut outgoing, edge, target, arguments)
+                    .map_err(|error| error.at(Site::Edge(edge)))?;
+            }
+            let needed = target
+                .map(|target| index(target.get()).map(|index| &live[index]))
+                .transpose()?;
+            let owned_there = match (pass, target) {
+                (FrontierPass::CheckJoins(entering), Some(target)) => Some(
+                    entering
+                        .get(index(target.get())?)
+                        .and_then(Option::as_ref)
+                        .ok_or(Error::malformed("edge target has no entering frontier"))?,
+                ),
+                _ => None,
+            };
+            // ownership.md: "Every return or terminal transfer from the
+            // region owing restoration ... or restoration of the borrow to
+            // its parent must close the window." An edge with no target
+            // leaves the machine, where every loan it was lent ends, so
+            // lent storage with a part still vacant there is owed back
+            // incomplete. "one repaired branch does not repair another":
+            // the frontier of a join is what every arrival holds.
+            if target.is_none() {
+                for (raw, root) in self.roots.iter().enumerate() {
+                    let lent = root.as_ref().is_some_and(|root| {
+                        root.parameter && !root.owned && (root.affine || self.placed_transfers)
+                    });
+                    let borrowed_initializer = root.as_ref().is_some_and(|root| !root.owned)
+                        && outgoing.regions[raw]
+                            .as_ref()
+                            .is_some_and(|region| region.initializing_at(&[]));
+                    if (lent || borrowed_initializer)
+                        && outgoing.regions[raw]
+                            .as_ref()
+                            .is_some_and(|region| !region.available(&[]))
+                    {
+                        let place = u64::try_from(raw)
+                            .ok()
+                            .and_then(|raw| raw.checked_add(1))
+                            .and_then(PlaceId::new)
+                            .ok_or(Error::malformed("place position is outside its identity"))?;
+                        self.unavailable.push(Unavailable {
+                            site: Site::Edge(edge),
+                            place,
+                            reason: if borrowed_initializer {
+                                UnavailableReason::Uninitialized
+                            } else {
+                                UnavailableReason::Unrestored
+                            },
+                        });
+                    }
+                }
+            }
+            // A borrowed header names captured storage; it does not own a
+            // value that needs cleanup. End a dead name before the next header
+            // is bound, leaving its backing and all loan checks untouched.
+            // A surviving use still needs a name established on every arrival.
+            let mut borrowed_header_ends = Vec::new();
+            for place in &self.borrowed_headers {
+                let raw = index(place.get())?;
+                let unused = !needed.is_some_and(|needed| needed.contains(*place));
+                let forgotten =
+                    unused || owned_there.is_some_and(|there| there.regions[raw].is_none());
+                if forgotten && let Some(region) = &outgoing.regions[raw] {
+                    if !region.available(&[]) {
+                        return Err(Error::unsupported(
+                            "borrowed block storage still owes restoration at its last use",
+                        )
+                        .at(Site::Edge(edge)));
+                    }
+                    if unused && target.is_some() && bound_output && pass.settled() {
+                        borrowed_header_ends.push(*place);
+                    }
+                    outgoing.regions[raw] = None;
+                }
+            }
+            if let Some(target) = target {
+                let mut selectors = Vec::new();
+                outgoing.residents.collect_runtime_selectors(&mut selectors);
+                for region in outgoing.regions.iter().flatten() {
+                    region.collect_runtime_selectors(&mut selectors);
+                }
+                if !selectors.is_empty() {
+                    let relations = self
+                        .index_relations
+                        .get_or_insert_with(|| IndexRelations::new(machine));
+                    for selector in selectors {
+                        if !relations.survives_into(selector, target) {
+                            return Err(Error::unsupported(
+                                "runtime-indexed vacancy crosses the definition of its selector",
+                            )
+                            .at(Site::Edge(edge)));
+                        }
+                    }
+                }
+            }
+            // "At reconvergence, predecessors must agree on the exact live
+            // ownership and open restoration obligations." An owned root an
+            // arrival holds more of is made equal on its edge by discarding
+            // the difference; lent storage is not this machine's to discard,
+            // so an arrival that differs from the settled frontier of its
+            // target in lent storage is outside what this schedule serves.
+            if let Some(there) = owned_there {
+                for (raw, root) in self.roots.iter().enumerate() {
+                    if root.as_ref().is_some_and(|root| {
+                        root.parameter && !root.owned && (root.affine || self.placed_transfers)
+                    }) && outgoing.regions[raw] != there.regions[raw]
+                    {
+                        return Err(Error::unsupported(
+                            "arrivals that disagree on a window open in borrowed storage",
+                        )
+                        .at(Site::Edge(edge)));
+                    }
+                }
+            }
+            if let (Some(there), Some(target)) = (owned_there, target) {
+                for (raw, captures) in self.residences.iter().enumerate() {
+                    for capture in captures
+                        .iter()
+                        .filter(|capture| capture.live.contains(&(target, 0)))
+                    {
+                        let held = outgoing.regions[raw]
+                            .as_ref()
+                            .map(|region| region.view(&capture.path));
+                        let joined = there.regions[raw]
+                            .as_ref()
+                            .map(|region| region.view(&capture.path));
+                        if held != joined {
+                            return Err(Error::unsupported(
+                                "arrivals that disagree on a window held by a live reference",
+                            )
+                            .at(Site::Edge(edge)));
+                        }
+                    }
+                }
+            }
+            let mut explicit_retirements = IdSet::new();
+            for action in supplied {
+                if let TerminalAffineCleanupAction::RetireHome(place) = action
+                    && self
+                        .root(*place)?
+                        .is_some_and(|root| root.owned && !root.affine)
+                {
+                    explicit_retirements.insert(*place);
+                }
+            }
+            let block_index = index(block_id.get())?;
+            let can_assembly_dispose = target.is_none()
+                && matches!(block.terminator, Terminator::ReturnUnit { .. })
+                && self
+                    .must_effect_out
+                    .get(block_index)
+                    .copied()
+                    .unwrap_or(false);
+            let mut assembly_disposed = Vec::new();
+            let mut actions = Vec::new();
+            let mut retained = Vec::new();
+            for place in std::mem::take(&mut outgoing.active).into_iter().rev() {
+                let raw = index(place.get())?;
+                if let Some(region) = &outgoing.regions[raw] {
+                    let root = self
+                        .root(place)?
+                        .ok_or(Error::malformed("allocated home has no ownership row"))?;
+                    if !root.affine {
+                        let unrestricted =
+                            root.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted;
+                        // A copied descriptor still keeps its own loan alive.
+                        // Retire its dead home at its establishment position,
+                        // before an older backing owner can be disposed.
+                        let explicit = explicit_retirements.contains(place);
+                        let retired_at_join = !bound_output
+                            && owned_there.is_some_and(|there| there.regions[raw].is_none())
+                            && unrestricted;
+                        if pass.settled()
+                            && (explicit || retired_at_join || target.is_none())
+                            && region.initializing_at(&[])
+                        {
+                            self.unavailable.push(Unavailable {
+                                site: Site::Edge(edge),
+                                place,
+                                reason: UnavailableReason::Uninitialized,
+                            });
+                        }
+                        if explicit || retired_at_join {
+                            actions.push(TerminalAffineCleanupAction::RetireHome(place));
+                            outgoing.regions[raw] = None;
+                        } else {
+                            if unrestricted
+                                && let Some(Some(there)) =
+                                    owned_there.map(|there| there.regions[raw].as_ref())
+                                && there != region
+                                && region.intersection(there) == *there
+                            {
+                                outgoing.regions[raw] = Some(there.clone());
+                            }
+                            retained.push(place);
+                        }
+                        continue;
+                    }
+                    let pinned = target.is_some_and(|target| {
+                        self.residences.get(raw).is_some_and(|regions| {
+                            regions
+                                .iter()
+                                .any(|region| region.live.contains(&(target, 0)))
+                        })
+                    });
+                    let read_there = pinned || needed.is_some_and(|needed| needed.contains(place));
+                    let there = owned_there.map(|there| there.regions[raw].as_ref());
+                    let still_owed = !read_there
+                        && target.is_some()
+                        && self
+                            .needs_explicit_disposition(place, region)
+                            .map_err(|error| error.at(Site::Edge(edge)))?;
+                    if (read_there || still_owed) && there.is_none_or(|there| there.is_some()) {
+                        if let Some(Some(there)) = there
+                            && there != region
+                        {
+                            let discards = self
+                                .equalize(place, region, there, residual_budget)
+                                .map_err(|error| error.at(Site::Edge(edge)))?;
+                            for action in &discards {
+                                self.restore_reference_leaves(
+                                    &outgoing,
+                                    action.place(),
+                                    action.path(),
+                                    Site::Edge(edge),
+                                )?;
+                            }
+                            residual_budget = residual_budget.checked_sub(discards.len()).ok_or(
+                                Error::malformed("affine residual partition exceeds its output"),
+                            )?;
+                            actions.extend(discards);
+                            outgoing.regions[raw] = Some(there.clone());
+                        }
+                        retained.push(place);
+                    } else if can_assembly_dispose
+                        && region.whole
+                        && self.assembly_disposed_parameters.contains(place)
+                    {
+                        actions.push(TerminalAffineCleanupAction::RetireHome(place));
+                        outgoing.regions[raw] = None;
+                        assembly_disposed.push(place);
+                    } else {
+                        if pass.settled() && region.initializing_at(&[]) {
+                            self.unavailable.push(Unavailable {
+                                site: Site::Edge(edge),
+                                place,
+                                reason: UnavailableReason::Uninitialized,
+                            });
+                        }
+                        let disposal = self
+                            .dispose(place, region, residual_budget)
+                            .map_err(|error| error.at(Site::Edge(edge)))?;
+                        for action in &disposal {
+                            if !matches!(action, TerminalAffineCleanupAction::RetireHome(_)) {
+                                self.restore_reference_leaves(
+                                    &outgoing,
+                                    action.place(),
+                                    action.path(),
+                                    Site::Edge(edge),
+                                )?;
+                            }
+                        }
+                        residual_budget -= disposal
+                            .iter()
+                            .filter(|action| {
+                                matches!(
+                                    action,
+                                    TerminalAffineCleanupAction::DiscardResidual(_)
+                                        | TerminalAffineCleanupAction::InvokeOwned(_)
+                                )
+                            })
+                            .count();
+                        actions.extend(disposal);
+                        outgoing.regions[raw] = None;
+                    }
+                }
+            }
+            retained.reverse();
+            outgoing.active = retained;
+            // Owned cleanup on this edge calls its cleanup machine while
+            // any window the edge carries is still open.
+            for action in &actions {
+                if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
+                    let fenced = self.fenced(
+                        &outgoing,
+                        fences::Reach::Calls(cleanup.cleanup_machine),
+                        Site::Edge(edge),
+                    )?;
+                    self.unavailable.extend(fenced);
+                }
+            }
+            if let Some(flow) = &mut self.claim_flow {
+                flow.cleanup(&mut outgoing.claims, edge, supplied, pass.settled())
+                    .map_err(|error| error.at(Site::Edge(edge)))?;
+                for place in assembly_disposed {
+                    outgoing.claims.retire_assembly_disposed(place);
+                }
+                if target.is_none() {
+                    outgoing
+                        .claims
+                        .require_empty_return()
+                        .map_err(|error| error.at(Site::Edge(edge)))?;
+                }
+            }
+            if let Some(target) = target {
+                self.establish_successor(machine, &mut outgoing, target, Site::Edge(edge))
+                    .map_err(|error| error.at(Site::Edge(edge)))?;
+            }
+            arrivals.push(Arrival {
+                edge,
+                target,
+                outgoing,
+                actions,
+                borrowed_header_ends,
+            });
+        }
+        Ok(arrivals)
+    }
+
+    /// Capture every selected successor operand before disposing the old
+    /// frontier. Binding destination names happens only after that cleanup,
+    /// including when an edge reuses its source names or swaps two owners.
+    pub(super) fn capture_successor(
+        &mut self,
+        machine: &TerminalMachine,
+        state: &mut State,
+        edge: EdgeId,
+        target: semantic_vocabulary::BlockId,
+        arguments: &[StructuralArgument],
+    ) -> Result<(), Error> {
+        if let Some(flow) = &mut self.claim_flow {
+            flow.successor(&mut state.claims, machine, target, arguments)?;
+        }
+        let target = machine
+            .blocks
+            .get(index(target.get())?)
+            .filter(|block| block.id == target)
+            .ok_or(Error::malformed("successor target is outside the machine"))?;
+        for (argument, parameter) in arguments.iter().zip(&target.structural_parameters) {
+            self.argument(
+                state,
+                argument,
+                Site::Edge(edge),
+                parameter.access == StructuralAccess::Owned,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn establish_successor(
+        &self,
+        machine: &TerminalMachine,
+        state: &mut State,
+        target: semantic_vocabulary::BlockId,
+        site: Site,
+    ) -> Result<(), Error> {
+        let target = machine
+            .blocks
+            .get(index(target.get())?)
+            .filter(|block| block.id == target)
+            .ok_or(Error::malformed("successor target is outside the machine"))?;
+        // No surviving obligation may be overwritten by a destination name.
+        // Check the whole telescope before installing any of its values.
+        for parameter in &target.structural_parameters {
+            if self
+                .root(parameter.place)?
+                .is_some_and(|root| root.owned && root.affine)
+                && state.regions[index(parameter.place.get())?].is_some()
+            {
+                return Err(Error::malformed(
+                    "structural successor overwrites an allocated owner",
+                ));
+            }
+        }
+        for parameter in &target.structural_parameters {
+            self.establish(state, parameter.place, true, site)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn establish(
+        &self,
+        state: &mut State,
+        place: PlaceId,
+        initialized: bool,
+        site: Site,
+    ) -> Result<(), Error> {
+        let Some(root) = self.root(place)? else {
+            return Ok(());
+        };
+        state.residents.handoff(place, &[], site)?;
+        let region = &mut state.regions[index(place.get())?];
+        if root.owned && region.is_none() {
+            state.active.push(place);
+        }
+        *region = Some(Region::new(initialized));
+        Ok(())
+    }
+
+    pub(super) fn storage_use(
+        &mut self,
+        state: &State,
+        used: terminal_psi::StructuralStorageUse<'_>,
+        site: Site,
+    ) -> Result<(), Error> {
+        use terminal_psi::StructuralStorageUse;
+        match used {
+            StructuralStorageUse::Place(root) => self.read(state, root, &[], site),
+            // An element observation retains its descriptor, just like a
+            // length read. The descriptor owns no elements; bounds and backing
+            // authority are checked by their separate storage and loan judgments.
+            StructuralStorageUse::Projection(projection)
+            | StructuralStorageUse::Element {
+                descriptor: projection,
+                ..
+            } => {
+                if self.root(projection.root)?.is_none() {
+                    return Ok(());
+                }
+                // Field operands retain a final selector outside their common
+                // source path. Reading the parent instead would require moved
+                // siblings to be live and would lose this exact observation.
+                let (path, _) =
+                    self.observed_field(projection.root, projection.path, projection.field)?;
+                self.read(state, projection.root, &path, site)
+            }
+            StructuralStorageUse::Canonical { root, path }
+            | StructuralStorageUse::ObservedField { root, path, .. } => {
+                let path = static_path(path);
+                self.read(state, root, &path, site)
+            }
+            StructuralStorageUse::Type(_) => Ok(()),
+        }
+    }
+}

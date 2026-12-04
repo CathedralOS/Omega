@@ -3,6 +3,7 @@
 pub(in crate::read) mod callables;
 pub(crate) mod calling;
 pub(crate) mod calling_abis;
+#[path = "invocations/calls/calls.rs"]
 pub(in crate::read) mod calls;
 #[cfg(test)]
 mod calls_visibility_tests;

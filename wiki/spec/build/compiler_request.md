@@ -1,83 +1,27 @@
 # Standalone Omega compiler request
 
-The bootstrap compiler and the Omega compiler share this logical request and
-observable wire contract. Each can choose its own representations and algorithms.
-The [construction contract](../../../bootstrap/CONTRACT.md#source-subjects) defines
-which sources the bootstrap compiler must be able to build. The tables below
-define the wire encoding independently of Rust compiler objects.
+The bootstrap compiler and the Omega compiler share this logical request and observable wire format, while choosing their own internal representations and algorithms. The [construction contract](../../../bootstrap/CONTRACT.md#source-subjects) lists which sources the bootstrap compiler must build. The tables below specify the wire encoding independently of any compiler's internal types.
 
-**Incomplete physical specification:** the outer framing, semantic contents,
-commitment preimage, validation order, publication rules, outcome frame
-layout, coordinate spaces, diagnostic phases, scalar-resource table, the
-subject/invocation field/tag tables for named packages,
-the assigned `Reject` inventory
-below — including the syntax distinction granularity and the checking codes —
-and the named `Incomplete` coverage provisions are settled. Refusals publish
-frames only once producers record the assigned codes. Neither implementation may
-claim a complete interoperable V1 boundary before it implements the semantic
-phases over the decoded fields. The [bootstrap board](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
-tracks work on the two compilers.
+Both compilers must run all semantic validation phases over the decoded fields and return a refusal frame carrying the assigned diagnostic code on failure.
 
 ## Logical inputs
 
 | Section | Contents |
 | --- | --- |
-| `OmegaCompilationSubject` | Resolved source graph, explicit selected root and role, requester-local aliases/edges, declaration owners with separate immutable resolutions, and complete build-visible snapshots. Owners may be named packages or content-identified anonymous roots. |
-| `OmegaInvocation` | Explicit requested product, canonical target profile, canonical external admissions, and exact subject commitment. |
+| `OmegaCompilationSubject` | Resolved source graph, selected root and role, requester-local aliases/edges, declaration owners with separate immutable resolutions, and complete build-visible snapshots. Owners may be named packages or content-identified anonymous roots. |
+| `OmegaInvocation` | Requested product, canonical target profile, canonical external admissions, and exact subject commitment. |
 
-Bootstrap Alpha tape is an ordinary explicit product, never inferred from a
-filename, host, or first discovered entry. Its product tag does not require the
-Rust reference compiler to implement Alpha compilation; the
-[bootstrap contract](../../../bootstrap/CONTRACT.md#selected-execution-chain)
-places that obligation on the bootstrap compiler and the Omega compiler for the Alpha route. Package instances, locks, and source
-resolution do not certify compiler artifacts. V1 accepts resolved source, not
-preaccepted compiled dependency instances; adding the latter requires an explicit
-request-format change, not a zero or omitted row interpreted as acceptance.
+Bootstrap Alpha tape is an explicit requested product—never inferred from a filename, host, or first entry. Its product tag does not require a host reference compiler to compile Alpha; the [bootstrap contract](../../../bootstrap/CONTRACT.md#selected-execution-chain) assigns Alpha compilation to the bootstrap compiler and the Omega compiler. Package instances, locks, and source resolution never certify compiler artifacts: the request supplies resolved source, and an empty or omitted row never implies acceptance of a compiled dependency.
 
-[Default builds and anonymous owners](declarations.md#default-builds-and-anonymous-owner-identity)
-are part of this logical contract. Source preparation closes and deduplicates
-the graph and supplies default configuration for a root without a build file;
-the compiler validates the supplied identity inputs, not a catalog of past
-compilations. Missing build source must remain distinguishable from a malformed
-authored build declaration. Default configuration cannot add ambient dependencies,
-authority or executable-entry discovery.
+[Default builds and anonymous owners](declarations.md#default-builds-and-anonymous-owner-identity) belong to this logical contract. Source preparation closes and deduplicates the graph and provides default configuration when a root has no build file; the compiler validates those identity inputs rather than a catalog of past builds. Missing build source must stay distinguishable from malformed build declarations, and default configuration cannot inject ambient dependencies, authority, or executable-entry discovery.
 
-The physical OCREQ v1 package rows below encode only named name/lineage owners;
-they do not encode the anonymous-owner record and default-build provenance.
-Both compilers require an explicit request extension to support that logical input.
-A fabricated name, host-path lineage or repurposed tag cannot identify an anonymous owner.
-This wire limitation does not revoke anonymous compilation or require an authored
-build file in the language.
+The package rows encode named owners identified by name and lineage, not anonymous-owner records or default-build provenance; supporting that input requires an explicit request extension in both compilers. Never fake an anonymous owner with a fabricated name, host-path lineage, or repurposed tag. This wire limitation does not revoke anonymous compilation or force authored build files in the language.
 
-External admissions cover the assumptions and authority required by the requested
-compilation, including actual build execution. Ordinary artifact production does
-not require ecosystem receiving-policy input or claim permission to execute the
-result. Explicit receiver admission remains a separate operation under
-[service permission](permissions.md#artifact-production-versus-receiver-admission).
+External admissions cover the assumptions and authority the requested compilation needs, including build execution. Ordinary artifact production needs no ecosystem receiving policy and claims no execution permission; receiver admission stays a separate step under [service permission](permissions.md#artifact-production-versus-receiver-admission).
 
-When the caller requests component verification, the receiver supplies its
-exact accepted assumptions through those canonical external admissions. The
-[version 4 lock](../packages/locks.md) carries the consuming project's decisions
-on the legacy package route. Staged builds have no plugin-approval input for
-ordinary artifact production.
-[Build attenuation](component_publication.md#consumer-acceptance-and-build-attenuation)
-can only narrow the selected product's accepted ceiling; it cannot manufacture
-admissions or replace them with a source-authored digest list. Preserve subject,
-profile, occurrence, purpose, and target identity. Product acceptance does not
-authorize executing a component during Build. The retired
-`Build::accept_component_assumption` call adds no separate request input or
-approval channel. This clarifies logical admission ownership, not new physical
-wire tags or permission to infer a missing accepted row.
+When verifying a component, the receiver passes its accepted assumptions through those canonical external admissions. For lock-managed projects, the [version 4 lock](../packages/locks.md) carries the consuming project's decisions; staged builds take no plugin-approval input for ordinary artifact production. [Build attenuation](component_publication.md#consumer-acceptance-and-build-attenuation) can only tighten the product's accepted ceiling—never manufacture admissions or swap them for a source digest list—while keeping subject, profile, occurrence, purpose, and target identity intact. Accepting a product does not authorize running a component during Build.
 
-Discovery, retrieval, ambient traversal, and ambient host defaults are outside the
-standalone compiler. Compiler-injected build vocabulary belongs to compiler
-identity, not host-supplied source. The compiler derives providers, roots,
-generated source, subsystem, and optimization choices by admitted build
-execution, or the specified default configuration when no build file is selected;
-the request cannot supply unvalidated conclusions in their place. See
-[build execution](execution.md) for checkpoint, authority, and dependency handoff.
-Completed dependencies contribute durable bundles and evidence, not a graph-wide
-collection of live half-compiled checkpoints.
+Discovery, fetching, ambient filesystem walks, and host defaults sit outside the standalone compiler. Compiler-injected build vocabulary is part of compiler identity rather than host-supplied source. The compiler derives providers, roots, generated source, subsystem, and optimizations by running the admitted build (or the default configuration when no build file is selected); the request cannot supply unvalidated conclusions instead. See [build execution](execution.md) for checkpoints, authority, and dependency handoff. Finished dependencies supply durable bundles and evidence rather than live half-compiled checkpoints.
 
 ## OCREQ v1 framing
 
@@ -88,52 +32,21 @@ collection of live half-compiled checkpoints.
 | 12 | Little-endian `u32` invocation byte length. |
 | 16 | Exact subject section, then exact invocation section, then exact end. |
 
-There is one flat version. Sections have no independent nested versions.
-Before release, format changes update request producers, both compilers and
-shared request vectors together. Each revision uses a single encoding. The v1 label is not a pre-release stability promise.
-Once released, incompatible representation changes revise the outer version
-atomically. Variable bytes are length-framed; tables have explicit counts;
-graph indices are zero-based;
-variants have assigned numeric tags. Reserved slots are zero, including identity
-bytes 6–7. Counts, lengths, indices, and coordinate-producing extents are at most
-`INT32_MAX`. Language names use their specified UTF-8 grammar; snapshot paths,
-file contents, and link targets are raw bytes. Enum order, serde, pointers,
-report fingerprints, and private re-encodings cannot define wire bytes.
+OCREQ uses one flat version with no nested section versions. Pre-release format changes update request producers, both compilers, and shared test vectors together; post-release breaking changes bump the outer version atomically. Variable bytes are length-framed, tables carry explicit counts, graph indices are zero-based, variants use assigned numeric tags, and reserved slots (including identity bytes 6–7) are zero. Counts, lengths, indices, and coordinate-producing extents must not exceed `INT32_MAX`. Language names follow their UTF-8 grammar, while snapshot paths, file contents, and link targets are raw bytes. Never derive wire bytes from enum order, serde, pointers, report fingerprints, or private encodings.
 
 ## Canonical subject
 
-In OCREQ v1, package rows are strictly ordered by recomputed
-`PackageKeyIdentity`. A row contains structural name/lineage, separate exact revision/tree/content
-resolution, role, and snapshot. Recompute key identities from structural fields;
-a supplied digest does not establish them. Graph references index the validated
-table. Dependency rows are ordered by requester index and local alias.
+Package rows are ordered strictly by recomputed `PackageKeyIdentity`. Each row carries structural name and lineage, separate exact revision/tree/content resolution, role, and snapshot. Recompute key identities from structural fields—never trust a supplied digest. Graph edges index the validated package table and are ordered by requester index and local alias.
 
-Duplicate, dangling, foreign, unreachable, cyclic, role-inconsistent,
-identity-mismatched, and noncanonically ordered rows reject. Alias spelling is
-local name-resolution syntax, not package identity; one requester cannot rename
-an alias inside another package. [Source acquisition](../packages/sources.md)
-defines selection and lineage separately from this encoding.
+Reject duplicate, dangling, foreign, unreachable, cyclic, role-inconsistent, identity-mismatched, or misordered rows. An alias is local name-resolution syntax, not package identity, so one requester cannot rename another package's alias. [Source acquisition](../packages/sources.md) defines selection and lineage separately from this encoding.
 
 ### Shared package identity
 
-The request carries the same canonical structured source-lineage record used
-by package acquisition and package identity. It does not replace that record
-with a request-specific origin string or define a second package key. Acquisition
-resolves and canonicalizes the source; the standalone compiler decodes the
-record and recomputes the same `PackageKeyIdentity` without contacting the
-origin. This shares logical fields and identity rules, not a Rust memory layout.
+The request carries the exact structured source-lineage record used by package acquisition and identity, rather than a request-specific origin string or second package key. Acquisition resolves and canonicalizes the source; the standalone compiler decodes the record and recomputes the same `PackageKeyIdentity` offline. This shares logical fields and identity rules, not an implementation memory layout.
 
-For named packages, only the declared name and canonical lineage determine the
-key. Requester-local aliases remain dependency-edge fields; revision, tree and
-content identify the exact resolution, not a different lineage. Identical
-canonical name/lineage inputs must produce identical keys in package management,
-the bootstrap compiler and the Omega compiler. Their canonical identity encoding and hashing must be specified once
-and exercised by shared vectors, not independently invented per consumer.
+For named packages, only the declared name and canonical lineage determine the key; requester-local aliases live on dependency edges, while revision, tree, and content identify exact resolution. Identical canonical name/lineage inputs must yield identical keys across package management, the bootstrap compiler, and the Omega compiler—defined once and checked by shared vectors.
 
-The row's `lineage` field is one length-framed `bytes` value. Its payload is
-the package acquisition lineage encoding below. All discriminants occupy one
-byte. Each text field uses a little-endian `u32` byte length and canonical
-UTF-8 bytes. A digest occupies exactly 32 bytes. Consume the payload exactly.
+Each row's `lineage` field is a length-framed `bytes` payload using the encoding below. Discriminants are one byte, text fields are little-endian `u32` length plus canonical UTF-8 bytes, digests are 32 bytes, and the decoder must consume the payload with no leftover bytes:
 
 | Tag | Family | Payload after the tag, in order |
 | --- | --- | --- |
@@ -144,61 +57,32 @@ UTF-8 bytes. A digest occupies exactly 32 bytes. Consume the payload exactly.
 | 4 | External local | source-context digest, canonical absolute path |
 | 5 | Bundled | library digest, directory |
 
-An option starts with a one-byte tag. Zero ends an absent option. One precedes
-the user text or the unsigned little-endian two-byte port. Phase 2 rejects an
-unknown discriminant at that byte, a missing inner byte at the lineage end,
-and trailing bytes at the first extra byte. Canonical source spellings are
-checked during semantic validation. The row has no opaque origin-text form.
+Optional fields begin with a one-byte tag: 0 means absent; 1 precedes the user string or unsigned little-endian two-byte port. Phase 2 rejects unknown discriminants at that byte, missing bytes at the lineage end, and trailing bytes at the first extra byte. Semantic validation checks canonical spellings. No opaque origin-text form exists.
 
-For a named package, compute SHA-256 over the following sequence. A hash field
-is an eight-byte unsigned big-endian length followed by the value bytes.
+For a named package, compute BLAKE3 over these fields (each hash field is an eight-byte unsigned big-endian length followed by its value bytes):
 
-1. Append the hash fields `omega-package-key-identity-v1` and the declared package name.
-2. Append the family as a hash field using respectively `github`, `gitlab`, `git`,
-   `workspace`, `external-local`, or `bundled`.
-3. Append the family's fields in table order. Hash each text or raw digest as
-   one field. For Git, hash transport as `https`, `ssh-url`, or `scp-like`.
-   For each option append a single raw byte 0 or 1, followed when present by
-   the hash field. Encode a present port in shortest unsigned decimal ASCII.
+1. Hash `omega-package-key-identity-v1` and the declared package name.
+2. Hash the family name: `github`, `gitlab`, `git`, `workspace`, `external-local`, or `bundled`.
+3. Hash the family's fields in table order—each text or raw digest as one field. For Git, hash transport as `https`, `ssh-url`, or `scp-like`. For each option, append one raw byte (0 or 1), followed when 1 by its hash field, encoding a present port in shortest unsigned decimal ASCII.
 
-Source acquisition defines canonical values for these fields. Both compilers
-must recompute the digest from those values. For the declared name `program`,
-the following locators yield these keys after canonicalization.
+Both compilers recompute the digest from canonical acquisition values. For package name `program`, these locators produce:
 
-| Locator | Package key (SHA-256, hexadecimal) |
+| Locator | Package key (BLAKE3, hexadecimal) |
 | --- | --- |
-| `https://github.com/example/pkg` | `b920e334cbd47dbd1b5f883a6a80e552c59a182564933336e8b1ffb401fdd14d` |
-| `ssh://git@git.example:2222/org/pkg` | `1611dce5bd070c631c3f213ed3ee32d6b539291c8c3299c05a3f0ec1260dc21e` |
+| `https://github.com/example/pkg` | `42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2` |
+| `ssh://git@git.example:2222/org/pkg` | `f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa` |
 
-The invocation's subject commitment separately covers the exact wire bytes.
+The invocation's subject commitment separately hashes the exact wire bytes.
 
 ### Source snapshots
 
-Each snapshot is a complete deterministic virtual filesystem. Its closed rows
-are directories, regular files with executable state and exact bytes, and
-symbolic links with exact target spelling. Validate root directory, parent
-closure, unique raw paths, metadata-policy limits, and exact aggregate content.
-Rows follow raw-path order. Absence is the complement of the complete set;
-direct-child enumeration, lengths, and canonical metadata derive from the rows
-and payload. Do not serialize those derived facts a second time.
+Each snapshot is a deterministic virtual filesystem whose closed rows are directories, regular files (with executable flag and raw bytes), and symlinks (with exact target bytes), sorted in raw-path order. Validate the root directory, parent closure, unique raw paths, metadata limits, and exact aggregate content. Absence is the complement of the present set; derive child listings, lengths, and canonical metadata from the rows rather than serializing them twice.
 
-An external-local canonical path in lineage is identity data only: the compiler
-never dereferences it. Ambient environment, clocks, randomness, network state,
-or a prior build-operation trace cannot replace snapshot facts. Delegated
-filesystem observations and private writable/CoW backing retain their exact
-execution context under [staged Build execution](scoped_execution.md#execution-contexts-and-reuse).
-Compiler publication captures immutable bytes; a mutable overlay or a library
-changeset is not itself a successful product receipt. Retained schemas must preserve
-these contexts; old snapshot/facet records must not be reinterpreted as the new
-meaning.
+An external-local path in lineage is identity data only—the compiler never dereferences it. Ambient environment variables, clocks, randomness, network state, and prior build traces can never replace snapshot facts. Delegated filesystem observations and private writable/CoW backing keep their execution context under [staged Build execution](scoped_execution.md#execution-contexts-and-reuse). Publication captures immutable bytes—mutable overlays and library changesets are not product receipts—and retained schemas must keep these contexts without reinterpreting old snapshot records.
 
 ### Subject field/tag table
 
-The subject section is one positional field sequence; there are no skipped or
-self-delimiting fields. Every `u32` is little-endian and at most `INT32_MAX`.
-Every `bytes` field is a `u32` length followed by that many bytes. Every table
-is a `u32` count followed by that many rows in the order its rule assigns.
-The section layout is:
+The subject section is a flat positional sequence with no skipped or self-delimiting fields. Every `u32` is little-endian and at most `INT32_MAX`; every `bytes` field is a `u32` length plus raw bytes; every table is a `u32` count plus rows in canonical order:
 
 | Order | Field | Encoding |
 | --- | --- | --- |
@@ -207,12 +91,9 @@ The section layout is:
 | 3 | `root_package` | `u32` index into the package table |
 | 4 | `root_role` | `u32` tag: 1 `package`, 2 `application` |
 
-The selected root is a package index plus its role because roots and entry
-selection are derived by admitted build execution, not supplied by the
-request. The explicit root role must agree with the root row's declared
-`role` field; a workspace is never a root role.
+The root is a package index plus role because Build execution—not the request—selects roots and entries. `root_role` must match the root package row's `role`; a workspace is never a root role.
 
-Each package row is, in order:
+Each package row encodes:
 
 | Order | Field | Encoding |
 | --- | --- | --- |
@@ -225,13 +106,9 @@ Each package row is, in order:
 | 7 | `role` | `u32` tag: 1 `package`, 2 `application`; the row's declared role |
 | 8 | `snapshot` | `u32` count, then that many snapshot rows |
 
-The declared name and structural lineage supply `PackageKeyIdentity`
-recomputation; package rows are ordered by unsigned lexicographic comparison
-of its 32 digest bytes. Resolution remains separate. Source canonicalization
-is acquisition-owned, but the compiler must decode and validate the canonical
-identity structure rather than treating it as unspecified text.
+Recompute `PackageKeyIdentity` from `name` and `lineage`, and order package rows by unsigned lexicographic comparison of the 32 digest bytes. Resolution stays separate; acquisition canonicalizes sources, while the compiler decodes and validates the canonical identity structure instead of treating it as opaque text.
 
-Each snapshot row is, in order:
+Each snapshot row encodes:
 
 | Order | Field | Encoding |
 | --- | --- | --- |
@@ -239,7 +116,7 @@ Each snapshot row is, in order:
 | 2 | `path` | `bytes`, the row's raw path |
 | 3 | payload | `directory`: none; `regular_file`: `u32` `executable` tag (0 or 1) then `bytes` content; `symbolic_link`: `bytes` target |
 
-Each edge row is, in order:
+Each edge row encodes (ordered by `requester`, then `alias`, then `scope`):
 
 | Order | Field | Encoding |
 | --- | --- | --- |
@@ -248,11 +125,9 @@ Each edge row is, in order:
 | 3 | `alias` | `bytes`, the requester-local alias spelling |
 | 4 | `target` | `u32` index into the package table |
 
-Edge rows are ordered by requester index, then local alias, then scope.
-
 ### Invocation field/tag table
 
-The invocation section is likewise one positional field sequence:
+The invocation section is also a positional sequence:
 
 | Order | Field | Encoding |
 | --- | --- | --- |
@@ -261,92 +136,53 @@ The invocation section is likewise one positional field sequence:
 | 3 | `admissions` | `u32` count, then that many admission rows |
 | 4 | `subject_commitment` | exactly 32 bytes, the binding below |
 
-Each admission row is a `u32` `kind` tag then `bytes` `data`. No admission
-kind is assigned yet, so a canonical V1 request's admission table is empty
-until this contract gains entries; a present row's unassigned kind rejects at
-phase 6 like every other unassigned tag.
+Each admission row is a `u32` `kind` tag plus `bytes` `data`. OCREQ v1 assigns no admission kinds, so encode count 0; phase 6 rejects any unassigned kind.
 
-Field/tag shape checking is phases 2 and 6: extents, counts, `u32` bounds,
-variant/tag membership, and the exact section end. Content rules — name and
-alias grammar, package-key recomputation and strict ordering, graph checks,
-snapshot row semantics, admission checks, and the commitment binding — remain
-in their assigned phases.
+Phases 2 and 6 check field and tag shapes: extents, counts, `u32` limits, valid tags, and exact section end. Content checks—name/alias grammar, package-key recomputation and ordering, graph validation, snapshot rules, admission checks, and subject commitment—run in their assigned phases.
 
-The invocation's 32-byte subject commitment is:
+The 32-byte subject commitment is:
 
 ```text
-SHA-256("omega.ocreq.subject.sha256.v1\0" || exact subject-section bytes)
+BLAKE3("omega.ocreq.subject.blake3.v1\0" || exact subject-section bytes)
 ```
 
-Validate outer framing and subject canonicality before checking this binding.
-It remains mandatory when the two sections share a frame, and does not replace
-local package-key checks. Hashing a reconstructed object is not equivalent.
+Validate outer framing and subject canonicality before checking this binding. Recompute the digest over the received subject bytes and reject any mismatch, even inside one frame. This checks only that both sections agree—since a sender constructs both, it proves neither sender identity nor execution permission. Package-key validation still applies.
 
 ## Outcomes
 
-Compilation preserves four outcome distinctions:
+Compilation produces one of four distinct outcomes:
 
 | Outcome | Meaning for the requested product |
 | --- | --- |
-| `Complete` | Every requested artifact is produced and validated. |
-| `Reject` | Invalid request/evidence, violated checking/admission rules, or an established violation of a required guarantee. Name which subject failed. |
-| `Incomplete` | A named resource/search limit or unsupported valid case prevents completion; no claim that the unproved conclusion is false. |
-| `InternalFailure` | A compiler/checker malfunction or violated implementation invariant; no artifact authority. |
+| `Complete` | Every requested artifact was produced and validated. |
+| `Reject` | Invalid request/evidence, violated checking/admission rule, or proved violation of a guarantee; names the failing subject. |
+| `Incomplete` | A named resource/search limit or unsupported valid case blocked completion, without claiming the unproved goal is false. |
+| `InternalFailure` | Compiler/checker bug or broken internal invariant; produces no artifact authority. |
 
-Failure to find a proof is not proof of falsehood. Rejecting a submitted proof
-does not refute its conclusion. Failure to admit assumptions does not refute
-the theorem either. Contradictory branch premises may legitimately discharge an
-unreachable path; inconsistent admitted axioms may derive falsehood. Neither is
-automatically an implementation failure. Diagnostics distinguish failed source
-checking, invalid proof, unavailable evidence and receiving-policy refusal.
+Failing to find a proof, rejecting a submitted proof, or failing to admit assumptions never refutes a theorem. Contradictory branch premises can legitimately discharge dead paths, and inconsistent admitted axioms can derive falsehood—neither is automatically an internal failure. Diagnostics keep source-checking failures, invalid proofs, missing evidence, and receiver-policy refusals distinct.
 
-These semantic outcomes do not invent new wire tags or host exit codes. The
-halt tags and failure frames below represent them for this request; another
-consumer follows its owning interface.
+These semantic outcomes add no wire tags or host exit codes: the halt tags and OCOUT frames below carry them for OCREQ, while other consumers follow their own interfaces.
 
 ### Unproved goal form publication
 
-Named decision: `unproved-goal-form-publication`, settled 2026-11-11.
+When the prover has no rule for a required proof goal's form, the compiler returns `Incomplete` naming the unproved obligation (its truth stays undecided). A supported goal not derivable from the program's premises returns `Reject`; hitting a search cap returns that provision's `Incomplete` code.
 
-When the prover has no rule for a required proof goal's form, the compiler
-reports `Incomplete` and identifies the obligation it could not prove; the
-truth of that obligation is undecided. A supported goal that cannot be
-established from the program's stated premises reports `Reject`;
-exhausting a named proof-search provision reports that provision's
-`Incomplete` code instead.
-
-The unsupported-form case uses the dedicated scalar-resource code 36,
-`coverage_proof_goal_forms`, with limit 0, requested amount 1 and coordinate
-space 3 (internal row), naming the obligation left unproved. It uses the
-existing `Incomplete` halt tag and OCOUT frame, not a new outcome or exit
-code. No checked artifact publishes while a required obligation is unproved.
-This diagnostic does not relax the
-[required automatic-discharge floor](../proofs/contracts.md#required-automatic-discharge).
+Unsupported goal forms use scalar-resource code 36 (`coverage_proof_goal_forms`), limit 0, requested amount 1, coordinate space 3 (internal row), naming the unproved obligation via the existing `Incomplete` halt tag and OCOUT frame. No checked artifact publishes while any required obligation remains unproved, and this code never weakens the [required automatic-discharge floor](../proofs/contracts.md#required-automatic-discharge).
 
 ## Validation and failures
 
-Validate identity/reserved bytes, encoded high bits, and exact end before any
-ceiling. Compare each length against the remaining extent subtractively; never
-form a potentially trapping `16 + subject_length + invocation_length` sum.
-A short stream declaring a huge body rejects; an exact huge frame may exceed a
-provision. Then validate capacities, fields, package identities/order, graph,
-snapshots, admissions, and commitment before source tokenization and build work.
+Check identity/reserved bytes, high bits, and exact end before checking any capacity ceiling. Compare lengths against remaining bytes by subtraction—never compute a potentially overflowing `16 + subject_length + invocation_length`. A truncated stream claiming a huge length rejects, whereas a complete huge frame may hit a capacity limit. Validate capacities, fields, package keys/order, graph, snapshots, admissions, and commitment before lexing or running Build.
 
 | Halt tag | Outcome | Publication |
 | --- | --- | --- |
 | 0 | `Complete` | Unwrapped requested artifact. |
 | 1 | `Reject` | Invalid/noncanonical request or ordinary source/build/checking refusal. |
 | 2 | `Incomplete` | Named private provision exceeded; no verdict on unexamined source. |
-| 3 | `InternalFailure` | Compiler malfunction or implementation-invariant violation after input admission; no artifact authority. |
+| 3 | `InternalFailure` | Compiler bug or invariant violation after input admission; no artifact authority. |
 
-Every failure publishes only its closed OCOUT frame, never an artifact prefix.
+Failures publish only their closed OCOUT frame, never a partial artifact. Search exhaustion is `Incomplete`, an invalid certificate is `Reject`, and deriving a contradiction from admitted premises is not by itself `InternalFailure`.
 
-Search exhaustion is `Incomplete`, an invalid certificate is `Reject`, and
-deriving a contradiction from admitted logical premises is not by itself
-`InternalFailure`.
-
-The failure frame's eight-byte identity is `FF 4F 43 4F 55 54 01 00`; its common header is 40
-bytes. Its outcome must match the halt tag. The assigned common-header layout is:
+The failure frame starts with `FF 4F 43 4F 55 54 01 00`, has a 40-byte common header, and matches the halt tag:
 
 | Offset | Encoding |
 | --- | --- |
@@ -359,10 +195,7 @@ bytes. Its outcome must match the halt tag. The assigned common-header layout is
 | 24 | Selected limit, little-endian `u64`. |
 | 32 | Requested amount, little-endian `u64`. |
 
-Each outcome tag owns an independent code table. `Reject` codes name
-request/source refusals; `Incomplete` codes are the scalar-resource table
-below; `InternalFailure` codes name named invariant violations. Assigned codes
-so far:
+Each outcome tag has its own code table: `Reject` codes name request/source refusals, `Incomplete` codes come from the scalar-resource table below, and `InternalFailure` codes name invariant violations. Assigned codes:
 
 | Tag | Code | Name | Space | Coordinate | Limit/requested |
 | --- | --- | --- | --- | --- | --- |
@@ -465,42 +298,19 @@ so far:
 | 1 `Reject` | 97 | `arithmetic_operand_out_of_domain` | 4 canonical source | first byte of the refused operator | zero/zero |
 | 3 `InternalFailure` | 1 | `invariant_violation` | 3 internal row | implementation-owned row identity | zero/zero |
 
-`Reject` outcomes carry zero limit and requested fields. `InternalFailure`
-outcomes likewise carry zero limit and requested; the coordinate identifies an
-implementation-owned internal row, not a source or request offset. The lexical
-inventory above is complete: every lexical refusal names one of codes 2–9 at
-the first byte of its retained diagnostic span under canonical-source
-coordinates, and codes 10–12 name the declaration, entry, and literal
-refusals.
+`Reject` and `InternalFailure` outcomes set limit and requested to zero. For `InternalFailure`, the coordinate names an implementation-owned internal row rather than a source or request offset. The lexical inventory above is complete: every lexical refusal uses codes 2–9 at the first byte of its diagnostic span in canonical source space, and codes 10–12 cover declaration, entry, and literal refusals.
 
-Codes 13–89 are the syntax `Reject` inventory. Its distinction granularity is
-the expected grammar element: each code names the grammar-terminal element the
-input failed to supply — a language-level distinction any conforming parser
-produces, not an implementation's private parse state. Every syntax refusal
-names one of codes 13–89 at the first byte of the retained diagnostic span
-under canonical-source coordinates (source extent for a refusal at end of
-input). The row order groups grammar regions — path; data declaration; type
-syntax; machine declaration; expression and call; assignment and static call;
-struct literal; nested machine and transition; clause and binding; termination;
-indexed expression; local data; cast and membership — it is not an enum-order
-re-encoding.
+Codes 13–89 form the syntax `Reject` inventory, split by expected grammar terminal—a language-level distinction every conforming parser can emit rather than an internal parse state. Each syntax refusal uses codes 13–89 at the first byte of its diagnostic span (or source extent at EOF). Rows are grouped by grammar area—path; data declaration; type syntax; machine declaration; expression and call; assignment and static call; struct literal; nested machine and transition; clause and binding; termination; indexed expression; local data; cast and membership—not serialized from enum order.
 
-Codes 90–97 are the remaining checking `Reject` codes: `unresolved_call_target`
-and `call_arity_mismatch` cover machine-call target resolution and argument
-count on both statement calls and terminal calls; `unresolved_state_target`
-and `transition_arity_mismatch` cover the same on transition rows;
-`missing_state_terminal` is a migration-era diagnostic name for a body that
-cannot reach its declared result. These state-specific diagnostic identifiers
-must migrate with the unified machine checking path; they do not retain a source
-`state` construct. `uncovered_transition_subject` names a subjectful transition
-block whose folded subject matches no arm; `arithmetic_result_out_of_range`
-names a folded operator result unrepresentable in the declared carrier;
-`arithmetic_operand_out_of_domain` names an operand outside the operator's
-domain — a zero divisor or a shift count at or above the carrier width.
-Coordinates follow the selection rule below: declaration start for
-declaration failures, the refused name, call, transition row, or operator for
-these failures, source extent for EOF. Diagnostics beyond this inventory
-stay unpublished until the table assigns them.
+Codes 90–97 cover the remaining checking `Reject` failures:
+- `unresolved_call_target` and `call_arity_mismatch`: call target resolution and argument count on statement and terminal calls.
+- `unresolved_state_target` and `transition_arity_mismatch`: the same on transition rows.
+- `missing_state_terminal`: a body that cannot reach its declared result.
+- `uncovered_transition_subject`: a subjectful transition block whose folded subject matches no arm.
+- `arithmetic_result_out_of_range`: a folded operator result outside its carrier range.
+- `arithmetic_operand_out_of_domain`: an out-of-domain operand (zero divisor or shift count at or above carrier width).
+
+Coordinates follow the selection rule below: declaration start for declaration failures, the refused name, call, transition row, or operator for those failures, and source extent at EOF. Any diagnostic outside this table stays unpublished until the table assigns it.
 
 Coordinate spaces:
 
@@ -512,18 +322,9 @@ Coordinate spaces:
 | 3 | internal row | implementation-owned row identity | none |
 | 4 | canonical Omega source | source byte offset | eight bytes |
 
-Coordinate space 4 alone appends eight bytes: little-endian `u32` canonical
-package and source-unit ordinals; the header's `u64` coordinate holds the
-source byte offset. Other spaces have no tail. The frame's total extent is
-exactly 40 bytes for spaces 0–3 and exactly 48 bytes for space 4; any other
-extent is noncanonical. Space 0 requires a zero coordinate; spaces other than
-4 require zero tail ordinals in the producing record and emit no tail bytes.
-Unknown codes, illegal code/coordinate pairs, nonzero reserved slots, and
-noncanonical tails reject.
+Only space 4 appends an eight-byte tail: little-endian `u32` canonical package and source-unit ordinals, while the header's `u64` coordinate holds the source byte offset. Total frame length is exactly 40 bytes for spaces 0–3 and 48 bytes for space 4; any other length is noncanonical. Space 0 requires a zero coordinate; spaces other than 4 require zero tail ordinals internally and emit no tail bytes. Unknown codes, illegal code/coordinate pairs, nonzero reserved bytes, and noncanonical tails reject.
 
-Select diagnostics by fixed phase, then request-byte offset for framing, or
-canonical package/source-unit order and byte offset for source. The fixed
-phases, in selection order, are:
+Diagnostics are chosen in fixed phase order, breaking ties by request byte offset for framing or by canonical package/source-unit order and byte offset for source:
 
 | Phase | Stage |
 | --- | --- |
@@ -541,27 +342,11 @@ phases, in selection order, are:
 | 11 | checking |
 | 12 | product lowering and emission |
 
-A phase is a diagnostic-selection order, not a serialized frame field. An
-`Incomplete` or `InternalFailure` outcome belongs to the phase whose check
-produced it. Use the first
-byte of the primary retained span: declaration start for declaration failures,
-token/expression start for those failures, source extent for EOF. A generated
-unit failure uses a generated-source reason anchored at the request-resolvable
-authored handoff of the [Product source view](execution.md#generated-source-boundary).
-Local diagnostics may show the generated file's logical path and internal
-offset. Only a source actually present in the incoming request has a request
-source ordinal.
+Phases define selection order only and are never serialized into the frame. An `Incomplete` or `InternalFailure` outcome belongs to the phase whose check triggered it. Use the first byte of the primary span: declaration start for declarations, token/expression start for expressions, and source extent at EOF. A failure in a generated unit uses a generated-source reason anchored at the request-resolvable authored handoff of the [Product source view](execution.md#generated-source-boundary) (local diagnostics may still show the generated file's logical path and internal offset; only sources present in the incoming request have request ordinals).
 
-Each private capacity has one named scalar resource and one `(limit, requested)`
-pair. Public limits, requested amounts, and primary coordinates lie in
-`0..INT32_MAX`; their physical `u64` high words are zero. Every selected limit is
-strictly below `INT32_MAX`. Publish nonnegative quantities as
-`min(exact quantity, INT32_MAX)`, independent of the selected limit.
-Epsilon uses `Exact(nonnegative i32) | Overflowed` with pre-operation checks;
-Omega may compute wider exact values and normalize only at publication.
+Each private capacity has one named scalar resource and one `(limit, requested)` pair. Public limits, requested amounts, and primary coordinates stay in `0..INT32_MAX` (high `u64` words zero), and every selected limit is strictly below `INT32_MAX`. Publish nonnegative values as `min(exact quantity, INT32_MAX)` regardless of the selected limit. Epsilon tracks `Exact(nonnegative i32) | Overflowed` with pre-operation checks, whereas Omega may compute wider exact integers and clamp only at publication.
 
-The scalar-resource table assigns one `Incomplete` code per named private
-provision, whether a capacity or a coverage limitation:
+The scalar-resource table assigns one `Incomplete` code per named private provision (capacity or coverage limit):
 
 | Code | Resource | Limit | Space | Coordinate |
 | --- | --- | --- | --- | --- |
@@ -603,101 +388,31 @@ provision, whether a capacity or a coverage limitation:
 | 36 | `coverage_proof_goal_forms` | 0 | 3 internal row | identity of the obligation whose form the prover has no rule for |
 | 37 | `proof_search_goal_steps` | 100,000 | 3 internal row | identity of the obligation left unproved |
 
-Code 36 is a coverage provision, not a proof-search budget. Its requested
-amount is 1 for the unsupported obligation named by its coordinate. Raising
-a search limit does not supply a missing rule. Do not reuse a source-form or
-proof-search code for this case; see
-[unproved goal form publication](#unproved-goal-form-publication).
+Code 36 is a coverage provision, not a search budget, with requested amount 1 for the unsupported obligation at its coordinate. Raising a search limit never supplies a missing rule. Never reuse a source-form or proof-search code here; see [unproved goal form publication](#unproved-goal-form-publication).
 
-Codes 27–35 are the optional proof-search provisions of the lowering stage.
-`proof_search_roster_rounds` bounds the scalar block-invariant pass's
-aggregate whole-module discovery and proof rounds;
-`proof_search_candidate_work` bounds the shared candidate-transport pool the
-pass's field-bound and join producers draw from;
-`proof_search_cyclic_guarantee_work` bounds the cyclic-guarantee
-strengthening pass's separate transport pool;
-`proof_search_result_guarantee_work` bounds candidate discovery and equation
-transport for optional scalar result relations. The three
-`proof_search_divisor_*` provisions bound one integer certificate search's
-direct-add conjunction derivation: shared definition visits, nested operand
-depth, and add-of-adds certificate joins, each of which nests one bound
-certificate. `proof_obligation_identities` bounds the fresh obligation
-identities one optional pass mints above the module's registered identities
-for its proposals' arrivals and guarantee clauses; reaching the end of the
-nonzero identity space declines the same resource.
-`proof_search_integer_certificate_work` bounds modeled scope-row work across
-one complete canonical or relaxed integer certificate search, including nested
-implication and endpoint queries. Each uncached search charges the number of
-assumptions and axioms in its scope, with a minimum charge of one. Recursive
-searches share that allowance; proof memos are partitioned by invocation so
-worker history cannot grant extra work or preserve an exhausted refusal.
-A refusal names the obligation
-left unproved — an internal row identity — as its coordinate and reports
-the declined draw as `requested`: one past the provisioned limit for a unit
-draw, or the refused amount for a bulk check. A decline is a search bound,
-not a disproof of the module: the unproved obligation publishes
-`Incomplete`, and no artifact carrying the request may publish `checked`.
+Codes 27–35 are optional proof-search provisions in lowering:
+- `proof_search_roster_rounds` bounds whole-module discovery and proof rounds in the scalar block-invariant pass.
+- `proof_search_candidate_work` bounds the shared candidate-transport pool drawn on by field-bound and join producers.
+- `proof_search_cyclic_guarantee_work` bounds the cyclic-guarantee strengthening pass's separate transport pool.
+- `proof_search_result_guarantee_work` bounds candidate discovery and equation transport for optional scalar result relations.
+- The three `proof_search_divisor_*` codes bound one integer certificate search's direct-add conjunction derivation: shared definition visits, nested operand depth, and add-of-adds certificate joins (each nesting one bound certificate).
+- `proof_obligation_identities` bounds fresh obligation IDs minted above the module's registered IDs for proposals' arrivals and guarantees; exhausting nonzero ID space declines the same resource.
+- `proof_search_integer_certificate_work` bounds modeled scope-row work across one canonical or relaxed integer certificate search, including nested implication and endpoint queries. Each uncached search charges the count of assumptions and axioms in scope (minimum 1). Recursive searches share that allowance, and proof memos partition by invocation so worker history neither grants extra work nor carries over an exhausted refusal.
 
-`proof_search_goal_steps` (code 37) bounds one required goal's proof search:
-a step for each goal it starts and one for each known fact a case branch
-prepares again. Once one machine's checking has spent a full limit on goals
-that ran out, each later goal in that machine has 8,192 steps, and the
-refusal reports that selected limit. Its coordinate is the obligation left
-unproved and its requested amount is one past the selected limit.
+A refusal sets its coordinate to the internal row identity of the unproved obligation and sets `requested` to the declined draw (one past the limit for a unit draw, or the refused amount for a bulk check). Declining is a search bound, never a disproof: the unproved obligation yields `Incomplete`, and no artifact carrying the request may publish `checked`.
 
-The request-extent provisions bound the declared subject and invocation
-section lengths; both sit inside the fixed request header and are checked at
-phase 1 after complete framing, before either section is interpreted. The
-parser capacities bound the fixed tables of the Epsilon implementation. Source depth and length are bounded only by memory and time;
-exhausting either publishes `Incomplete` naming the exhausted resource, never a
-host stack overflow. The tape capacities bound the emitted artifact's payload and
-relocation records; their coordinates are payload-relative byte offsets.
-Codes 15–25 are coverage provisions, not capacities: each names a
-valid-Omega construct family unavailable under the compiler's provision.
-Their limit is 0, indicating no provision for that family, and the
-requested amount is the refused occurrence count (one refused construct), or
-zero for `coverage_empty_subject`, which reports a subject with no compilable
-root declaration. `coverage_source_forms` names source
-shapes outside the parser's provision; the other codes identify checking coverage:
-non-machine roots, machine header forms, entry and authored-state signatures,
-non-call statement kinds, call shapes (explicit value and static arguments),
-expression forms (unsupported operators and literal spellings), and
-transition forms (subjectless coverage requiring proof beyond a wildcard or
-literal `true`, guard/subject class mismatches, post-block statements, and mixed
-subjects within a block). `coverage_request_semantics` names the request
-boundary's unavailable semantic phases — package-key recomputation,
-canonical ordering, graph resolution, snapshot materialization, admission
-verification, and commitment — for a request that survives phases 0, 1, 2,
-and 6 complete and well-formed: the refusal carries no coordinate and no
-requested amount because the provision covers the whole decoded request, not
-one field inside it.
+`proof_search_goal_steps` (code 37) bounds proof search for one required goal: one step per goal started and one per known fact prepared again in a case branch. Once a machine spends a full limit on goals that timed out, each remaining goal in that machine gets 8,192 steps, and refusals report that active limit, the unproved obligation as coordinate, and one past the active limit as requested.
 
-`request_staging_bytes` names the OCREQ request entry's private staging
-capacity: the entry buffers the request stream before interpreting it, and a
-request longer than 65,536 bytes is an `Incomplete` resource refusal anchored
-in request space at the first byte that could not be staged (offset 65,536),
-with `requested` set to the request's full observed length. The bound is an
-entry implementation provision, not a contract limit — the contract's
-`request_subject_bytes` and `request_invocation_bytes` rows still bound the
-declared sections.
+The request-extent provisions cap declared subject and invocation lengths in the fixed header and check at phase 1 after framing, before decoding either section. Parser capacities bound the fixed tables of the Epsilon implementation; source depth and length are bounded only by memory and time, reporting `Incomplete` rather than a host stack overflow. Tape capacities bound payload bytes and relocation records, with payload-relative byte offsets as coordinates.
 
-Resource names, limits, and coordinate rules in this table are the same for
-both implementations; a private capacity not represented here is added by
-extending the table, never by reusing another resource's code.
+Codes 15–25 are coverage provisions (limit 0) naming valid Omega constructs unavailable under the compiler's provision. Their requested amount is 1 (one refused construct), or 0 for `coverage_empty_subject` (no compilable root declaration). `coverage_source_forms` covers parser gaps; the rest cover checking gaps: non-machine roots, machine headers, entry and authored-state signatures, non-call statements, call shapes (explicit value and static arguments), expression forms (unsupported operators and literal spellings), and transition forms (subjectless coverage needing proof beyond a wildcard or `true`, guard/subject class mismatches, post-block statements, and mixed subjects in one block). `coverage_request_semantics` covers unavailable request-boundary semantic phases—package-key recomputation, canonical ordering, graph resolution, snapshot materialization, admission checks, and commitment—on a request passing phases 0, 1, 2, and 6 well-formed; it carries zero coordinate and zero requested amount because it applies to the whole request rather than one field.
 
-Both compilers use the same diagnostic selection under the same profile.
-A bootstrap compiler may implement the subset needed to compile the actual
-Omega compiler sources. It must preserve the specified semantics of each
-supported facility. An unsupported valid construct returns the applicable
-named `Incomplete` provision. A construct count can use limit zero and its
-actual positive requested count. A refusal produces no artifact.
+`request_staging_bytes` is the OCREQ entry's private staging buffer cap (65,536 bytes): a longer request yields `Incomplete` anchored in request space at offset 65,536 with `requested` equal to the observed length. This is an entry implementation provision; `request_subject_bytes` and `request_invocation_bytes` still cap the declared sections.
 
-A [completed construction](../../../bootstrap/CONTRACT.md#refinement-and-admission)
-runs the resulting Omega compiler on its own sources and reproduces the build
-under the declared profile. Agreement on request outcomes alone cannot
-establish that result.
+Both implementations share the resource names, limits, and coordinate rules in this table. Add any new private capacity by extending the table, never by reusing another resource's code.
 
-Closed tables are checked projections of constants embedded independently in
-the offline compilers, never runtime host sidecars. Completion requires matching
-exact/adjacent vectors, unknown-tag rejection, phase selection, bounded
-arithmetic, and Complete-only publication controls as well as all assigned tables.
+Both compilers share diagnostic selection under the same profile. A bootstrap compiler may implement only the subset needed to build the Omega compiler sources, preserving the exact semantics of every supported feature and returning the matching `Incomplete` provision for any unsupported valid construct (using limit 0 and the positive count where appropriate). Refusals emit no artifact.
+
+A [completed construction](../../../bootstrap/CONTRACT.md#refinement-and-admission) runs the resulting Omega compiler on its own sources and reproduces the build under the declared profile; matching request outcomes alone does not prove that.
+
+Closed tables are checked projections of constants compiled into the offline compilers, never runtime host sidecars. Completion requires matching exact and adjacent test vectors, unknown-tag rejection, phase order, bounded arithmetic, Complete-only publication, and every assigned table.

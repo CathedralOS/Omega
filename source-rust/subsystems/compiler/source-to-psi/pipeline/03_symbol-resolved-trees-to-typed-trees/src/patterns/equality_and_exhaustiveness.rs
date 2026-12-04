@@ -6,6 +6,7 @@ formulas (`proposition`).
 
 pub(crate) mod equality;
 
+#[path = "equality_and_exhaustiveness/exhaustiveness/exhaustiveness.rs"]
 pub(crate) mod exhaustiveness;
 
 pub(crate) mod proposition;

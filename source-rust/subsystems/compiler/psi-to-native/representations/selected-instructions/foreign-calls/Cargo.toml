@@ -6,7 +6,7 @@ version.workspace = true
 
 [lib]
 name = "normalized_foreign_call_plan"
-path = "src/lib.rs"
+path = "src/admit_foreign_call.rs"
 
 [features]
 test-support = [

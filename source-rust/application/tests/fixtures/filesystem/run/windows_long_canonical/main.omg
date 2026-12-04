@@ -5,7 +5,7 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 
 // Run the real canonical query and copy with a 5,000-unit resolved name. The
 // last byte of short buffers distinguishes refusal from a partial write.
-machine main() crashes? Trap {
+machine main() blocks? crashes? Trap {
     let mutable output: [u8; 5002];
     output[0] = 45;
     output[4999] = 45;
@@ -17,7 +17,7 @@ machine main() crashes? Trap {
         true -> blocks? complete(@mutable output),
         false -> bad()
     }
-    machine complete(output: @mutable [u8; 5002]) crashes? Trap {
+    machine complete(output: @mutable [u8; 5002]) blocks? crashes? Trap {
         let result: i32 = blocks? windows_canonical_query(1, @mutable output[0..5001]);
         transition result == 0 && output[0] == 92 && output[2] == 63 && output[4] == 67
             && output[4096] == 92 && output[4097] == 97 && output[4999] == 122

@@ -76,6 +76,7 @@ pub(super) fn read_root(
     let role = match reader.atom()? {
         "package" => BuildDeclarationKind::Package,
         "application" => BuildDeclarationKind::Application,
+        "shared_library" => BuildDeclarationKind::SharedLibrary,
         "workspace" => BuildDeclarationKind::Workspace,
         _ => return Err(Error::new("unknown text root role")),
     };

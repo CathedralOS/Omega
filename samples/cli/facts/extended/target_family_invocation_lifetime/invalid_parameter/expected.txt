@@ -1,2 +1,1 @@
-does not refine `Selected`: callable type does not preserve its region identity [result-validation;
-actual: Some(Fresh(0)), required: Some(Captured(
+does not satisfy the callback binder of `LinuxArm64Apply::apply::Selected`: its result type is not the binder's

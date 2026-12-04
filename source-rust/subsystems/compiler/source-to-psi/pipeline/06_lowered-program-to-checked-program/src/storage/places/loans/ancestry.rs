@@ -23,7 +23,7 @@ impl<'a> super::super::Storage<'a> {
                 continue;
             };
             let concerns = Construct::Obligation(loan.obligation);
-            let sources = terminal_semantics::borrowed_loan_sources(
+            let sources = terminal_semantics::borrowed_contents_loan_sources(
                 module,
                 self.lowered,
                 references,
@@ -293,7 +293,7 @@ impl<'a> super::super::Storage<'a> {
             let mut relevant = false;
             for &identity in child.immediate_parents() {
                 let choice = self.loan_parent(identity, formed, by_obligation, concerns)?;
-                if !any && !choice.can_govern_same_use(target) {
+                if !any && !choice.can_govern_same_use(self, target) {
                     continue;
                 }
                 relevant = true;
@@ -500,6 +500,316 @@ impl<'a> super::super::Storage<'a> {
         selected
     }
 
+    /// When a store into a literal-extent fixed array uses a runtime index
+    /// proved equal to an exact constant slot at the store's prestate, refine
+    /// that conservative flow step to overwrite only that slot and transport
+    /// the stored descriptor into it. Unproved indices stay conservative.
+    fn refine_proved_fixed_array_stores(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        flow: &mut BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        prove_index: &mut IndexProof<'_>,
+    ) -> Checked<()> {
+        use terminal_psi::OperationKind;
+        use terminal_semantics::descriptor_lifetimes::descriptor_location;
+
+        for block in &self.lowered.blocks {
+            let mut before = ProgramPoint::BlockEntry(block.id);
+            for (position, operation) in block.operations.iter().enumerate() {
+                let point = before;
+                before = ProgramPoint::AfterOperation(operation.id);
+                let pos_u32 = crate::position(position, self.machine)?;
+                let at = (block.id, pos_u32);
+                if !flow.get(&at).is_some_and(|step| step.may_escape) {
+                    continue;
+                }
+                let concerns = Construct::Operation(operation.id);
+                match &operation.kind {
+                    OperationKind::StructuralByteViewFieldStore {
+                        destination,
+                        path,
+                        field,
+                        source,
+                        ..
+                    } => {
+                        if !path.iter().any(|segment| segment.runtime_index().is_some()) {
+                            continue;
+                        }
+                        if self.is_borrowed_arrival(*source, concerns)? {
+                            continue;
+                        }
+                        let Some(resolved_path) = self.resolve_proved_fixed_array_path(
+                            *destination,
+                            path,
+                            point,
+                            flow,
+                            prove_index,
+                            concerns,
+                        )?
+                        else {
+                            continue;
+                        };
+                        let root_type = self.root_type(*destination, concerns)?;
+                        let Some(raw_dest) = descriptor_location(
+                            self.types,
+                            *destination,
+                            root_type,
+                            &resolved_path,
+                            *field,
+                        ) else {
+                            continue;
+                        };
+                        let Some(canonical_dest) = self.canonical_single_store_location(
+                            references, &raw_dest, block.id, position, concerns,
+                        ) else {
+                            continue;
+                        };
+                        let canonical_src = DescriptorLocation::whole(*source);
+                        if let Some(step) = flow.get_mut(&at) {
+                            step.may_escape = false;
+                            step.definitions.clear();
+                            step.definitions.push(canonical_dest.clone());
+                            step.derivations.clear();
+                            step.derivations
+                                .push((canonical_src.clone(), canonical_dest.clone()));
+                            step.authority_derivations.clear();
+                            step.authority_derivations
+                                .push((canonical_src, canonical_dest));
+                        }
+                    }
+                    OperationKind::StoreStructuralField {
+                        destination,
+                        path,
+                        field,
+                        value,
+                        ..
+                    } => {
+                        let dest_has_runtime =
+                            path.iter().any(|segment| segment.runtime_index().is_some());
+                        let src_has_runtime = value
+                            .path
+                            .iter()
+                            .any(|segment| segment.runtime_index().is_some());
+                        if !dest_has_runtime && !src_has_runtime {
+                            continue;
+                        }
+                        let resolved_dest_path = if dest_has_runtime {
+                            let Some(resolved) = self.resolve_proved_fixed_array_path(
+                                *destination,
+                                path,
+                                point,
+                                flow,
+                                prove_index,
+                                concerns,
+                            )?
+                            else {
+                                continue;
+                            };
+                            resolved
+                        } else {
+                            path.clone()
+                        };
+                        let resolved_src_path = if src_has_runtime {
+                            let Some(resolved) = self.resolve_proved_fixed_array_path(
+                                value.place,
+                                &value.path,
+                                point,
+                                flow,
+                                prove_index,
+                                concerns,
+                            )?
+                            else {
+                                continue;
+                            };
+                            resolved
+                        } else {
+                            value.path.clone()
+                        };
+                        let dest_root_type = self.root_type(*destination, concerns)?;
+                        let src_root_type = self.root_type(value.place, concerns)?;
+                        let Some(raw_dest) = descriptor_location(
+                            self.types,
+                            *destination,
+                            dest_root_type,
+                            &resolved_dest_path,
+                            *field,
+                        ) else {
+                            continue;
+                        };
+                        let Some(raw_src) = descriptor_location(
+                            self.types,
+                            value.place,
+                            src_root_type,
+                            &resolved_src_path,
+                            None,
+                        ) else {
+                            continue;
+                        };
+                        let Some(canonical_dest) = self.canonical_single_store_location(
+                            references, &raw_dest, block.id, position, concerns,
+                        ) else {
+                            continue;
+                        };
+                        let Some(canonical_src) = self.canonical_single_store_location(
+                            references, &raw_src, block.id, position, concerns,
+                        ) else {
+                            continue;
+                        };
+                        let mut inputs = vec![canonical_src.clone(), canonical_dest.clone()];
+                        for raw in [&raw_dest, &raw_src] {
+                            for (idx, seg) in raw.path.iter().enumerate() {
+                                if *seg == DescriptorPathSegment::Referent {
+                                    inputs.push(DescriptorLocation {
+                                        root: raw.root,
+                                        path: raw.path[..idx].to_vec(),
+                                    });
+                                }
+                            }
+                        }
+                        if self.is_borrowed_arrival(*destination, concerns)? {
+                            inputs.push(DescriptorLocation::whole(*destination));
+                        }
+                        if self.is_borrowed_arrival(value.place, concerns)? {
+                            inputs.push(DescriptorLocation::whole(value.place));
+                        }
+                        inputs.sort();
+                        inputs.dedup();
+                        if let Some(step) = flow.get_mut(&at) {
+                            step.may_escape = false;
+                            step.definitions
+                                .retain(|location| step.consumed.contains(location));
+                            step.definitions.push(canonical_dest.clone());
+                            step.definitions.sort();
+                            step.definitions.dedup();
+                            step.derivations.clear();
+                            step.derivations
+                                .push((canonical_src.clone(), canonical_dest.clone()));
+                            step.authority_derivations.clear();
+                            step.authority_derivations
+                                .push((canonical_src.clone(), canonical_dest.clone()));
+                            step.value_transfers.clear();
+                            step.value_transfers.push((canonical_src, canonical_dest));
+                            step.replace_value_inputs(inputs);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn resolve_proved_fixed_array_path(
+        &self,
+        root: PlaceId,
+        path: &[terminal_psi::StructuralPathSegment],
+        point: ProgramPoint,
+        flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        prove_index: &mut IndexProof<'_>,
+        concerns: Construct,
+    ) -> Checked<Option<Vec<terminal_psi::StructuralPathSegment>>> {
+        use terminal_psi::{ArrayExtent, StructuralPathSegment, StructuralTypeShape};
+        const LINEAR_PROBE_LIMIT: u64 = 64;
+        const EXTRA_SLOT_PROBE_LIMIT: usize = 64;
+
+        let root_type = self.root_type(root, concerns)?;
+        let mut resolved = Vec::with_capacity(path.len());
+        for segment in path {
+            let StructuralPathSegment::RuntimeIndex { index, .. } = segment else {
+                resolved.push(segment.clone());
+                continue;
+            };
+            let Some(container) = terminal_semantics::runtime_structural_path_tip(
+                self.type_index,
+                root_type,
+                &resolved,
+            ) else {
+                return Ok(None);
+            };
+            let StructuralTypeShape::FixedArray {
+                length: ArrayExtent::Literal(extent),
+                ..
+            } = container.shape
+            else {
+                return Ok(None);
+            };
+            if extent == 0 {
+                return Ok(None);
+            }
+            let mut matched = None;
+            let linear_end = extent.min(LINEAR_PROBE_LIMIT);
+            for candidate in 0..linear_end {
+                if prove_index(
+                    point,
+                    IndexRelation::Equal,
+                    IndexSelector::Runtime(*index),
+                    IndexSelector::Fixed(candidate),
+                )? {
+                    matched = Some(candidate);
+                    break;
+                }
+            }
+            if matched.is_none() && extent > LINEAR_PROBE_LIMIT {
+                let depth = resolved.len();
+                let mut extras = Vec::new();
+                for step in flow.values() {
+                    for location in step
+                        .definitions
+                        .iter()
+                        .chain(step.derivations.iter().map(|(_, dst)| dst))
+                    {
+                        if location.root == root
+                            && let Some(DescriptorPathSegment::FixedIndex(k)) =
+                                location.path.get(depth)
+                            && *k >= LINEAR_PROBE_LIMIT
+                            && *k < extent
+                        {
+                            extras.push(*k);
+                        }
+                    }
+                }
+                extras.sort_unstable();
+                extras.dedup();
+                for candidate in extras.into_iter().take(EXTRA_SLOT_PROBE_LIMIT) {
+                    if prove_index(
+                        point,
+                        IndexRelation::Equal,
+                        IndexSelector::Runtime(*index),
+                        IndexSelector::Fixed(candidate),
+                    )? {
+                        matched = Some(candidate);
+                        break;
+                    }
+                }
+            }
+            let Some(fixed) = matched else {
+                return Ok(None);
+            };
+            resolved.push(StructuralPathSegment::FixedIndex(fixed));
+        }
+        Ok(Some(resolved))
+    }
+
+    fn canonical_single_store_location(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        raw: &DescriptorLocation,
+        block: semantic_vocabulary::BlockId,
+        position: usize,
+        concerns: Construct,
+    ) -> Option<DescriptorLocation> {
+        let lineage = super::super::Lineage {
+            root: raw.root,
+            segments: raw.path.clone(),
+        };
+        let backing = self
+            .backing(references, &lineage, block, position, concerns)
+            .ok()?;
+        backing
+            .single_place()
+            .and_then(super::super::Lineage::descriptor_location)
+    }
+
     /// Recomputes every loan from the lowered form and refuses `tables`
     /// unless its `Loan` rows are exactly those, each once. Returns them in
     /// block and operation order, each call's loans in argument order.
@@ -509,6 +819,7 @@ impl<'a> super::super::Storage<'a> {
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
         tables: &MachineTables,
         borrow_ends: Option<&[(EdgeId, PlaceId)]>,
+        prove_index: &mut IndexProof<'_>,
     ) -> Checked<FormedLoans> {
         let module = analyses.module();
         let sites = crate::call_contracts::MachineCalls::new(self.lowered, tables)?;
@@ -521,6 +832,12 @@ impl<'a> super::super::Storage<'a> {
             )
         });
         let mut flow = if returns_reference
+            || self.lowered.structural_parameters.iter().any(|parameter| {
+                terminal_psi::structural_type_has_borrowed_storage_by(
+                    |id| module.structural_type(id),
+                    parameter.structural_type,
+                )
+            })
             || self.lowered.blocks.iter().any(|block| {
                 block
                     .structural_parameters
@@ -557,6 +874,9 @@ impl<'a> super::super::Storage<'a> {
         } else {
             None
         };
+        if let Some(flow) = flow.as_mut() {
+            self.refine_proved_fixed_array_stores(references, flow, prove_index)?;
+        }
         let header_ends = flow
             .as_mut()
             .map(|flow| self.borrow_header_ends(flow, analyses, borrow_ends))
@@ -906,7 +1226,7 @@ impl<'a> super::super::Storage<'a> {
         {
             return Err(self.unsupported(
                 concerns,
-                "retained reference has no original arrival backing",
+                "internal compiler error: saved reference is missing its original backing storage",
             ));
         }
         if name.path.is_empty() && backing.single_place().is_none() {
@@ -922,6 +1242,128 @@ impl<'a> super::super::Storage<'a> {
         Ok(!backing.all_roots(|root| self.incoming(root).is_none()))
     }
 
+    /// Authenticate a loan retained in caller-lent storage at a normal return:
+    /// no local stack backing or `Owner` lender may escape, the machine must
+    /// publish a complete `stored_effects` summary, and every caller-backed
+    /// destination alternative must match a non-empty published stored effect.
+    #[allow(clippy::too_many_arguments)]
+    fn verify_caller_storage_retention(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        loan: &Formed,
+        name: &DescriptorLocation,
+        at: (semantic_vocabulary::BlockId, u32),
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+        stored_effects: &mut Option<
+            Option<Vec<terminal_semantics::descriptor_results::DescriptorStoredEffect>>,
+        >,
+        concerns: Construct,
+    ) -> Checked<()> {
+        use semantic_vocabulary::StructuralPlaceKind;
+        use terminal_semantics::descriptor_results::DescriptorContentsStep;
+
+        if let LoanRegion::Storage(backing) = &loan.lineage {
+            for region in backing.possible_regions() {
+                if !matches!(
+                    self.root_kind(region.root, concerns)?,
+                    StructuralPlaceKind::Parameter { .. }
+                ) {
+                    return Err(self.unsupported(
+                        concerns,
+                        "a reference retained in caller storage cannot borrow local storage",
+                    ));
+                }
+            }
+        }
+        // Walk every ancestor chain of this loan: no root lender may be
+        // activation-owned storage (other than immutable program-image bytes).
+        let mut visited = std::collections::BTreeSet::new();
+        let mut pending = vec![loan];
+        while let Some(current) = pending.pop() {
+            if !visited.insert(current.obligation) {
+                continue;
+            }
+            let mut has_parent = false;
+            for &parent_id in current.immediate_parents() {
+                has_parent = true;
+                let parent = self.loan_parent(parent_id, formed, by_obligation, concerns)?;
+                pending.push(parent);
+            }
+            if !has_parent
+                && current.lender == Lender::Owner
+                && !matches!(current.lineage, LoanRegion::ImmutableImageBytes(_))
+            {
+                return Err(self.unsupported(
+                    concerns,
+                    "a reference retained in caller storage cannot descend from local owned storage",
+                ));
+            }
+        }
+        let effects = stored_effects
+            .get_or_insert_with(|| references.stored_effects(self.machine))
+            .as_deref()
+            .ok_or_else(|| {
+                self.unsupported(
+                    concerns,
+                    "a reference retained in caller storage needs its checked output-loan correspondence",
+                )
+            })?;
+        let selected = super::super::Lineage {
+            root: name.root,
+            segments: name.path.clone(),
+        };
+        let dest_backing = self.backing(references, &selected, at.0, at.1 as usize, concerns)?;
+        let covers_path = |steps: &[DescriptorContentsStep], segments: &[DescriptorPathSegment]| {
+            steps.len() == segments.len()
+                && steps
+                    .iter()
+                    .zip(segments)
+                    .all(|(step, segment)| match step {
+                        DescriptorContentsStep::Address(expected) => expected == segment,
+                        DescriptorContentsStep::Element { .. } => matches!(
+                            segment,
+                            DescriptorPathSegment::FixedIndex(_)
+                                | DescriptorPathSegment::RuntimeIndex { .. }
+                                | DescriptorPathSegment::AnyElement
+                        ),
+                    })
+        };
+        let mut matched_caller = false;
+        for region in dest_backing.possible_regions() {
+            if self.incoming(region.root).is_none() {
+                continue;
+            }
+            matched_caller = true;
+            let Some(parameter) = terminal_psi::structural_parameter_position(
+                &self.lowered.structural_parameters,
+                region.root,
+            ) else {
+                return Err(self.unsupported(
+                    concerns,
+                    "a reference retained in caller storage needs its checked output-loan correspondence",
+                ));
+            };
+            if !effects.iter().any(|effect| {
+                effect.parameter == parameter
+                    && !effect.origins.is_empty()
+                    && covers_path(&effect.steps, &region.segments)
+            }) {
+                return Err(self.unsupported(
+                    concerns,
+                    "a reference retained in caller storage needs its checked output-loan correspondence",
+                ));
+            }
+        }
+        if !matched_caller {
+            return Err(self.unsupported(
+                concerns,
+                "a reference retained in caller storage needs its checked output-loan correspondence",
+            ));
+        }
+        Ok(())
+    }
+
     /// Returning a child keeps its incoming backing, but cannot leave an
     /// intermediate local parent or another child undisposed. Check each
     /// actual return against the existing occurrence/cohort judgment; names
@@ -931,6 +1373,7 @@ impl<'a> super::super::Storage<'a> {
         references: &mut super::super::DescriptorAnalysis<'a>,
         module: &terminal_psi::TerminalModule,
         formed: &[Formed],
+        by_obligation: &[Option<usize>],
         flow: Option<&BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
     ) -> Checked<()> {
         use terminal_semantics::ReferenceCompletionOccurrence;
@@ -944,6 +1387,7 @@ impl<'a> super::super::Storage<'a> {
         if result.is_none() && formed.iter().all(|loan| loan.lifetime.is_none()) {
             return Ok(());
         }
+        let mut stored_effects = None;
         for block in &self.lowered.blocks {
             let (source, cleanup_actions) = match &block.terminator {
                 terminal_psi::Terminator::ReturnStructural {
@@ -966,16 +1410,29 @@ impl<'a> super::super::Storage<'a> {
                     self.foreign(concerns, "reference completion position overflows")
                 })?,
             );
+            let mut retained_in_caller = Vec::new();
             for loan in formed {
-                if let Some(names) = loan
-                    .lifetime
-                    .as_ref()
-                    .and_then(|lifetime| lifetime.authorized.get(&at))
-                {
+                if let Some(names) = loan.lifetime.as_ref().and_then(|lifetime| {
+                    lifetime
+                        .surviving
+                        .get(&at)
+                        .or_else(|| lifetime.authorized.get(&at))
+                }) {
                     for name in names {
                         if self.retained_in_caller_storage(references, loan, name, at, concerns)? {
-                            return Err(self.unsupported(concerns,
-                                "a reference retained in caller storage needs its checked output-loan correspondence"));
+                            self.verify_caller_storage_retention(
+                                references,
+                                loan,
+                                name,
+                                at,
+                                formed,
+                                by_obligation,
+                                &mut stored_effects,
+                                concerns,
+                            )?;
+                            if !retained_in_caller.contains(&loan.obligation) {
+                                retained_in_caller.push(loan.obligation);
+                            }
                         }
                     }
                 }
@@ -1032,10 +1489,10 @@ impl<'a> super::super::Storage<'a> {
                     returned.extend(sources);
                 }
             }
-            if returned.is_empty() {
+            if returned.is_empty() && retained_in_caller.is_empty() {
                 // Incoming occurrences were authenticated above. With no
-                // local result loan or supported caller-storage output,
-                // ordinary loan and affine cleanup own the local remainder.
+                // local result loan or caller-storage output, ordinary loan
+                // and affine cleanup own the local remainder.
                 continue;
             }
             // Only a formation on a path to this return can have a descriptor
@@ -1053,7 +1510,8 @@ impl<'a> super::super::Storage<'a> {
                 .filter(|loan| arriving.contains(loan.formed_in))
                 .map(|loan| {
                     let is_returned = returned.contains(&loan.obligation);
-                    let disposed = if is_returned {
+                    let is_in_caller_storage = retained_in_caller.contains(&loan.obligation);
+                    let disposed = if is_returned || is_in_caller_storage {
                         false
                     } else if let Some(lifetime) = &loan.lifetime {
                         terminal_semantics::disposed_reference_on_return(
@@ -1073,7 +1531,7 @@ impl<'a> super::super::Storage<'a> {
                         identity: &loan.obligation,
                         parents: loan.immediate_parents().collect(),
                         returned: is_returned,
-                        in_caller_storage: false,
+                        in_caller_storage: is_in_caller_storage,
                         disposed,
                     }
                 })

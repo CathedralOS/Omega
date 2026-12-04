@@ -5,7 +5,9 @@ data Cell [copy] { value: u64; }
 domain Cell::Ready
 requires self.value >= 72u64;
 
-machine consume(cell: @Cell) -> u64 {
+machine consume(cell: @Cell) -> u64
+requires true
+{
     let selected: u64 = match cell {
         Cell::Ready -> cell.value,
         _ -> 73u64

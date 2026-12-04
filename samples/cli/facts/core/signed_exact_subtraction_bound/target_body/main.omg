@@ -54,7 +54,7 @@ ArmSubtractSigned satisfies SelectedSubtractSigned {
     }
 }
 
-machine evaluate() -> i32 {
+machine evaluate() -> i32 crashes? Trap {
     SelectedSubtractSigned::subtract_signed(90, 25)
 }
 

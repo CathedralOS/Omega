@@ -20,8 +20,7 @@ The unit carries two kinds of data:
 `optimization-unit-semantics` crate answers descriptor, reference and
 callable-value queries over it. The native abstract-operations optimizer that
 rewrote units, with its rewrite candidates, ledger, ownership frontiers and
-pre-physical manifest, is archived under
-`_recycling/source-rust/subsystems/compiler/psi-to-native/pipeline/03_abstract-operations-to-abstract-operations/`.
+pre-physical manifest, is available in Git history.
 */
 
 use std::{collections::BTreeSet, sync::Arc};
@@ -48,6 +47,7 @@ use terminal_psi::{
 mod construction;
 mod dominance;
 mod graph;
+#[path = "identity/identity.rs"]
 mod identity;
 #[cfg(test)]
 mod machine_references_tests;

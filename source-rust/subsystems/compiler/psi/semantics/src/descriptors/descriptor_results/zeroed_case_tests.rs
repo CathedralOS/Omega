@@ -231,3 +231,55 @@ fn selected_case_byte_storage_uses_the_same_empty_value_as_a_record_field() {
         }
     }
 }
+
+#[test]
+fn zero_storage_establishes_only_the_case_mapped_to_zero_on_the_selected_target() {
+    use layout_plans::StorageGeometry;
+    use layout_plans::tagged::{CaseLayout, FieldRegion, TaggedSumLayout};
+    use terminal_psi::{LayoutApplicationId, StructuralSumStorage};
+
+    let mut types = types();
+    let cases = types[1].shape.cases().to_vec();
+    let second = cases[1].id;
+    let represented = |storage| StructuralTypeShape::TargetSum {
+        fields: vec![],
+        cases: cases.clone(),
+        storage,
+    };
+    types[1].shape = represented(StructuralSumStorage::Target(LayoutApplicationId(1)));
+    assert!(crate::zeroed_structural_leaves(types.iter(), id(CHOICE)).is_none());
+    let byte = StorageGeometry {
+        byte_size: 1,
+        byte_alignment: 1,
+    };
+    for second_tag in [42, 0] {
+        let geometry = TaggedSumLayout {
+            storage: byte,
+            tag: FieldRegion {
+                offset: 0,
+                geometry: byte,
+            },
+            common: vec![],
+            cases: [7, second_tag]
+                .map(|tag| CaseLayout {
+                    tag,
+                    payload: vec![],
+                })
+                .to_vec(),
+        };
+        geometry.validate().unwrap();
+        types[1].shape = represented(StructuralSumStorage::Resolved(Box::new(
+            geometry.sum_geometry(),
+        )));
+        let leaves = crate::zeroed_structural_leaves(types.iter(), id(CHOICE));
+        if second_tag == 0 {
+            assert!(
+                matches!(leaves.as_deref(), Some([crate::ZeroedStructuralLeaf::SumSelection {
+                case, scalar_type: ScalarType::Integer(word), ..
+            }]) if *case == second && word.bits() == Some(8) && word.sign() == semantic_vocabulary::IntegerSign::Unsigned)
+            );
+        } else {
+            assert!(leaves.is_none());
+        }
+    }
+}

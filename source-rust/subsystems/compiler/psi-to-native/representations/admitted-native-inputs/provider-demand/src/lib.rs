@@ -154,10 +154,15 @@ impl IssuedProviderDemand<()> {
         let module = artifact.semantic_module();
         let name = profile.target_name();
         let contract = module.program_entry_contract(name).map_err(refuse)?;
-        if let Some(arrival) = profile.program_entry_slot().physical_arrival_requirement {
-            let schema = module
-                .service_schema(contract.schema_declaration, contract.schema_application)
-                .map_err(refuse)?;
+        let schema = module
+            .service_schema(contract.schema_declaration, contract.schema_application)
+            .map_err(refuse)?;
+        let bound_slot = profile
+            .entry_slot_for_boundary_schema(schema.surface.identity_text(schema.surface.trait_name))
+            .unwrap_or_else(|| profile.program_entry_slot());
+        if bound_slot.schema != target::ProgramEntrySchema::UefiPhysicalImage
+            && let Some(arrival) = bound_slot.physical_arrival_requirement
+        {
             let method = schema.surface.entry_requirement(arrival).map_err(refuse)?;
             let requirement = schema.surface.identity_text(method.requirement_identity);
             // The environment calls a selected physical entry before the program's
@@ -198,13 +203,70 @@ impl IssuedProviderDemand<()> {
         }
         requested_boundaries.sort_unstable();
         requested_boundaries.dedup();
+        Self::close_saved_roots(
+            artifact,
+            profile,
+            &[contract.entry],
+            &requested_boundaries,
+            origins,
+            metadata.has_bound_applications(),
+        )
+    }
+
+    /// Close a saved `BuildProduct::SharedLibrary`'s exported roots and explicit host boundaries.
+    pub fn from_saved_shared_library(
+        artifact: &Arc<terminal_codec::CanonicalTerminalArtifact>,
+        profile: target::TargetProfile,
+        entry_roots: &[MachineId],
+        mut requested_boundaries: Vec<BoundaryMachineId>,
+        installation: host_provider_inputs::TargetProviderInstallation,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let refuse = |reason: String| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
+        };
+        if entry_roots.is_empty() {
+            return Err(refuse(format!(
+                "saved shared library has no exported roots for target `{}`",
+                profile.target_name()
+            )));
+        }
+        let origins = installation
+            .attach(Arc::clone(artifact), profile)
+            .map_err(|reason| refuse(reason.into()))?;
+        let metadata = artifact.publication_metadata().ok_or_else(|| {
+            refuse("saved Psi lacks publication metadata; recompile it to publish entry and calling declarations".into())
+        })?;
+        requested_boundaries.sort_unstable();
+        requested_boundaries.dedup();
+        Self::close_saved_roots(
+            artifact,
+            profile,
+            entry_roots,
+            &requested_boundaries,
+            origins,
+            metadata.has_bound_applications(),
+        )
+    }
+
+    fn close_saved_roots(
+        artifact: &Arc<terminal_codec::CanonicalTerminalArtifact>,
+        profile: target::TargetProfile,
+        entry_roots: &[MachineId],
+        requested_boundaries: &[BoundaryMachineId],
+        origins: ProviderExecutionOrigins,
+        has_bound_applications: bool,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let module = artifact.semantic_module();
+        let name = profile.target_name();
         let numeric_support = profile.numeric_source_capabilities();
-        let (logical, bodies) =
-            psi_provider_selections::logical_reach::close_providers_with_numeric_support(
-                module,
+        let (logical, bodies) = psi_provider_selections::logical_reach::ProviderReach::new(module)
+            .close_roots_with_numeric_support(
                 name,
-                Some(contract.entry),
-                &requested_boundaries,
+                entry_roots,
+                requested_boundaries,
                 Some(&numeric_support),
             )?
             .into_parts();
@@ -220,7 +282,7 @@ impl IssuedProviderDemand<()> {
             profile,
             logical,
             bodies,
-            has_bound_applications: metadata.has_bound_applications(),
+            has_bound_applications,
             labels,
             origins,
             review: None,

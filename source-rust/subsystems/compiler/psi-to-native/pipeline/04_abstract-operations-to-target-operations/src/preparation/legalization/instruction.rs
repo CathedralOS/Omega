@@ -173,7 +173,7 @@ pub(crate) fn project(
             boundary,
             realization,
             location,
-            operand,
+            transfer,
             indices: selectors,
             ..
         } => Kind::AccessorScalarAccess {
@@ -181,7 +181,27 @@ pub(crate) fn project(
             realization: *realization,
             location: location.clone(),
             indices: indices(selectors)?,
-            operand: operand.map(|operand| operand.source_value()),
+            transfer: match transfer {
+                target_operations::storage::AccessorTransfer::Scalar { replacement } => {
+                    target_operations::storage::AccessorTransfer::Scalar {
+                        replacement: replacement.map(|source| source.source_value()),
+                    }
+                }
+                target_operations::storage::AccessorTransfer::Structural {
+                    replacement,
+                    displaced,
+                    shape,
+                } => target_operations::storage::AccessorTransfer::Structural {
+                    replacement: replacement
+                        .as_ref()
+                        .map(|(argument, selectors)| {
+                            Ok::<_, Error>((argument.clone(), indices(selectors)?))
+                        })
+                        .transpose()?,
+                    displaced: displaced.as_ref().map(result).transpose()?,
+                    shape: *shape,
+                },
+            },
         },
         Operation::RegisterAccess { service, event, .. } => Kind::RegisterAccess {
             service: *service,

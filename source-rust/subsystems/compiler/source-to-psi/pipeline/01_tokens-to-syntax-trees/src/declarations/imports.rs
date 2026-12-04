@@ -60,13 +60,6 @@ pub(crate) fn parse_use_item<'tokens, 'source>(
             )
         })?
     };
-    if symbols::BuiltinTypeAtom::is_builtin_type_spelling(alias.as_str(trees)) {
-        return Err(ParseError::with_kind(
-            diagnostics::ParseRefusalKind::InvalidImport,
-            format!("file alias `{}` names a builtin type", alias.as_str(trees)),
-            alias.source_span(),
-        ));
-    }
     Ok((
         UseItem {
             qualifiers: Vec::new(),
@@ -137,8 +130,7 @@ pub(crate) fn reject_packed_contract_imports(
         if names_contracts {
             return Err(ParseError::with_kind(
                 diagnostics::ParseRefusalKind::InvalidImport,
-                "core `assembly_packed_integer.omg` holds the checked asm instruction contracts; \
-                 write the instruction in an `asm { ... }` region instead of importing the file",
+                "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead",
                 import.span,
             ));
         }

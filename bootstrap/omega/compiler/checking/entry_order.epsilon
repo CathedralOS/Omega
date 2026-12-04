@@ -1,0 +1,114 @@
+// Reverse edges are indexed by their upper formal. Only the first endpoint
+// can be a projected field or slice length. Every predecessor is scalar.
+data OmegaOrderVisit {
+    root: i32;
+    strict: i32;
+}
+
+data OmegaEntryOrderSearch {
+    heads: [i32; 16384];
+    links: [i32; 16384];
+    seen: [i32; 16384];
+    pending: [OmegaOrderVisit; 32768];
+    read: i32;
+    count: i32;
+    active: OmegaOrderVisit;
+    offset: i32;
+    field: i32;
+}
+
+machine OmegaScalarCompiler::entry_order_path(
+    @mutable self, state_index: i32, left: i32, right: i32, offset: i32, field: i32, strict: i32
+) -> i32 {
+    let first: i32 = self.state_first_parameter(state_index);
+    let end: i32 = first + self.state_parameter_count(state_index);
+    transition (self.bound_count[state_index] > 1) && (right >= first) && (right < end) &&
+        ((left == -1) || ((left >= first) && (left < end))) {
+        true -> clear(first, end)
+        _ -> return 0
+    }
+    machine clear(slot: i32, end: i32) {
+        transition slot < end { true -> clear_formal(slot, end) _ -> index_edges(0) }
+    }
+    machine clear_formal(slot: i32, end: i32) {
+        self.order_search.heads[slot] = -1;
+        self.order_search.seen[slot] = 0;
+        transition true { true -> clear(slot + 1, end) }
+    }
+    machine index_edges(index: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> index_row(index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> start()
+        }
+    }
+    machine index_row(index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::StrictOrder -> link(index, row.right)
+            OmegaEntryBoundKind::InclusiveOrder -> link(index, row.right)
+            OmegaEntryBoundKind::EqualOrder -> link(index, row.right)
+            _ -> index_edges(index + 1)
+        }
+    }
+    machine link(index: i32, upper: i32) {
+        self.order_search.links[index] = self.order_search.heads[upper];
+        self.order_search.heads[upper] = index;
+        transition true { true -> index_edges(index + 1) }
+    }
+    machine start() {
+        self.order_search.read = 0;
+        self.order_search.count = 0;
+        self.order_search.active.strict = 0;
+        self.order_search.offset = offset;
+        self.order_search.field = field;
+        transition true { true -> scan(self.order_search.heads[right]) }
+    }
+    machine scan(index: i32) {
+        transition index >= 0 {
+            true -> edge(index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> next()
+        }
+    }
+    machine edge(index: i32, row: OmegaEntryBound) {
+        transition (row.right_offset == self.order_search.offset) && (row.right_field == self.order_search.field) {
+            true -> strength(index, row)
+            _ -> scan(self.order_search.links[index])
+        }
+    }
+    machine strength(index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::StrictOrder -> reached(index, row.root, 1)
+            _ -> reached(index, row.root, self.order_search.active.strict)
+        }
+    }
+    // left == -1 asks whether any nonnegative entry operand was strictly smaller.
+    machine reached(index: i32, root: i32, evidence: i32) {
+        transition ((left == -1) || (left == root)) && (evidence >= strict) {
+            true -> return 1
+            _ -> visit(index, root, evidence)
+        }
+    }
+    machine visit(index: i32, root: i32, evidence: i32) {
+        transition self.order_search.seen[root] < 1 + evidence {
+            true -> enqueue(index, root, evidence)
+            _ -> scan(self.order_search.links[index])
+        }
+    }
+    // An unsigned formal enters at most twice, once per increasing strength.
+    machine enqueue(index: i32, root: i32, evidence: i32) {
+        self.order_search.seen[root] = 1 + evidence;
+        self.order_search.pending[self.order_search.count].root = root;
+        self.order_search.pending[self.order_search.count].strict = evidence;
+        self.order_search.count = self.order_search.count + 1;
+        transition true { true -> scan(self.order_search.links[index]) }
+    }
+    machine next() {
+        transition self.order_search.read < self.order_search.count { true -> dequeue() _ -> return 0 }
+    }
+    machine dequeue() {
+        self.order_search.active = self.order_search.pending[self.order_search.read];
+        self.order_search.read = self.order_search.read + 1;
+        self.order_search.offset = 0;
+        self.order_search.field = -1;
+        transition true { true -> scan(self.order_search.heads[self.order_search.active.root]) }
+    }
+}

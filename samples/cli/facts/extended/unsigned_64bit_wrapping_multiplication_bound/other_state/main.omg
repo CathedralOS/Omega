@@ -27,7 +27,7 @@ ensures result == 0u64
     machine ok() -> u64 {
         0u64
     }
-    machine bad() -> u64 {
+    machine bad() -> u64 crashes Trap {
         crash Trap;
     }
 }
@@ -39,7 +39,7 @@ ensures result == 0u64
     transition {
         _ -> step(prod)
     }
-    machine step(prod: u64) -> u64
+    machine step(prod: u64) -> u64 crashes? Trap
     requires prod >= 50u64 && prod <= 200u64
     {
         verify_prod(prod)

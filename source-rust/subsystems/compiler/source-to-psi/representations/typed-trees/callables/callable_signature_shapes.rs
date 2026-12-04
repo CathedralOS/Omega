@@ -597,6 +597,39 @@ impl crate::source_state::TypedTrees {
                 )),
                 ..Default::default()
             })
+        } else if !member.implementation.lifetime_parameters.is_empty() {
+            let caller = self
+                .machine_by_own_or_state_symbol(owner)
+                .ok_or("lexical call lost its source caller")?;
+            let mut scope = caller.symbol;
+            let mut visited = Vec::new();
+            let mut enclosing = None;
+            while scope.is_valid() && !visited.contains(&scope) {
+                visited.push(scope);
+                if let Some((implementation, _)) = self.owned_conformance_realization(scope) {
+                    enclosing = Some(implementation);
+                    break;
+                }
+                scope = self.declaration_scope_parent(scope);
+            }
+            let Some(enclosing) =
+                enclosing.filter(|implementation| implementation.symbol == namespace)
+            else {
+                return Err("selected call receiver lost its complete lifetime tuple".into());
+            };
+            supplier = enclosing.symbol;
+            let lifetime_arguments = enclosing.lifetime_parameters.to_vec().into_boxed_slice();
+            std::borrow::Cow::Owned(StaticMachineArgument {
+                symbol: namespace,
+                application: Some(Box::new(
+                    crate::source_state::expression::StaticSymbolApplication {
+                        member: Default::default(),
+                        lifetime_arguments,
+                        arguments: Box::new([]),
+                    },
+                )),
+                ..Default::default()
+            })
         } else {
             std::borrow::Cow::Owned(StaticMachineArgument {
                 symbol: namespace,
@@ -609,18 +642,26 @@ impl crate::source_state::TypedTrees {
         let conformance = self
             .conformance_by_symbol(namespace)
             .ok_or("selected call receiver lost its implementation declaration")?;
+        let (actual_arguments, actual_lifetimes, has_member) =
+            operand
+                .application
+                .as_ref()
+                .map_or((0, 0, false), |application| {
+                    (
+                        application.arguments.len(),
+                        application.lifetime_arguments.len(),
+                        application.member.is_valid(),
+                    )
+                });
         if operand.const_literal.is_some()
             || operand.evidence_projection.is_some()
-            || operand.application.as_ref().is_some_and(|application| {
-                application.member.is_valid()
-                    || application.arguments.len()
-                        != self.conformance_type_parameters(conformance).len()
-                    || application.lifetime_arguments.len() != conformance.lifetime_parameters.len()
-            })
+            || has_member
+            || actual_arguments != self.conformance_type_parameters(conformance).len()
+            || actual_lifetimes != conformance.lifetime_parameters.len()
         {
             return Err("selected call receiver lost its complete implementation tuple".into());
         }
-        self.static_operand_region_supplier(&operand, supplier)?;
+        let supplier = self.static_operand_region_supplier(&operand, supplier)?;
         Ok((operand, supplier))
     }
 
@@ -653,12 +694,16 @@ impl crate::source_state::TypedTrees {
             return Ok(None);
         };
         let identity = |operand: &crate::source_state::expression::StaticMachineArgument,
-                        supplier| {
+                        supplier,
+                        lifetime_binders: &[(
+            crate::source_state::type_identity::LifetimeParameterIdentity,
+            usize,
+        )]| {
             self.declared_static_operand_identity(DeclaredStaticOperandIdentityRequest {
                 operand: IndexIdentityArgument::StaticArgument(operand),
                 lexical_owner: supplier,
                 binders: &[],
-                lifetime_binders: &[],
+                lifetime_binders,
                 exact_toolchain_sources,
             })
             .and_then(|identity| self.type_identity_text(identity))
@@ -679,33 +724,95 @@ impl crate::source_state::TypedTrees {
             let StaticMachineBindingValue::Const(reference) = binding.value else {
                 return Err("selected record was not supplied as its declared Const value".into());
             };
-            let schema = self
-                .static_record_schema_in_frame(&frame, parameter)?
-                .ok_or("selected record receiver has no exact declared schema")?;
             let actual = self.static_operand_from_type_reference(reference)?;
-            let (actual_target, actual_schema, _) = self
-                .resolve_static_record_target(actual.symbol, &schema, true)
-                .map_err(|_| "selected record lost its named schema construction")?;
-            if !schema.same_application(self, &actual_schema) {
-                return Err("selected record has another declared schema application".into());
-            }
-            let same_operand = if let Ok((selected_target, selected_schema, _)) =
-                self.resolve_static_record_target(selected.symbol, &schema, true)
-                && schema.same_application(self, &selected_schema)
-            {
-                self.canonical_static_record_target_value(actual_target, exact_toolchain_sources)
-                    .ok()
-                    .and_then(|value| value.index_identity())
-                    == self
-                        .canonical_static_record_target_value(
-                            selected_target,
+            let (schema, same_operand) =
+                if let crate::source_state::types::TypeReferenceNode::Generic {
+                    base_symbol, ..
+                } = self.type_reference_table.type_reference(reference)
+                    && self.conformance_by_symbol(*base_symbol).is_some()
+                {
+                    let actual_schema =
+                    crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
+                        self,
+                        reference,
+                        frame.argument_owner,
+                    )
+                    .ok_or("selected record lost its named schema construction")?;
+                    let schema = self
+                        .static_record_schema_in_frame(&frame, parameter, Some(&actual_schema))?
+                        .ok_or("selected record receiver has no exact declared schema")?;
+                    if actual_schema
+                        .matched_schema_scope(self, &schema, true)
+                        .is_none()
+                    {
+                        return Err(
+                            "selected record has another declared schema application".into()
+                        );
+                    }
+                    let region_map = if selected_supplier != frame.argument_owner {
+                        self.specialization_type_argument_regions(
+                            frame.instance,
+                            frame.application,
+                        )?
+                    } else {
+                        Vec::new()
+                    };
+                    let mut actual_lifetime_binders = Vec::new();
+                    let mut selected_lifetime_binders = Vec::new();
+                    for (formal, actual_region) in region_map {
+                        let index = if let Some(existing) = actual_lifetime_binders
+                            .iter()
+                            .position(|(region, _)| *region == actual_region)
+                        {
+                            existing
+                        } else {
+                            let next = actual_lifetime_binders.len();
+                            actual_lifetime_binders.push((actual_region, next));
+                            next
+                        };
+                        selected_lifetime_binders.push((formal, index));
+                    }
+                    let same = identity(&actual, frame.argument_owner, &actual_lifetime_binders)?
+                        == identity(selected, selected_supplier, &selected_lifetime_binders)?;
+                    (schema, same)
+                } else {
+                    let schema = self
+                        .static_record_schema_in_frame(&frame, parameter, None)?
+                        .ok_or("selected record receiver has no exact declared schema")?;
+                    let (actual_target, actual_schema, _) = self
+                        .resolve_static_record_target(actual.symbol, &schema, true)
+                        .map_err(|_| "selected record lost its named schema construction")?;
+                    if actual_schema
+                        .matched_schema_scope(self, &schema, true)
+                        .is_none()
+                    {
+                        return Err(
+                            "selected record has another declared schema application".into()
+                        );
+                    }
+                    let same = if let Ok((selected_target, selected_schema, _)) =
+                        self.resolve_static_record_target(selected.symbol, &schema, true)
+                        && schema.same_application(self, &selected_schema)
+                    {
+                        self.canonical_static_record_target_value(
+                            actual_target,
                             exact_toolchain_sources,
                         )
                         .ok()
                         .and_then(|value| value.index_identity())
-            } else {
-                identity(&actual, frame.argument_owner)? == identity(selected, selected_supplier)?
-            };
+                            == self
+                                .canonical_static_record_target_value(
+                                    selected_target,
+                                    exact_toolchain_sources,
+                                )
+                                .ok()
+                                .and_then(|value| value.index_identity())
+                    } else {
+                        identity(&actual, frame.argument_owner, &[])?
+                            == identity(selected, selected_supplier, &[])?
+                    };
+                    (schema, same)
+                };
             if !same_operand {
                 return Err("selected record differs from its exact supplying operand".into());
             }
@@ -945,7 +1052,13 @@ impl crate::source_state::TypedTrees {
         };
         let supplied_identity = CallbackSignatureIdentity {
             signature: (supplied.symbol, entry.symbol),
-            lifetime_owner: (supplied_owner, supplied_lifetimes.len()),
+            lifetime_owner: (
+                supplied.symbol,
+                supplied
+                    .lifetime_parameters
+                    .len()
+                    .max(supplied_lifetimes.len()),
+            ),
             parameters: supplied_parameters,
             result: entry.return_type,
             binders: binders(false),

@@ -4,29 +4,29 @@ import struct
 
 
 def byte_input_cases(root):
-    encode = runpy.run_path(str(root / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(root / 'tests/bootstrap/independent/construct.py'))['encode']
     system = (root / 'source/library/system/console.omg').read_bytes()
     start = system.index(b'public data ByteRead')
     declaration = system[start:system.index(b'\n}', start) + 2] + b'\n'
     decoder = b'''
-machine decode(word:i32)->ByteRead crashes Trap {
+machine decode(word:i32)->ByteRead crashes? Trap {
     transition word == -1 {true -> eof(), _ -> check(word)}
     machine eof()->ByteRead {ByteRead::Eof}
-    machine check(word:i32)->ByteRead {
+    machine check(word:i32)->ByteRead crashes? Trap {
         transition word >= 0 && word <= 255 {true -> byte(word), _ -> invalid()}
     }
     machine byte(word:i32)->ByteRead requires word >= 0 && word <= 255 {
         ByteRead::Byte {value:word}
     }
-    machine invalid()->ByteRead {crash Trap;}
+    machine invalid()->ByteRead crashes Trap {crash Trap;}
 }
 '''
     entry = b'''
-public machine main()->u8 crashes Trap {
+public machine main()->u8 crashes? Trap {
     let result:ByteRead=decode(INPUT);
     transition result {ByteRead::Eof -> eof(), ByteRead::Byte {value} -> byte(value), ByteRead::Error -> failed()}
     machine eof()->u8 {EOF}
-    machine failed()->u8 {crash Trap;}
+    machine failed()->u8 crashes Trap {crash Trap;}
     machine byte(word:i32)->u8 requires word >= 0 && word <= 255 {
         transition word == EXPECT {true -> 42, _ -> 0}
     }
@@ -53,14 +53,14 @@ public machine main()->u8 crashes Trap {
     source = program(42)
     renamed = source.replace(b'ByteRead', b'Result').replace(b'::Byte', b'::Item').replace(b'case Byte(', b'case Item(')
     yield trial('byte-input-renamed', renamed.replace(b'value', b'number'), 42)
-    for name, old, new in [
-        ('guard-lower', b'word >= 0 && word <= 255 {true', b'word <= 255 {true'),
-        ('guard-upper', b'word >= 0 && word <= 255 {true', b'word >= 0 {true'),
-        ('requires-lower', b'->ByteRead requires word >= 0 && word <= 255', b'->ByteRead requires word <= 255'),
-        ('requires-upper', b'->ByteRead requires word >= 0 && word <= 255', b'->ByteRead requires word >= 0'),
+    for name, old, new, marker in [
+        ('guard-lower', b'word >= 0 && word <= 255 {true', b'word <= 255 {true', b'byte(word)'),
+        ('guard-upper', b'word >= 0 && word <= 255 {true', b'word >= 0 {true', b'byte(word)'),
+        ('requires-lower', b'->ByteRead requires word >= 0 && word <= 255', b'->ByteRead requires word <= 255', b'machine decode'),
+        ('requires-upper', b'->ByteRead requires word >= 0 && word <= 255', b'->ByteRead requires word >= 0', b'machine decode'),
     ]:
         assert source.count(old) == 1
-        yield trial('byte-input-' + name, source.replace(old, new), (2, b'machine decode'))
+        yield trial('byte-input-' + name, source.replace(old, new), (2, marker))
 
     for value in (b'-1', b'256'):
         source = declaration + b'public machine main(){let r:ByteRead=ByteRead::Byte{value:' + value + b'};}'
@@ -77,7 +77,7 @@ public machine main()->u8 crashes Trap {
     # With the range removed from the sum, matching its case gives only a plain i32.
     unrestricted = declaration.replace(b' && (self.value >= 0 && self.value <= 255)', b'')
     yield trial('byte-input-unbounded-binding', program(42).replace(declaration, unrestricted),
-                (2, b'public machine main'))
+                (2, b'byte(value)'))
 
     # The caller and both suppliers can give different meanings to ByteRead.
     # Each predicate must resolve under its declaring package and its file.
@@ -89,8 +89,8 @@ public machine main()->u8 crashes Trap {
         ('unreachable-invalid-case', caller, declaration.replace(b'self in ByteRead::Eof', b'self in ByteRead::Missing'),
          (1, b'public data', 2)),
         ('bad-guard', caller.replace(b'word >= 0 && word <= 255 {true', b'word <= 255 {true'), declaration,
-         (0, b'machine decode', 2)),
-        ('forbidden-crash', caller.replace(b'public machine main()->u8 crashes Trap', b'public machine main()->u8 crashes none'),
+         (0, b'byte(word)', 2)),
+        ('forbidden-crash', caller.replace(b'public machine main()->u8 crashes? Trap', b'public machine main()->u8'),
          declaration, (0, b'public machine main', 2)),
     ]:
         inputs = [(0, app), (1, broad), (2, tighter)]

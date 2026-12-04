@@ -12,14 +12,14 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Digits push onto the value stack; '(' and operators push onto the operator
 // stack; an operator first applies every stacked operator of equal or higher
 // precedence; ')' applies back to its '('; the end applies the rest. One
-// shared `apply` state pops two values and an operator and pushes the result,
-// then returns to whichever loop asked for it. Malformed text exits 1.
+// reduction pops two values and an operator and pushes the result. Malformed
+// text exits 1.
 //
 // Bytes: '(' 40, ')' 41, '*' 42, '+' 43, '-' 45, '0'..'9' 48..57.
 
 
-// Where `apply` returns once it has reduced one operator.
-data Resume {
+// What stops the reduction before the next token or the end of input.
+data Reduction {
     case Close;
     case Operator;
     case Drain;
@@ -36,7 +36,6 @@ data Main {
     value_count: u64;
     operators: [u8; 16];
     operator_count: u64;
-    resume: Resume;
 }
 
 machine precedence(operator: u8) -> u64 {
@@ -70,17 +69,32 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.position = 0;
     main.value_count = 0;
     main.operator_count = 0;
-    transition { _ -> scan(main) }
+    let length: u64 = main.length;
+    scan(main, length);
+    let depth: u64 = main.operator_count;
+    reduce_stack(main, depth, Reduction::Drain);
+    finish(main);
 
-    machine scan(main: @mutable Main) {
-        transition main.position < main.length && main.position < 16 {
-            true -> read(main),
-            _ -> drain(main)
+    machine scan(main: @mutable Main, remaining: u64) terminates by remaining {
+        transition remaining > 0 && main.position < 16 {
+            true -> read(main, remaining),
+            _ -> done()
         }
     }
 
-    machine read(main: @mutable Main) {
-        main.byte = main.text[main.position];
+    machine read(main: @mutable Main, remaining: u64) terminates by remaining
+    requires remaining > 0 && main.position < 16
+    {
+        let position: u64 = main.position;
+        main.byte = main.text[position];
+        consume(main);
+        main.position = position + 1;
+        transition { _ -> scan(main, remaining - 1) }
+    }
+
+    machine done() {}
+
+    machine consume(main: @mutable Main) {
         transition main.byte >= 48 && main.byte <= 57 {
             true -> push_digit(main),
             _ -> punctuation(main)
@@ -89,7 +103,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine punctuation(main: @mutable Main) {
         transition main.byte == 40 {
-            true -> push_open(main),
+            true -> push_operator(main),
             _ -> close_or_operator(main)
         }
     }
@@ -102,7 +116,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine push_digit(main: @mutable Main) {
-        transition main.value_count < 16 && main.position < 16 {
+        transition main.value_count < 16 {
             true -> store_digit(main),
             _ -> malformed()
         }
@@ -112,77 +126,25 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let digit: i32 in |numeric_policy|::Wrapping = main.byte as i32 + |numeric_policy|::Wrapping;
         main.values[main.value_count] = digit - 48;
         main.value_count = main.value_count + 1;
-        main.position = main.position + 1;
-        transition { _ -> scan(main) }
     }
 
-    machine push_open(main: @mutable Main) {
-        transition main.operator_count < 16 && main.position < 16 {
-            true -> store_open(main),
-            _ -> malformed()
-        }
-    }
-
-    machine store_open(main: @mutable Main) {
-        main.operators[main.operator_count] = 40;
-        main.operator_count = main.operator_count + 1;
-        main.position = main.position + 1;
-        transition { _ -> scan(main) }
-    }
-
-    // ')' applies stacked operators back to the matching '('.
     machine close(main: @mutable Main) {
+        let depth: u64 = main.operator_count;
+        reduce_stack(main, depth, Reduction::Close);
         transition main.operator_count >= 1 && main.operator_count <= 16 {
-            true -> close_top(main),
+            true -> pop_open(main),
             _ -> malformed()
         }
-    }
-
-    machine close_top(main: @mutable Main) {
-        transition main.operators[main.operator_count - 1] == 40 {
-            true -> pop_open(main),
-            _ -> close_apply(main)
-        }
-    }
-
-    machine close_apply(main: @mutable Main) {
-        main.resume = Resume::Close;
-        transition { _ -> apply(main) }
     }
 
     machine pop_open(main: @mutable Main) {
-        transition main.operator_count >= 1 && main.position < 16 {
-            true -> after_open(main),
-            _ -> malformed()
-        }
-    }
-
-    machine after_open(main: @mutable Main) {
         main.operator_count = main.operator_count - 1;
-        main.position = main.position + 1;
-        transition { _ -> scan(main) }
     }
 
-    // An operator first applies every stacked operator that binds at least
-    // as tightly, then stacks itself.
     machine operator(main: @mutable Main) {
-        transition main.operator_count >= 1 && main.operator_count <= 16 {
-            true -> operator_top(main),
-            _ -> push_operator(main)
-        }
-    }
-
-    machine operator_top(main: @mutable Main) {
-        let top: u8 = main.operators[main.operator_count - 1];
-        transition top != 40 && precedence(top) >= precedence(main.byte) {
-            true -> operator_apply(main),
-            _ -> push_operator(main)
-        }
-    }
-
-    machine operator_apply(main: @mutable Main) {
-        main.resume = Resume::Operator;
-        transition { _ -> apply(main) }
+        let depth: u64 = main.operator_count;
+        reduce_stack(main, depth, Reduction::Operator);
+        push_operator(main);
     }
 
     machine push_operator(main: @mutable Main) {
@@ -195,25 +157,39 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine store_operator(main: @mutable Main) {
         main.operators[main.operator_count] = main.byte;
         main.operator_count = main.operator_count + 1;
-        main.position = main.position + 1;
-        transition { _ -> scan(main) }
     }
 
-    // The end of the text applies every operator still stacked.
-    machine drain(main: @mutable Main) {
-        transition main.operator_count >= 1 {
-            true -> drain_apply(main),
-            _ -> finish(main)
+    // Each iteration removes one operator. A closing parenthesis stops at
+    // its opener. An incoming operator stops at an opener or a lower precedence.
+    machine reduce_stack(main: @mutable Main, count: u64, mode: Reduction) terminates by count {
+        transition count > 0 && count <= 16 {
+            true -> inspect(main, count, mode),
+            _ -> done()
         }
     }
 
-    machine drain_apply(main: @mutable Main) {
-        main.resume = Resume::Drain;
-        transition { _ -> apply(main) }
+    machine inspect(main: @mutable Main, count: u64, mode: Reduction) terminates by count
+    requires count > 0 && count <= 16
+    {
+        let top: u8 = main.operators[count - 1];
+        let reduce: bool = match mode {
+            Reduction::Close -> top != 40,
+            Reduction::Operator -> top != 40 && precedence(top) >= precedence(main.byte),
+            Reduction::Drain -> true
+        };
+        transition reduce {
+            true -> apply_top(main, count, mode),
+            _ -> done()
+        }
     }
 
-    // Pop two values and one operator, push the result, and return to the
-    // loop that asked.
+    machine apply_top(main: @mutable Main, count: u64, mode: Reduction) terminates by count
+    requires count > 0 && count <= 16
+    {
+        apply(main);
+        transition { _ -> reduce_stack(main, count - 1, mode) }
+    }
+
     machine apply(main: @mutable Main) {
         transition main.value_count >= 2 && main.value_count <= 16
             && main.operator_count >= 1 && main.operator_count <= 16 {
@@ -250,11 +226,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine write_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping) {
         main.values[main.value_count - 1] = result;
-        transition main.resume {
-            Resume::Close -> close(main),
-            Resume::Operator -> operator(main),
-            Resume::Drain -> drain(main)
-        }
     }
 
     machine finish(main: @mutable Main) {

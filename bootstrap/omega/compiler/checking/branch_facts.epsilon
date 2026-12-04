@@ -1,0 +1,334 @@
+// A checked predicate and the outcome on this control-flow edge. Its evidence
+// is usable only while evaluating an operand sequence that preserves it.
+data OmegaBranchFact {
+    condition: i32;
+    truth: i32;
+}
+
+// Calls inside an arm may write through loans. A comparison made solely from
+// literals, immutable scalars and immutable slice lengths survives those writes.
+// The slice descriptor holds its length independently of the element storage.
+machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, expression: i32) -> i32 {
+    transition expression >= 0 { true -> shape(self.parser.expressions[expression]) _ -> return 0 }
+    machine shape(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> operands(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Unary -> return self.stable_predicate(state, self.parser.unary_expressions[row.payload0].operand)
+            OmegaExpressionKind::Cast -> return self.stable_predicate(state, self.parser.cast_expressions[row.payload0].value)
+            OmegaExpressionKind::Path -> path()
+            OmegaExpressionKind::Integer -> return 1
+            OmegaExpressionKind::Boolean -> return 1
+            _ -> return 0
+        }
+    }
+    machine path() {
+        transition self.cell_types[49152 + expression] == 1 {
+            true -> return self.stable_boolean_initializer(state, expression) >= 0
+            _ -> scalar()
+        }
+    }
+    machine scalar() {
+        transition self.stable_bound_argument(state, expression) {
+            1 -> return 1
+            _ -> slice(self.place_roots[expression], self.state_first_parameter(state))
+        }
+    }
+    machine slice(slot: i32, first: i32) {
+        transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
+            true -> return (omega_shared_slice_element(self.parameter_types[slot]) > 0) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) &&
+                (self.slice_length_operand(expression, slot) == 1)
+            _ -> return 0
+        }
+    }
+    machine operands(row: OmegaBinaryExpressionSyntax) {
+        return (self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1);
+    }
+}
+
+// A saved comparison still describes its original operands when each operand
+// is immutable. Equality of the stored Boolean alone cannot establish that.
+machine OmegaScalarCompiler::stable_boolean_initializer(@mutable self, state: i32, expression: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition (origin != expression) && (self.cell_types[49152 + origin] == 1) &&
+        (self.stable_predicate(state, origin) == 1) {
+        true -> return origin
+        _ -> return -1
+    }
+}
+
+machine OmegaScalarCompiler::restore_branch_scope(@mutable self, guard: OmegaBranchFact, first: i32, count: i32) {
+    self.value_guard = guard;
+    self.first_operand_fact = first;
+    self.operand_fact_count = count;
+}
+
+// A true conjunction or false disjunction establishes both operands' outcomes.
+// Keep only observations whose values survive evaluation of the other operand.
+machine OmegaScalarCompiler::collect_stable_outcome(@mutable self, state: i32, expression: i32, truth: i32) {
+    transition (expression >= 0) && (self.operand_fact_count < 128) {
+        true -> inspect()
+        _ -> return
+    }
+    machine inspect() {
+        transition (self.pure_value(expression) == 1) && (self.stable_predicate(state, expression) == 1) {
+            true -> retain(self.operand_fact_count)
+            _ -> shape()
+        }
+    }
+    machine retain(index: i32) {
+        self.operand_facts[index].condition = expression;
+        self.operand_facts[index].truth = truth;
+        self.operand_fact_count = index + 1;
+        return;
+    }
+    machine shape() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::LogicalNot -> negated()
+            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            _ -> return
+        }
+    }
+    machine negated() { self.collect_stable_outcome(state, self.value_payloads[expression], 1 - truth); return; }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conjunction(row)
+            OmegaBinaryOperatorKind::Or -> disjunction(row)
+            _ -> return
+        }
+    }
+    machine conjunction(row: OmegaBinaryExpressionSyntax) { transition truth { 1 -> children(row) _ -> return } }
+    machine disjunction(row: OmegaBinaryExpressionSyntax) { transition truth { 0 -> children(row) _ -> return } }
+    machine children(row: OmegaBinaryExpressionSyntax) {
+        self.collect_stable_outcome(state, row.left, truth);
+        self.collect_stable_outcome(state, row.right, truth);
+        return;
+    }
+}
+
+machine OmegaScalarCompiler::enter_branch_outcome(@mutable self, state: i32, condition: i32, truth: i32, permits_volatile: i32) {
+    transition condition >= 0 { true -> classify() _ -> return }
+    machine classify() {
+        transition (self.pure_value(condition) == 1) && ((permits_volatile == 1) ||
+            (self.stable_predicate(state, condition) == 1)) {
+            true -> whole()
+            _ -> collect(self.operand_fact_count)
+        }
+    }
+    machine whole() {
+        self.value_guard.condition = condition;
+        self.value_guard.truth = truth;
+        self.first_operand_fact = self.operand_fact_count;
+        return;
+    }
+    machine collect(first: i32) {
+        self.collect_stable_outcome(state, condition, truth);
+        transition self.operand_fact_count > first { true -> selected(first) _ -> return }
+    }
+    machine selected(first: i32) {
+        self.value_guard = self.operand_facts[first];
+        self.first_operand_fact = first + 1;
+        return;
+    }
+}
+
+machine OmegaScalarCompiler::check_match_value(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
+    value: i32, expected: i32, condition: i32, truth: i32
+) -> i32 {
+    let outer: OmegaBranchFact = self.value_guard;
+    let first: i32 = self.first_operand_fact;
+    let count: i32 = self.operand_fact_count;
+    self.enter_branch_outcome(state_index, condition, truth, self.pure_value(value));
+    let checked: i32 = self.check_value(source, owner, state_index, before, value, expected);
+    self.restore_branch_scope(outer, first, count);
+    return checked;
+}
+
+machine OmegaScalarCompiler::check_guarded_transition(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32, index: i32, default_truth: i32
+) -> i32 {
+    let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[index];
+    transition row.guard.kind {
+        OmegaTransitionGuardKind::Predicate -> candidate(row, row.guard.expression, 1)
+        OmegaTransitionGuardKind::Boolean -> candidate(row, row.subject, row.guard.boolean)
+        OmegaTransitionGuardKind::Always -> remaining(row)
+        _ -> plain()
+    }
+    machine remaining(row: OmegaTransitionStatementSyntax) {
+        transition default_truth >= 0 { true -> candidate(row, row.subject, default_truth) _ -> plain() }
+    }
+    machine candidate(row: OmegaTransitionStatementSyntax, condition: i32, truth: i32) {
+        transition row.target_kind {
+            OmegaTransitionTargetKind::Block{first, end} -> scoped(condition, truth, 1)
+            _ -> scoped(condition, truth, self.pure_transition_target(row))
+        }
+    }
+    machine scoped(condition: i32, truth: i32, permits_volatile: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(state_index, condition, truth, permits_volatile);
+        let checked: i32 = self.check_transition_target(source, owner, state_index, before, index);
+        self.restore_branch_scope(outer, first, count);
+        return checked;
+    }
+    machine plain() {
+        return self.check_transition_target(source, owner, state_index, before, index);
+    }
+}
+
+// Only the selected RHS can observe the left operand's outcome. Keep an
+// enclosing arm's fact available for checks that refer to it by identity.
+machine OmegaScalarCompiler::check_short_circuit_operand(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, row: OmegaBinaryExpressionSyntax, truth: i32) -> i32 {
+    transition (self.pure_value(row.left) == 1) &&
+        ((self.pure_value(row.right) == 1) || (self.stable_predicate(state, row.left) == 1)) {
+        true -> outer(self.value_guard)
+        _ -> ordinary()
+    }
+    machine outer(previous: OmegaBranchFact) {
+        transition previous.condition < 0 {
+            true -> return self.check_match_value(source, owner, state, before, row.right, 1, row.left, truth)
+            _ -> nested(self.operand_fact_count)
+        }
+    }
+    machine nested(depth: i32) {
+        transition depth < 128 { true -> push(depth) _ -> ordinary() }
+    }
+    machine push(depth: i32) {
+        self.operand_facts[depth].condition = row.left;
+        self.operand_facts[depth].truth = truth;
+        self.operand_fact_count = depth + 1;
+        let checked: i32 = self.check_value(source, owner, state, before, row.right, 1);
+        self.operand_fact_count = depth;
+        return checked;
+    }
+    machine ordinary() { return self.check_value(source, owner, state, before, row.right, 1); }
+}
+
+// MatchEnd already identifies its own MatchTest. A lookup jumps directly
+// from an inner region to its parent, independent of the number of writes.
+machine OmegaScalarCompiler::index_statement_match_edges(@mutable self, body: OmegaMachineStateSyntax) {
+    transition true { true -> next(body.first_statement, 0) }
+    machine next(index: i32, edge: i32) {
+        transition index < body.first_statement + body.statement_count { true -> record(index, edge) _ -> return }
+    }
+    machine record(index: i32, edge: i32) {
+        self.enclosing_match_edges[index] = edge;
+        let statement: OmegaStatementSyntax = self.parser.statements[index];
+        transition statement.kind {
+            OmegaStatementKind::MatchTest -> next(index + 1, index + 1)
+            OmegaStatementKind::MatchOtherwise -> next(index + 1, -1 - statement.item_index)
+            OmegaStatementKind::MatchEnd -> next(index + 1, self.enclosing_match_edges[statement.item_index])
+            OmegaStatementKind::JoinedResult -> next(index + 1, self.enclosing_match_edges[statement.item_index])
+            OmegaStatementKind::ArmJoin -> next(index + 1, self.enclosing_match_edges[statement.item_index])
+            _ -> next(index + 1, edge)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::immutable_integer_cell(@mutable self, state: i32, root: i32, kind: i32) -> i32 {
+    transition (omega_unsigned_width(kind) > 0) || (kind == 33) {
+        true -> storage(self.parser.machine_states[self.local_state_row(state)])
+        _ -> return 0
+    }
+    machine storage(body: OmegaMachineStateSyntax) {
+        transition (root >= body.first_parameter) && (root < body.first_parameter + body.parameter_count) {
+            true -> return (self.parameter_types[root] == kind) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
+            _ -> local()
+        }
+    }
+    machine local() {
+        transition (root >= 16384) && (root < 32768) {
+            true -> return (self.cell_types[root] == kind) && (self.parser.local_data_statements[root - 16384].is_mutable == 0)
+            _ -> return 0
+        }
+    }
+}
+
+// Only an immutable by-value integer retains a learned interval across
+// arbitrary intervening statements. Borrowed storage still owes a write check.
+machine OmegaScalarCompiler::statement_arm_interval(@mutable self, state: i32, before: i32, root: i32,
+    minimum: i32, maximum: i32) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (before >= 0) && (before < body.statement_count) {
+        true -> next(self.enclosing_match_edges[body.first_statement + before])
+        _ -> return 0
+    }
+    machine next(edge: i32) {
+        transition edge > 0 { true -> inspect(edge - 1, 1) _ -> fallback(edge) }
+    }
+    machine fallback(edge: i32) {
+        transition edge < 0 { true -> inspect(-1 - edge, 0) _ -> return 0 }
+    }
+    machine inspect(test: i32, truth: i32) {
+        let condition: i32 = self.parser.statements[test].item_index;
+        transition (self.pure_value(condition) == 1) && (self.predicate_implies(
+            OmegaGuardGoal::Interval(root, 0, minimum, maximum), condition, truth) == 1) {
+            true -> return 1
+            _ -> next(self.enclosing_match_edges[test])
+        }
+    }
+}
+
+// A numeric match meets a bound only when each possible result meets it.
+// Replaying these facts at an immutable initializer is safe for a pure match:
+// neither testing a later guard nor evaluating the result can change a place.
+data OmegaMatchBound {
+    case Interval(minimum: i32, maximum: i32);
+    case Word(low: i32, high: i32);
+}
+
+machine OmegaScalarCompiler::match_meets_bound(
+    @mutable self, source: @[u8], state: i32, before: i32, row: OmegaExpressionSyntax,
+    bound: OmegaMatchBound
+) -> i32 {
+    transition (row.payload2 < 0) || (self.pure_value(row.payload2) == 1) {
+        true -> next(row.payload0, -1)
+        _ -> return 0
+    }
+    machine next(index: i32, last: i32) {
+        transition index >= 0 {
+            true -> arm(self.parser.match_arms[index])
+            _ -> return self.match_result_meets_bound(source, state, before, row.payload1, bound, last, 0)
+        }
+    }
+    machine arm(choice: OmegaValueMatchArm) {
+        transition self.pure_value(choice.condition) {
+            1 -> predicate(choice)
+            _ -> return 0
+        }
+    }
+    machine predicate(choice: OmegaValueMatchArm) {
+        transition row.payload2 < 0 {
+            true -> result(choice, choice.condition)
+            _ -> result(choice, -1)
+        }
+    }
+    machine result(choice: OmegaValueMatchArm, guard: i32) {
+        transition self.match_result_meets_bound(source, state, before, choice.value, bound, guard, 1) {
+            1 -> next(choice.next_arm, guard)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::match_result_meets_bound(
+    @mutable self, source: @[u8], state: i32, before: i32, value: i32,
+    bound: OmegaMatchBound, guard: i32, truth: i32
+) -> i32 {
+    transition self.pure_value(value) {
+        1 -> check()
+        _ -> return 0
+    }
+    machine check() {
+        transition bound {
+            OmegaMatchBound::Interval{minimum, maximum} ->
+                return self.prove_bound(source, state, before, value, minimum, maximum, guard, truth)
+            OmegaMatchBound::Word{low, high} ->
+                return self.prove_word_ceiling(source, state, before, value, low, high, guard, truth)
+        }
+    }
+}

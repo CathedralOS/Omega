@@ -26,11 +26,13 @@ def embedding(library, deployment, roots=b''):
 
 
 DEPLOYMENTS = {
-    'selected': ('build-selection-grants-no-domain', True),
-    'unselected': ('build-missing-provider-no-domain', False),
-    'called-helper': ('build-called-helper', True),
-    'hosted-helper': ('build-hosted-helper', False),
-    'unreached-helper': ('build-unreached-helper', False),
+    'construction-tables': ('construction-source-tables', 42),
+    'construction-input': ('construction-input-reader', 42),
+    'selected': ('build-selection-grants-no-domain', -257),
+    'unselected': ('build-missing-provider-no-domain', None),
+    'called-helper': ('build-called-helper', -257),
+    'hosted-helper': ('build-hosted-helper', None),
+    'unreached-helper': ('build-unreached-helper', None),
 }
 
 
@@ -46,7 +48,7 @@ def main():
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
     cases = {name: (wire, outcome) for name, wire, outcome in rooted_application_cases()}
-    case, exits = DEPLOYMENTS[args.deployment]
+    case, expected_status = DEPLOYMENTS[args.deployment]
     approved, refusal = cases[case]
     other = cases['build-entry-without-selection'][0]
     library = pack('bootstrap/omega/compiler/omega_compiler.epsilon.sources', work / 'omega.epsilon')
@@ -65,7 +67,7 @@ def main():
         (work / f'{name}.out').write_bytes(observed)
         if code:
             raise SystemExit(f'{name}: constructor exited {code}')
-        if name == 'other' or not exits:
+        if name == 'other' or expected_status is None:
             expected = bytes([0, 3, 0, 0, 0]) if name == 'other' else refusal
             if observed != expected:
                 raise SystemExit(f'{name}: expected {expected.hex()}, got {observed[:32].hex()}')
@@ -78,9 +80,11 @@ def main():
         seed = work / 'exit'
         stamp(tape, seed)
         observe = runpy.run_path(str(ROOT / 'tests/bootstrap/interpreted/alpha/reference/alpha_ref.py'))['observe']
-        if observe(observed[5:], b'') != (0xfffffeff, b'') or execute(seed, timeout=args.seconds) != (255, b''):
-            raise SystemExit('expected Alpha status -257 and Linux exit 255, both with empty output')
-        print('deployment: Alpha HALT 0xfffffeff, Linux exit 255', flush=True)
+        alpha_status = expected_status & 0xffffffff
+        linux_status = expected_status & 0xff
+        if observe(observed[5:], b'') != (alpha_status, b'') or execute(seed, timeout=args.seconds) != (linux_status, b''):
+            raise SystemExit(f'expected Alpha status {alpha_status:#x} and Linux exit {linux_status}, both with empty output')
+        print(f'deployment: Alpha HALT {alpha_status:#x}, Linux exit {linux_status}', flush=True)
 
 
 if __name__ == '__main__':

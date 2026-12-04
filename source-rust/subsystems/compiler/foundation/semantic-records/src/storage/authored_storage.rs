@@ -14,6 +14,72 @@ pub struct AuthoredBitFragment {
     pub width: u64,
 }
 
+impl AuthoredBitFragment {
+    fn destination_bytes(&self) -> Option<(u64, u64)> {
+        let end = self.destination_lsb.checked_add(self.width)?;
+        (self.width != 0
+            && self.container_width_bits.is_multiple_of(8)
+            && end <= self.container_width_bits)
+            .then(|| (self.destination_lsb / 8, (end - 1) / 8))
+    }
+
+    fn physical_byte(&self, logical: u64, little_endian: bool) -> Option<u64> {
+        let index = if little_endian {
+            logical
+        } else {
+            (self.container_width_bits / 8).checked_sub(logical.checked_add(1)?)?
+        };
+        self.container_byte_offset.checked_add(index)
+    }
+
+    /// Big-endian containers reverse byte order while retaining bit order within
+    /// each byte. Two partial end bytes and their interior cover any fragment.
+    pub fn destination_intervals(
+        &self,
+        little_endian: bool,
+    ) -> Option<impl Iterator<Item = (u128, u128)>> {
+        let (first, last) = self.destination_bytes()?;
+        let first_byte = u128::from(self.physical_byte(first, little_endian)?) * 8;
+        let last_byte = u128::from(self.physical_byte(last, little_endian)?) * 8;
+        let start = first_byte + u128::from(self.destination_lsb % 8);
+        let ranges = if little_endian || first == last {
+            [Some((start, start + u128::from(self.width))), None, None]
+        } else {
+            let last_width = (self.destination_lsb + self.width - 1) % 8 + 1;
+            [
+                Some((last_byte, last_byte + u128::from(last_width))),
+                (last_byte + 8 < first_byte).then_some((last_byte + 8, first_byte)),
+                Some((start, first_byte + 8)),
+            ]
+        };
+        Some(ranges.into_iter().flatten())
+    }
+
+    /// Installation gives physical consumers one-byte containers for a
+    /// big-endian transfer, retaining each corresponding logical source bit.
+    pub fn physical_byte_fragments(&self) -> Option<impl Iterator<Item = Self>> {
+        let (first, last) = self.destination_bytes()?;
+        // A fragment of a Psi scalar cannot exceed its largest declared width.
+        u16::try_from(self.width).ok()?;
+        self.physical_byte(first, false)?;
+        let end = self.destination_lsb.checked_add(self.width)?;
+        self.source_lsb.checked_add(self.width)?;
+        let fragment = *self;
+        Some((first..=last).map(move |byte| {
+            let start = fragment.destination_lsb.max(byte * 8);
+            let width = end.min(byte.saturating_mul(8).saturating_add(8)) - start;
+            Self {
+                container_byte_offset: fragment.container_byte_offset
+                    + (fragment.container_width_bits / 8 - 1 - byte),
+                container_width_bits: 8,
+                destination_lsb: start % 8,
+                source_lsb: fragment.source_lsb + (start - fragment.destination_lsb),
+                width,
+            }
+        }))
+    }
+}
+
 #[derive(Debug, Clone, record_storage::Record)]
 pub struct AuthoredBitFragments {
     storage: Arena<AuthoredBitFragment>,
@@ -31,6 +97,50 @@ impl AuthoredBitFragments {
 
     pub fn fragments(&self) -> &[AuthoredBitFragment] {
         self.storage.span_or_empty(self.fragments)
+    }
+
+    /// Each bit of the declared scalar is supplied once. Neighbors may share a container.
+    pub fn validate(&self, source_width: u64, record_size: u64) -> Result<(), &'static str> {
+        if self.fragments().is_empty() {
+            return Err("fragmented field requires a complete recipe");
+        }
+        let mut source_intervals = Vec::with_capacity(self.fragments().len());
+        for fragment in self.fragments() {
+            if fragment.container_width_bits == 0
+                || !fragment.container_width_bits.is_multiple_of(8)
+                || fragment.width == 0
+                || fragment
+                    .container_byte_offset
+                    .checked_add(fragment.container_width_bits / 8)
+                    .is_none_or(|end| end > record_size)
+                || fragment
+                    .destination_lsb
+                    .checked_add(fragment.width)
+                    .is_none_or(|end| end > fragment.container_width_bits)
+            {
+                return Err("fragmented field has an invalid transfer container or destination");
+            }
+            let end = fragment
+                .source_lsb
+                .checked_add(fragment.width)
+                .ok_or("fragment source range overflows")?;
+            if end > source_width {
+                return Err("fragment source range exceeds its declaration representation");
+            }
+            source_intervals.push((fragment.source_lsb, end));
+        }
+        source_intervals.sort_unstable();
+        let mut cursor = 0;
+        for (start, end) in source_intervals {
+            if start != cursor {
+                return Err("fragment source ranges have a gap or overlap");
+            }
+            cursor = end;
+        }
+        if cursor != source_width {
+            return Err("fragment source ranges do not tile the declaration representation");
+        }
+        Ok(())
     }
 
     pub fn byte_envelope(&self) -> Option<(u64, u64)> {
@@ -98,6 +208,46 @@ pub enum AuthoredFieldStorage {
 }
 
 impl AuthoredFieldStorage {
+    /// Public fields and private slots may occupy disjoint bits of the same byte.
+    pub fn occupied_bits(
+        &self,
+        byte_size: u64,
+        little_endian: bool,
+    ) -> Result<Vec<(u128, u128)>, &'static str> {
+        if let AuthoredFieldStorage::Fragmented(recipe) = self {
+            let mut occupied = Vec::new();
+            for fragment in recipe.fragments() {
+                occupied.extend(
+                    fragment
+                        .destination_intervals(little_endian)
+                        .ok_or("fragment extends past its transfer container")?,
+                );
+            }
+            return Ok(occupied);
+        }
+        let start = u128::from(
+            self.byte_offset()
+                .ok_or("contiguous field has no byte offset")?,
+        ) * 8;
+        Ok((byte_size != 0)
+            .then_some((start, start + u128::from(byte_size) * 8))
+            .into_iter()
+            .collect())
+    }
+
+    pub fn for_target_byte_order(&self, little_endian: bool) -> Option<Self> {
+        if let Self::Fragmented(recipe) = self
+            && !little_endian
+        {
+            let mut physical = Vec::new();
+            for fragment in recipe.fragments() {
+                physical.extend(fragment.physical_byte_fragments()?);
+            }
+            return Some(Self::Fragmented(AuthoredBitFragments::new(physical)));
+        }
+        Some(self.clone())
+    }
+
     pub const fn byte_offset(&self) -> Option<u64> {
         match self {
             Self::Scalar { byte_offset, .. }
@@ -119,5 +269,65 @@ impl AuthoredFieldStorage {
             Self::Repeated { element_stride, .. } => Some(*element_stride),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage};
+
+    #[test]
+    fn a_fragment_occupies_the_physical_bytes_of_its_transfer_container() {
+        let low = AuthoredBitFragment {
+            container_byte_offset: 10,
+            container_width_bits: 16,
+            destination_lsb: 0,
+            source_lsb: 0,
+            width: 8,
+        };
+        assert_eq!(
+            low.destination_intervals(true).unwrap().collect::<Vec<_>>(),
+            [(80, 88)]
+        );
+        assert_eq!(
+            low.destination_intervals(false)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            [(88, 96)]
+        );
+
+        let split = AuthoredBitFragment {
+            container_width_bits: 32,
+            destination_lsb: 4,
+            width: 17,
+            ..low
+        };
+        assert_eq!(
+            split
+                .destination_intervals(false)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            [(88, 93), (96, 104), (108, 112)]
+        );
+        let source = AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([split]));
+        let AuthoredFieldStorage::Fragmented(installed) =
+            source.for_target_byte_order(false).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            installed
+                .fragments()
+                .iter()
+                .map(|part| (
+                    part.container_byte_offset,
+                    part.destination_lsb,
+                    part.source_lsb,
+                    part.width
+                ))
+                .collect::<Vec<_>>(),
+            [(11, 0, 12, 5), (12, 0, 4, 8), (13, 4, 0, 4)]
+        );
+        assert_eq!(source.for_target_byte_order(true), Some(source.clone()));
     }
 }

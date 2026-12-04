@@ -1,13 +1,10 @@
 use super::*;
 
 impl<'t> Program<'t> {
-    /// The formals, result and clauses of one callable. `owner` is the
-    /// symbol its reserved `result` is recorded against. `declared` says
-    /// whose clauses they are, for what an absent `crashes` row means.
-    /// `binders` are the value parameters a generic check form leaves rigid:
-    /// each is a scalar formal after the authored ones, which a clause names
-    /// by the binder's symbol like any formal. `bound` are the value
-    /// parameters this reading has bound to literals instead.
+    /// Reads the parameters, return type, and contract clauses of one callable.
+    /// `owner` owns the reserved `result` symbol; `declared` controls what an
+    /// omitted `crashes` clause means; `binders` are trailing rigid value
+    /// parameters; `bound` maps specialized value parameters to literals.
     pub(super) fn contract(
         &mut self,
         id: MachineId,
@@ -92,8 +89,7 @@ impl<'t> Program<'t> {
             slots.push(Slot {
                 symbol: formal.symbol,
                 value_type,
-                // Retain the declared working-binding mode. Contract scalar
-                // names use their immutable input ValueIds regardless of it.
+                // Keep mutability mode; contract scalar names always use immutable input `ValueId`s.
                 assignable: mutable_formal(formal, access),
                 homed: false,
                 erased: is_erased,
@@ -114,8 +110,7 @@ impl<'t> Program<'t> {
                 borrowed_regions: crate::body::Regions::NONE,
             });
         }
-        // An elided lifetime in the result is the one its inputs carry
-        // (`regions::Elision::Result`).
+        // Resolve elided result lifetimes from input lifetimes (`regions::Elision::Result`).
         let inputs = self.elision;
         if let crate::read::regions::Elision::Inputs(owner) = inputs {
             self.elision = crate::read::regions::Elision::Result(owner);
@@ -129,10 +124,8 @@ impl<'t> Program<'t> {
                 .map(|slot| (slot.value_type, slot.erased, slot.borrowed.is_some())),
             result,
         );
-        // The result pseudo-value is the value right after the scalar
-        // formals (`Signature::result`), owned by the machine's one state:
-        // stage 02 records the entry state as the owner of a machine
-        // contract's reserved `result`.
+        // `result` gets the `ValueId` right after scalar parameters
+        // (`Signature::result`); Stage 02 attaches it to the entry state.
         let scalar_formals = slots
             .iter()
             .filter(|slot| {
@@ -141,12 +134,9 @@ impl<'t> Program<'t> {
             .count();
         let result_value = ValueId::new(scalar_formals as u64 + 1)
             .ok_or_else(|| refuse_at(id, Unserved::Contract("result identity")))?;
-        // Requirements and crash guards describe invocation entry, so they
-        // observe the inputs, a formal's fields and elements included;
-        // guarantees choose owned inputs or borrowed completion storage in
-        // the shared clause binding.
-        // A bodyless machine owns its signature and reach, but its entry
-        // owns the reserved result, just as it does for a machine with a body.
+        // `requires` and crash guards observe entry inputs; `ensures` observes
+        // inputs and completion storage. Bodyless machines attach `result` to
+        // their single entry state, matching machines with bodies.
         let result_owner = if let Some(machine) = self.typed.machine_by_symbol(owner) {
             let Some([entry]) = self.typed.machine_states(machine).as_array() else {
                 return Err(refuse_at(
@@ -171,13 +161,11 @@ impl<'t> Program<'t> {
         let exit = ClauseScope {
             formal_fields: true,
             result: match result {
-                // Keep the result's qualification until an operator or cast
-                // consumes it, just as for an input or a field.
+                // Keep result qualification until an operator or cast consumes it.
                 Some(ValueType::Scalar(scalar_type, qualification)) => {
                     ResultTerm::Named(result_value, scalar_type, qualification)
                 }
-                // A returned field belongs to the declared result root,
-                // allocated after the structural formals by lowering.
+                // Returned record fields use the result root allocated after structural parameters.
                 Some(value_type @ ValueType::Record(_, _, _)) => ResultTerm::Structural(
                     crate::read::contracts::formal_place(id, &slots, slots.len())?,
                     value_type,
@@ -209,22 +197,16 @@ impl<'t> Program<'t> {
                 "fact span",
             )?;
             match contract.kind {
-                // A literal `true` asks nothing of a caller and promises
-                // nothing, so it adds no hypothesis. A written `requires`
-                // still fixes the complete input contract; the declaration
-                // marker is read separately by `private_input_contracts`.
-                // So does a clause closed type equations decide as true:
-                // `requires T == u32 || T == u64` in the machine generated
-                // for `u32`.
+                // Drop trivial `true` clauses (including type equations that
+                // evaluate to `true` for this specialization). Explicit
+                // `requires` markers are tracked separately by `private_input_contracts`.
                 SignatureContractKind::Requires => {
                     for fact in facts {
                         if self.typed.fact_restates_formal_domain(formals, fact) {
                             continue;
                         }
-                        // A clause calling a machine may rely on the clauses
-                        // before it: every caller establishes them all, in
-                        // order, so the called machine's own preconditions
-                        // hold where its body is read.
+                        // Later `requires` clauses may assume earlier ones so
+                        // calls inside clauses see established preconditions.
                         let saved_requires =
                             std::mem::replace(&mut self.enclosing_requires, requires.clone());
                         let read =
@@ -284,18 +266,58 @@ impl<'t> Program<'t> {
                     self.clause_at_completion = outer_phase;
                     read_ensures?;
                 }
-                SignatureContractKind::EnsuresForResultCase { .. } => {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Contract("outcome-specific ensures"),
-                    ));
+                // state_contracts.md: "Outcome-specific guarantees follow the
+                // matching nominal result case separately from unconditional
+                // guarantees." Each row is the guarantee that holds when the
+                // result is that case, as a contract `match` arm reads it.
+                SignatureContractKind::EnsuresForResultCase { result_case, .. } => {
+                    let ResultTerm::Structural(root, value_type) = exit.result else {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Contract(
+                                "outcome-specific ensures on a result without cases",
+                            ),
+                        ));
+                    };
+                    let record = self
+                        .opened(id, Some(value_type), crate::read::authority::Access::Read)?
+                        .ok_or_else(|| {
+                            refuse_at(
+                                id,
+                                Unserved::Contract(
+                                    "outcome-specific ensures on a result without cases",
+                                ),
+                            )
+                        })?;
+                    let case = self.case_position(id, record, result_case)?;
+                    let membership = semantic_vocabulary::Proposition::StructuralCaseMembership {
+                        subject: semantic_vocabulary::StructuralCaseSubject::new(root, Vec::new()),
+                        case: self.data_type(id, record.record())?.cases()[case].id,
+                    };
+                    let saved_requires =
+                        std::mem::replace(&mut self.enclosing_requires, requires.clone());
+                    let outer_phase = std::mem::replace(&mut self.clause_at_completion, true);
+                    let read_ensures = (|| -> Checked<()> {
+                        for fact in facts {
+                            if let Some((clause, text)) =
+                                self.contract_clause(id, &exit, fact, false)?
+                            {
+                                ensures.push(semantic_vocabulary::Proposition::Implication {
+                                    premise: Box::new(membership.clone()),
+                                    conclusion: Box::new(clause),
+                                });
+                                ensures_text.push(text);
+                            }
+                        }
+                        Ok(())
+                    })();
+                    self.enclosing_requires = saved_requires;
+                    self.clause_at_completion = outer_phase;
+                    read_ensures?;
                 }
-                // effects.md, "Guarded crashes": "Each `crashes` clause names
-                // one cause (`Trap` or `Abort`); its route guards are
-                // alternatives, and an empty route list means `true`." Route
-                // guards describe invocation entry (calls_and_outcomes.md,
-                // "Call contracts"), so they read the inputs as a `requires`
-                // does and cannot name `result`.
+                // Each `crashes` clause names a cause (`Trap`/`Abort`) with
+                // entry-time guard alternatives; an empty list means `true`
+                // (effects.md, calls_and_outcomes.md). Guards cannot name `result`.
                 SignatureContractKind::Crashes { cause, modality } => {
                     crash_clauses = true;
                     must_crash |= modality.is_guaranteed();
@@ -313,9 +335,8 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        // A formal or a result in a domain with predicates states them as
-        // entry clauses and guarantees (`predicates`); a clause the
-        // callable also wrote itself is stated once.
+        // Add domain predicates from parameters and result (`predicates`),
+        // deduplicating clauses already written on the callable.
         let domains = self.signature_predicates(
             id,
             &required,
@@ -334,8 +355,8 @@ impl<'t> Program<'t> {
                 ensures_text.push(text);
             }
         }
-        // A runtime-indexed record formal or result ties its erased value-index
-        // fields to the application's actual arguments at entry and return.
+        // Bind runtime-indexed record parameters and results to their erased
+        // value-index arguments at entry and return.
         for (position, formal) in formals.iter().enumerate() {
             let slot = &slots[position];
             let ValueType::Record(record, _, _) = slot.value_type else {
@@ -385,12 +406,9 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        // effects.md: "On a public checked body omitted `crashes` means no
-        // crash route, exactly as `crashes none`. Private checked bodies may
-        // omit any of the three to request inference." An authored
-        // `crashes none` leaves no contract row; the typed trees record it
-        // as `declares_no_crash_route`, so it is told from an omission by
-        // that fact and never by the missing rows.
+        // Omitted `crashes` means `crashes none` on public bodies, or requests
+        // inference on private bodies (effects.md). Distinguish explicit
+        // `crashes none` via `declares_no_crash_route`, not missing rows.
         let declares_none = match declared {
             Declarer::Machine {
                 declares_no_crash_route,
@@ -412,8 +430,7 @@ impl<'t> Program<'t> {
         };
         let crashes = match (declared, crash_clauses) {
             _ if declares_none && !crash_clauses => CrashCeiling::DeclaredNone,
-            // Stage 01 rejects this header; refused here too rather than
-            // trusted to have been.
+            // Stage 01 already rejects this; refuse here as a safeguard.
             _ if declares_none => {
                 return Err(refuse_at(
                     id,
@@ -440,10 +457,8 @@ impl<'t> Program<'t> {
                 ));
             }
             (Declarer::Machine { .. }, false) => CrashCeiling::Inferred,
-            // generics.md, "Requirements and conformance evidence": on a
-            // bodyless requirement "omitted `crashes` defers to its published
-            // routes", the selected member's, while `crashes none` admits
-            // only crash-free members.
+            // Omitted `crashes` on a bodyless requirement defers to the
+            // selected implementation; `crashes none` requires crash-free ones (generics.md).
             (Declarer::Requirement { .. }, false)
             | (
                 Declarer::Schema {
@@ -460,9 +475,7 @@ impl<'t> Program<'t> {
         };
         let authored = requires.clone();
         let requires = canonical::clauses(requires, Repeated::Merge, id)?;
-        // Each clause's text follows it into canonical order. A repeated
-        // clause was refused above, so each canonical clause is exactly one
-        // authored clause.
+        // Reorder clause text to match canonicalized `requires` order.
         let requires_text = requires
             .iter()
             .map(|clause| {
@@ -503,13 +516,10 @@ impl<'t> Program<'t> {
                 requires,
                 ensures,
                 reaches: crate::Ceiling::Inferred,
-                // The declaration's own reader states this axis: a machine
-                // and a requirement keep their `invokes` rows in different
-                // tables and read omission differently.
+                // Callers set `invokes`, since machines and requirements read omission differently.
                 invokes: crate::Ceiling::Inferred,
                 crashes,
-                // A requirement's termination is its selected member's to
-                // keep; a machine's is read from its plan by its caller.
+                // Callers set termination from the machine plan or requirement signature.
                 termination: Termination::Silent,
                 ranking: None,
             },
@@ -517,9 +527,8 @@ impl<'t> Program<'t> {
         ))
     }
 
-    /// A requirement publishes its authored promise even when the selected
-    /// body omits the clause (termination.md). Conditional promises need
-    /// their actual premise evidence; existing body checks prove a bare promise.
+    /// Reads a requirement's termination promise (termination.md). Refuses
+    /// conditional promises that still need progress premises.
     pub(super) fn requirement_termination(
         &self,
         id: MachineId,
@@ -537,16 +546,14 @@ impl<'t> Program<'t> {
         }
     }
 
-    /// Read only the published promise here. The body reader retains the
-    /// separately resolved private witness after its formal slots exist.
+    /// Reads a machine's published termination promise (private ranks are read with the body).
     pub(super) fn termination(&self, id: MachineId, machine: &Machine) -> Checked<Termination> {
         let plan = &machine.termination_plan;
         let promised = match &plan.interface {
             TerminationInterface::InternalDerived
             | TerminationInterface::Published(TerminationGuarantee::NoGuarantee) => false,
             TerminationInterface::Published(TerminationGuarantee::Terminates { premises }) => {
-                // termination.md, "Opaque progress profiles": a premise
-                // attaches a provider's progress profile to a subject.
+                // Progress premises attach a provider's progress profile (termination.md).
                 if !premises.is_empty() {
                     return Err(refuse_at(
                         id,
@@ -563,23 +570,13 @@ impl<'t> Program<'t> {
         })
     }
 
-    /// Whether a clause states nothing: it is the Boolean literal `true`,
-    /// or static type propositions decide it as true (`clause_truth`).
+    /// Returns true if `expression` is `true` or static type rules evaluate it
+    /// to `true` (`clause_truth`).
     ///
-    /// A `requires` conjunct they decide as false is rejected: the type
-    /// arguments are outside what the declaration admits (generics.md,
-    /// "Integer carrier constraints": "Failure rejects the domain
-    /// application"), whatever value is given. A generic check form's own
-    /// premise decided false, and a guarantee decided false, are refused:
-    /// the machine could never be entered or return, and nothing about its
-    /// body would mean anything.
-    ///
-    /// A conjunct left open by a rigid type parameter is an obligation the
-    /// generic body calling with it does not establish: its own premises
-    /// (`assume_premises`) do not say it. It is rejected, a distinct
-    /// obligation from any value predicate beside it. A generic check form's
-    /// own premise left open is one `assume_premises` could not take, and is
-    /// refused by name.
+    /// Rejects `requires` conjuncts evaluated to `false` (invalid type
+    /// arguments, generics.md) and refuses false premises or guarantees.
+    /// Rejects conjuncts left open by a rigid type parameter when not assumed
+    /// by `assume_premises`.
     pub(in crate::read) fn states_nothing(
         &self,
         id: MachineId,
@@ -662,12 +659,9 @@ impl<'t> Program<'t> {
         Ok(nothing)
     }
 
-    /// A slice formal carries its borrowed descriptor. A loan of a stored
-    /// value uses the referent's carrier. The executable signature and calling
-    /// ABI use this same choice when they read the formal's type. A slice in
-    /// a domain (`@[u8] in Path`) is still a slice: the domain is displayed
-    /// on the referent, and a reference's domains are its referent's
-    /// (`source_byte_view`).
+    /// Selects the carrier type for a borrowed parameter: slices keep their
+    /// descriptor (with referent domains via `source_byte_view`), while plain
+    /// references use the referent type.
     pub(in crate::read) fn borrowed_formal_carrier(
         &self,
         machine: MachineId,
@@ -692,10 +686,8 @@ impl<'t> Program<'t> {
         carrier: TypeReferenceHandle,
         referent: BorrowedReferent,
     ) -> Checked<ValueType> {
-        // A byte view in a domain is served on a formal: the signature
-        // states the domain's predicate of the formal's bytes as an entry
-        // requirement (`signature_predicates`), so every call owes it of the
-        // view it passes and the body may rely on it.
+        // Byte views in domains add their predicates as entry requirements
+        // (`signature_predicates`) so callers prove them and bodies may assume them.
         if referent == BorrowedReferent::Slice
             && let Some(value) = self.view_type_with_formal_access(machine, carrier, true)?
         {
@@ -704,24 +696,12 @@ impl<'t> Program<'t> {
         self.value_type(machine, carrier)
     }
 
-    /// A formal's type, whether it is `[erased]`, and the reference it is
-    /// passed by. An erased formal is scalar: an erased record travels in
-    /// Terminal Psi's proof-term lane (`erased_proof_formals`), which a later
-    /// slice serves.
+    /// Reads one parameter's type, erased flag, and borrow info.
     ///
-    /// A formal of type `@T` or `@mutable T` is read as its referent type `T`
-    /// with the reference beside it (`Borrowed`), for a builtin scalar or a
-    /// plain record `T`. Stage 01 marks `x: @mutable T` mutable for the
-    /// reference's exclusivity; that is the reference's access, not a `mutable`
-    /// binding. The outer reference lifetime is retained separately from
-    /// the referent's regions. A `@write T` formal remains unsupported.
-    ///
-    /// A `mutable` formal that holds its own value is read like any other: the
-    /// binding mode says only that the body may assign and store into its
-    /// own copy (`mutable_formal`), so it changes nothing a caller sees.
-    /// Two kinds stay refused by name: an `[erased]` one, which names a
-    /// term and has no storage to assign, and one of a type parameter,
-    /// whose replaced value no slice disposes of yet.
+    /// References (`@T`, `@mutable T`) return referent `T` with `Borrowed`
+    /// metadata (`@write T` is unsupported). `mutable` value parameters only
+    /// allow local reassignment (`mutable_formal`); mutable erased or
+    /// type-parameter parameters are refused.
     pub(in crate::read) fn formal(
         &mut self,
         id: MachineId,
@@ -751,9 +731,8 @@ impl<'t> Program<'t> {
             language_core::BindingRelevance::Erased => true,
         };
         let Some((referee, access)) = reference else {
-            // A machine that runs carries such evidence as an erased witness
-            // nothing reads; what the evidence is, the mathematical
-            // signature checks (`families::evidence_witness`).
+            // Runtime machines carry indexed-data evidence as an unread erased
+            // value; the mathematical signature checks it (`families::evidence_witness`).
             if erased && !self.mathematical && self.names_indexed_data(formal.type_reference) {
                 if let Some(&owner) = self.symbols.get(id) {
                     self.complete_index_operators(id, owner, formal.type_reference)?;
@@ -776,8 +755,7 @@ impl<'t> Program<'t> {
                     Unserved::Parameter("erased parameter of a policy-qualified type"),
                 ));
             }
-            // An erased value of data indexed by values is evidence that
-            // the mathematical signature reads (`families`).
+            // Value-indexed data in mathematical signatures is proof evidence (`families`).
             let evidence = self.mathematical
                 && (self.family_of(value_type).is_some()
                     || self
@@ -799,9 +777,8 @@ impl<'t> Program<'t> {
         }
         let (carrier, referent) =
             self.borrowed_formal_carrier(id, formal.type_reference, referee)?;
-        // Retain the outer loan itself, independently of nested views in
-        // its referent. A returned reference cannot borrow only a pointer
-        // word or substitute a referent's nested lifetime for this one.
+        // Keep the outer borrow region separate from nested referent lifetimes
+        // so returned references cannot substitute a nested lifetime for it.
         let ordinary_region = if referent == BorrowedReferent::Slice {
             None
         } else {
@@ -815,16 +792,16 @@ impl<'t> Program<'t> {
                 &identity,
             )?)
         };
-        // Stage 01 sets `is_mutable` for an exclusive reference; a shared
-        // one marked mutable would be a `mutable` binding of the carrier.
-        if access == language_core::ReferenceAccess::Shared && formal.is_mutable {
+        // Stage 01 sets `is_mutable` for exclusive refs; reject `mutable` on shared refs.
+        if access == language_core::ReferenceAccess::Shared
+            && formal.is_mutable
+            && referent != BorrowedReferent::Slice
+        {
             return unserved("mutable binding of a shared reference");
         }
         let value_type = self.formal_value_type(id, carrier, referent)?;
-        // Incoming data is already established, whether lent shared or
-        // exclusively. Stores through an exclusive loan owe the same data
-        // clauses as owned stores; the existing storage windows require
-        // restoration at normal handback. No predicate is waived here.
+        // Borrowed inputs arrive initialized; stores through mutable borrows
+        // still owe data invariants and restore them on normal return.
         let home = match value_type {
             ValueType::Rigid(_) => None,
             ValueType::Scalar(_, qualification) if qualification.policy.is_some() => {

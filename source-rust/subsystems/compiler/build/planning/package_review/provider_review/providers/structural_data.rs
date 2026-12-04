@@ -288,6 +288,11 @@ impl FieldDomains<'_> {
         if !data.is_public && !self.can_read_private(data.symbol) {
             return Some(());
         }
+        // An opaque boundary type exposes no authored source fields; its
+        // internal carrier storage carries no projected field qualifications.
+        if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
+            return Some(());
+        }
         if !self.active.insert(record) {
             return None;
         }
@@ -299,8 +304,11 @@ impl FieldDomains<'_> {
         let module = program.module();
         let declaration = module.structural_type(record)?;
         for (case, field) in declaration.shape.fields_with_case() {
-            let Some(child) = field.field_type.as_structural() else {
-                continue;
+            let child = match field.field_type {
+                terminal_psi::StructuralFieldType::Structural(child) => Some(child),
+                terminal_psi::StructuralFieldType::ByteSequence(_)
+                | terminal_psi::StructuralFieldType::PredicateByteSequence { .. } => None,
+                _ => continue,
             };
             let coordinate = owner.fields.iter().find(|row| row.field == field.id)?;
             // A quotient of copyable data is stored as its representative,
@@ -320,7 +328,10 @@ impl FieldDomains<'_> {
                 self.path.push(StructuralPathSegment::Case(case.id));
             }
             self.path.push(StructuralPathSegment::Field(field.identity));
-            self.check_field(child, authored, substitutions)?;
+            match child {
+                Some(child) => self.check_field(child, authored, substitutions)?,
+                None => self.check_byte_sequence_field(authored, substitutions)?,
+            }
             self.path.truncate(depth);
         }
         self.active.remove(record);
@@ -433,5 +444,65 @@ impl FieldDomains<'_> {
             }
             _ => self.check_record(storage),
         }
+    }
+
+    fn check_byte_sequence_field(
+        &mut self,
+        mut reference: TypeReferenceHandle,
+        substitutions: &[(symbols::SymbolHandle, TypeReferenceHandle)],
+    ) -> Option<()> {
+        let source = self.accepted.source();
+        let table = &source.type_reference_table;
+        let mut memberships = Vec::new();
+        let mut depth = 0usize;
+        loop {
+            match table.type_reference(reference) {
+                TypeReferenceNode::Named { symbol, .. }
+                    if depth < 16 && substitutions.iter().any(|(param, _)| *param == *symbol) =>
+                {
+                    let (_, replacement) =
+                        substitutions.iter().find(|(param, _)| *param == *symbol)?;
+                    reference = *replacement;
+                    depth += 1;
+                }
+                TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                } => {
+                    for constraint in table.constraints(*constraints) {
+                        if let TypeConstraintNode::Domain(domain) = constraint
+                            && domain.subject == DomainConstraintSubject::Declared
+                        {
+                            memberships.push(domain);
+                        }
+                    }
+                    reference = *base_type;
+                }
+                TypeReferenceNode::Reference { referee, .. }
+                    if matches!(
+                        table.type_reference(table.unconstrained_type_reference(*referee)),
+                        TypeReferenceNode::Slice { .. }
+                    ) =>
+                {
+                    reference = *referee;
+                }
+                _ => break,
+            }
+        }
+        for domain in memberships {
+            let declaration = source.domain_definition(domain.symbol)?;
+            if !declaration.is_public && !self.can_read_private(domain.symbol) {
+                return None;
+            }
+            let coordinate = (
+                domain.symbol.arena_index(),
+                domain.symbol.generation(),
+                domain.semantic_id.0,
+            );
+            self.pending
+                .remove(&(self.path.clone(), coordinate))
+                .then_some(())?;
+        }
+        Some(())
     }
 }

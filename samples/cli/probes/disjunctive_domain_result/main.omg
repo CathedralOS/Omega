@@ -8,7 +8,7 @@ data Holder<T> { value: T; }
 
 machine classify(value: Pair) -> Checked {
     transition value.left < 10 || value.right < 10 {
-        true -> Checked::Ready { value: value },
+        true -> Checked::Ready { value: value as +Pair::Small },
         _ -> Checked::Rejected
     }
 }
@@ -29,7 +29,7 @@ machine accepted(value: Pair) -> bool {
 machine classify_local(value: Pair) -> Checked {
     let admitted: bool = !(value.left >= 10 && value.right >= 10);
     transition admitted {
-        true -> Checked::Ready { value: value },
+        true -> Checked::Ready { value: value as +Pair::Small },
         _ -> Checked::Rejected
     }
 }
@@ -60,5 +60,5 @@ machine main() crashes? Trap {
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

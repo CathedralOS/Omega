@@ -618,7 +618,7 @@ pub(super) fn path_span(members: &[DiagnosticName], fallback: SourceSpan) -> Sou
 
 pub(super) fn record_diagnostic(error: AuthoredDeclarationSelectionRecordError) -> Diagnostic {
     Diagnostic::error(format!(
-        "failed to retain authored declaration selection: {error:?}"
+        "internal compiler error: failed to record declaration selection: {error:?}"
     ))
     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
 }

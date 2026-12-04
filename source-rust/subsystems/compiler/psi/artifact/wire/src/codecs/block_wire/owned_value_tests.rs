@@ -7,6 +7,59 @@ use terminal_psi::{
 };
 
 #[test]
+fn mutable_omission_wire_round_trips_record_and_case_field_occupancy() {
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, ValueId};
+    use terminal_psi::{RecordFieldInitializer, RecordFieldValue};
+    let fields = vec![
+        RecordFieldInitializer {
+            field: StructuralFieldId::new(1).unwrap(),
+            value: RecordFieldValue::Scalar {
+                value: ValueId::new(1).unwrap(),
+                range_obligation: None,
+            },
+        },
+        RecordFieldInitializer {
+            field: StructuralFieldId::new(2).unwrap(),
+            value: RecordFieldValue::Structural(StructuralArgument::whole(
+                PlaceId::new(2).unwrap(),
+                StructuralAccess::Owned,
+            )),
+        },
+        RecordFieldInitializer {
+            field: StructuralFieldId::new(3).unwrap(),
+            value: RecordFieldValue::Uninitialized,
+        },
+    ];
+    for (tag, operation) in [
+        (
+            68,
+            OperationKind::EstablishRecord {
+                fields: fields.clone(),
+            },
+        ),
+        (
+            83,
+            OperationKind::EstablishStructuralCase {
+                result_case: StructuralCaseId::new(1).unwrap(),
+                fields,
+            },
+        ),
+    ] {
+        let mut writer = Writer::default();
+        super::encode_operation_kind(&mut writer, operation.clone()).unwrap();
+        let bytes = writer.finish();
+        assert_eq!(bytes[0], tag);
+        assert_eq!(bytes.last(), Some(&3));
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(
+            super::decode_operation_kind(&mut reader).unwrap(),
+            operation
+        );
+        assert_eq!(reader.remaining(), 0);
+    }
+}
+
+#[test]
 fn native_borrow_wire_preserves_address_or_projected_shared_descriptor() {
     let address = semantic_vocabulary::ValueId::new(8).unwrap();
     let descriptor = StructuralArgument {
@@ -112,6 +165,10 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(BitAndNotU32x4),
         binary(BitXorU32x4),
         binary(BitOrU32x4),
+        binary(UnpackLowDoublewordsU32x4),
+        binary(UnpackHighDoublewordsU32x4),
+        binary(UnpackLowQuadwordsU32x4),
+        binary(UnpackHighQuadwordsU32x4),
         unary(ShiftRightArithmeticI32x4 { count: 15 }),
         unary(RoundingShiftRightArithmeticI32x4 { count: 15 }),
         unary(WidenI16x4ToI32x4),
@@ -127,6 +184,7 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(MovemaskU8x16),
         unary(ShiftLeftU32x4 { count: 31 }),
         unary(ShiftRightLogicalU32x4 { count: 0 }),
+        unary(LoadLeU32x4),
     ] {
         let encoded = bytes(kind.clone());
         assert_eq!(

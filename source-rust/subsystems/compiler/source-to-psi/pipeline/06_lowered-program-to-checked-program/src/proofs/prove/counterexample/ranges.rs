@@ -3,15 +3,15 @@
 
 use super::*;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Interval {
     integer: IntegerType,
-    lower: IntegerValue,
-    upper: IntegerValue,
+    lower: BoundLiteral,
+    upper: BoundLiteral,
 }
 
 impl Interval {
-    pub(super) fn new(integer: IntegerType, lower: IntegerValue, upper: IntegerValue) -> Self {
+    pub(super) fn new(integer: IntegerType, lower: BoundLiteral, upper: BoundLiteral) -> Self {
         Self {
             integer,
             lower,
@@ -19,54 +19,72 @@ impl Interval {
         }
     }
 
+    pub(super) fn carrier_endpoint(integer: IntegerType, upper: bool) -> Option<BoundLiteral> {
+        let compact = if upper {
+            integer.maximum_value()
+        } else {
+            integer.minimum_value()
+        };
+        compact.map(BoundLiteral::from).or_else(|| {
+            let value = if upper {
+                integer.maximum_big()?
+            } else {
+                integer.minimum_big()?
+            };
+            BoundLiteral::from_big(integer, value)
+        })
+    }
+
     fn carrier(integer: IntegerType) -> Option<Self> {
         Some(Self::new(
             integer,
-            integer.minimum_value()?,
-            integer.maximum_value()?,
+            Self::carrier_endpoint(integer, false)?,
+            Self::carrier_endpoint(integer, true)?,
         ))
     }
 
-    fn select(self, left: IntegerValue, right: IntegerValue, order: Ordering) -> IntegerValue {
-        if self.integer.compare(right, left) == Some(order) {
+    fn select(&self, left: &BoundLiteral, right: BoundLiteral, order: Ordering) -> BoundLiteral {
+        if right.compare(self.integer, left) == Some(order) {
             right
         } else {
-            left
+            left.clone()
         }
     }
 
-    fn intersect(self, other: Self) -> Self {
+    fn intersect(&self, other: Self) -> Self {
         Self::new(
             self.integer,
-            self.select(self.lower, other.lower, Ordering::Greater),
-            self.select(self.upper, other.upper, Ordering::Less),
+            self.select(&self.lower, other.lower, Ordering::Greater),
+            self.select(&self.upper, other.upper, Ordering::Less),
         )
     }
 
     fn enclose(self, other: Self) -> Self {
         Self::new(
             self.integer,
-            self.select(self.lower, other.lower, Ordering::Less),
-            self.select(self.upper, other.upper, Ordering::Greater),
+            self.select(&self.lower, other.lower, Ordering::Less),
+            self.select(&self.upper, other.upper, Ordering::Greater),
         )
     }
 
     fn nonempty(self) -> Option<Self> {
-        (self.integer.compare(self.lower, self.upper)? != Ordering::Greater).then_some(self)
+        (self.lower.compare(self.integer, &self.upper)? != Ordering::Greater).then_some(self)
     }
 
-    pub(super) fn endpoint(self, upper: bool) -> IntegerValue {
-        if upper { self.upper } else { self.lower }
+    pub(super) fn endpoint(&self, upper: bool) -> &BoundLiteral {
+        if upper { &self.upper } else { &self.lower }
     }
 
     /// Unrelated atoms leave the full range possible. Intersecting enclosing
     /// intervals can lose relationships between arms, so the result is a guess.
-    fn project(self, proposition: &Proposition, subject: &ScalarTerm) -> Option<Self> {
+    fn project(&self, proposition: &Proposition, subject: &ScalarTerm) -> Option<Self> {
         match proposition {
             Proposition::Falsehood => None,
-            Proposition::Conjunction(parts) => parts.iter().try_fold(self, |range, part| {
-                range.intersect(self.project(part, subject)?).nonempty()
-            }),
+            Proposition::Conjunction(parts) => {
+                parts.iter().try_fold(self.clone(), |range, part| {
+                    range.intersect(self.project(part, subject)?).nonempty()
+                })
+            }
             Proposition::Disjunction(parts) => parts
                 .iter()
                 .filter_map(|part| self.project(part, subject))
@@ -79,35 +97,44 @@ impl Interval {
                 } else if right == subject {
                     (left, false)
                 } else {
-                    return Some(self);
+                    return Some(self.clone());
                 };
-                let Some((integer, value)) = literal.integer_value() else {
-                    return Some(self);
+                let Some(integer) = literal.scalar_type().as_integer() else {
+                    return Some(self.clone());
                 };
                 if integer != self.integer {
-                    return Some(self);
+                    return Some(self.clone());
                 }
+                let Some(value) = BoundLiteral::from_scalar(literal) else {
+                    return Some(self.clone());
+                };
                 let limit = if matches!(proposition, Proposition::LessThan(_, _)) {
-                    step(value, !upper)?
+                    value.stepped(
+                        integer,
+                        if upper {
+                            Direction::Upper
+                        } else {
+                            Direction::Lower
+                        },
+                    )?
                 } else {
                     value
                 };
                 let range = match proposition {
-                    Proposition::Equal(_, _) => Self::new(integer, limit, limit),
-                    _ if upper => Self::new(integer, self.lower, limit),
-                    _ => Self::new(integer, limit, self.upper),
+                    Proposition::Equal(_, _) => Self::new(integer, limit.clone(), limit),
+                    _ if upper => Self::new(integer, self.lower.clone(), limit),
+                    _ => Self::new(integer, limit, self.upper.clone()),
                 };
                 self.intersect(range).nonempty()
             }
-            _ => Some(self),
+            _ => Some(self.clone()),
         }
     }
 }
 
 pub(super) struct Seed {
     pub(super) value: ValueId,
-    pub(super) integer: IntegerType,
-    pub(super) endpoints: [Option<IntegerValue>; 2],
+    pub(super) endpoints: [Option<ScalarTerm>; 2],
 }
 
 impl Prover<'_> {
@@ -118,7 +145,7 @@ impl Prover<'_> {
                 p @ Proposition::Disjunction(_) => carrier.project(p, subject),
                 _ => None,
             })
-            .fold(carrier, Interval::intersect)
+            .fold(carrier.clone(), |range, other| range.intersect(other))
     }
 
     /// Collect scalar restrictions once. Both assignments use the same facts,
@@ -152,7 +179,10 @@ impl Prover<'_> {
                 let ScalarTerm::Value { id, .. } = subject else {
                     continue;
                 };
-                let Some((integer, value)) = literal.integer_value() else {
+                let Some(integer) = literal.scalar_type().as_integer() else {
+                    continue;
+                };
+                let Some(value) = BoundLiteral::from_scalar(literal) else {
                     continue;
                 };
                 let Some(carrier) = Interval::carrier(integer) else {
@@ -164,7 +194,7 @@ impl Prover<'_> {
                 if slot.is_none() {
                     touched.push(*id)
                 }
-                let range = slot.get_or_insert(carrier);
+                let range = slot.get_or_insert_with(|| carrier.clone());
                 if integer != range.integer {
                     continue;
                 }
@@ -182,26 +212,31 @@ impl Prover<'_> {
             }
             let Some(range) = intervals
                 .get(value)
-                .copied()
+                .cloned()
                 .flatten()
                 .and_then(Interval::nonempty)
             else {
                 continue;
             };
             let endpoints = [false, true].map(|upper| {
-                let mut endpoint = range.endpoint(upper);
-                while excluded.contains(&(value, range.integer, endpoint)) {
-                    endpoint = step(endpoint, !upper)?;
+                let mut endpoint = range.endpoint(upper).clone();
+                while excluded.iter().any(|(id, ty, excluded)| {
+                    *id == value && *ty == range.integer && *excluded == endpoint
+                }) {
+                    endpoint = endpoint.stepped(
+                        range.integer,
+                        if upper {
+                            Direction::Upper
+                        } else {
+                            Direction::Lower
+                        },
+                    )?;
                 }
-                let inside = range.integer.compare(endpoint, range.lower)? != Ordering::Less
-                    && range.integer.compare(endpoint, range.upper)? != Ordering::Greater;
-                inside.then_some(endpoint)
+                let inside = endpoint.compare(range.integer, &range.lower)? != Ordering::Less
+                    && endpoint.compare(range.integer, &range.upper)? != Ordering::Greater;
+                inside.then(|| endpoint.scalar(range.integer)).flatten()
             });
-            seeds.push(Seed {
-                value,
-                integer: range.integer,
-                endpoints,
-            });
+            seeds.push(Seed { value, endpoints });
         }
         seeds
     }

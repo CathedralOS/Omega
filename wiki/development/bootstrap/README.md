@@ -35,6 +35,8 @@ The row records the SHA-256 of the supplied observation. Every completed
 invocation also records the executable and complete input digests, including
 single-route runs.
 
+Pass `--live-pairs` to select bounded live pair storage for native Gamma images throughout the route. A supplied `--gamma-build` must match the selected storage policy. The route report records the native policy alongside the stage and artifact identities. [Pair storage](../../../tests/bootstrap/linux_x86_64/README.md#pair-storage)
+
 Use `--plan` to inspect the stages without running them. The plan shows which
 compiler runs, where it runs, and which runtime handoff is required. Interpreted Delta defaults to the direct interpreter.
 Add `--delta-interpreter gamma` to translate Delta and interpret the emitted
@@ -508,7 +510,7 @@ The census counts only the declaration fragments that its independent parser
 reads successfully. A per-file parser could keep the declaration identity, package,
 visibility and signature location across files, then check every body using
 fresh syntax tables. The public request's existing resource diagnostics
-would still need their own accounting. [Reproduce the capacity census](../../../_recycling/tests/bootstrap/independent/parser-capacity.rs) · [Counting method](https://github.com/CathedralOS/Omega/pull/4673)
+would still need their own accounting. [Reproduce the capacity census](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/independent/parser-capacity.rs) · [Counting method](https://github.com/CathedralOS/Omega/pull/4673)
 
 On `0eae05358c0` the isolated parser read all 20,914 bytes of the Omega
 construction entry. Its `Console` and `ProcessExit` dependencies both stopped
@@ -626,6 +628,19 @@ The seed-built Linux Omega constructor also compiled the complete, unchanged
 the staged byte to `true` gave a nine-byte rejection at byte 143.
 [Complete request customer](https://github.com/CathedralOS/Omega/pull/4656)
 
+The construction entry also compiled the production kernel typechecker,
+normalizer, substitution, term and universe-level modules together with their
+test entry. The 352,123-byte request produced a 976,682-byte Alpha tape
+(SHA-256 `94a06db7bea83b88d01abe1f0410afc48853ffadf96fc4d664ff19c58d81d5f7`).
+The entry accepted a well-typed term, rejected an unbound variable, and exited
+42 on both native and independent Alpha. With the Omega source from #8344,
+lowering consecutive Epsilon fields as one path reproduced that tape in
+788 CPU seconds on Linux. The previous field lowering exhausted the
+immutable-pair budget on the same request.
+[Typechecker input](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-typing) ·
+[First successful build](https://github.com/CathedralOS/Omega/pull/8298) ·
+[Field lowering comparison](https://github.com/CathedralOS/Omega/pull/8360)
+
 ### Earlier whole-compiler builds
 
 On the 852,096-byte compiler and construction entry, the Alpha-hosted and
@@ -664,7 +679,7 @@ full size, both construction evaluators returned the same 40-byte
 `EEOUT` refusal as on a 52-byte input. This distinguishes a Delta input
 limit from an Epsilon header refusal. The actual product request returned exit 253 with empty output on both
 conformance targets. Its SHA-256 was `65852bc6f3bff86e6743fa264194a002f67c1b1a1f819ccb67daafb8e0daa2c6`.
-[Omega constructor](../../../source/application/construction/construct.py) ·
+[Construction input adapter](../../../tests/bootstrap/independent/construct.py) ·
 [Epsilon request format](../../../bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md)
 
 <details>

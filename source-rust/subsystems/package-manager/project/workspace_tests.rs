@@ -498,3 +498,40 @@ fn check_root_catalog(directory: &Path, _: &Path) {
         "{error}"
     );
 }
+
+#[test]
+fn shared_library_closure_retains_its_target_and_product_role() {
+    use crate::resolution::graph::mutable_local_graph_matches;
+    use build_declarations::BuildDeclarationKind;
+
+    let directory = TemporaryDirectory::create("shared-library-closure", false).unwrap();
+    write_package(
+        &directory.path().join("client"),
+        r#"machine build(b: @mutable BuildPlan) {
+            b.product = BuildProduct::SharedLibrary { name: "synth" };
+        }"#,
+    );
+    let project = resolve_catalog(directory.path(), TargetProfile::LinuxX64).unwrap();
+    let closure = &project.sources.closure;
+    let subjects = [TargetProfile::LinuxX64, TargetProfile::WindowsX64].map(|target| {
+        let subject = CanonicalSourceClosureSubject::from_resolved(
+            &closure.for_exact_target(target),
+            Default::default(),
+        )
+        .unwrap();
+        let text = subject.canonical_text(Default::default()).unwrap();
+        let recovered =
+            CanonicalSourceClosureSubject::recover_text(&text, Default::default()).unwrap();
+        assert_eq!(recovered, subject);
+        assert_eq!(recovered.root_role(), BuildDeclarationKind::SharedLibrary);
+        assert_eq!(recovered.target_profile(), target);
+        assert!(mutable_local_graph_matches(&recovered, closure, Default::default()).unwrap());
+
+        let application = text.replacen("role shared_library\n", "role application\n", 1);
+        let application =
+            CanonicalSourceClosureSubject::recover_text(&application, Default::default()).unwrap();
+        assert!(!mutable_local_graph_matches(&application, closure, Default::default()).unwrap());
+        recovered
+    });
+    assert_ne!(subjects[0].fingerprint(), subjects[1].fingerprint());
+}

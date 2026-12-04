@@ -7,6 +7,7 @@ use crate::source_state::reflection::{
     ParameterReferenceDescription, SchemaNode, SchemaNodeHandle, SchemaQueryAuthority, SchemaShape,
     SemanticSchemaGraph, TypeParameterDescription,
 };
+use crate::source_state::type_identity::LifetimeParameterIdentity;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use symbols::{SymbolHandle, SymbolKind};
 
@@ -38,22 +39,15 @@ pub fn selected_declaration_query(
     SymbolHandle,
     language_core::core_vocabulary::ReflectionDeclaration,
 )> {
-    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    use language_core::core_vocabulary::CoreVocabulary;
     let declaration = typed
         .machine_by_symbol(target)
         .or_else(|| typed.machine_holding_state(target))?
         .symbol;
-    let CoreVocabulary::Reflection(
-        query @ (ReflectionDeclaration::Schema
-        | ReflectionDeclaration::Fields
-        | ReflectionDeclaration::Callable
-        | ReflectionDeclaration::Field
-        | ReflectionDeclaration::Parameter),
-    ) = typed.core_vocabulary(declaration)?
-    else {
+    let CoreVocabulary::Reflection(query) = typed.core_vocabulary(declaration)? else {
         return None;
     };
-    Some((declaration, query))
+    query.is_declaration_query().then_some((declaration, query))
 }
 
 /// Describe the original query's author and visibility. Consumers of
@@ -189,6 +183,25 @@ impl DescriptionAuthor<'_> {
         }
     }
 
+    fn closed_member_owner(
+        &self,
+        typed: &TypedTrees,
+        reference: Option<TypeReferenceHandle>,
+    ) -> Result<Option<(TypeReferenceHandle, SchemaQuery)>, String> {
+        reference
+            .map(|reference| {
+                let data = typed
+                    .data_application_definition(reference)
+                    .or_else(|| typed.closed_data_definition(reference))
+                    .ok_or("a Product member query lost its prepared owner application")?;
+                Ok((
+                    reference,
+                    SchemaQuery::Closed(self.authority(typed, data.symbol)?),
+                ))
+            })
+            .transpose()
+    }
+
     fn authority(
         &self,
         typed: &TypedTrees,
@@ -219,21 +232,17 @@ impl DescriptionAuthor<'_> {
 pub fn product_field_description_identity(
     typed: &TypedTrees,
     field: SymbolHandle,
+    owner: Option<TypeReferenceHandle>,
     author: SymbolHandle,
     occurrence: source_text::SourceSpan,
     path: &str,
 ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
-    field_description_in_scope(
-        typed,
-        &crate::source_state::expression::StaticMachineArgument {
-            symbol: field,
-            ..Default::default()
-        },
-        DescriptionAuthor {
-            machine: author,
-            product: Some((occurrence, path)),
-        },
-    )
+    let scope = DescriptionAuthor {
+        machine: author,
+        product: Some((occurrence, path)),
+    };
+    let supplier = scope.closed_member_owner(typed, owner)?;
+    selected_field_description(typed, field, supplier, scope)
 }
 
 pub fn product_parameter_description_identity(
@@ -273,10 +282,59 @@ fn field_description_in_scope(
     operand: &crate::source_state::expression::StaticMachineArgument,
     scope: DescriptionAuthor<'_>,
 ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
-    let author = scope.machine;
+    let (selected, supplier) =
+        selected_member_application(typed, operand, scope.machine, SymbolKind::Field)?;
+    selected_field_description(typed, selected, supplier, scope)
+}
+
+pub fn case_description_identity(
+    typed: &TypedTrees,
+    operand: &crate::source_state::expression::StaticMachineArgument,
+    author: SymbolHandle,
+) -> Result<semantic_vocabulary::CaseInfoDescription, String> {
+    let (selected, supplier) =
+        selected_member_application(typed, operand, author, SymbolKind::Variant)?;
+    selected_case_description(
+        typed,
+        selected,
+        supplier,
+        DescriptionAuthor {
+            machine: author,
+            product: None,
+        },
+    )
+}
+
+pub fn product_case_description_identity(
+    typed: &TypedTrees,
+    case: SymbolHandle,
+    owner: Option<TypeReferenceHandle>,
+    author: SymbolHandle,
+    occurrence: source_text::SourceSpan,
+    path: &str,
+) -> Result<semantic_vocabulary::CaseInfoDescription, String> {
+    if !typed.symbols.symbols().nodes().is_valid(case)
+        || typed.symbols.get(case).kind != SymbolKind::Variant
+    {
+        return Err("a case query requires its exact resolved case declaration".into());
+    }
+    let scope = DescriptionAuthor {
+        machine: author,
+        product: Some((occurrence, path)),
+    };
+    let supplier = scope.closed_member_owner(typed, owner)?;
+    selected_case_description(typed, case, supplier, scope)
+}
+
+fn selected_member_application(
+    typed: &TypedTrees,
+    operand: &crate::source_state::expression::StaticMachineArgument,
+    author: SymbolHandle,
+    member_kind: SymbolKind,
+) -> Result<(SymbolHandle, Option<(TypeReferenceHandle, SchemaQuery)>), String> {
     let symbols = typed.symbols.symbols().nodes();
     if !symbols.is_valid(author) {
-        return Err(String::from("a field query lost its lexical owner"));
+        return Err(String::from("a declaration query lost its lexical owner"));
     }
     let mut selected = operand;
     let mut declaring_type = None;
@@ -285,17 +343,21 @@ fn field_description_in_scope(
         && application.member.is_valid()
     {
         if members.contains(&application.member) {
-            return Err(String::from("a field query has a cyclic member selection"));
+            return Err(String::from(
+                "a declaration query has a cyclic member selection",
+            ));
         }
         members.push(application.member);
         if !symbols.is_valid(selected.symbol) {
-            return Err(String::from("a field query lost its supplying declaration"));
+            return Err(String::from(
+                "a declaration query lost its supplying declaration",
+            ));
         }
         match typed.symbols.get(selected.symbol).kind {
             SymbolKind::Data | SymbolKind::TypeAlias => {
                 if declaring_type.is_some() {
                     return Err(String::from(
-                        "a field query has an unjoined enclosing type application",
+                        "a declaration query has an unjoined enclosing type application",
                     ));
                 }
                 let mut head = selected.clone();
@@ -312,7 +374,7 @@ fn field_description_in_scope(
                         .is_valid()
                 {
                     return Err(String::from(
-                        "a field query lost its prepared supplying type and scope",
+                        "a declaration query lost its prepared supplying type and scope",
                     ));
                 }
                 typed.static_operand_region_supplier(&head, author)?;
@@ -321,38 +383,125 @@ fn field_description_in_scope(
             SymbolKind::Variant
                 if application.arguments.is_empty()
                     && application.lifetime_arguments.is_empty() => {}
-            _ => return Err(String::from("a field query has a non-type member supplier")),
+            _ => {
+                return Err(String::from(
+                    "a declaration query has a non-type member supplier",
+                ));
+            }
         }
         selected = typed
             .expression_table
             .static_member(application.member)
-            .ok_or_else(|| String::from("a field query lost its selected member"))?;
+            .ok_or_else(|| String::from("a declaration query lost its selected member"))?;
     }
     if !symbols.is_valid(selected.symbol) {
-        return Err(String::from("a field query lost its selected declaration"));
-    }
-    if typed.symbols.get(selected.symbol).kind != SymbolKind::Field {
         return Err(String::from(
-            "a field query requires its exact resolved field declaration",
+            "a declaration query lost its selected declaration",
         ));
+    }
+    if typed.symbols.get(selected.symbol).kind != member_kind {
+        return Err(String::from(match member_kind {
+            SymbolKind::Variant => "a case query requires its exact resolved case declaration",
+            _ => "a field query requires its exact resolved field declaration",
+        }));
     }
     if selected.const_literal.is_some() || selected.evidence_projection.is_some() {
         return Err(String::from(
-            "a field query cannot describe a value or evidence projection",
+            "a declaration query cannot describe a value or evidence projection",
         ));
     }
     if selected.application.is_some() {
         return Err(String::from(
-            "a field query needs its resolved owner application",
+            "a declaration query needs its resolved owner application",
         ));
     }
     if selected.type_reference.is_valid() {
         return Err(String::from(
-            "a field query has an unjoined supplying type reference",
+            "a declaration query has an unjoined supplying type reference",
         ));
     }
     let supplier = declaring_type.map(|reference| (reference, SchemaQuery::Authored(author)));
-    selected_field_description(typed, selected.symbol, supplier, scope)
+    Ok((selected.symbol, supplier))
+}
+
+fn selected_member_schema(
+    typed: &TypedTrees,
+    selected: SymbolHandle,
+    supplier: Option<(TypeReferenceHandle, SchemaQuery)>,
+    scope: DescriptionAuthor<'_>,
+) -> Result<SemanticSchemaGraph, String> {
+    let symbols = typed.symbols.symbols().nodes();
+    let parent = typed.symbols.get(selected).parent;
+    if !symbols.is_valid(parent) {
+        return Err(String::from("a member query lost its declaring owner"));
+    }
+    let owner = if typed.symbols.get(parent).kind == SymbolKind::Variant {
+        typed.symbols.get(parent).parent
+    } else {
+        parent
+    };
+    if !symbols.is_valid(owner) || typed.symbols.get(owner).kind != SymbolKind::Data {
+        return Err(String::from("a member query has no data declaration owner"));
+    }
+    let data = match &supplier {
+        Some((reference, _)) => typed
+            .data_constructor_definition(*reference, owner)
+            .ok_or("a member query does not belong to its selected owner application")?,
+        None => typed
+            .unique_data_definition_by_symbol(owner)
+            .ok_or_else(|| String::from("a member query has no unique declaring data"))?,
+    };
+    if data.generic_instance.is_none()
+        && (!typed.data_type_parameters(data).is_empty()
+            || (!data.lifetime_parameters.is_empty()
+                && !supplier.as_ref().is_some_and(|(reference, _)| matches!(
+                    typed.type_reference_node(*reference),
+                    TypeReferenceNode::Generic { base_symbol, lifetime_arguments, .. }
+                        if *base_symbol == owner && lifetime_arguments.len() == data.lifetime_parameters.len()
+                ))))
+    {
+        return Err(String::from(
+            "a member query requires its complete owner application",
+        ));
+    }
+    scope.authorize(typed, selected, data.is_public)?;
+    match supplier {
+        Some((reference, query)) => {
+            construct_semantic_schema_graph_for_type(typed, reference, query)
+        }
+        None => construct_semantic_schema_graph(typed, owner, scope.authority(typed, owner)?),
+    }
+}
+
+fn selected_case_description(
+    typed: &TypedTrees,
+    selected: SymbolHandle,
+    supplier: Option<(TypeReferenceHandle, SchemaQuery)>,
+    scope: DescriptionAuthor<'_>,
+) -> Result<semantic_vocabulary::CaseInfoDescription, String> {
+    let graph = selected_member_schema(typed, selected, supplier, scope)?;
+    let member = exact_symbol_identity(typed, selected)?.0;
+    let mut cases = graph
+        .cases()
+        .map(|(_, case)| case)
+        .filter(|case| case.member_identity == member);
+    let (Some(case), None) = (cases.next(), cases.next()) else {
+        return Err("a case query requires one matching case of its selected schema".into());
+    };
+    let owner = graph.declaration();
+    let application = owner
+        .application_identity
+        .as_ref()
+        .ok_or("a case query lost its complete owner type identity")?;
+    Ok(semantic_vocabulary::CaseInfoDescription {
+        member_identity: case.member_identity.as_bytes().to_vec(),
+        owner_identity: owner.owner_identity.as_bytes().to_vec(),
+        owner_application: application.as_bytes().to_vec(),
+        name: case.name.as_bytes().to_vec(),
+        declaration_position: u64::from(case.declaration_position),
+        has_stable_number: case.stable_number.is_some(),
+        stable_number: case.stable_number.unwrap_or(0),
+    })
 }
 
 fn selected_field_description(
@@ -361,41 +510,7 @@ fn selected_field_description(
     supplier: Option<(TypeReferenceHandle, SchemaQuery)>,
     scope: DescriptionAuthor<'_>,
 ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
-    let symbols = typed.symbols.symbols().nodes();
-    let parent = typed.symbols.get(selected).parent;
-    if !symbols.is_valid(parent) {
-        return Err(String::from("a field query lost its declaring owner"));
-    }
-    let owner = if typed.symbols.get(parent).kind == SymbolKind::Variant {
-        typed.symbols.get(parent).parent
-    } else {
-        parent
-    };
-    if !symbols.is_valid(owner) || typed.symbols.get(owner).kind != SymbolKind::Data {
-        return Err(String::from("a field query has no data declaration owner"));
-    }
-    let data = match &supplier {
-        Some((reference, _)) => typed
-            .data_constructor_definition(*reference, owner)
-            .ok_or("a field query does not belong to its selected owner application")?,
-        None => typed
-            .unique_data_definition_by_symbol(owner)
-            .ok_or_else(|| String::from("a field query has no unique declaring data"))?,
-    };
-    if data.generic_instance.is_none()
-        && (!typed.data_type_parameters(data).is_empty() || !data.lifetime_parameters.is_empty())
-    {
-        return Err(String::from(
-            "a field query requires its complete owner application",
-        ));
-    }
-    scope.authorize(typed, selected, data.is_public)?;
-    let graph = match supplier {
-        Some((reference, query)) => {
-            construct_semantic_schema_graph_for_type(typed, reference, query)
-        }
-        None => construct_semantic_schema_graph(typed, owner, scope.authority(typed, owner)?),
-    }?;
+    let graph = selected_member_schema(typed, selected, supplier, scope)?;
     let member = exact_symbol_identity(typed, selected)?.0;
     let mut described = graph
         .governed_fields()?
@@ -887,6 +1002,17 @@ pub fn schema_type_identity(
     reference: TypeReferenceHandle,
     declaration: SymbolHandle,
 ) -> Result<String, String> {
+    schema_type_identity_with_lifetimes(typed, reference, declaration, &[])
+}
+
+type SchemaLifetimeBinding = (LifetimeParameterIdentity, LifetimeParameterIdentity);
+
+fn schema_type_identity_with_lifetimes(
+    typed: &TypedTrees,
+    reference: TypeReferenceHandle,
+    declaration: SymbolHandle,
+    lifetimes: &[SchemaLifetimeBinding],
+) -> Result<String, String> {
     if !typed
         .type_reference_table
         .contains_type_reference(reference)
@@ -905,27 +1031,32 @@ pub fn schema_type_identity(
         owner,
         owner,
         &[],
-        &[],
+        lifetimes,
     )
     .and_then(|identity| typed.type_identity_text(identity))
     .filter(|identity| !identity.is_empty())
     .ok_or_else(|| "a schema type has no complete owned identity".into())
 }
 
+#[derive(Clone, Copy)]
+struct FieldSchemaScope<'a> {
+    owner: &'a str,
+    application: Option<&'a str>,
+    lifetimes: &'a [SchemaLifetimeBinding],
+}
+
 fn nominal_expectations(
     typed: &TypedTrees,
     type_reference: TypeReferenceHandle,
     argument_owner: SymbolHandle,
-    root_owner_identity: &str,
-    root_application_identity: Option<&str>,
+    scope: FieldSchemaScope<'_>,
 ) -> Result<Vec<NominalExpectation>, String> {
     let mut found = Vec::new();
     collect_nominal_expectations(
         typed,
         type_reference,
         argument_owner,
-        root_owner_identity,
-        root_application_identity,
+        scope,
         &[],
         &mut Vec::new(),
         &mut found,
@@ -1007,8 +1138,7 @@ fn collect_nominal_expectations(
     typed: &TypedTrees,
     type_reference: TypeReferenceHandle,
     argument_owner: SymbolHandle,
-    root_owner_identity: &str,
-    root_application_identity: Option<&str>,
+    scope: FieldSchemaScope<'_>,
     bound: &[SymbolHandle],
     active_contracts: &mut Vec<crate::source_state::callable_values::RuntimeCallableContractHandle>,
     found: &mut Vec<NominalExpectation>,
@@ -1027,9 +1157,14 @@ fn collect_nominal_expectations(
                 typed.package_qualified_type_identity_text(application)
             )
         })?;
-        let application_identity = schema_type_identity(typed, application, argument_owner)?;
-        let is_self_edge = owner_identity == root_owner_identity
-            && match root_application_identity {
+        let application_identity = schema_type_identity_with_lifetimes(
+            typed,
+            application,
+            argument_owner,
+            scope.lifetimes,
+        )?;
+        let is_self_edge = owner_identity == scope.owner
+            && match scope.application {
                 Some(root_application) => application_identity == root_application,
                 None => bare_named,
             };
@@ -1084,8 +1219,7 @@ fn collect_nominal_expectations(
                     typed,
                     reference,
                     argument_owner,
-                    root_owner_identity,
-                    root_application_identity,
+                    scope,
                     &own_bound,
                     active_contracts,
                     found,
@@ -1120,8 +1254,7 @@ fn collect_nominal_expectations(
                     typed,
                     *argument,
                     argument_owner,
-                    root_owner_identity,
-                    root_application_identity,
+                    scope,
                     bound,
                     active_contracts,
                     found,
@@ -1133,8 +1266,7 @@ fn collect_nominal_expectations(
                 typed,
                 *base_type,
                 argument_owner,
-                root_owner_identity,
-                root_application_identity,
+                scope,
                 bound,
                 active_contracts,
                 found,
@@ -1145,8 +1277,7 @@ fn collect_nominal_expectations(
                 typed,
                 *referee,
                 argument_owner,
-                root_owner_identity,
-                root_application_identity,
+                scope,
                 bound,
                 active_contracts,
                 found,
@@ -1158,8 +1289,7 @@ fn collect_nominal_expectations(
                 typed,
                 *element_type,
                 argument_owner,
-                root_owner_identity,
-                root_application_identity,
+                scope,
                 bound,
                 active_contracts,
                 found,
@@ -1178,18 +1308,32 @@ pub fn describe_field(
     owner_case: SchemaNodeHandle,
     root_application_identity: Option<&str>,
 ) -> Result<(FieldDescription, Vec<NominalExpectation>), String> {
+    describe_field_in_scope(
+        typed,
+        field,
+        declaration_position,
+        owner_case,
+        FieldSchemaScope {
+            owner: owner_identity,
+            application: root_application_identity,
+            lifetimes: &[],
+        },
+    )
+}
+
+fn describe_field_in_scope(
+    typed: &TypedTrees,
+    field: &DataField,
+    declaration_position: u32,
+    owner_case: SchemaNodeHandle,
+    scope: FieldSchemaScope<'_>,
+) -> Result<(FieldDescription, Vec<NominalExpectation>), String> {
     let member_identity = if field.symbol.is_valid() {
         exact_symbol_identity(typed, field.symbol)?.0
     } else {
-        format!("{owner_identity}::{}", field.name.as_str())
+        format!("{}::{}", scope.owner, field.name.as_str())
     };
-    let expectations = nominal_expectations(
-        typed,
-        field.type_reference,
-        field.symbol,
-        owner_identity,
-        root_application_identity,
-    )?;
+    let expectations = nominal_expectations(typed, field.type_reference, field.symbol, scope)?;
     Ok((
         FieldDescription {
             member_identity,
@@ -1197,7 +1341,12 @@ pub fn describe_field(
             declaration_position,
             stable_number: field.identity,
             erased: field.relevance.is_erased(),
-            qualified_type: schema_type_identity(typed, field.type_reference, field.symbol)?,
+            qualified_type: schema_type_identity_with_lifetimes(
+                typed,
+                field.type_reference,
+                field.symbol,
+                scope.lifetimes,
+            )?,
             nominal_references: Vec::new(),
             owner_case,
         },
@@ -1489,6 +1638,30 @@ fn construct_data_schema_graph(
             handle
         })
         .collect();
+    let mut lifetimes = Vec::new();
+    if let Some(reference) = reference.or(data.generic_instance) {
+        for (ordinal, &actual) in typed
+            .type_reference_table
+            .operand_lifetimes(reference)
+            .iter()
+            .enumerate()
+        {
+            if actual.declaration.is_valid() {
+                lifetimes.push((
+                    LifetimeParameterIdentity {
+                        declaration: data.symbol,
+                        ordinal,
+                    },
+                    actual,
+                ));
+            }
+        }
+    }
+    let scope = FieldSchemaScope {
+        owner: &owner_identity,
+        application: application_identity.as_deref(),
+        lifetimes: &lifetimes,
+    };
     let mut member_handles = Vec::new();
     for (position, member) in typed.data_members(data).iter().enumerate() {
         match member {
@@ -1496,10 +1669,9 @@ fn construct_data_schema_graph(
                 let handle = push_field_node(
                     typed,
                     field,
-                    &owner_identity,
                     position as u32,
                     SchemaNodeHandle::INVALID,
-                    application_identity.as_deref(),
+                    scope,
                     root,
                     &mut interned,
                     &mut nodes,
@@ -1517,10 +1689,9 @@ fn construct_data_schema_graph(
                     payload_handles.push(push_field_node(
                         typed,
                         payload_field,
-                        &owner_identity,
                         payload_position as u32,
                         case_handle,
-                        application_identity.as_deref(),
+                        scope,
                         root,
                         &mut interned,
                         &mut nodes,
@@ -1588,22 +1759,15 @@ fn construct_data_schema_graph(
 fn push_field_node(
     typed: &TypedTrees,
     field: &DataField,
-    owner_identity: &str,
     declaration_position: u32,
     owner_case: SchemaNodeHandle,
-    root_application_identity: Option<&str>,
+    scope: FieldSchemaScope<'_>,
     root: SchemaNodeHandle,
     interned: &mut Vec<(String, String, SchemaNodeHandle)>,
     nodes: &mut Vec<SchemaNode>,
 ) -> Result<SchemaNodeHandle, String> {
-    let (mut description, expectations) = describe_field(
-        typed,
-        field,
-        owner_identity,
-        declaration_position,
-        owner_case,
-        root_application_identity,
-    )?;
+    let (mut description, expectations) =
+        describe_field_in_scope(typed, field, declaration_position, owner_case, scope)?;
     description.nominal_references = expectations
         .iter()
         .map(|expectation| intern_reference(expectation, root, interned, nodes))

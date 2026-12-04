@@ -128,6 +128,34 @@ impl TerminalMachine {
             .find(|entry| entry.id == place)
     }
 
+    /// Only a store receiving the immediately preceding, incomplete constructor
+    /// initializes its destination without observing the source as a whole value.
+    pub fn direct_partial_initializer(
+        &self,
+        block: BlockId,
+        store_position: usize,
+        source: &crate::StructuralArgument,
+    ) -> Option<(
+        Option<semantic_vocabulary::StructuralCaseId>,
+        &[crate::RecordFieldInitializer],
+    )> {
+        if source.access != crate::StructuralAccess::Owned || !source.path.is_empty() {
+            return None;
+        }
+        let producer = self
+            .block(&block)?
+            .operations
+            .get(store_position.checked_sub(1)?)?;
+        if producer.result.as_structural()?.place != source.place {
+            return None;
+        }
+        let (case, fields) = producer.kind.constructor_fields()?;
+        fields
+            .iter()
+            .any(|f| f.value == crate::RecordFieldValue::Uninitialized)
+            .then_some((case, fields))
+    }
+
     pub fn producing_operation(&self, place: PlaceId) -> Option<(&Operation, StructuralTypeId)> {
         let declaration = self.structural_place(place)?;
         let (producer, structural_type) = declaration.kind.as_operation_result()?;

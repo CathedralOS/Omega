@@ -19,7 +19,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public machine main()
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput
-blocks?
+blocks? terminates?
 {
     |console|::Console::write_line("popcount: counting the set bits of 0xDEADBEEF by shift-and-mask");
     let result: i32 = population_count(3735928559);
@@ -30,10 +30,10 @@ blocks?
     |process|::ProcessExit::exit_process(result);
 }
 
-machine population_count(word: u32) -> i32 {
+machine population_count(word: u32) -> i32 terminates? {
     step(word as + |numeric_policy|::Wrapping, 0i32)
 
-    machine step(remaining: u32 in |numeric_policy|::Wrapping, count: i32) -> i32 {
+    machine step(remaining: u32 in |numeric_policy|::Wrapping, count: i32) -> i32 terminates? {
         let bit: u32 in |numeric_policy|::Wrapping = remaining & 1;
         transition {
             remaining == 0 -> count,

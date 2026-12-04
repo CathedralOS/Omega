@@ -47,11 +47,7 @@ impl<'a> Prover<'a> {
         }
         if let Some(proof) = self
             .positive_difference(&carrier_order)
-            .or_else(|| {
-                (!self.floor_only())
-                    .then(|| self.sum_order(&carrier_order))
-                    .flatten()
-            })
+            .or_else(|| self.unfolded_arithmetic_order(&carrier_order))
             .or_else(|| {
                 (!self.floor_only())
                     .then(|| self.guarded_wrapping_order(&carrier_order, left, right))
@@ -62,20 +58,21 @@ impl<'a> Prover<'a> {
         }
         let left_side = self.comparison_side(left, Direction::Upper)?;
         let right_side = self.comparison_side(right, Direction::Lower)?;
-        let ordered = integer
-            .compare(left_side.literal, right_side.literal)
+        let ordered = left_side
+            .literal
+            .compare(integer, &right_side.literal)
             .ok_or("bounds are not comparable")?;
         if ordered == Ordering::Greater || (strict && ordered == Ordering::Equal) {
             return Err("the bounds do not decide the comparison");
         }
-        let literal = |value| ScalarTerm::integer(integer, value).map_err(|_| "bound literal");
+        let literal = |value: &BoundLiteral| value.scalar(integer).ok_or("bound literal");
         let middle_left = match left {
             semantic_vocabulary::scalar_integer_literal!() => left.clone(),
-            _ => literal(left_side.literal)?,
+            _ => literal(&left_side.literal)?,
         };
         let middle_right = match right {
             semantic_vocabulary::scalar_integer_literal!() => right.clone(),
-            _ => literal(right_side.literal)?,
+            _ => literal(&right_side.literal)?,
         };
         let middle = if strict {
             Proposition::LessThan(middle_left, middle_right)
@@ -1008,13 +1005,13 @@ impl<'a> Prover<'a> {
         direction: Direction,
     ) -> Result<ComparisonSide, Unproven> {
         match term {
-            ScalarTerm::Integer { value, .. } => Ok(ComparisonSide {
-                literal: *value,
+            semantic_vocabulary::scalar_integer_literal!() => Ok(ComparisonSide {
+                literal: BoundLiteral::from_scalar(term).ok_or("invalid integer literal")?,
                 expression_proof: None,
             }),
             ScalarTerm::Value { id, .. } => Ok(ComparisonSide {
                 literal: self
-                    .bound_literal(*id, direction)
+                    .bound_endpoint(*id, direction)
                     .ok_or("value has no bound")?,
                 expression_proof: None,
             }),
@@ -1027,10 +1024,7 @@ impl<'a> Prover<'a> {
                 // image, while a result's local facts can sharpen that image.
                 let image = self
                     .bound_from_arithmetic_image(term, direction)
-                    .or_else(|reason| {
-                        self.bitwise_and_bound(term, integer, direction)
-                            .ok_or(reason)
-                    });
+                    .or_else(|reason| self.bitwise_bound(term, integer, direction).ok_or(reason));
                 let definition = self.bound_on_definition(term, integer, direction);
                 let multiple = (!self.floor_only())
                     .then(|| self.multiple_remainder_bound(term, None, direction))
@@ -1044,7 +1038,7 @@ impl<'a> Prover<'a> {
                 let bound = match (image, best_extra) {
                     (Ok(image), Some(definition))
                         if direction
-                            .prefers(integer.compare(definition.literal, image.literal)) =>
+                            .prefers(definition.literal.compare(integer, &image.literal)) =>
                     {
                         definition
                     }
@@ -1053,6 +1047,12 @@ impl<'a> Prover<'a> {
                     // A read with no arithmetic image, such as a sum input's
                     // payload, still holds a value of its carrier.
                     (Err(reason), None) => self.carrier(term, integer, direction).ok_or(reason)?,
+                };
+                // A mask or an or with a literal, from both bounds of its
+                // other operand.
+                let bound = match self.bitwise_literal_expression_bound(term, direction) {
+                    Some(prefix) => direction.tighter(integer, bound, prefix),
+                    None => bound,
                 };
                 Ok(ComparisonSide {
                     literal: bound.literal,

@@ -1,0 +1,323 @@
+// Terms outlive the source unit's syntax arena. Formal identity remains
+// relative to the enclosing signature until a particular call supplies arguments.
+data OmegaEquationTerm {
+    case Constant(value: i32);
+    case Parameter(slot: i32);
+    case Addition(left: i32, right: i32);
+    case Product(left: i32, right: i32);
+}
+
+machine OmegaScalarCompiler::decode_unsigned_equality(@mutable self, source: @[u8], state: i32, row: OmegaBinaryExpressionSyntax) -> i32 {
+    transition self.parser.expressions[row.left].kind {
+        OmegaExpressionKind::Path -> form(row.left, row.right)
+        _ -> right()
+    }
+    machine right() {
+        transition self.parser.expressions[row.right].kind {
+            OmegaExpressionKind::Path -> form(row.right, row.left)
+            _ -> sum()
+        }
+    }
+    machine form(result: i32, value: i32) {
+        transition self.parser.expressions[value].kind {
+            OmegaExpressionKind::Path -> parameter(result, value)
+            OmegaExpressionKind::Integer -> parameter(result, value)
+            OmegaExpressionKind::Binary -> arithmetic(result, value, self.parser.binary_expressions[self.parser.expressions[value].payload0])
+            _ -> sum()
+        }
+    }
+    machine arithmetic(result: i32, value: i32, op: OmegaBinaryExpressionSyntax) {
+        transition op.operator {
+            OmegaBinaryOperatorKind::Add -> simple(result, value, op)
+            OmegaBinaryOperatorKind::Multiply -> parameter(result, value)
+            _ -> sum()
+        }
+    }
+    // The three-formal sum also yields order and overflow facts.
+    machine simple(result: i32, value: i32, op: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[op.left].kind {
+            OmegaExpressionKind::Path -> second(result, value, op)
+            _ -> parameter(result, value)
+        }
+    }
+    machine second(result: i32, value: i32, op: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[op.right].kind {
+            OmegaExpressionKind::Path -> sum()
+            _ -> parameter(result, value)
+        }
+    }
+    machine parameter(result: i32, value: i32) {
+        let slot: i32 = self.unsigned_formal(source, state, 0, result, 1);
+        transition (slot >= 0) && (self.parameter_types[slot] == 32) && (self.bound_total < 16384) {
+            true -> retain(slot, self.capture_equation_term(source, state, value, 0))
+            _ -> unsupported()
+        }
+    }
+    machine retain(slot: i32, term: i32) {
+        transition term >= 0 { true -> save(slot, term) _ -> unsupported() }
+    }
+    machine save(slot: i32, term: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::Equation(term);
+        self.entry_bounds[self.bound_total].root = slot;
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine sum() { return self.decode_sum_bound(source, state, row); }
+    machine unsupported() { self.record_incomplete(4, row.operator_start); return 0; }
+}
+
+machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8], state: i32, expression: i32, depth: i32) -> i32 {
+    // Bound the stack for capture, comparison and evaluation of the retained tree.
+    transition depth < 128 { true -> capture(self.parser.expressions[expression]) _ -> return -1 }
+    machine capture(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Integer -> integer(row)
+            OmegaExpressionKind::Path -> formal(self.unsigned_formal(source, state, 0, expression, 1))
+            OmegaExpressionKind::Binary -> operation(self.parser.binary_expressions[row.payload0])
+            _ -> return -1
+        }
+    }
+    machine integer(row: OmegaExpressionSyntax) {
+        self.scan_integer(source, row, 32);
+        transition (self.literal_status == 1) && (self.literal_high == 0) && (self.literal_value >= 0) {
+            true -> save(OmegaEquationTerm::Constant(self.literal_value))
+            _ -> return -1
+        }
+    }
+    machine formal(slot: i32) {
+        transition (slot >= 0) && (self.parameter_types[slot] == 32) {
+            true -> save(OmegaEquationTerm::Parameter(slot))
+            _ -> return -1
+        }
+    }
+    machine operation(op: OmegaBinaryExpressionSyntax) {
+        transition op.operator {
+            OmegaBinaryOperatorKind::Add -> left(op, self.capture_equation_term(source, state, op.left, depth + 1))
+            OmegaBinaryOperatorKind::Multiply -> left(op, self.capture_equation_term(source, state, op.left, depth + 1))
+            _ -> return -1
+        }
+    }
+    machine left(op: OmegaBinaryExpressionSyntax, a: i32) {
+        transition a >= 0 { true -> right(op, a, self.capture_equation_term(source, state, op.right, depth + 1)) _ -> return -1 }
+    }
+    machine right(op: OmegaBinaryExpressionSyntax, a: i32, b: i32) {
+        transition b >= 0 { true -> combine(op, a, b) _ -> return -1 }
+    }
+    machine combine(op: OmegaBinaryExpressionSyntax, a: i32, b: i32) {
+        transition op.operator {
+            OmegaBinaryOperatorKind::Add -> save(OmegaEquationTerm::Addition(a, b))
+            OmegaBinaryOperatorKind::Multiply -> save(OmegaEquationTerm::Product(a, b))
+            _ -> return -1
+        }
+    }
+    machine save(term: OmegaEquationTerm) {
+        let index: i32 = self.equation_term_count;
+        transition index < 16384 { true -> append(index, term) _ -> return -1 }
+    }
+    machine append(index: i32, term: OmegaEquationTerm) {
+        self.equation_terms[index] = term;
+        self.equation_term_count = index + 1;
+        return index;
+    }
+}
+
+// A node in the caller's checked expression tree, or in a previously proved
+// entry predicate. Each view keeps the owning arena explicit.
+data OmegaEquationValue {
+    case Checked(expression: i32);
+    case Captured(term: i32);
+}
+
+machine OmegaScalarCompiler::prove_equation(@mutable self, state: i32,
+    term: i32, result: i32, first: i32, count: i32, target: i32, stable_only: i32) -> i32 {
+    transition stable_only { 0 -> direct() _ -> return 0 }
+    machine direct() {
+        transition self.match_equation_term(state, term, OmegaEquationValue::Checked(result), OmegaEquationBindings::Call(first, count, target)) {
+            1 -> return 1
+            _ -> constant(self.interval_literal(result))
+        }
+    }
+    machine constant(value: i32) {
+        transition (value >= 0) && (value == self.evaluate_equation_term(term, first, count, target)) {
+            true -> return 1
+            _ -> prior(self.sum_operand(state, result), 0)
+        }
+    }
+    machine prior(slot: i32, index: i32) {
+        transition (slot >= 0) && (index < self.bound_count[state]) {
+            true -> fact(slot, index, self.entry_bounds[self.bound_first[state]+index])
+            _ -> return 0
+        }
+    }
+    machine fact(slot: i32, index: i32, held: OmegaEntryBound) {
+        transition held.kind {
+            OmegaEntryBoundKind::Equation{previous} -> inherited(slot, index, held.root, previous)
+            _ -> prior(slot, index + 1)
+        }
+    }
+    machine inherited(slot: i32, index: i32, root: i32, previous: i32) {
+        transition (root == slot) && (self.match_equation_term(state, term, OmegaEquationValue::Captured(previous), OmegaEquationBindings::Call(first, count, target)) == 1) {
+            true -> return 1
+            _ -> prior(slot, index + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::equation_argument(@mutable self, slot: i32, first: i32, count: i32, target: i32) -> i32 {
+    let offset: i32 = slot - self.state_first_parameter(target);
+    transition (offset >= 0) && (offset < count) { true -> return self.parser.call_arguments[first + offset] _ -> return -1 }
+}
+
+// A checked initializer and an entry predicate use different expression
+// arenas. Inspect one node from either without interpreting arbitrary syntax.
+data OmegaEquationHead {
+    case Unknown;
+    case Constant(value: i32);
+    case Cell(slot: i32);
+    case Addition(left: OmegaEquationValue, right: OmegaEquationValue);
+    case Product(left: OmegaEquationValue, right: OmegaEquationValue);
+}
+
+machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: OmegaEquationValue) -> OmegaEquationHead {
+    transition node {
+        OmegaEquationValue::Checked{expression} -> checked(self.immutable_value_source(expression))
+        OmegaEquationValue::Captured{term} -> captured(self.equation_terms[term])
+    }
+    machine captured(term: OmegaEquationTerm) {
+        transition term {
+            OmegaEquationTerm::Constant{value} -> return OmegaEquationHead::Constant(value)
+            OmegaEquationTerm::Parameter{slot} -> return OmegaEquationHead::Cell(slot)
+            OmegaEquationTerm::Addition{left, right} -> return OmegaEquationHead::Addition(OmegaEquationValue::Captured(left), OmegaEquationValue::Captured(right))
+            OmegaEquationTerm::Product{left, right} -> return OmegaEquationHead::Product(OmegaEquationValue::Captured(left), OmegaEquationValue::Captured(right))
+        }
+    }
+    machine checked(expression: i32) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Literal -> constant(self.value_payloads[expression])
+            OmegaCheckedValueKind::Place -> cell(self.sum_operand(state, expression))
+            OmegaCheckedValueKind::ExactAddition -> binary(expression)
+            OmegaCheckedValueKind::ExactWordArithmetic -> binary(expression)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> binary(expression)
+            _ -> return OmegaEquationHead::Unknown
+        }
+    }
+    machine constant(value: i32) {
+        transition value >= 0 { true -> return OmegaEquationHead::Constant(value) _ -> return OmegaEquationHead::Unknown }
+    }
+    machine cell(slot: i32) {
+        transition slot >= 0 { true -> return OmegaEquationHead::Cell(slot) _ -> return OmegaEquationHead::Unknown }
+    }
+    machine binary(expression: i32) {
+        let op: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
+        transition op.operator {
+            OmegaBinaryOperatorKind::Add -> return OmegaEquationHead::Addition(OmegaEquationValue::Checked(op.left), OmegaEquationValue::Checked(op.right))
+            OmegaBinaryOperatorKind::Multiply -> return OmegaEquationHead::Product(OmegaEquationValue::Checked(op.left), OmegaEquationValue::Checked(op.right))
+            _ -> return OmegaEquationHead::Unknown
+        }
+    }
+}
+
+data OmegaEquationBindings {
+    case Current;
+    case Call(first: i32, count: i32, target: i32);
+}
+
+machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term: i32, actual: OmegaEquationValue,
+    bindings: OmegaEquationBindings) -> i32 {
+    let head: OmegaEquationHead = self.equation_head(state, actual);
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Constant{value} -> constant(head, value)
+        OmegaEquationTerm::Parameter{slot} -> parameter(head, slot)
+        OmegaEquationTerm::Addition{left, right} -> addition(head, left, right)
+        OmegaEquationTerm::Product{left, right} -> product(head, left, right)
+    }
+    machine constant(node: OmegaEquationHead, expected: i32) {
+        transition node { OmegaEquationHead::Constant{value} -> return value == expected _ -> return 0 }
+    }
+    machine parameter(head: OmegaEquationHead, slot: i32) {
+        transition bindings {
+            OmegaEquationBindings::Current -> return (self.immutable_integer_cell(state, slot, 32) == 1) && (self.equation_is_cell(head, slot) == 1)
+            OmegaEquationBindings::Call{first, count, target} -> argument(head, self.equation_argument(slot, first, count, target))
+        }
+    }
+    machine argument(head: OmegaEquationHead, expression: i32) {
+        transition expression >= 0 {
+            true -> actual_operand(head, expression)
+            _ -> return 0
+        }
+    }
+    // Two uses of the same immutable local refer to the same snapshot even
+    // when its initializer is a composite value.
+    machine actual_operand(head: OmegaEquationHead, expression: i32) {
+        transition actual {
+            OmegaEquationValue::Checked{other} -> same_place(head, expression, self.same_sum_operand(state, expression, other))
+            _ -> expanded(head, expression)
+        }
+    }
+    machine same_place(head: OmegaEquationHead, expression: i32, same: i32) {
+        transition same { 1 -> return 1 _ -> expanded(head, expression) }
+    }
+    machine expanded(head: OmegaEquationHead, expression: i32) {
+        transition self.equation_head(state, OmegaEquationValue::Checked(expression)) {
+            OmegaEquationHead::Constant{value} -> constant(head, value)
+            OmegaEquationHead::Cell{slot} -> return self.equation_is_cell(head, slot)
+            _ -> return 0
+        }
+    }
+    machine addition(node: OmegaEquationHead, left: i32, right: i32) {
+        transition node { OmegaEquationHead::Addition{x, y} -> children(left, right, x, y) _ -> return 0 }
+    }
+    machine product(node: OmegaEquationHead, left: i32, right: i32) {
+        transition node { OmegaEquationHead::Product{x, y} -> children(left, right, x, y) _ -> return 0 }
+    }
+    machine children(left: i32, right: i32, x: OmegaEquationValue, y: OmegaEquationValue) {
+        transition (self.match_equation_term(state, left, x, bindings) == 1) &&
+            (self.match_equation_term(state, right, y, bindings) == 1) {
+            true -> return 1
+            _ -> swapped(left, right, x, y)
+        }
+    }
+    // Commuting two atoms costs two comparisons regardless of tree depth.
+    machine swapped(left: i32, right: i32, x: OmegaEquationValue, y: OmegaEquationValue) {
+        return (self.atomic_equation_term(left) == 1) && (self.atomic_equation_term(right) == 1) &&
+            (self.match_equation_term(state, left, y, bindings) == 1) && (self.match_equation_term(state, right, x, bindings) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::atomic_equation_term(@mutable self, term: i32) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Parameter{slot} -> return 1
+        OmegaEquationTerm::Constant{value} -> return 1
+        _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::equation_is_cell(@mutable self, node: OmegaEquationHead, expected: i32) -> i32 {
+    transition node { OmegaEquationHead::Cell{slot} -> return slot == expected _ -> return 0 }
+}
+
+// Evaluate only nonnegative inputs whose exact product or sum also fits the
+// evaluator's positive i32 range. An unrepresented u32 cannot become evidence.
+machine OmegaScalarCompiler::evaluate_equation_term(@mutable self, term: i32, first: i32, count: i32, target: i32) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Constant{n} -> return n
+        OmegaEquationTerm::Parameter{slot} -> literal(self.equation_argument(slot, first, count, target))
+        OmegaEquationTerm::Addition{a,b} -> add(self.evaluate_equation_term(a, first, count, target), self.evaluate_equation_term(b, first, count, target))
+        OmegaEquationTerm::Product{a,b} -> multiply(self.evaluate_equation_term(a, first, count, target), self.evaluate_equation_term(b, first, count, target))
+    }
+    machine literal(expression: i32) { transition expression >= 0 { true -> return self.interval_literal(expression) _ -> return -1 } }
+    machine add(a: i32, b: i32) { return omega_small_unsigned_sum(a, b); }
+    machine multiply(a: i32, b: i32) { return omega_small_unsigned_product(a, b); }
+}
+
+// A negative result means that the nonnegative value exceeds this checker's
+// representation, or one of its operands was already unknown.
+machine omega_small_unsigned_sum(a: i32, b: i32) -> i32 {
+    transition (a >= 0) && (b >= 0) && (a <= 2147483647 - b) { true -> return a + b _ -> return -1 }
+}
+
+machine omega_small_unsigned_product(a: i32, b: i32) -> i32 {
+    transition (a >= 0) && (b >= 0) { true -> checked() _ -> return -1 }
+    machine checked() { transition b == 0 { true -> return 0 _ -> bound() } }
+    machine bound() { transition a <= 2147483647 / b { true -> return a * b _ -> return -1 } }
+}

@@ -27,7 +27,7 @@ host snapshots so Psi never imports native ABI execution types.
 Start in this file for descriptor geometry (`fat_descriptor_layout`,
 `target_carrier_layout`), the foreign-adapter frame (`NativeForeignFrame`), and
 x86 flags observation (`capture_host_x86_flags`). The domain modules cover:
-- `borrowed_storage.rs`: native scalar, discriminator, and opaque-region
+- `borrowed_storage/borrowed_storage.rs`: native scalar, discriminator, and opaque-region
   coordinates inside borrowed structural storage.
 - `scalar_reference.rs`: two-word internal scalar-loan descriptors and the
   20-value `ScalarStorageCodec` encoding.
@@ -45,6 +45,7 @@ x86 flags observation (`capture_host_x86_flags`). The domain modules cover:
 
 mod activation_owners;
 pub use activation_owners::ExecutionOwnerHome;
+#[path = "borrowed_storage/borrowed_storage.rs"]
 mod borrowed_storage;
 mod descriptor_io;
 mod host_numeric;

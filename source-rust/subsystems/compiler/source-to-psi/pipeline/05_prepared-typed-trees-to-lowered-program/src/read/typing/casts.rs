@@ -39,6 +39,21 @@ pub(in crate::read) struct DomainCast {
     added: DomainSet,
     tests: Vec<(Expression, DomainInstance)>,
     pub(in crate::read) removed: Vec<(DomainInstance, SourceOrigin)>,
+    slice_element: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SliceElementCarrier {
+    Scalar(ScalarType),
+    Record(semantic_vocabulary::StructuralTypeId),
+}
+
+#[derive(Clone, Copy)]
+struct SliceViewParts {
+    element_carrier: SliceElementCarrier,
+    element_qualification: Qualification,
+    slice_qualification: Qualification,
+    access: Option<terminal_psi::StructuralAccess>,
 }
 
 impl Program<'_> {
@@ -55,12 +70,10 @@ impl Program<'_> {
             return self.domain_entry(id, slots, handle, cast, entry, source);
         }
         if let Some(access) = cast.form.recast_access() {
-            // A view of exactly `N` elements casts to `@mutable [T; N]` over
-            // the same elements, so its writes land in the view's backing
-            // with no establishment to defer. Other exclusive collection
-            // re-views still need establishment and handback evidence; sized
-            // exclusive value recasts are judged by stage 06 against exact
-            // layout and two-way validity.
+            // A view of `N` elements casts directly to `@mutable [T; N]` over
+            // the same backing without deferred setup. Other exclusive
+            // collection re-views need setup/handback evidence; stage 06 checks
+            // sized exclusive value recasts for layout and two-way validity.
             let fixed_window = access == ReferenceAccess::Mutable
                 && self
                     .typed
@@ -157,6 +170,7 @@ impl Program<'_> {
                     arguments: vec![operand],
                 },
                 None => ExpressionKind::Record {
+                    mutable_omission: None,
                     package_witnesses: Vec::new(),
                     fields: vec![(0, operand)],
                     erased: Vec::new(),
@@ -181,14 +195,30 @@ impl Program<'_> {
                 return unserved("cast that names a policy for a type that cannot carry one");
             }
             (ValueType::Record(_, _, _) | ValueType::Rigid(_), _) => {
+                if named.is_none()
+                    && let Ok(operand) = self.expression(id, slots, cast.value, None)
+                    && let Some(source_type) = operand.result
+                    && !source_type.qualification().is_none()
+                {
+                    return Err(reject(
+                        id,
+                        source,
+                        format!(
+                            "this cast names a carrier and its operand's type carries {}: the \
+                             operand of a carrier cast carries no domain, so each domain is \
+                             removed by name first (`value as -D as T`)",
+                            self.domains_named(source_type.qualification()),
+                        ),
+                    ));
+                }
                 return unserved("cast to a type that is not a scalar");
             }
         };
         if cast.result_type.is_valid() && self.value_type(id, cast.result_type)? != target {
             return Err(refuse_at(id, Unserved::Typing("cast result type")));
         }
-        // An explicit carrier supplies the landing type for an anonymous
-        // numeric operand, including the carrier step before a named domain.
+        // Explicit target types supply the landing type for anonymous numeric
+        // operands, including the base-type step before a named domain.
         let landing = target
             .scalar()
             .filter(|_| self.wholly_anonymous(cast.value));
@@ -225,10 +255,8 @@ impl Program<'_> {
             }
         };
         // domains.md, "Carrier casts": "The operand of a carrier cast must
-        // carry no domain", and of a qualified value moved to another
-        // carrier, "Rejected: each of these changes the carrier of a
-        // qualified value". A declared domain is added and removed by an
-        // entry (`domain_entry`), never by this cast.
+        // carry no domain" and "Rejected: each of these changes the carrier of
+        // a qualified value". Declared domains change only via `domain_entry`.
         if !source_type.qualification().is_none() {
             return Err(reject(
                 id,
@@ -244,11 +272,10 @@ impl Program<'_> {
         if !target.qualification().domains.is_empty() {
             return unserved("carrier cast into a type that carries a declared domain");
         }
-        // The carrier first: the same carrier converts nothing, and any
-        // other is the one exact conversion, whatever policy the cast then
-        // adds ("`plain as i64 +Km` abbreviates `(plain as i64) as +Km`").
-        // No policy makes it a truncation or a clamp: "`as` never calls
-        // user code, rounds, saturates, traps".
+        // Convert the base type first: identical types are a no-op; distinct
+        // types use the exact conversion before applying any policy ("`plain as
+        // i64 +Km` abbreviates `(plain as i64) as +Km`"). Policies never
+        // truncate or clamp ("`as` never calls user code, rounds, saturates, traps").
         let converted = if matches!(
             (source_type.scalar(), target.scalar()),
             (Some(from), Some(to)) if from == to
@@ -289,9 +316,8 @@ impl Program<'_> {
             let operand = if from.can_exactly_widen_to(to) {
                 operand
             } else {
-                // The obligation names only this source, before the rounded
-                // conversion's result exists. A live guarantee must establish
-                // the same-format roundtrip; the goal cannot establish itself.
+                // This check refers only to the source value before conversion.
+                // An existing fact must prove the roundtrip; the goal cannot prove itself.
                 let source_term = semantic_vocabulary::ScalarTerm::value(
                     semantic_vocabulary::ValueId::new(1).expect("fixed predicate formal"),
                     ScalarType::IeeeFloat(from),
@@ -425,11 +451,6 @@ impl Program<'_> {
             else {
                 return unserved("cast whose exact carrier conversion is not supported");
             };
-            // counts_and_addresses.md: "neither arbitrary value-to-address
-            // conversions nor the inverse ... follow from these queries".
-            if from.is_address() || to.is_address() {
-                return unserved("cast to or from an address");
-            }
             if !from.can_widen_to(to) && !from.can_exact_cast_to(to) {
                 return unserved("cast with no exact conversion");
             }
@@ -540,6 +561,7 @@ impl Program<'_> {
             added,
             tests,
             removed,
+            slice_element,
         } = run?;
         let landing =
             if self.reference_referent(id, result)?.is_some() || self.is_borrowed_view(result) {
@@ -552,8 +574,8 @@ impl Program<'_> {
                     | ExpressionNode::ArrayLiteral(_)
                     | ExpressionNode::StructLiteral(_)
             ) {
-                // A literal forms its bare carrier at the cast's inferred regions.
-                // Its borrowed fields must still fit those regions.
+                // A literal builds its bare base type at the cast's inferred regions;
+                // borrowed fields must still fit those regions.
                 result.qualified(Qualification::NONE)
             } else {
                 None
@@ -565,7 +587,18 @@ impl Program<'_> {
         let actual = operand
             .result
             .ok_or_else(|| unavailable("domain cast of a Unit value"))?;
-        if actual.erased() != input.erased() {
+        let slice_formal_match = slice_element
+            && self
+                .slice_view_parts(id, actual)?
+                .zip(self.slice_view_parts(id, input)?)
+                .is_some_and(|(actual_parts, input_parts)| {
+                    actual_parts.access.is_none()
+                        && input_parts.access == Some(terminal_psi::StructuralAccess::MutableBorrow)
+                        && actual_parts.element_carrier == input_parts.element_carrier
+                        && actual_parts.element_qualification == input_parts.element_qualification
+                        && actual_parts.slice_qualification == input_parts.slice_qualification
+                });
+        if actual.erased() != input.erased() && !slice_formal_match {
             return Err(unavailable(
                 "domain cast does not account for the operand's qualifications",
             ));
@@ -579,6 +612,40 @@ impl Program<'_> {
         }
         let structural_replacement =
             matches!(actual, ValueType::Record(..)) && !removed.is_empty() && !added.is_empty();
+        if slice_element {
+            let mut retained_elem = self
+                .slice_view_parts(id, actual)?
+                .ok_or_else(|| unavailable("slice element cast of a non-slice value"))?
+                .element_qualification;
+            for (domain, origin) in removed.into_iter().rev() {
+                self.domain_removal(id, domain, actual, origin)?;
+                retained_elem.domains = retained_elem
+                    .domains
+                    .without(domain)
+                    .ok_or_else(|| unavailable("domain cast removes an absent membership"))?;
+            }
+            if actual == result && added.is_empty() {
+                return Ok(operand);
+            }
+            let operand = if structural_replacement {
+                let intermediate =
+                    self.slice_view_with_element_qualification(id, result, retained_elem)?;
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Requalify(Box::new(operand)),
+                    result: Some(intermediate),
+                    source,
+                }
+            } else {
+                operand
+            };
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Requalify(Box::new(operand)),
+                result: Some(result),
+                source,
+            });
+        }
         let mut retained = actual.qualification();
         for (domain, origin) in removed.into_iter().rev() {
             self.domain_removal(id, domain, actual, origin)?;
@@ -625,6 +692,7 @@ impl Program<'_> {
             CastContext::Body(_) => self.value_type(id, site.result_type)?,
             CastContext::Clause => self.qualified_scalar_type(id, site.result_type)?,
         };
+        let slice_element = entry.slice_element;
         let mut after = result;
         let mut removed = Vec::new();
         let mut added = DomainSet::EMPTY;
@@ -633,8 +701,25 @@ impl Program<'_> {
             let named = self.entry_domains(id, &site)?;
             let before = self.entry_input(id, &site, entry, after, named)?;
             self.domain_entry_change(id, before, after, &site, entry, named)?;
-            let input = before.qualification().domains;
-            let output = after.qualification().domains;
+            let (input, output, after_policy) = if slice_element {
+                let before_parts = self
+                    .slice_view_parts(id, before)?
+                    .ok_or_else(|| unavailable("slice element cast of a non-slice value"))?;
+                let after_parts = self
+                    .slice_view_parts(id, after)?
+                    .ok_or_else(|| unavailable("slice element cast of a non-slice value"))?;
+                (
+                    before_parts.element_qualification.domains,
+                    after_parts.element_qualification.domains,
+                    after_parts.element_qualification.policy,
+                )
+            } else {
+                (
+                    before.qualification().domains,
+                    after.qualification().domains,
+                    after.qualification().policy,
+                )
+            };
             match entry.kind {
                 CastEntryKind::Add => {
                     // A clause cannot assume its own assertion to establish a
@@ -644,8 +729,7 @@ impl Program<'_> {
                     if matches!(context, CastContext::Clause)
                         && (output.members().any(|domain| {
                             !input.contains(domain) && !self.is_core_policy_marker(domain)
-                        }) || after.qualification().policy
-                            == Some(crate::body::Policy::Trapping))
+                        }) || after_policy == Some(crate::body::Policy::Trapping))
                     {
                         return Err(refuse_at(
                             id,
@@ -672,6 +756,7 @@ impl Program<'_> {
                     added,
                     tests,
                     removed,
+                    slice_element,
                 });
             }
             // Typing allocates nested operands before their consumers.
@@ -715,8 +800,8 @@ impl Program<'_> {
         }
     }
 
-    /// The selected declaration is retained for provenance. A transparent
-    /// alias names its leaves, each with its own establishment and custody.
+    /// Keeps the selected declaration for origin tracking. A transparent alias
+    /// expands to its leaf domains, each with its own setup and ownership.
     fn entry_domains(&self, id: MachineId, cast: &TableCastExpression) -> Checked<DomainSet> {
         if Policy::of_domain(cast.domain).is_some() {
             return Ok(DomainSet::EMPTY);
@@ -748,6 +833,124 @@ impl Program<'_> {
         Ok(named)
     }
 
+    fn slice_view_parts(&self, id: MachineId, value: ValueType) -> Checked<Option<SliceViewParts>> {
+        let ValueType::Record(record, slice_qualification, _) = value else {
+            return Ok(None);
+        };
+        match self.data_type(id, record)?.shape {
+            crate::StorageShape::ElementView {
+                element,
+                qualification,
+                access,
+            } => {
+                let (element_carrier, element_qualification) =
+                    match self.data_type(id, element)?.shape {
+                        crate::StorageShape::PrimitiveScalar {
+                            scalar_type,
+                            qualification: stored,
+                        } => (
+                            SliceElementCarrier::Scalar(scalar_type),
+                            if stored.is_none() {
+                                qualification
+                            } else {
+                                stored
+                            },
+                        ),
+                        _ => (SliceElementCarrier::Record(element), qualification),
+                    };
+                Ok(Some(SliceViewParts {
+                    element_carrier,
+                    element_qualification,
+                    slice_qualification,
+                    access,
+                }))
+            }
+            crate::StorageShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { access },
+            ) => {
+                let byte = ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        8,
+                    )
+                    .expect("u8 is valid"),
+                );
+                Ok(Some(SliceViewParts {
+                    element_carrier: SliceElementCarrier::Scalar(byte),
+                    element_qualification: Qualification::NONE,
+                    slice_qualification,
+                    access,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn slice_view_with_element_qualification(
+        &mut self,
+        id: MachineId,
+        base: ValueType,
+        element_qualification: Qualification,
+    ) -> Checked<ValueType> {
+        let ValueType::Record(record, slice_qualification, regions) = base else {
+            return Err(refuse_at(
+                id,
+                Unserved::Typing("slice element cast on a non-slice type"),
+            ));
+        };
+        let Some(parts) = self.slice_view_parts(id, base)? else {
+            return Err(refuse_at(
+                id,
+                Unserved::Typing("slice element cast on a non-slice type"),
+            ));
+        };
+        if parts.element_qualification == element_qualification {
+            return Ok(base);
+        }
+        let (element_storage, stored_qualification) = match parts.element_carrier {
+            SliceElementCarrier::Scalar(scalar) if element_qualification.policy.is_none() => (
+                self.plain_scalar_storage(id, scalar)?,
+                element_qualification,
+            ),
+            SliceElementCarrier::Scalar(scalar) => {
+                let plain_ref = self.plain_scalar_reference(id, scalar)?;
+                (
+                    self.storage_type(
+                        id,
+                        plain_ref,
+                        ValueType::Scalar(scalar, element_qualification),
+                    )?,
+                    Qualification::NONE,
+                )
+            }
+            SliceElementCarrier::Record(element) => (element, element_qualification),
+        };
+        if let Some(&(_, _, _, existing)) =
+            self.element_view_records
+                .iter()
+                .find(|&&(known_el, known_q, known_acc, _)| {
+                    known_el == element_storage
+                        && known_q == stored_qualification
+                        && known_acc == parts.access
+                })
+        {
+            return Ok(ValueType::Record(existing, slice_qualification, regions));
+        }
+        let base_record = self.data_type(id, record)?.clone();
+        let base_source = self.record_source(id, record)?.clone();
+        let shape = crate::StorageShape::ElementView {
+            element: element_storage,
+            qualification: stored_qualification,
+            access: parts.access,
+        };
+        let new_record = crate::body::RecordType {
+            shape,
+            ..base_record
+        };
+        let new_id = self.push_record_row(new_record, base_source);
+        Ok(ValueType::Record(new_id, slice_qualification, regions))
+    }
+
     /// Recover the input of this signed entry from its retained output.
     fn entry_input(
         &mut self,
@@ -764,6 +967,40 @@ impl Program<'_> {
                 Unserved::Typing("domain cast result does not account for its input domains"),
             )
         };
+        if entry.slice_element {
+            let after_parts = self.slice_view_parts(id, result)?.ok_or_else(unavailable)?;
+            if entry.kind == CastEntryKind::Add {
+                let written = self.cast_coordinate_type(id, cast.target_type)?;
+                let before_parts = self
+                    .slice_view_parts(id, written)?
+                    .ok_or_else(unavailable)?;
+                if before_parts.element_carrier != after_parts.element_carrier
+                    || before_parts.access != after_parts.access
+                    || before_parts.slice_qualification != after_parts.slice_qualification
+                {
+                    return Err(unavailable());
+                }
+                return Ok(match (written, result) {
+                    (ValueType::Record(row, qual, _), ValueType::Record(_, _, regions)) => {
+                        ValueType::Record(row, qual, regions)
+                    }
+                    _ => return Err(unavailable()),
+                });
+            }
+            let mut before = after_parts.element_qualification;
+            if let Some(policy) = Policy::of_domain(cast.domain) {
+                before.policy = match (entry.kind, before.policy) {
+                    (CastEntryKind::Remove, None) => Some(policy),
+                    (CastEntryKind::Keep, Some(after)) if after == policy => Some(after),
+                    _ => return Err(unavailable()),
+                };
+            } else if entry.kind == CastEntryKind::Remove {
+                for domain in named.members() {
+                    before.domains = before.domains.with(domain).ok_or_else(unavailable)?;
+                }
+            }
+            return self.slice_view_with_element_qualification(id, result, before);
+        }
         if entry.kind == CastEntryKind::Add {
             let written = self.cast_coordinate_type(id, cast.target_type)?;
             if written.erased().qualified(Qualification::NONE)
@@ -848,9 +1085,9 @@ impl Program<'_> {
         })
     }
 
-    /// Check the same domain accounting in executable and logical casts.
-    /// Changing qualification keeps the complete carrier, including regions
-    /// and ownership. An entry changes exactly its selected domain or policy.
+    /// Checks domain changes uniformly for executable and logical casts.
+    /// Qualification changes keep the base type, regions, and ownership; each
+    /// entry changes only its named domain or policy.
     fn domain_entry_change(
         &self,
         id: MachineId,
@@ -862,12 +1099,31 @@ impl Program<'_> {
     ) -> Checked<()> {
         use language_core::cast_form::CastEntryKind;
         let mistyped = |what| refuse_at(id, Unserved::Typing(what));
-        if operand.qualified(Qualification::NONE) != result.qualified(Qualification::NONE)
-            || operand.qualified(Qualification::NONE).is_none()
-        {
-            return Err(mistyped("domain cast entry that changes the carrier"));
-        }
-        let (before, after) = (operand.qualification(), result.qualification());
+        let (before, after) = if entry.slice_element {
+            let operand_parts = self
+                .slice_view_parts(id, operand)?
+                .ok_or_else(|| mistyped("slice element cast entry on a non-slice type"))?;
+            let result_parts = self
+                .slice_view_parts(id, result)?
+                .ok_or_else(|| mistyped("slice element cast entry to a non-slice type"))?;
+            if operand_parts.element_carrier != result_parts.element_carrier
+                || operand_parts.access != result_parts.access
+                || operand_parts.slice_qualification != result_parts.slice_qualification
+            {
+                return Err(mistyped("domain cast entry that changes the carrier"));
+            }
+            (
+                operand_parts.element_qualification,
+                result_parts.element_qualification,
+            )
+        } else {
+            if operand.qualified(Qualification::NONE) != result.qualified(Qualification::NONE)
+                || operand.qualified(Qualification::NONE).is_none()
+            {
+                return Err(mistyped("domain cast entry that changes the carrier"));
+            }
+            (operand.qualification(), result.qualification())
+        };
         if entry.kind == CastEntryKind::Keep {
             if before != after {
                 return Err(mistyped("kept domain that changes the type"));
@@ -920,9 +1176,9 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Issuance restricts adding a domain, not forgetting its displayed
-    /// qualification. Removal keeps value facts and the carrier's custody;
-    /// access, cleanup and borrowed restoration obligations cannot disappear.
+    /// Issuance restricts adding a domain, not dropping its qualification.
+    /// Removal preserves value facts and base-type ownership; access, cleanup,
+    /// and borrowed restoration requirements cannot be dropped.
     pub(in crate::read) fn domain_removal(
         &self,
         id: MachineId,
@@ -940,8 +1196,8 @@ impl Program<'_> {
         if definition.cleanup_selection.is_some() {
             return Err(unavailable("removal of a domain with cleanup obligations"));
         }
-        // An exclusive view owes this domain back when its loan ends. Its
-        // lender must therefore have the same authority as an explicit +D.
+        // An exclusive view must restore this domain when its loan ends, so its
+        // lender needs the same issuer permission as an explicit `+D`.
         if let ValueType::Record(row, _, _) = operand
             && matches!(
                 self.data_type(id, row)?.shape,
@@ -966,7 +1222,7 @@ impl Program<'_> {
                     access: Some(
                         terminal_psi::StructuralAccess::MutableBorrow
                             | terminal_psi::StructuralAccess::WriteOnlyBorrow
-                    ),
+                    ) | None,
                     ..
                 }
             )
@@ -976,9 +1232,89 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Fresh values and mutable borrow restoration need the author's permission
-    /// to establish a domain. Forwarding existing membership is judged separately
-    /// on the lowered value, after calls and storage writes are known.
+    pub(in crate::read) fn is_issuance_route(
+        &self,
+        id: MachineId,
+        routes: &[source_declarations::DomainEstablishmentRoute],
+    ) -> Checked<bool> {
+        use source_declarations::DomainEstablishmentRoute;
+        let machine = *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
+        // authority.md, "Requirement and exact-machine routes":
+        //
+        // | Trait requirement | An exact invocation through that
+        //   requirement and a valid selected conformance. This
+        //   includes a call by name to a machine that declares that
+        //   edge ... |
+        // | Plain machine declaration | That exact machine's direct
+        //   invocation. |
+        //
+        // A machine that declares the edge (`machine issue(..)
+        // satisfies Issues::issue`, or an inline member of a
+        // `satisfies` block) "has no separately callable direct
+        // entry" (conformances.md, "A conformer's name is its routed
+        // entry"), so every invocation of its body is through the
+        // requirement and the cast in it is authorized. A plain
+        // machine bound by a selection row or binding expression
+        // declares no edge and gets none: "its body was checked
+        // without that authority, and a machine that relies on it
+        // rejects at its own declaration".
+        let template = self
+            .typed
+            .executable_application_template(machine)
+            .ok()
+            .flatten()
+            .unwrap_or(machine);
+        let edges = match self.typed.machine_by_symbol(template) {
+            Some(declared) => self.typed.machine_trait_conformances(declared),
+            None => arena::RootRows::from_slice(&[]),
+        };
+        Ok(routes.iter().any(|route| match route {
+            DomainEstablishmentRoute::ExactMachine { machine: origin } => {
+                *origin == machine || *origin == template
+            }
+            DomainEstablishmentRoute::CheckedRequirement {
+                trait_definition,
+                requirement,
+            } => {
+                edges.iter().any(|edge| {
+                    edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
+                }) || self
+                    .typed
+                    .owned_conformance_realization(template)
+                    .is_some_and(|(_, row)| {
+                        row.declaring_trait == *trait_definition && row.requirement == *requirement
+                    })
+            }
+            DomainEstablishmentRoute::BoundaryRequirement {
+                boundary_trait: trait_definition,
+                requirement,
+            } => {
+                edges.iter().any(|edge| {
+                    edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
+                }) || self.supplied.iter().any(|row| {
+                    row.machine == id
+                        && self
+                            .typed
+                            .closed_requirement_application(row.requirement)
+                            .map_or(row.requirement, |closed| closed.template)
+                            == *requirement
+                }) || self.witness_boundary_requirement.is_some_and(
+                    |(witness_machine, witness_req)| {
+                        witness_machine == id
+                            && self
+                                .typed
+                                .closed_requirement_application(witness_req)
+                                .map_or(witness_req, |closed| closed.template)
+                                == *requirement
+                    },
+                )
+            }
+        }))
+    }
+
+    /// Fresh values and mutable borrow restoration need issuer permission to
+    /// add a domain. Forwarding existing membership is checked separately on
+    /// the lowered value after calls and writes are known.
     pub(in crate::read) fn issue(
         &self,
         id: MachineId,
@@ -992,82 +1328,7 @@ impl Program<'_> {
         match definition.issuance() {
             DomainIssuance::Unrestricted => {}
             DomainIssuance::Only(routes) => {
-                let machine =
-                    *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
-                // authority.md, "Requirement and exact-machine routes":
-                //
-                // | Trait requirement | An exact invocation through that
-                //   requirement and a valid selected conformance. This
-                //   includes a call by name to a machine that declares that
-                //   edge ... |
-                // | Plain machine declaration | That exact machine's direct
-                //   invocation. |
-                //
-                // A machine that declares the edge (`machine issue(..)
-                // satisfies Issues::issue`, or an inline member of a
-                // `satisfies` block) "has no separately callable direct
-                // entry" (conformances.md, "A conformer's name is its routed
-                // entry"), so every invocation of its body is through the
-                // requirement and the cast in it is authorized. A plain
-                // machine bound by a selection row or binding expression
-                // declares no edge and gets none: "its body was checked
-                // without that authority, and a machine that relies on it
-                // rejects at its own declaration".
-                let template = self
-                    .typed
-                    .executable_application_template(machine)
-                    .ok()
-                    .flatten()
-                    .unwrap_or(machine);
-                let edges = match self.typed.machine_by_symbol(template) {
-                    Some(declared) => self.typed.machine_trait_conformances(declared),
-                    None => arena::RootRows::from_slice(&[]),
-                };
-                let routed = routes.iter().any(|route| match route {
-                    DomainEstablishmentRoute::ExactMachine { machine: origin } => {
-                        *origin == machine || *origin == template
-                    }
-                    DomainEstablishmentRoute::CheckedRequirement {
-                        trait_definition,
-                        requirement,
-                    } => {
-                        edges.iter().any(|edge| {
-                            edge.symbol == *trait_definition
-                                && edge.requirement_symbol == *requirement
-                        }) || self
-                            .typed
-                            .owned_conformance_realization(template)
-                            .is_some_and(|(_, row)| {
-                                row.declaring_trait == *trait_definition
-                                    && row.requirement == *requirement
-                            })
-                    }
-                    DomainEstablishmentRoute::BoundaryRequirement {
-                        boundary_trait: trait_definition,
-                        requirement,
-                    } => {
-                        edges.iter().any(|edge| {
-                            edge.symbol == *trait_definition
-                                && edge.requirement_symbol == *requirement
-                        }) || self.supplied.iter().any(|row| {
-                            row.machine == id
-                                && self
-                                    .typed
-                                    .closed_requirement_application(row.requirement)
-                                    .map_or(row.requirement, |closed| closed.template)
-                                    == *requirement
-                        }) || self.witness_boundary_requirement.is_some_and(
-                            |(witness_machine, witness_req)| {
-                                witness_machine == id
-                                    && self
-                                        .typed
-                                        .closed_requirement_application(witness_req)
-                                        .map_or(witness_req, |closed| closed.template)
-                                        == *requirement
-                            },
-                        )
-                    }
-                });
+                let routed = self.is_issuance_route(id, routes)?;
                 // "Naming a machine is neither trait sealing nor an implicit
                 // grant to other machines in its package." So when no route
                 // is a boundary requirement and none admits this machine,
@@ -1168,7 +1429,7 @@ mod tests {
             }),
             "expression cast naming a domain"
         );
-        // The type route checks the carrier before applying any policy.
+        // Check the target base type before applying any policy.
         for domain in [
             ArithmeticDomain::Exact,
             ArithmeticDomain::Wrapping,

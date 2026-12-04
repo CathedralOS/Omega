@@ -1,0 +1,54 @@
+// An incoming loan and a literal already outlive this invocation. A borrow of
+// a caller place, including a slice of a local array, may need its frame.
+// Check every argument even after finding one that needs the frame.
+machine OmegaScalarCompiler::terminal_argument_backing(
+    @mutable self, state: i32, first: i32, count: i32, parameters: i32
+) -> i32 {
+    transition true { true -> next(0, 0) }
+    machine next(offset: i32, retain: i32) {
+        transition offset < count { true -> parameter(offset, retain) _ -> return retain }
+    }
+    machine parameter(offset: i32, retain: i32) {
+        transition self.parameter_types[parameters + offset] >= 400000 {
+            true -> reference(offset, retain, self.parser.call_arguments[first + offset])
+            _ -> next(offset + 1, retain)
+        }
+    }
+    machine reference(offset: i32, retain: i32, expression: i32) {
+        self.note_terminal_loan_source(state, expression);
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Borrow -> next(offset + 1, 1)
+            OmegaCheckedValueKind::SliceRange -> next(offset + 1, 1)
+            OmegaCheckedValueKind::ForwardedReference -> next(offset + 1, retain)
+            OmegaCheckedValueKind::SliceSubrange -> subrange(offset, retain, self.slice_subranges[expression].backing)
+            OmegaCheckedValueKind::QuotedBytes -> next(offset + 1, retain)
+            _ -> computed(offset, retain, expression)
+        }
+    }
+    machine computed(offset: i32, retain: i32, expression: i32) {
+        transition (omega_slice_element(self.parameter_types[parameters + offset]) > 0) &&
+            (self.view_backed_by(expression, OmegaViewOrigin::AnyIncoming) == 1) {
+            true -> next(offset + 1, retain)
+            _ -> computed_frame(offset, expression)
+        }
+    }
+    machine computed_frame(offset: i32, expression: i32) {
+        transition omega_slice_element(self.parameter_types[parameters + offset]) > 0 {
+            true -> local_view(offset, expression)
+            _ -> return -1
+        }
+    }
+    machine local_view(offset: i32, expression: i32) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Call -> next(offset + 1, 1)
+            OmegaCheckedValueKind::MatchExpr -> next(offset + 1, 1)
+            _ -> return -1
+        }
+    }
+    machine subrange(offset: i32, retain: i32, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Array{place, extent} -> next(offset + 1, 1)
+            OmegaSliceBacking::Descriptor{slot} -> next(offset + 1, retain)
+        }
+    }
+}

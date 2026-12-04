@@ -43,6 +43,7 @@
 // Crate-wide aliases for sibling stages and the shared test fixtures.
 mod build;
 mod production;
+#[path = "provider_supply/provider_supply.rs"]
 mod provider_supply;
 mod source;
 #[cfg(test)]

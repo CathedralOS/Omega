@@ -1,12 +1,10 @@
-//! Scoped source roots and normalization selected by Build. The source owner
-//! prepares and judges this roster before a product can publish its code.
+//! Source compilation roots and Build selections prepared and checked before publication.
 
 use diagnostics::{Diagnostic, PublicationRefusalKind};
 use std::sync::Arc;
 
-/// The source choices bound after preparation to its actual returned owner.
-/// Rejudging a grown roster reuses these inputs; native consumers read only
-/// the canonical contracts those source choices formed in the module.
+/// Calling and provider choices bound to the prepared source.
+/// Reused when rechecking a grown roster; native stages read only the module contracts.
 #[derive(Debug, Clone, Default)]
 pub struct SourceNormalizationInputs {
     pub calling: SourceCallingInputs,
@@ -84,12 +82,9 @@ impl SourceNormalizationInputs {
     }
 }
 
-/// What a Product compilation asks the lowered-form checker to judge: the
-/// roots the evaluated Build states (`crate::Compilation`
-/// holds the same fields by reference). It is kept beside the judgment it
-/// produced because provider settlement extends it: the supply chosen for a
-/// requirement the accepted module reaches is a further root of the same
-/// compilation, known only after the first judgment.
+/// Roots and Build selections sent to the lowered-form checker (borrowed by
+/// `crate::Compilation`). Retained alongside the check result so provider
+/// resolution can append newly reached provider supplies as additional roots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedExportedDataRelocation {
     pub offset: u64,
@@ -107,43 +102,38 @@ pub struct PreparedExportedDataObject {
 
 #[derive(Debug, Clone, Default)]
 pub struct SourceCompilationRoster {
-    /// Canonical declaration descriptors required by this product.
+    /// Declarations whose canonical metadata this product requires.
     pub declaration_metadata: Vec<symbols::SymbolHandle>,
-    /// The Build's bound program entries, which drive deployment demand.
+    /// Program entry points bound by the Build.
     pub entries: Vec<symbols::SymbolHandle>,
-    /// An inspection sets the artifact entry without binding it for deployment.
-    /// Its Build entries remain among the selected declarations.
+    /// Optional inspection entry; does not replace Build entries in `selected`.
     pub inspection_root: Option<symbols::SymbolHandle>,
-    /// The package whose declarations the check claims; `None` for a source
-    /// checked outside a package.
+    /// Package owning the checked declarations, or `None` outside a package.
     pub subject: Option<semantic_vocabulary::PackageKeyIdentity>,
-    /// Layout-scope entries, native binding declarations and chosen opaque
-    /// representations the Build names.
+    /// Layout entries, native bindings, and opaque representations named by Build.
     pub selected: Vec<symbols::SymbolHandle>,
-    /// One visible-continuation obligation per executed Build binding.
+    /// Callable-shape checks required for executed Build bindings.
     pub bindings: Vec<crate::source_state::callable_signature_shapes::BoundCallableShape>,
-    /// The providers chosen to supply boundary slots: the Build's own
-    /// selections first, then what settlement chose for reached requirements.
+    /// Boundary provider supplies: Build selections first, then resolved defaults.
     pub supplies: Vec<crate::source_state::trait_definition::Supply>,
     pub normalization: Arc<SourceNormalizationInputs>,
-    /// Target-scoped evaluated immutable `CLayout`/`LayoutStorage` data exports
-    /// requested via `Build::export_native`, with `PrivateCallbackSlot` symbols.
+    /// Evaluated immutable `CLayout`/`LayoutStorage` data exports from
+    /// `Build::export_native`, including `PrivateCallbackSlot` symbols.
     pub exported_data: Vec<PreparedExportedDataObject>,
     /// Exported `BuildProduct::SharedLibrary` machines and `PrivateCallbackSlot`
-    /// callback targets whose calls must drive provider settlement alongside `entries`.
+    /// targets that drive provider resolution alongside `entries`.
     pub exported_machines: Vec<symbols::SymbolHandle>,
 }
 
 impl SourceCompilationRoster {
-    /// The roots the published artifact enters: the inspection root when one
-    /// is set, otherwise the Build's entries.
+    /// Returns the inspection root if set, otherwise the Build's entries.
     pub fn publication_entries(&self) -> &[symbols::SymbolHandle] {
         self.inspection_root
             .as_ref()
             .map_or(self.entries.as_slice(), std::slice::from_ref)
     }
 
-    /// Borrow the full roster for source preparation and judgment alike.
+    /// Borrows this roster as a `crate::Compilation` for preparation or checking.
     pub fn preparation_compilation(&self) -> Result<crate::Compilation<'_>, Vec<Diagnostic>> {
         if !self.normalization.is_empty() {
             return Err(vec![

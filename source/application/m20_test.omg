@@ -191,8 +191,8 @@ machine g3_psi_sec6_summary(prog: @mutable |arena|::ProgramArena) -> bool termin
     |psi|::reset_psi_summary(@mutable sum_in);
     sum_in.pkg_name_hash = 123456789u64;
     sum_in.abi_hash = 987654321012345u64;
-    sum_in.content_sha256[0] = 171;
-    sum_in.content_sha256[31] = 205;
+    sum_in.content_blake3[0] = 171;
+    sum_in.content_blake3[31] = 205;
     let add1: bool = |psi|::psi_summary_add_decl(@mutable sum_in, |psi|::PsiPublicDeclSummary {
         decl_id: 1, name_hash: 111111u64, kind: |arena|::DECL_MACHINE, ret_type: 5,
         param_count: 2, field_count: 0, contract_mask: 3, effect_mask: 4, wcsu_bytes: 128, write_frame_mask: 1
@@ -209,8 +209,8 @@ machine g3_psi_sec6_summary(prog: @mutable |arena|::ProgramArena) -> bool termin
     let pos_ok: bool = dec_ok && sum_out.ok
         && sum_out.pkg_name_hash == 123456789u64
         && sum_out.abi_hash == 987654321012345u64
-        && sum_out.content_sha256[0] == 171
-        && sum_out.content_sha256[31] == 205
+        && sum_out.content_blake3[0] == 171
+        && sum_out.content_blake3[31] == 205
         && sum_out.decl_count == 2
         && sum_out.decls[0].wcsu_bytes == 128
         && sum_out.decls[1].field_count == 4;
@@ -646,21 +646,21 @@ machine g7_host_io_path_and_framing() -> bool terminates? {
     let mutable frame_buf: [u8; 32];
     let mutable fv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 32, 0);
     let wr_ok: bool = |slab|::img_view_copy_slice(@mutable fv, @mutable frame_buf[..], 0, @payload[..], 16);
-    let mutable c1: |pkey|::Sha256Ctx;
-    let mutable c2: |pkey|::Sha256Ctx;
-    |pkey|::sha256_init(@mutable c1);
-    |pkey|::sha256_update_span(@mutable c1, @payload[..], 0, 16);
-    let d1: |pkey|::Digest32 = |pkey|::sha256_final(@mutable c1);
-    |pkey|::sha256_init(@mutable c2);
-    |pkey|::sha256_update_span(@mutable c2, @frame_buf[..], 0, 16);
-    let d2: |pkey|::Digest32 = |pkey|::sha256_final(@mutable c2);
+    let mutable c1: |pkey|::Blake3Ctx;
+    let mutable c2: |pkey|::Blake3Ctx;
+    |pkey|::blake3_init(@mutable c1);
+    |pkey|::blake3_update_span(@mutable c1, @payload[..], 0, 16);
+    let d1: |pkey|::Digest32 = |pkey|::blake3_final(@mutable c1);
+    |pkey|::blake3_init(@mutable c2);
+    |pkey|::blake3_update_span(@mutable c2, @frame_buf[..], 0, 16);
+    let d2: |pkey|::Digest32 = |pkey|::blake3_final(@mutable c2);
 
     paths_ok && wr_ok && |pkey|::digest_eq(d1, d2)
 }
 
-// --- Group 8: Deterministic Stage-2 == Stage-3 SHA-256 bit-exact fixed-point proof ---
+// --- Group 8: Deterministic Stage-2 == Stage-3 BLAKE3 bit-exact fixed-point proof ---
 
-machine g8_deterministic_sha256_fixed_point() -> bool terminates? {
+machine g8_deterministic_blake3_fixed_point() -> bool terminates? {
     let mutable code: [u8; 64];
     code[0] = 184; code[1] = 42; code[2] = 0; code[3] = 0; code[4] = 0; code[5] = 195; // mov eax, 42; ret
     let mutable rdata: [u8; 32];
@@ -679,33 +679,33 @@ machine g8_deterministic_sha256_fixed_point() -> bool terminates? {
     // Verify byte-for-byte equality across ALL emitted bytes (0..va.len) from 0xAA vs 0x55 dirty buffers:
     let bytes_exact: bool = va.len == vb.len && va.len <= 3072 && slices_eq(@buf_a[..], @buf_b[..], 0, va.len);
 
-    // Compute SHA-256 over COFF/Opt header slice (128..192) + .rdata (la.rdata_file..+32) for Stage-2, Stage-3, and mutated twin:
-    let mutable ca: |pkey|::Sha256Ctx;
-    let mutable cb: |pkey|::Sha256Ctx;
-    |pkey|::sha256_init(@mutable ca);
-    |pkey|::sha256_update_span(@mutable ca, @buf_a[..], 128, 64);
-    |pkey|::sha256_update_span(@mutable ca, @buf_a[..], la.rdata_file as u64, 32);
-    let sha_stage2: |pkey|::Digest32 = |pkey|::sha256_final(@mutable ca);
+    // Compute BLAKE3 over COFF/Opt header slice (128..192) + .rdata (la.rdata_file..+32) for Stage-2, Stage-3, and mutated twin:
+    let mutable ca: |pkey|::Blake3Ctx;
+    let mutable cb: |pkey|::Blake3Ctx;
+    |pkey|::blake3_init(@mutable ca);
+    |pkey|::blake3_update_span(@mutable ca, @buf_a[..], 128, 64);
+    |pkey|::blake3_update_span(@mutable ca, @buf_a[..], la.rdata_file as u64, 32);
+    let dig_stage2: |pkey|::Digest32 = |pkey|::blake3_final(@mutable ca);
 
-    |pkey|::sha256_init(@mutable cb);
-    |pkey|::sha256_update_span(@mutable cb, @buf_b[..], 128, 64);
-    |pkey|::sha256_update_span(@mutable cb, @buf_b[..], lb.rdata_file as u64, 32);
-    let sha_stage3: |pkey|::Digest32 = |pkey|::sha256_final(@mutable cb);
+    |pkey|::blake3_init(@mutable cb);
+    |pkey|::blake3_update_span(@mutable cb, @buf_b[..], 128, 64);
+    |pkey|::blake3_update_span(@mutable cb, @buf_b[..], lb.rdata_file as u64, 32);
+    let dig_stage3: |pkey|::Digest32 = |pkey|::blake3_final(@mutable cb);
 
-    // Negative twin: flipping 1 byte in rdata changes SHA-256 digest!
+    // Negative twin: flipping 1 byte in rdata changes BLAKE3 digest!
     rdata[0] = 88; // 'X'
     let mutable vc: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 3072, 0);
     let lc: |pe64|::Pe64DynamicLayout = |pe64|::emit_pe64_dynamic(@code[..], 64, 0, @rdata[..], 32, 4096, @mutable vc, @mutable buf_b[..]);
-    let mutable cc: |pkey|::Sha256Ctx;
-    |pkey|::sha256_init(@mutable cc);
-    |pkey|::sha256_update_span(@mutable cc, @buf_b[..], 128, 64);
-    |pkey|::sha256_update_span(@mutable cc, @buf_b[..], lc.rdata_file as u64, 32);
-    let sha_mut: |pkey|::Digest32 = |pkey|::sha256_final(@mutable cc);
+    let mutable cc: |pkey|::Blake3Ctx;
+    |pkey|::blake3_init(@mutable cc);
+    |pkey|::blake3_update_span(@mutable cc, @buf_b[..], 128, 64);
+    |pkey|::blake3_update_span(@mutable cc, @buf_b[..], lc.rdata_file as u64, 32);
+    let dig_mut: |pkey|::Digest32 = |pkey|::blake3_final(@mutable cc);
 
     la.ok && lb.ok && lc.ok
         && bytes_exact
-        && |pkey|::digest_eq(sha_stage2, sha_stage3)
-        && !|pkey|::digest_eq(sha_stage2, sha_mut)
+        && |pkey|::digest_eq(dig_stage2, dig_stage3)
+        && !|pkey|::digest_eq(dig_stage2, dig_mut)
 
     machine slices_eq(a: @[u8], b: @[u8], i: u64, lim: u64) -> bool
     requires lim <= 4096 terminates? {
@@ -758,7 +758,7 @@ public machine run_all_diag(
         !g5_dynamic_pe64_elf64_chkstk(out)      -> 5,
         !g6_build_dag_and_cycle(ts)             -> 6,
         !g7_host_io_path_and_framing()          -> 7,
-        !g8_deterministic_sha256_fixed_point()  -> 8,
+        !g8_deterministic_blake3_fixed_point()  -> 8,
         _ -> 0
     }
 }

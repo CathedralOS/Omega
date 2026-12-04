@@ -20,6 +20,7 @@ machine game_initialize(
     game: @mutable Game,
     seed: u64 in |numeric_policy|::Wrapping
 )
+terminates?
 {
     |dungeon|::dungeon_initialize(@mutable game.dungeon, seed);
     |buffer|::text_buffer_set(@mutable game.output, "" as + |buffer|::Ascii);
@@ -34,7 +35,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
     }
 
 
-    machine enter_room(game: @mutable Game) blocks? {
+    machine enter_room(game: @mutable Game) terminates? blocks? {
         let cell: |map|::CellId = game.dungeon.current_cell;
         |dungeon|::dungeon_enter_room(cell);
         |buffer|::text_buffer_set(@mutable game.output, "" as + |buffer|::Ascii);
@@ -53,14 +54,14 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine prompt(game: @mutable Game) blocks? {
+    machine prompt(game: @mutable Game) terminates? blocks? {
         transition game.dungeon.player.health == 0 {
             true -> blocks? game_over(game),
             false -> blocks? read_command(game)
         }
     }
 
-    machine read_command(game: @mutable Game) blocks? {
+    machine read_command(game: @mutable Game) terminates? blocks? {
         |game_view|::render_prompt();
         transition blocks? |console|::Console::read_line(@mutable game.input[..]) {
             |console|::LineReadResult::Error { count } -> |process_exit|::ProcessExit::exit_process(74),
@@ -71,14 +72,14 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine received_command(game: @mutable Game, count: u64) blocks? {
+    machine received_command(game: @mutable Game, count: u64) terminates? blocks? {
         transition count <= 256 && count <= game.input.length {
             true -> blocks? bounded_command(game, count),
             false -> blocks? invalid_command(game)
         }
     }
 
-    machine bounded_command(game: @mutable Game, count: u64) requires count <= 256 blocks? {
+    machine bounded_command(game: @mutable Game, count: u64) requires count <= 256 terminates? blocks? {
         transition count > 0 {
             true -> blocks? inspect_line_end(game, count),
             false -> blocks? finished()
@@ -89,7 +90,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
     // written byte sits at `count - 1`. The guard's first conjunct always
     // holds under the contract; it bounds that computed index for the read and
     // admits it as the shorter length into the next state's contract.
-    machine inspect_line_end(game: @mutable Game, count: u64) requires count > 0 requires count <= 256 blocks? {
+    machine inspect_line_end(game: @mutable Game, count: u64) requires count > 0 requires count <= 256 terminates? blocks? {
         let last_index: u64 = count - 1;
         transition last_index <= 255 && game.input[last_index] == 10 {
             true -> blocks? without_line_feed(game, last_index),
@@ -97,14 +98,14 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine without_line_feed(game: @mutable Game, count: u64) requires count <= 255 blocks? {
+    machine without_line_feed(game: @mutable Game, count: u64) requires count <= 255 terminates? blocks? {
         transition count > 0 {
             true -> blocks? inspect_carriage_return(game, count),
             false -> blocks? finished()
         }
     }
 
-    machine inspect_carriage_return(game: @mutable Game, count: u64) requires count > 0 requires count <= 255 blocks? {
+    machine inspect_carriage_return(game: @mutable Game, count: u64) requires count > 0 requires count <= 255 terminates? blocks? {
         let last_index: u64 = count - 1;
         transition last_index <= 254 && game.input[last_index] == 13 {
             true -> blocks? without_carriage_return(game, last_index),
@@ -112,13 +113,13 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine without_carriage_return(game: @mutable Game, count: u64) requires count <= 254 blocks? {
+    machine without_carriage_return(game: @mutable Game, count: u64) requires count <= 254 terminates? blocks? {
         transition {
             _ -> blocks? dispatch_command(game, count)
         }
     }
 
-    machine dispatch_command(game: @mutable Game, count: u64) requires count <= 256 blocks? {
+    machine dispatch_command(game: @mutable Game, count: u64) requires count <= 256 terminates? blocks? {
         // ASCII commands compare against only the written prefix.
         let command: @[u8] = game.input[0..count];
 
@@ -155,7 +156,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine look(game: @mutable Game) blocks? {
+    machine look(game: @mutable Game) terminates? blocks? {
         |game_view|::render_look(
             @mutable game.view,
             game.dungeon.level,
@@ -172,7 +173,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine exits(game: @mutable Game) blocks? {
+    machine exits(game: @mutable Game) terminates? blocks? {
         |game_view|::render_exits(
             @mutable game.view,
             game.dungeon.level,
@@ -186,7 +187,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine inventory(game: @mutable Game) blocks? {
+    machine inventory(game: @mutable Game) terminates? blocks? {
         |game_view|::render_inventory(@mutable game.view, game.dungeon.player, @mutable game.output);
 
         transition {
@@ -194,7 +195,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine character(game: @mutable Game) blocks? {
+    machine character(game: @mutable Game) terminates? blocks? {
         |game_view|::render_character(@mutable game.view, game.dungeon.player, @mutable game.output);
 
         transition {
@@ -202,7 +203,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine use_event(game: @mutable Game) blocks? {
+    machine use_event(game: @mutable Game) terminates? blocks? {
         let cell: |map|::CellId = game.dungeon.current_cell;
         |dungeon|::dungeon_use_event(@mutable game.dungeon, cell, @mutable game.output);
         |game_view|::render_line(@game.output);
@@ -212,7 +213,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine fight(game: @mutable Game) blocks? {
+    machine fight(game: @mutable Game) terminates? blocks? {
         let cell: |map|::CellId = game.dungeon.current_cell;
         |dungeon|::dungeon_fight(@mutable game.dungeon, cell, @mutable game.output);
         |game_view|::render_line(@game.output);
@@ -223,7 +224,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine attempt_move(game: @mutable Game) blocks? {
+    machine attempt_move(game: @mutable Game) terminates? blocks? {
         let destination: |map|::CellId = game.dungeon.navigation.destination;
 
         transition |dungeon|::can_travel_to(destination) {
@@ -232,7 +233,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine move_player(game: @mutable Game) blocks? {
+    machine move_player(game: @mutable Game) terminates? blocks? {
         let destination: |map|::CellId = game.dungeon.navigation.destination;
         |dungeon|::move_to(@mutable game.dungeon, destination);
 
@@ -241,7 +242,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine move_r00(game: @mutable Game) blocks? {
+    machine move_r00(game: @mutable Game) terminates? blocks? {
         |dungeon|::move_to(@mutable game.dungeon, |map|::CellId::R00);
 
         transition {
@@ -249,7 +250,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine move_r01(game: @mutable Game) blocks? {
+    machine move_r01(game: @mutable Game) terminates? blocks? {
         |dungeon|::move_to(@mutable game.dungeon, |map|::CellId::R01);
 
         transition {
@@ -257,7 +258,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine move_r02(game: @mutable Game) blocks? {
+    machine move_r02(game: @mutable Game) terminates? blocks? {
         |dungeon|::move_to(@mutable game.dungeon, |map|::CellId::R02);
 
         transition {
@@ -265,7 +266,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine move_r03(game: @mutable Game) blocks? {
+    machine move_r03(game: @mutable Game) terminates? blocks? {
         |dungeon|::move_to(@mutable game.dungeon, |map|::CellId::R03);
 
         transition {
@@ -273,7 +274,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine move_r04(game: @mutable Game) blocks? {
+    machine move_r04(game: @mutable Game) terminates? blocks? {
         |dungeon|::move_to(@mutable game.dungeon, |map|::CellId::R04);
 
         transition {
@@ -281,7 +282,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine move_r05(game: @mutable Game) blocks? {
+    machine move_r05(game: @mutable Game) terminates? blocks? {
         |dungeon|::move_to(@mutable game.dungeon, |map|::CellId::R05);
 
         transition {
@@ -289,7 +290,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine move_r06(game: @mutable Game) blocks? {
+    machine move_r06(game: @mutable Game) terminates? blocks? {
         |dungeon|::move_to(@mutable game.dungeon, |map|::CellId::R06);
 
         transition {
@@ -297,7 +298,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine move_r07(game: @mutable Game) blocks? {
+    machine move_r07(game: @mutable Game) terminates? blocks? {
         |dungeon|::move_to(@mutable game.dungeon, |map|::CellId::R07);
 
         transition {
@@ -305,7 +306,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine blocked_by_enemy(game: @mutable Game) blocks? {
+    machine blocked_by_enemy(game: @mutable Game) terminates? blocks? {
         |buffer|::text_buffer_set(@mutable game.output, "[Blocked] A hostile presence bars the deeper path. Fight or fall back." as + |buffer|::Ascii);
         |game_view|::render_line(@game.output);
 
@@ -314,7 +315,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine invalid_command(game: @mutable Game) blocks? {
+    machine invalid_command(game: @mutable Game) terminates? blocks? {
         |game_view|::render_invalid_command();
 
         transition {
@@ -322,7 +323,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine game_over(game: @mutable Game) blocks? {
+    machine game_over(game: @mutable Game) terminates? blocks? {
         |dungeon|::dungeon_game_over(@mutable game.dungeon);
         |game_view|::render_game_over();
 
@@ -331,7 +332,7 @@ machine run_game_loop(game: @mutable Game) terminates? blocks? reaches |process_
         }
     }
 
-    machine finished() blocks? {
+    machine finished() terminates? blocks? {
         let mutable pause: [u8; 256];
         |console|::Console::write_line("the crawl has ended -- goodbye (exit 0)");
         |console|::Console::write_line("[press Enter to close]");

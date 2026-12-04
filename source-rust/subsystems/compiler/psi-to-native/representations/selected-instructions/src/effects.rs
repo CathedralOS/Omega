@@ -3,8 +3,10 @@
   pre-allocation machine effects (`program`).
 */
 
+#[path = "effects/catalog/catalog.rs"]
 pub mod catalog;
 mod memory;
+#[path = "effects/program/program.rs"]
 pub mod program;
 
 pub use catalog::{

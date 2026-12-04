@@ -43,7 +43,7 @@ machine generic_data_match() crashes? Trap {
         _ -> failed()
     }
 
-    machine check_match(n: i32) {
+    machine check_match(n: i32) crashes? Trap {
         let v: Verdict = classify(7);
         transition v {
             Verdict::Fresh { value } -> judge(n, value),
@@ -51,7 +51,7 @@ machine generic_data_match() crashes? Trap {
         }
     }
 
-    machine judge(n: i32, value: u64) {
+    machine judge(n: i32, value: u64) crashes? Trap {
         transition n == 1 && value == 7 {
             true -> passed(),
             _ -> failed()
@@ -59,5 +59,5 @@ machine generic_data_match() crashes? Trap {
     }
 
     machine passed() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

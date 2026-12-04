@@ -1,0 +1,19 @@
+; Construction programs can discard more pairs over their lifetime than
+; fit together in memory. The nursery and two equal old banks stay bounded.
+(def n_start_refill ((s Int)) Int s)
+
+; A full scan first copies into the upper bank. Check room for the entire
+; pair before writing its four words. Both banks have the same capacity.
+(def n_promotion_room ((s Int) (top Int)) Int
+  (let ((middle Int (n_old_middle)) (bank Int (- middle (n_young_end))))
+    (e_bound s top (- (+ middle bank) 32) 3)))
+
+; Minor collection can promote at most one nursery. If that could cross
+; the lower bank's end, trace both generations straight into the upper
+; bank and then back. Dead promotions are reclaimable even at high water.
+(def n_evacuate_nursery ((s Int) (top Int)) Int
+  (let ((limit Int (i_imm s 188 (- (n_old_middle) (n_young_size))))
+        (full Int (i_jlt limit 188 top 68))
+        (minor Int (i_jmp (n_minor_collection full) 69))
+        (major Int (i_call (s_mark minor 68) 66)))
+    (s_mark major 69)))

@@ -1,0 +1,14 @@
+nested-transfer	exit	42
+nested-call	exit	42
+uncalled-sibling	exit	42
+inferred-sibling-cycle	exit	42
+distinct-source-units	exit	42
+repeated-local-clauses	exit	42
+entry-transfer-ceiling	refuse	1
+entry-call-ceiling	refuse	1
+inner-ceiling	refuse	1
+uninvoked-body-still-checked	refuse	1
+wrong-service	refuse	1
+unknown-nested-service	refuse	1
+cross-unit-ceiling	refuse	1
+sibling-cycle-ceiling	refuse	1

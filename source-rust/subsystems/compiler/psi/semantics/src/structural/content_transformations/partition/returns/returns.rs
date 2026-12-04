@@ -1,0 +1,995 @@
+//! Follow owned records and read the declared content projection on every normal return.
+mod measurements;
+use super::intervals::Bounds;
+use measurements::Measurements;
+use semantic_vocabulary::{
+    BlockId, CanonicalStructuralPathSegment as Segment, ContentAlgebra,
+    ContentProjectionExpression, ContentProjectionIdentity, ContentProjectionScalar, EdgeId,
+    IntegerMathTerm as Term, IntegerSign, IntegerValue, PlaceId, Proposition, ScalarTerm,
+    ScalarType, StructuralFieldId, StructuralTypeId, ValueId,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+use terminal_psi::{
+    Operation, OperationKind as Op, RecordFieldValue, StructuralAccess, StructuralArgument,
+    StructuralPathSegment as Path, TerminalMachine, TerminalModule, Terminator,
+};
+
+type Checked<T> = Result<T, &'static str>;
+
+#[derive(Clone)]
+struct Rows<Id, T>(arena::IdTable<Id, Option<T>>);
+
+impl<Id, T> Default for Rows<Id, T> {
+    fn default() -> Self {
+        Self(arena::IdTable::default())
+    }
+}
+
+impl<Id: arena::NumericId, T> Rows<Id, T> {
+    fn get(&self, id: &Id) -> Option<&T> {
+        self.0.get(*id)?.as_ref()
+    }
+
+    fn insert(&mut self, id: Id, value: T) -> Checked<Option<T>> {
+        let index = usize::try_from(id.get())
+            .ok()
+            .filter(|i| *i <= 65_536)
+            .ok_or("partition exceeds its dense identity budget")?;
+        while self.0.len() < index {
+            self.0.push(None);
+        }
+        Ok(self
+            .0
+            .get_mut(id)
+            .ok_or("missing dense partition identity")?
+            .replace(value))
+    }
+}
+
+#[derive(Clone)]
+enum Slot {
+    Scalar(Term),
+    Record(Record),
+}
+
+#[derive(Clone)]
+struct Record {
+    ty: StructuralTypeId,
+    fields: Fields,
+}
+
+#[derive(Clone)]
+enum Fields {
+    /// A record this body received whole, as a parameter or a call result.
+    /// Its fields are read as observations of that place and path.
+    Stored(PlaceId, Vec<Segment>),
+    Built(PlaceId, Rc<Rows<StructuralFieldId, Slot>>),
+}
+
+/// The place and path that identify a received record through every move.
+type Key = (PlaceId, Vec<Segment>);
+
+/// The projection a conservation law is about. A call's own law applies to
+/// this proof only when it conserves the same projection in the same algebra.
+pub(super) struct Subject<'a> {
+    pub(super) identity: ContentProjectionIdentity,
+    pub(super) algebra: &'a ContentAlgebra,
+}
+
+impl Record {
+    fn key(&self) -> Option<Key> {
+        match &self.fields {
+            Fields::Stored(root, path) => Some((*root, path.clone())),
+            Fields::Built(..) => None,
+        }
+    }
+
+    fn child(
+        &self,
+        module: &TerminalModule,
+        selected: impl Fn(&terminal_psi::StructuralFieldDeclaration) -> bool,
+    ) -> Checked<Slot> {
+        let field = module
+            .structural_type(self.ty)
+            .and_then(|ty| ty.shape.direct_fields())
+            .and_then(|fields| fields.iter().find(|field| selected(field)))
+            .ok_or("content projection selects an absent field")?;
+        match &self.fields {
+            Fields::Built(_, fields) => fields
+                .get(&field.id)
+                .cloned()
+                .ok_or("returned record has no initializer for an projected field"),
+            Fields::Stored(root, path) => {
+                let mut path = path.clone();
+                path.push(Segment::Field(field.id));
+                if let Some(ScalarType::Integer(integer)) = field.field_type.scalar_type() {
+                    Ok(Slot::Scalar(embed(ScalarTerm::integer_field_path(
+                        *root, path, integer,
+                    ))?))
+                } else if let terminal_psi::StructuralFieldType::Structural(ty) = field.field_type {
+                    Ok(Slot::Record(Record {
+                        ty,
+                        fields: Fields::Stored(*root, path),
+                    }))
+                } else {
+                    Err("content projection selects a noninteger field")
+                }
+            }
+        }
+    }
+
+    fn select(&self, module: &TerminalModule, path: &[Path]) -> Checked<Slot> {
+        let mut slot = Slot::Record(self.clone());
+        for step in path {
+            let (Slot::Record(record), Path::Field(identity)) = (slot, step) else {
+                return Err("content projection requires a named record field");
+            };
+            slot = record.child(module, |field| field.identity == *identity)?;
+        }
+        Ok(slot)
+    }
+}
+
+fn embed(term: ScalarTerm) -> Checked<Term> {
+    Term::embed(term).ok_or("projected value is not an integer observation")
+}
+
+/// Exact fixed-width arithmetic in a precondition denotes its mathematical
+/// value, so `right.base == left.base + left.length` relates the same
+/// endpoints as the projection's `embed(base) + embed(length)`.
+fn embed_exact(term: &ScalarTerm, depth: usize) -> Checked<Term> {
+    if depth > 128 {
+        return Err("partition precondition exceeds its nesting budget");
+    }
+    let pair = |left: &ScalarTerm, right: &ScalarTerm| -> Checked<(Box<Term>, Box<Term>)> {
+        Ok((
+            Box::new(embed_exact(left, depth + 1)?),
+            Box::new(embed_exact(right, depth + 1)?),
+        ))
+    };
+    Ok(match term {
+        ScalarTerm::ExactIntegerAdd { left, right, .. } => {
+            let (left, right) = pair(left, right)?;
+            Term::Add(left, right)
+        }
+        ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
+            let (left, right) = pair(left, right)?;
+            Term::Subtract(left, right)
+        }
+        other => embed(other.clone())?,
+    })
+}
+
+fn checked(term: Term) -> Checked<Term> {
+    closed_predicates::check_integer_math_term_size(&term, &term)
+        .map_err(|_| "projected expression exceeds its proof budget")?;
+    Ok(term)
+}
+
+#[derive(Clone)]
+enum Boolean {
+    Literal(bool),
+    Less(Term, Term),
+    AtMost(Term, Term),
+    Equal(Term, Term),
+    Not(Box<Boolean>),
+}
+
+impl Boolean {
+    fn known(&self, bounds: &Bounds) -> Checked<Option<bool>> {
+        use std::cmp::Ordering;
+        Ok(match self {
+            Self::Literal(value) => Some(*value),
+            Self::Equal(a, b) => bounds.compare(a, b)?.map(|order| order == Ordering::Equal),
+            Self::Less(a, b) => bounds.compare(a, b)?.map(|order| order == Ordering::Less),
+            Self::AtMost(a, b) => bounds
+                .compare(a, b)?
+                .map(|order| order != Ordering::Greater),
+            Self::Not(inner) => inner.known(bounds)?.map(|value| !value),
+        })
+    }
+
+    fn assume(&self, value: bool, bounds: &mut Bounds) {
+        match (self, value) {
+            (Self::Not(inner), value) => inner.assume(!value, bounds),
+            (Self::Less(a, b) | Self::AtMost(a, b), true) => bounds.order(a.clone(), b.clone()),
+            (Self::Less(a, b) | Self::AtMost(a, b), false) => bounds.order(b.clone(), a.clone()),
+            (Self::Equal(a, b), true) => {
+                bounds.order(a.clone(), b.clone());
+                bounds.order(b.clone(), a.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Flow {
+    values: Rows<ValueId, Term>,
+    booleans: Rows<ValueId, Boolean>,
+    storage: Rows<PlaceId, Record>,
+    bounds: Bounds,
+    // Received records whose content this proof must still account for: the
+    // law's inputs, then the pieces each conserving call returns for them.
+    held: BTreeSet<Key>,
+    // Held records this body opened. Their content must reappear in the
+    // records it builds.
+    consumed: Vec<Record>,
+    // The pieces each conserving call returned together. The callee's law
+    // already proves them separate from one another.
+    separated: Vec<Vec<Key>>,
+    // Locals declared without a value. A whole-value store fills one once.
+    vacant: arena::IdSet<PlaceId>,
+    // Exact arrivals of constructed children, including the destination of a
+    // qualification-changing edge. Construction identity survives owned moves.
+    arrivals: BTreeMap<(EdgeId, PlaceId), PlaceId>,
+}
+
+impl Flow {
+    fn number(&self, id: ValueId) -> Checked<Term> {
+        self.values
+            .get(&id)
+            .cloned()
+            .ok_or("projected field has no checked scalar origin")
+    }
+
+    fn record(&self, module: &TerminalModule, root: PlaceId, path: &[Path]) -> Checked<Record> {
+        let slot = self
+            .storage
+            .get(&root)
+            .ok_or("projected field has no original record")?
+            .select(module, path)?;
+        match slot {
+            Slot::Record(r) => Ok(r),
+            _ => Err("interval output path does not name a record"),
+        }
+    }
+
+    fn argument(&self, module: &TerminalModule, arg: &StructuralArgument) -> Checked<Record> {
+        if arg.access != StructuralAccess::Owned {
+            return Err("content partition crosses a borrowed result");
+        }
+        self.record(module, arg.place, &arg.path)
+    }
+
+    /// Opening a held record ends its wrapper and leaves its content to the
+    /// records this body builds.
+    fn open(&mut self, record: Record) -> Checked<()> {
+        if !record.key().is_some_and(|key| self.held.remove(&key)) {
+            return Err("content partition opens a record outside its custody");
+        }
+        self.consumed.push(record);
+        Ok(())
+    }
+
+    /// A direct call can take held records by value. The callee's own
+    /// conservation law, proved against its body, exchanges them for the
+    /// pieces it returns; a callee that only opens one, such as core `drop`,
+    /// ends that wrapper as an authored destructuring pattern would. Any
+    /// other callee could keep the claim alive beside the returned pieces.
+    fn call(
+        &mut self,
+        module: &TerminalModule,
+        op: &Operation,
+        subject: &Subject<'_>,
+    ) -> Checked<()> {
+        let callee = op
+            .kind
+            .direct_callee()
+            .and_then(|id| module.machines.iter().find(|machine| machine.id == id))
+            .ok_or("partition call names an absent machine")?;
+        let arguments = op.kind.structural_arguments();
+        if arguments.len() != callee.structural_parameters.len() {
+            return Err("partition call changes its structural arity");
+        }
+        let laws = callee
+            .ensures
+            .iter()
+            .filter_map(|clause| match &clause.proposition {
+                Proposition::ContentConservation(law) if law.algebra() == subject.algebra => {
+                    super::Exchange::read(law)
+                        .filter(|exchange| exchange.projection == subject.identity)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let mut exchanged = Vec::new();
+        for (argument, formal) in arguments.iter().zip(&callee.structural_parameters) {
+            let record = self.argument(module, argument)?;
+            if formal.access != StructuralAccess::Owned {
+                return Err("partition call does not take its argument by value");
+            }
+            let Some(key) = record.key().filter(|key| self.held.contains(key)) else {
+                if matches!(record.fields, Fields::Built(..)) {
+                    return Err("content partition passes a constructed record to a call");
+                }
+                continue;
+            };
+            let conserving = laws
+                .iter()
+                .filter(|law| law.inputs.iter().any(|input| input.root == formal.place))
+                .count();
+            if conserving == 1 {
+                self.held.remove(&key);
+                exchanged.push(formal.place);
+            } else if conserving == 0 && opens_parameter(module, callee, formal.place, 0)? {
+                self.open(record)?;
+            } else {
+                return Err(
+                    "content partition passes held content to a call that neither conserves nor opens it",
+                );
+            }
+        }
+        let result = op.result.as_structural();
+        let returned = result.map(|result| Record {
+            ty: result.structural_type,
+            fields: Fields::Stored(result.place, Vec::new()),
+        });
+        for law in &laws {
+            let supplied = law
+                .inputs
+                .iter()
+                .filter(|input| exchanged.contains(&input.root))
+                .count();
+            if supplied == 0 {
+                continue;
+            }
+            let (Some(result), Some(returned), Some(declared)) =
+                (result, &returned, callee.result.structural())
+            else {
+                return Err("conserving call has no owned structural result");
+            };
+            if supplied != law.inputs.len() {
+                return Err("conserving call receives content this partition does not hold");
+            }
+            let mut pieces = Vec::with_capacity(law.outputs.len());
+            for output in &law.outputs {
+                let path = (output.root == declared.place)
+                    .then(|| {
+                        crate::content_transformations::structural_path(
+                            module.types.structural_types.iter(),
+                            &module.identities,
+                            result.structural_type,
+                            &output.segments,
+                        )
+                    })
+                    .flatten()
+                    .ok_or("conserving call names an unknown returned piece")?;
+                let Slot::Record(piece) = returned.select(module, &path)? else {
+                    return Err("conserving call returns a scalar piece");
+                };
+                let key = piece
+                    .key()
+                    .filter(|key| self.held.insert(key.clone()))
+                    .ok_or("conserving call returns the same piece more than once")?;
+                pieces.push(key);
+            }
+            pieces.sort();
+            self.separated.push(pieces);
+        }
+        if let (Some(result), Some(returned)) = (result, returned) {
+            self.storage.insert(result.place, returned)?;
+        } else if let Some(result) = op.result.as_scalar()
+            && let ScalarType::Integer(integer) = result.scalar_type
+        {
+            let term = embed(ScalarTerm::Value {
+                id: result.id,
+                scalar_type: result.scalar_type,
+            })?;
+            if integer.sign() == IntegerSign::Unsigned {
+                self.bounds.nonnegative(term.clone());
+            }
+            self.values.insert(result.id, term)?;
+        }
+        Ok(())
+    }
+
+    fn operation(
+        &mut self,
+        module: &TerminalModule,
+        op: &Operation,
+        subject: &Subject<'_>,
+    ) -> Checked<()> {
+        let scalar = |flow: &mut Self, value| -> Checked<()> {
+            let result = op
+                .result
+                .as_scalar()
+                .ok_or("partition scalar operation has no result")?;
+            let value = checked(value)?;
+            if matches!(result.scalar_type, ScalarType::Integer(integer) if integer.sign() == IntegerSign::Unsigned)
+            {
+                flow.bounds.nonnegative(value.clone());
+            }
+            flow.values.insert(result.id, value)?;
+            Ok(())
+        };
+        let boolean = |flow: &mut Self, value| -> Checked<()> {
+            let result = op
+                .result
+                .as_scalar()
+                .ok_or("partition comparison has no result")?;
+            flow.booleans.insert(result.id, value)?;
+            Ok(())
+        };
+        match &op.kind {
+            Op::DecomposeStructuralValue { subject: opened } => {
+                let record = self.argument(module, opened)?;
+                self.open(record)
+            }
+            kind if kind.direct_callee().is_some() => self.call(module, op, subject),
+            // A boundary call given only scalars and returning nothing can
+            // neither receive nor produce a record.
+            Op::BoundaryCall {
+                structural_arguments,
+                ..
+            } if structural_arguments.is_empty()
+                && op.result == terminal_psi::OperationResult::Unit =>
+            {
+                Ok(())
+            }
+            Op::PrimitiveScalarRead { source, path } => {
+                let record = self
+                    .storage
+                    .get(source)
+                    .ok_or("partition read has no known source")?;
+                let Slot::Scalar(term) = record.select(module, path)? else {
+                    return Err("partition read is not scalar");
+                };
+                scalar(self, term)
+            }
+            Op::IntegerConstant { value } => scalar(self, Term::literal(*value)),
+            Op::ExactIntegerAdd { left, right, .. } => scalar(
+                self,
+                Term::Add(
+                    Box::new(self.number(*left)?),
+                    Box::new(self.number(*right)?),
+                ),
+            ),
+            Op::ExactIntegerSubtract { left, right, .. } => scalar(
+                self,
+                Term::Subtract(
+                    Box::new(self.number(*left)?),
+                    Box::new(self.number(*right)?),
+                ),
+            ),
+            Op::IntegerLessThan { left, right } => boolean(
+                self,
+                Boolean::Less(self.number(*left)?, self.number(*right)?),
+            ),
+            Op::IntegerLessOrEqual { left, right } => boolean(
+                self,
+                Boolean::AtMost(self.number(*left)?, self.number(*right)?),
+            ),
+            Op::IntegerEqual { left, right } => boolean(
+                self,
+                Boolean::Equal(self.number(*left)?, self.number(*right)?),
+            ),
+            Op::BooleanConstant { value } => boolean(self, Boolean::Literal(*value)),
+            Op::BooleanEqual { left, right } => {
+                // A boolean this proof knows nothing about, such as a `bool`
+                // parameter, decides no geometry: both branches are checked.
+                let (Some(a), Some(b)) = (self.booleans.get(left), self.booleans.get(right)) else {
+                    return Ok(());
+                };
+                let predicate = match (a, b) {
+                    (Boolean::Literal(true), x) | (x, Boolean::Literal(true)) => x.clone(),
+                    (Boolean::Literal(false), x) | (x, Boolean::Literal(false)) => match x {
+                        Boolean::Not(inner) => (**inner).clone(),
+                        other => Boolean::Not(Box::new(other.clone())),
+                    },
+                    _ => return Ok(()),
+                };
+                boolean(self, predicate)
+            }
+            Op::EstablishRecord { fields } => {
+                let out = op
+                    .result
+                    .as_structural()
+                    .ok_or("partition constructor has no record")?;
+                let mut initialized = Rows::default();
+                for field in fields {
+                    let value = match &field.value {
+                        RecordFieldValue::Uninitialized => continue,
+                        RecordFieldValue::Scalar { value, .. }
+                        | RecordFieldValue::PendingScalar { value } => {
+                            Slot::Scalar(self.number(*value)?)
+                        }
+                        RecordFieldValue::Structural(arg) => {
+                            Slot::Record(self.argument(module, arg)?)
+                        }
+                    };
+                    if initialized.insert(field.field, value)?.is_some() {
+                        return Err("partition field is initialized twice");
+                    }
+                }
+                self.storage.insert(
+                    out.place,
+                    Record {
+                        ty: out.structural_type,
+                        fields: Fields::Built(out.place, Rc::new(initialized)),
+                    },
+                )?;
+                Ok(())
+            }
+            Op::MoveStructuralValue { source } => {
+                let out = op
+                    .result
+                    .as_structural()
+                    .ok_or("partition move has no result")?;
+                let record = self.argument(module, source)?;
+                self.storage.insert(out.place, record)?;
+                Ok(())
+            }
+            // `let name: T = value;` declares a home and then fills it whole.
+            // The home holds the same record afterwards, like an owned move.
+            Op::EstablishStructuralLocal {} => {
+                let out = op
+                    .result
+                    .as_structural()
+                    .ok_or("partition local has no home")?;
+                self.vacant.insert(out.place);
+                Ok(())
+            }
+            Op::StoreStructuralField {
+                disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                destination,
+                path,
+                field: None,
+                value,
+            } if path.is_empty()
+                && self.vacant.contains(*destination)
+                && self.storage.get(destination).is_none() =>
+            {
+                let record = self.argument(module, value)?;
+                self.storage.insert(*destination, record)?;
+                Ok(())
+            }
+            Op::MoveStructuralField {
+                source,
+                path,
+                field,
+            } => {
+                let out = op
+                    .result
+                    .as_structural()
+                    .ok_or("partition field move has no result")?;
+                let mut slot = self
+                    .storage
+                    .get(source)
+                    .ok_or("partition field move has no known source")?
+                    .select(module, path)?;
+                if let (Slot::Record(record), Some(field)) = (&slot, field) {
+                    slot = record.child(module, |declared| declared.id == *field)?;
+                }
+                let Slot::Record(record) = slot else {
+                    return Err("partition field move does not name a record");
+                };
+                self.storage.insert(out.place, record)?;
+                Ok(())
+            }
+            _ => Err("content partition has an operation with unproved custody or geometry"),
+        }
+    }
+
+    fn assume_requirement(&mut self, p: &Proposition) -> Checked<()> {
+        let (left, right, equal) = match p {
+            Proposition::Equal(a, b)
+            | Proposition::LessOrEqual(a, b)
+            | Proposition::LessThan(a, b) => {
+                let (Ok(a), Ok(b)) = (embed_exact(a, 0), embed_exact(b, 0)) else {
+                    return Ok(());
+                };
+                if closed_predicates::check_integer_math_term_size(&a, &b).is_err() {
+                    return Ok(());
+                }
+                (a, b, matches!(p, Proposition::Equal(..)))
+            }
+            Proposition::IntegerMathEqual(a, b)
+            | Proposition::IntegerMathLessOrEqual(a, b)
+            | Proposition::IntegerMathLessThan(a, b) => {
+                closed_predicates::check_integer_math_term_size(a, b)
+                    .map_err(|_| "interval assumption exceeds its proof budget")?;
+                (
+                    a.clone(),
+                    b.clone(),
+                    matches!(p, Proposition::IntegerMathEqual(..)),
+                )
+            }
+            _ => return Ok(()),
+        };
+        if equal {
+            self.bounds.order(right.clone(), left.clone());
+        }
+        self.bounds.order(left, right);
+        Ok(())
+    }
+
+    fn coordinate(
+        &mut self,
+        module: &TerminalModule,
+        record: &Record,
+        expr: &ContentProjectionScalar,
+        depth: usize,
+    ) -> Checked<Term> {
+        use ContentProjectionScalar as Expr;
+        if depth > 128 {
+            return Err("content projection expression is too deep");
+        }
+        let next = |flow: &mut Self, x| flow.coordinate(module, record, x, depth + 1).map(Box::new);
+        checked(match expr {
+            Expr::RuntimeScalarEmbedding(names) => {
+                let (_, ty) = crate::domain_preservation::content_scalar_path(
+                    module.types.structural_types.iter(),
+                    &module.identities,
+                    record.ty,
+                    names,
+                )
+                .ok_or("content owner projection has an unknown scalar field")?;
+                let ScalarType::Integer(integer) = ty else {
+                    return Err("content owner projection is not integer-valued");
+                };
+                if integer.sign() != IntegerSign::Unsigned {
+                    return Err("content owner projection needs an unsigned observation");
+                }
+                let path = names
+                    .iter()
+                    .map(|name| {
+                        module
+                            .identities
+                            .index_of(name)
+                            .map(Path::Field)
+                            .ok_or("content owner projection has an unknown field identity")
+                    })
+                    .collect::<Checked<Vec<_>>>()?;
+                let Slot::Scalar(term) = record.select(module, &path)? else {
+                    return Err("content owner projection did not read a scalar");
+                };
+                self.bounds.nonnegative(term.clone());
+                term
+            }
+            Expr::Natural(lit) => Term::literal(IntegerValue::Unsigned(
+                lit.parse::<u128>()
+                    .map_err(|_| "projection literal exceeds the supported projection budget")?,
+            )),
+            Expr::Successor(a) => Term::Add(
+                next(self, a)?,
+                Box::new(Term::literal(IntegerValue::Unsigned(1))),
+            ),
+            Expr::Add(a, b) => Term::Add(next(self, a)?, next(self, b)?),
+            Expr::Subtract(a, b) => Term::Subtract(next(self, a)?, next(self, b)?),
+            Expr::Multiply(a, b) => Term::Multiply(next(self, a)?, next(self, b)?),
+            Expr::SubjectField(_) => {
+                return Err("content partition requires an evaluated natural field");
+            }
+        })
+    }
+}
+
+/// Whether `machine` ends the owned parameter at `place` by opening its
+/// wrapper on every path: a destructuring pattern in the entry block, or an
+/// entry block that returns with the value still whole and hands it to the
+/// carrier's declared cleanup machine, which is judged the same way.
+fn opens_parameter(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    place: PlaceId,
+    depth: usize,
+) -> Checked<bool> {
+    if depth > 16 {
+        return Err("partition disposal exceeds its call depth");
+    }
+    let Some(entry) = machine.block(&machine.entry) else {
+        return Err("partition disposal names a missing block");
+    };
+    let whole = |subject: &StructuralArgument| {
+        subject.place == place
+            && subject.path.is_empty()
+            && subject.access == StructuralAccess::Owned
+    };
+    if entry
+        .operations
+        .iter()
+        .any(|op| matches!(&op.kind, Op::DecomposeStructuralValue { subject } if whole(subject)))
+    {
+        return Ok(true);
+    }
+    if !entry.operations.is_empty() {
+        return Ok(false);
+    }
+    let (Terminator::Return {
+        cleanup_actions, ..
+    }
+    | Terminator::ReturnUnit {
+        cleanup_actions, ..
+    }) = &entry.terminator
+    else {
+        return Ok(false);
+    };
+    for action in cleanup_actions {
+        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
+            && whole(&cleanup.subject)
+        {
+            let target = crate::nominal_cleanup::owned_target(
+                module.types.structural_types.iter(),
+                module.machines.iter(),
+                cleanup,
+            )?;
+            let [formal] = target.structural_parameters.as_slice() else {
+                return Ok(false);
+            };
+            return opens_parameter(module, target, formal.place, depth + 1);
+        }
+    }
+    Ok(false)
+}
+
+/// Check each alternative of a disjunctive precondition separately. Other
+/// preconditions may be weakened: every remaining case must prove the law.
+fn assume(
+    mut flow: Flow,
+    p: &Proposition,
+    depth: usize,
+    remaining: &mut usize,
+) -> Checked<Vec<Flow>> {
+    if depth > 128 {
+        return Err("partition precondition exceeds its nesting budget");
+    }
+    *remaining = remaining
+        .checked_sub(1 + flow.bounds.len() + flow.storage.0.len())
+        .ok_or("content partition exceeds its receiving work budget")?;
+    match p {
+        Proposition::Falsehood => Ok(Vec::new()),
+        Proposition::Disjunction(arms) => {
+            let mut cases = Vec::new();
+            for arm in arms {
+                cases.extend(assume(flow.clone(), arm, depth + 1, remaining)?);
+            }
+            Ok(cases)
+        }
+        Proposition::Conjunction(parts) => assume_all(vec![flow], parts, depth + 1, remaining),
+        _ => {
+            flow.assume_requirement(p)?;
+            Ok(vec![flow])
+        }
+    }
+}
+
+fn assume_all(
+    mut flows: Vec<Flow>,
+    predicates: &[Proposition],
+    depth: usize,
+    remaining: &mut usize,
+) -> Checked<Vec<Flow>> {
+    for p in predicates {
+        let mut next = Vec::new();
+        for flow in flows {
+            next.extend(assume(flow, p, depth, remaining)?);
+        }
+        flows = next;
+    }
+    Ok(flows)
+}
+
+pub(super) fn check(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    inputs: &[PlaceId],
+    paths: &[Vec<Path>],
+    projection: &ContentProjectionExpression,
+    subject: &Subject<'_>,
+) -> Result<BTreeSet<(EdgeId, PlaceId)>, super::Failure> {
+    let mut initial = Flow::default();
+    for param in &machine.parameters {
+        if matches!(param.scalar_type, ScalarType::Integer(_)) {
+            let term = embed(ScalarTerm::Value {
+                id: param.id,
+                scalar_type: param.scalar_type,
+            })?;
+            if matches!(param.scalar_type,ScalarType::Integer(i) if i.sign()==IntegerSign::Unsigned)
+            {
+                initial.bounds.nonnegative(term.clone());
+            }
+            initial.values.insert(param.id, term)?;
+        }
+    }
+    for param in &machine.structural_parameters {
+        initial.storage.insert(
+            param.place,
+            Record {
+                ty: param.structural_type,
+                fields: Fields::Stored(param.place, Vec::new()),
+            },
+        )?;
+    }
+    let mut remaining = 65_536usize;
+    for input in inputs {
+        initial.held.insert((*input, Vec::new()));
+    }
+    let mut pending = assume_all(vec![initial], &machine.requires, 0, &mut remaining)?
+        .into_iter()
+        .map(|flow| (machine.entry, flow, BTreeSet::<BlockId>::new()))
+        .collect::<Vec<_>>();
+    let mut returned = false;
+    let mut retained = BTreeSet::new();
+    let mut lost = BTreeSet::new();
+    while let Some((current, mut flow, mut visited)) = pending.pop() {
+        if !visited.insert(current) {
+            return Err("content partition requires a loop invariant".into());
+        }
+        let block = machine
+            .block(&current)
+            .ok_or("partition path names a missing block")?;
+        remaining = remaining
+            .checked_sub(block.operations.len() + 1)
+            .ok_or("content partition exceeds its receiving work budget")?;
+        for op in &block.operations {
+            flow.operation(module, op, subject)?;
+        }
+        if block
+            .terminator
+            .cleanup_rosters()
+            .any(|(_, actions)| actions.iter().any(|a| a.invoked_machine().is_some()))
+        {
+            return Err("content partition crosses an unexamined cleanup call".into());
+        }
+        match &block.terminator {
+            Terminator::ReturnStructural {
+                source,
+                returned_claims,
+                ..
+            } => {
+                let mut pieces = Measurements::new(projection);
+                let mut origins = BTreeSet::new();
+                let mut leaving = flow.consumed.clone();
+                let mut forwarded = Vec::new();
+                for path in paths {
+                    if crate::exactly_one::exactly_one(returned_claims.iter(), |r| r.path == *path)
+                        .is_none()
+                    {
+                        return Err("partition output lacks its actual returned claim".into());
+                    }
+                    let record = flow.record(module, *source, path)?;
+                    match &record.fields {
+                        Fields::Built(origin, _) => {
+                            if !origins.insert(*origin) {
+                                return Err(
+                                    "partition returns the same constructed child more than once"
+                                        .into(),
+                                );
+                            }
+                        }
+                        // A held record returned whole keeps its claim and
+                        // fields, so it stands on both sides of the equation.
+                        Fields::Stored(root, stored) => {
+                            if !flow.held.remove(&(*root, stored.clone())) {
+                                return Err(
+                                    "partition output is neither built here nor held content"
+                                        .into(),
+                                );
+                            }
+                            forwarded.push((*root, stored.clone()));
+                            leaving.push(record.clone());
+                        }
+                    }
+                    pieces.observe(&mut flow, module, &record, &mut remaining)?;
+                }
+                if !flow.held.is_empty() {
+                    return Err(
+                        "content partition did not consume its promised original input".into(),
+                    );
+                }
+                // Returning exactly the pieces one conserving call produced
+                // restates that call's law: the same records stand on both
+                // sides, and the callee proved them separate.
+                forwarded.sort();
+                let restated = flow.consumed.is_empty()
+                    && origins.is_empty()
+                    && flow.separated.contains(&forwarded);
+                let mut originals = Measurements::new(projection);
+                for record in leaving.iter().filter(|_| !restated) {
+                    originals.observe(&mut flow, module, record, &mut remaining)?;
+                }
+                if restated {
+                    pieces = Measurements::new(projection);
+                }
+                originals.conserve(&pieces, &flow.bounds)?;
+                for (arrival, origin) in &flow.arrivals {
+                    if origins.contains(origin) {
+                        retained.insert(*arrival);
+                    } else {
+                        lost.insert(*arrival);
+                    }
+                }
+                returned = true;
+            }
+            Terminator::Crash { .. } => {}
+            Terminator::Jump { .. } | Terminator::Conditional { .. } => {
+                let arrivals = match &block.terminator {
+                    Terminator::Jump {
+                        edge,
+                        target,
+                        arguments,
+                        structural_arguments,
+                        ..
+                    } => [
+                        Some((*edge, *target, arguments, structural_arguments)),
+                        None,
+                    ],
+                    Terminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => [when_true, when_false].map(|to| {
+                        Some((to.edge, to.target, &to.arguments, &to.structural_arguments))
+                    }),
+                    _ => unreachable!(),
+                };
+                for (edge, target, scalars, records) in arrivals.into_iter().flatten() {
+                    let dest = machine
+                        .block(&target)
+                        .ok_or("partition arrival has no destination")?;
+                    if scalars.len() != dest.parameters.len()
+                        || records.len() != dest.structural_parameters.len()
+                    {
+                        return Err("partition arrival changes parameter arity".into());
+                    }
+                    // A branch copies the retained value origins along its path.
+                    remaining = remaining
+                        .checked_sub(
+                            flow.values.0.len()
+                                + flow.booleans.0.len()
+                                + flow.storage.0.len()
+                                + flow.arrivals.len()
+                                + visited.len()
+                                + flow.bounds.len(),
+                        )
+                        .ok_or("content partition exceeds its receiving work budget")?;
+                    let mut next = flow.clone();
+                    if let Terminator::Conditional {
+                        condition,
+                        when_true,
+                        ..
+                    } = &block.terminator
+                    {
+                        let truth = when_true.edge == edge;
+                        if let Some(test) = flow.booleans.get(condition) {
+                            if test
+                                .known(&flow.bounds)?
+                                .is_some_and(|value| value != truth)
+                            {
+                                continue;
+                            }
+                            test.assume(truth, &mut next.bounds);
+                        }
+                    }
+                    for (formal, actual) in dest.parameters.iter().zip(scalars) {
+                        // An unknown scalar stays unknown at its destination;
+                        // arithmetic that needs it is refused where it is used.
+                        if let Some(value) = flow.booleans.get(actual) {
+                            next.booleans.insert(formal.id, value.clone())?;
+                        } else if let Some(value) = flow.values.get(actual) {
+                            next.values.insert(formal.id, value.clone())?;
+                        }
+                    }
+                    for (formal, actual) in dest.structural_parameters.iter().zip(records) {
+                        let record = flow.argument(module, actual)?;
+                        if let Fields::Built(origin, _) = &record.fields {
+                            next.arrivals.insert((edge, formal.place), *origin);
+                        }
+                        next.storage.insert(formal.place, record)?;
+                    }
+                    pending.push((target, next, visited.clone()));
+                }
+            }
+            _ => return Err("content partition has an unsupported normal control transfer".into()),
+        }
+    }
+    if !returned {
+        return Err("content partition has no checked normal return".into());
+    }
+    retained.retain(|arrival| !lost.contains(arrival));
+    Ok(retained)
+}

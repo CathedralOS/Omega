@@ -1,3 +1,4 @@
+use main.omg as app;
 // BuildDeclarations marker queries: entry/schema/provider answer by lexical
 // lookup under the call occurrence's package and issue opaque markers.
 // Every query on a row this package never declares must reject — the
@@ -10,4 +11,10 @@ machine build(builder: @mutable BuildPlan) {
     let mutable kit_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "dependency" });
     |dependency|::with_alias(@mutable kit_dependency, "kit");
     let kit_registration: DependencyRegistration = Build::dependency(builder, kit_dependency);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }

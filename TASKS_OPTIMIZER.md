@@ -24,7 +24,7 @@ the compiler's own rewrites, or custody-mutation matrices; follow
 [verification placement](source-rust/subsystems/compiler/README.md#verification-placement). Optimizer crates have no
 Rust tests. An acceptance below that names a corpus fixture, a `tests/omega/`
 path or a corpus command means a program of the former corpus
-([tests/README.md](_recycling/tests/README.md#the-former-corpus)), kept under
+([tests/README.md](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/README.md#the-former-corpus)), kept under
 `tests/fixtures/` or restored there from history; it is met when the program produces its expected result independently on native and Psi.
 
 ## Execution priority
@@ -239,7 +239,7 @@ advanced rewrites and promotion are not needed for the first useful compiler.
 
 - **ALIAS-AWARE-MEMORY.** Run dead-store elimination and store motion through
   the selected-stage catalog, and widen forwarding with a real alias premise.
-  - `SelectedStoredLoadForwardingV1` already runs
+  - `SelectedStoredLoadForwarding` already runs
     (`pass/optimizer/stored_load_forwarding_selection_exit`, exit 0).
     Dead-store elimination and store motion remain under
     [rewrites/unexecuted/](omega-rust/omega/compilation/pipeline/04_selected-instructions-to-selected-instructions/src/rewrites/unexecuted/mod.rs)
@@ -383,7 +383,7 @@ advanced rewrites and promotion are not needed for the first useful compiler.
   explained (mandatory recovery has no disabled mode).
 
 - **BENCHMARKS.** Complete subject/selection/target measurements with
-  [`omega-bench`](_recycling/tools/benchmark/README.md) and the
+  [`omega-bench`](tools/benchmark/README.md) and the
   [benchmark matrix](wiki/drafts/measurements/benchmarks.md). The earlier
   `omega-benchmark-record/2` rows from the deleted Python harness cover macOS
   ARM64 and Linux x86-64 and remain at

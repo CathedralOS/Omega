@@ -5,7 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [lib]
-path = "selections.rs"
+path = "providers.rs"
 
 [dependencies]
 application-identity = { path = "../../identities/applications" }

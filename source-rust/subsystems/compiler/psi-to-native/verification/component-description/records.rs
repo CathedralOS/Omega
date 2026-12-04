@@ -22,7 +22,10 @@ macro_rules! wire_tagged {
 
 pub const COMPONENT_DESCRIPTION_SCHEMA_V3: u32 = 3;
 
-pub(crate) const MAX_COMPONENT_DESCRIPTION_BYTES: usize = 8 * 1024 * 1024;
+// Matches terminal-wire's 64 MiB default load budget (`DEFAULT_LOAD_WORK_UNITS`)
+// so independently compiled components with large verified Psi artifacts are not
+// rejected solely for exceeding the smaller prototype cap.
+pub(crate) const MAX_COMPONENT_DESCRIPTION_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_DESCRIPTION_ROSTER: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

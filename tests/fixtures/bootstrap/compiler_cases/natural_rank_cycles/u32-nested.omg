@@ -1,0 +1,8 @@
+
+machine main()->u8 {
+    transition { _ -> count(4) }
+    machine count(value:u32)->u8 terminates by value {
+        transition value > 0 { true -> step(value - 1), _ -> 42 }
+    }
+    machine step(left:u32)->u8 terminates by left {transition { _ -> count(left) }}
+}

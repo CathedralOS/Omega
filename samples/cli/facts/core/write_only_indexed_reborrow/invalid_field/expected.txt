@@ -1,1 +1,1 @@
-reads field `value` from write-only parameter `cell`
+cannot read stored contents through write-only access

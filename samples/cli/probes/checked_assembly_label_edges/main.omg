@@ -19,7 +19,7 @@ machine exercise(main: @mutable Main) crashes? Trap {
     }
     transition main.output == 17 { true -> good(), _ -> bad() }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

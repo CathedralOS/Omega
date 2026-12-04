@@ -5,7 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [lib]
-path = "admission.rs"
+path = "target_layouts.rs"
 
 [dependencies]
 layout-plans = { path = "../../layouts/geometry" }

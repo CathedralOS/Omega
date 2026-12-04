@@ -1,292 +1,79 @@
 # Terminal Psi to abstract operations
 
-The public contracts cover the [Terminal product](../../../../../../wiki/spec/terminal-psi/product.md)
-and [boundary realization](../../../../../../wiki/spec/terminal-psi/boundary_calls.md).
+Public contracts: [Terminal product](../../../../../../wiki/spec/terminal-psi/product.md) and [boundary realization](../../../../../../wiki/spec/terminal-psi/boundary_calls.md).
 
-The [stage entry](src/lib.rs) lowers checked Psi for native execution. The build's checked
-selection names the functions that need target support. Test fixtures can exercise whole-module lowering through the opt-in test support API. Unused library helpers thus demand no
-unavailable target operations.
+The [stage entry](src/lower_program.rs) lowers checked Psi for native execution. Build's checked selection lists which functions need target support so unused library helpers never demand unavailable target operations; test fixtures can lower whole modules through the opt-in test-support API.
 
-A call carries its checked suspension occurrence through native call planning.
-Selecting a provider or assigning arguments to registers does not create another
-occurrence. The native optimizer keeps that call so a parked caller has the
-same place to resume.
+Each call preserves its checked suspension occurrence through native call planning. Choosing a provider or placing arguments in registers never creates a second occurrence, and the native optimizer keeps that call so a parked caller resumes at the same point.
 
-Public entry needs host-authorized producer trust bound to the complete
-canonical artifact. Decoding bytes establishes their identity, not permission
-to run them. The authorization travels with the native input through lowering
-and optimization; reloading a saved product needs a fresh receiving-host
-decision. There is no native component disk cache; [compiler storage](../../../../../../wiki/spec/build/compiler_storage.md)
-retires it.
+Public entry requires host-authorized producer trust tied to the full canonical artifact. Decoding bytes proves identity, not permission to execute. That authorization stays with the native input through lowering and optimization; reloading a saved product requires a fresh receiving-host decision. There is no native component disk cache ([compiler storage](../../../../../../wiki/spec/build/compiler_storage.md) retires it).
 
-The build's starting function, implementations and callbacks are joined before
-lowering. The [shared input owner](../../representations/abstract-operations/verified-optimization-input/src/lib.rs)
-keeps that checked record with the lowered program, so later stages read it
-without depending on this stage. The [stage entry](src/lib.rs) exposes a single sealed `lower` entry point for
-root lowering (`NativeRootLowering`), callable lowering (`NativeCallableLowering`),
-realization admission (`NativeRealizationAdmission`), and executable entry
-admission (`ExecutableEntryAdmission`). Callers obtain retained programs,
-proposals and entry settlements directly from the shared input owner.
+Build's entry function, implementations, and callbacks are joined before lowering. The [shared input owner](../../representations/abstract-operations/verified-optimization-input/src/lib.rs) stores that checked record alongside the lowered program so later stages can read it without depending on stage 02. The [stage entry](src/lower_program.rs) exposes one sealed `lower` entry point supporting root lowering (`NativeRootLowering`), callable lowering (`NativeCallableLowering`), realization admission (`NativeRealizationAdmission`), and executable entry admission (`ExecutableEntryAdmission`). Callers read retained programs, proposals, and entry bindings directly from the shared input owner.
 
-- The [shared proposal owner](../../representations/target-bound-program/proposal/src/native_proposal.rs)
-  checks the chosen target, program entry, provider rows and callback
-  occurrences against the canonical artifact, then publishes an immutable native
-  proposal. It compiles no source and grants no native authority. The target
-  comes from the validated entry; no Build evaluator object or duplicate entry
-  receipt crosses over. Providers, occurrences and boundary
-  applications stay complete groups. Application metadata belongs to the
-  backend target owner; package permissions and behavior exclusions are
-  separate. Selected exclusions map to the artifact's local service IDs
-  without reopening a typed or checked program or a source resolver.
-- The [shared execution owner](../../representations/target-bound-program/prepared_execution.rs)
-  follows calls from the proposal's entry, implementations and callbacks. It
-  validates component replacements before excluding their local implementations. The [scope walk](src/admit_providers.rs)
-  also keeps cleanup, installed-interrupt and code-layout requirements, and
-  functions that dynamic dispatch tables reference. Reached calls can need more
-  direct or Build-selected provider implementations; demand completion checks
-  them, then binds the final choices. Original build choices stay
-  separate from it.
-- [Selected execution](src/selected_execution.rs) lowers the program entry or a
-  component callable. [Provider admission](src/admit_providers.rs) uses that execution's
-  demands to prepare callbacks, imports and builtins and check package permissions. Derived import evidence stays invocation-owned through admission
-  and emission. The native driver passes the target inputs directly to this stage in memory. A receiver opening a saved Psi program supplies its authorized publication and reviewed provider installation.
-- [Provider admission](src/admit_providers.rs) checks the canonical inputs, installations,
-  mechanisms and exclusions that stage 02 needs to lower this body. The
-  [native driver](../../driver/mod.rs) coordinates all stages for the program.
-  [Provider admission](../../verification/provider-admission/src/lib.rs)
-  derives each demanded leaf's mechanism and admits builtins through the
-  receiving policy and target catalog; it reads the bindings the proposal
-  derived instead of joining them again. stage 04 consumes these facts; neither
-  it nor the compiler repeats admission.
-- [Selected input admission](src/selected_input.rs) does canonical
-  preparation, optional obligation-ledger replay, and separate ordinary,
-  optimizer and native admission. Every admitted result keeps the exact
-  access-view input roster. Extracting into a consumer without the roster
-  rejects nonempty inputs, after verification and lowering, not at decode.
-  [Native preparation](src/selected_input.rs) receives the complete checked
-  selection from the shared owner, verifies its artifact, entry, target and
-  original choices, applies the selected geometry, then lowers those functions.
-  Raw requests without it check the whole module and keep no selected scope. No partly lowered native input is pruned by a later public step.
-  Ordinary and no-normal-return calls, cleanup, callbacks, native metadata and
-  dynamic-table address roots keep their existing demand and per-block
-  diagnostic order. Explicit artifact inspection and independent ownership
-  validation cover the full catalog.
-- The admitted handoff to stage 04 is `VerifiedPsiOptimizationInput` in [verified-optimization-input](../../representations/abstract-operations/verified-optimization-input/src/lib.rs); stage 04 builds its optimization unit from it.
-- `provider_installation` holds the exact selected adapter and installation.
-- [shared callback settlement](../../representations/target-bound-program/proposal/src/callback_settlement.rs)
-  joins a produced callback's Terminal interface to its exact selected calling
-  application. Native placement reads each reached boundary's canonical calling
-  parameter list: semantic and native-only argument identities and order,
-  nominal callback binders, static-machine positions and synchronous-invocation
-  flags. Target calling conventions supply direct function-pointer geometry. A
-  proposed application's duplicate list must agree with that declaration, not
-  override it.
-  Ordinary and private inline-slot layouts still arrive prepared, a separate
-  source-free preparation gap. Placement replay,
-  requirement identity, scalar and structural ABI matching, and the private
-  channel's import exclusion live here, beside program-entry settlement. The
-  coordinator supplies the artifact, placement and calling-plan roster, with no
-  checked-compilation wrapper or new stage.
-  Its [registrar-import settlement](../../representations/target-bound-program/proposal/src/callback_settlement.rs)
-  joins each ordered callback occurrence to the registrar's separate outbound
-  plan and selected import row. Retained-Terminal and direct-native routes
-  share it; exact operation counts and check-only import absence stay explicit.
-- [Shared boundary settlement](../../representations/target-bound-program/proposal/src/settlement.rs)
-  binds calls and comparisons to implementations the build already chose. It
-  selects from canonical requirements and checked body candidates using the
-  target's Build rows. Provider review already establishes intrinsic
-  executions. It does no checked application scoping, source declaration
-  lookup, const or type reconstruction, or intrinsic replay. The proposal keeps the selected coverage and opaque ABI applications;
-  native admission uses them without a second source join. It also walks
-  Terminal comparisons, using the executions boundary coverage selected. A sorted index of plan digests joins the target plans without source
-  uses, checked handles or Lowered Psi occurrence records. Integer comparisons
-  keep their selected semantic operation, not a separate lowering triple.
-  Builtin integer comparisons need no provider row.
-- `lowering` walks operations in order for scalar, Unit and structural
-  results. Optimization selection does not change this projection.
-- [Entry admission](src/entry_receiver.rs) compares the lowered entry with its
-  exact selected Psi member, receiver and parameter declarations before object
-  construction. It retains the checked receiver settlement for publication.
+- The [shared proposal owner](../../representations/target-bound-program/proposal/src/native_proposal/native_proposal.rs) checks the target, program entry, provider rows, and callback occurrences against the canonical artifact and publishes an immutable proposal. It compiles no source and grants no native permissions. The target comes from the validated entry with no Build evaluator object or duplicate entry receipt crossing over. Providers, occurrences, and boundary applications remain complete groups; application metadata belongs to the backend target owner, separate from package permissions and behavior exclusions. Selected exclusions map to artifact-local service IDs without reopening typed/checked programs or source resolvers.
+- The [shared execution owner](../../representations/target-bound-program/prepared_execution.rs) traces calls from the proposal's entry, implementations, and callbacks, validating component replacements before excluding local implementations. The [scope walk](src/admit_providers.rs) also retains cleanup, installed-interrupt and code-layout requirements, and functions referenced by dynamic dispatch tables. Reached calls may need additional direct or Build-selected providers; demand completion checks and binds those final choices while keeping original build choices separate.
+- [Selected execution](src/selected_execution.rs) lowers the program entry or a component callable. [Provider admission](src/admit_providers.rs) uses its demands to prepare callbacks, imports, and builtins and check package permissions; derived import evidence stays invocation-owned through emission. The native driver passes target inputs in memory, whereas a receiver opening a saved Psi program supplies its authorized publication and reviewed provider installation.
+- [Provider admission](src/admit_providers.rs) validates the canonical inputs, installations, mechanisms, and exclusions stage 02 needs for this body, while the [native driver](../../driver/driver.rs) coordinates all stages. [Provider admission](../../verification/provider-admission/src/lib.rs) derives each demanded leaf's mechanism and admits builtins using receiving policy and target catalog, reading bindings from the proposal rather than re-joining them. Stage 04 consumes these facts without repeating admission.
+- [Selected input admission](src/selected_input.rs) handles canonical preparation, optional proof-ledger replay, and separate ordinary, optimizer, and native checks. Every accepted result keeps the exact access-view input list; extracting into a consumer without it rejects nonempty inputs after verification and lowering (not at decode). [Native preparation](src/selected_input.rs) accepts the complete checked selection from the shared owner, verifies its artifact, entry, target, and choices, applies selected layouts, and lowers those functions. Raw requests check the whole module without a selected scope; no later public step prunes partially lowered inputs. Ordinary and no-normal-return calls, cleanup, callbacks, native metadata, and dynamic-table roots preserve their demand and per-block diagnostic order, while artifact inspection and independent ownership checks cover the full catalog.
+- Stage 02 hands `VerifiedPsiOptimizationInput` in [verified-optimization-input](../../representations/abstract-operations/verified-optimization-input/src/lib.rs) to stage 04, which builds its optimization unit from it.
+- `provider_installation` holds the selected adapter and installation.
+- [shared callback settlement](../../representations/target-bound-program/proposal/src/callback_settlement.rs) matches each callback's Terminal interface to its selected calling application. Placement reads each reached boundary's canonical parameter list (semantic and native-only argument IDs and order, nominal callback binders, static-machine positions, and synchronous-invocation flags), with target calling conventions supplying direct function-pointer layout. A proposed application's copy of that list must match the declaration rather than override it. Ordinary and private inline-slot layouts still arrive prepared (a separate source-free preparation gap). Placement replay, requirement IDs, scalar/structural ABI matching, and private-channel import exclusion live here beside program-entry binding; the coordinator supplies artifact, placement, and calling-plan lists with no checked-compilation wrapper or extra stage. Its [registrar-import settlement](../../representations/target-bound-program/proposal/src/callback_settlement.rs) joins each ordered callback occurrence to the registrar's outbound plan and selected import row for both retained-Terminal and direct-native paths, keeping operation counts and check-only import absence explicit.
+- [Shared boundary settlement](../../representations/target-bound-program/proposal/src/settlement.rs) binds calls and comparisons to Build's chosen implementations using canonical requirements, checked body candidates, and Build's target rows. Provider review already establishes intrinsic executions, so this module skips checked application scoping, source declaration lookup, const/type reconstruction, and intrinsic replay. The proposal retains selected coverage and opaque ABI applications so native checks avoid a second source join. It also processes Terminal comparisons via boundary coverage, using a sorted index of plan digests instead of source uses, checked handles, or Lowered Psi records. Integer comparisons keep their selected semantic operation rather than a lowering triple, and builtin integer comparisons need no provider row.
+- `lowering` processes operations in order for scalar, Unit, and structural results regardless of optimization settings.
+- [Entry admission](src/entry_receiver.rs) verifies the lowered entry against its selected Psi member, receiver, and parameter declarations before object construction and keeps the checked receiver binding for publication.
 
-[Module lowering](src/operations.rs) checks the entry and structural block
-bindings, then calls [machine lowering](src/operations.rs) directly. It
-prepares block and value rosters, visits blocks in order, dispatches
-[operations](src/operations.rs) and [terminators](src/operations.rs), and assembles
-the abstract function. Each abstract block owns its operations and its final
-control transfer; there is no flat body with a separate table of block offsets.
-Scalar, Unit and structural results share this walk; there is no separate
-forwarding or ordinary-machine route.
+[Module lowering](src/operations/operations.rs) checks entry and structural block bindings, then calls [machine lowering](src/operations/operations.rs) directly. It prepares block and value lists, walks blocks in order, dispatches [operations](src/operations/operations.rs) and [terminators](src/operations/operations.rs), and builds the abstract function. Each abstract block owns its operations and final control transfer—there is no flat body with a separate offset table. Scalar, Unit, and structural results all share this walk.
 
-No earlier program, StateGraph or caller-built module replaces the canonical
-artifact. Unsupported vocabulary is rejected at admission or lowering;
-installing a provider does not permit dropping an unsupported result.
+No earlier program, StateGraph, or caller-built module can replace the canonical artifact. Unsupported constructs fail during admission or lowering; installing a provider never permits dropping an unsupported result.
 
-Native lowering returns `VerifiedNativeArtifactInput`. It carries the authorized
-optimizer input, checked access establishments and private entry memory for
-this selection. The optimizer consumes the retained input. Tests can lower
-a whole module with the same authorization and optional evidence for its
-exact identity through the [fixture helpers](src/test_support.rs).
+Native lowering returns `VerifiedNativeArtifactInput` containing the authorized optimizer input, checked access establishments, and private entry memory for the selection. Tests can lower a whole module with the same authorization and optional evidence via [fixture helpers](src/test_support.rs).
 
-Image-writer storage must not be relabeled as compiler-written object data. For example, Mach-O replay derives aligned eight-byte
-lazy-binding pointer slots from the exact imports and relocations.
-Installation's text and immutable-data projection covers compiler-written
-prefixes; the complete image is bound and replayed separately. A
-projection does not claim every image byte came from an object.
+Never relabel image-writer storage as compiler-written object data: for example, Mach-O replay derives aligned 8-byte lazy-binding pointer slots from exact imports and relocations. Installation's text and immutable-data view covers compiler-written prefixes, while the full image is bound and replayed separately.
 
-Installation replay keeps candidate and caller result places apart, with
-complete argument paths, claim sources and residual complements.
-Provider scalar signatures are compared with Terminal declarations, not copied
-into a second wire schema. Admitting results and conformances
-does not implement native structural-result storage.
+Installation replay keeps candidate and caller result places separate along with full argument paths, claim sources, and residual complements. Provider scalar signatures are checked against Terminal declarations instead of copied into a second wire schema. Accepting results and conformances does not implement native structural-result storage.
 
-The next stages use the same representations whether optimization is empty or
-selected. The old direct-assignment and one-fragment publication routes are not
-alternatives. Machine-effect facts must still
-reach final call placement, frame and return-address preservation,
-relocations, bytes and independently validated publication.
+Later stages use the same representations whether optimizations are off or on; the old direct-assignment and single-fragment publication paths are gone. Machine-effect facts must still reach call placement, frame and return-address saving, relocations, emitted bytes, and validated publication.
 
 ## Adjacent assembly blocks
 
-A Psi block may require that its jump to the next local block emit no
-instruction. [Assembly edge lowering](src/operations/assembly_adjacency.rs)
-joins the blocks of a straight-line assembly machine into one physical range.
-The source SSA value and its destination block parameter name the same value,
-so binding that parameter emits no register copy. This runs even when the
-build selects no optional optimizations. A second incoming path, edge cleanup
-or structural transfer needs a separate layout and currently rejects.
+A Psi block can require a zero-instruction fallthrough to the next local block. [Assembly edge lowering](src/operations/assembly_adjacency.rs) merges straight-line assembly machine blocks into one physical range where the source SSA value and destination block parameter share one value without emitting a register copy, even when optional optimizations are disabled. Extra incoming paths, edge cleanup, or structural transfers need separate layout and currently fail.
 
 ## Structural results and residual cleanup
 
-Primitive array construction keeps its complete structural result and ordered
-scalar leaves in `EstablishScalarArray`. Ordinary, optimizer and native
-artifact admission all use this projection, including empty nested dimensions.
-Current-IR validation separately checks shape, leaf type and availability, and
-call and return ownership; scalar rewrites keep every
-leaf occurrence. Native storage and direct result fragments use the later
-aggregate graph; its
-[instruction-selection owner](../05_target-operations-to-selected-instructions/src/instruction_selection/README.md#ordinary-selected-control-flow)
-lists the remaining limits on owned arguments, empty values and indirect results.
+Primitive array construction preserves its structural result and ordered scalar leaves in `EstablishScalarArray` across ordinary, optimizer, and native checks, including empty nested dimensions. Current-IR validation checks shape, leaf types, availability, and call/return ownership separately; scalar rewrites keep every leaf occurrence. Native storage and direct result fragments use the later aggregate graph; see the [instruction-selection owner](../05_target-operations-to-selected-instructions/src/instruction_selection/README.md#ordinary-selected-control-flow) for remaining limits on owned arguments, empty values, and indirect results.
 
-Verified branches, calls and crash exits keep operation identities and
-ownership transfers for every result category. Local establishments are
-ordinary operations, not hidden in a structural return. The
-[ownership contract](../../../../../../wiki/spec/terminal-psi/ownership.md) requires
-replay of actual moves and maximal residual subtrees, independent of producer
-rows. Parameter and result sources stay apart from unrelated live roots.
+Verified branches, calls, and crash exits keep operation IDs and ownership transfers for every result category, and local establishments remain ordinary operations rather than being hidden in structural returns. Under the [ownership contract](../../../../../../wiki/spec/terminal-psi/ownership.md), replay checks actual moves and maximal residual subtrees independently of producer rows, keeping parameter and result sources separate from unrelated live roots.
 
-Keeping an operation here does not give it a native implementation. The next stages accept Unit, scalar and structural functions
-through one graph. Executable cleanup, continuations that carry claims,
-projected qualifications and installed-provider calls need their complete
-ordinary operation and proof joins; otherwise the program is rejected. No
-flat whole-function or no-code structural-return route provides that support.
+Lowering an operation here does not guarantee native support. Later stages handle Unit, scalar, and structural functions through one graph; executable cleanup, claim-bearing continuations, projected qualifications, and installed-provider calls require full operation and proof joins or fail. No flat or code-free structural-return shortcut provides that support.
 
 ## Native calls and storage
 
-Each callee has its own ABI. Argument passing must keep source values intact
-until registers or outgoing-stack slots are filled. Physical replay
-checks the outgoing area, alignment, return-link preservation, source places,
-field widths, calls and relocations. Padding is not observable payload,
-and a borrowed referent must not become a private copy.
+Each callee has its own ABI. Argument setup must preserve source values until outgoing registers and stack slots are filled. Physical replay verifies outgoing areas, alignment, return-link saving, source places, field widths, calls, and relocations. Padding is never observable payload, and borrowed referents are never copied into private storage.
 
-The [target stage](../04_abstract-operations-to-target-operations/src/target_lowering/README.md) and
-[instruction-selection stage](../05_target-operations-to-selected-instructions/src/instruction_selection/README.md)
-own their operation coverage. Admission here, source production and
-successful optimization do not claim native publication.
+The [target stage](../04_abstract-operations-to-target-operations/src/target_lowering/README.md) and [instruction-selection stage](../05_target-operations-to-selected-instructions/src/instruction_selection/README.md) own their operation coverage; passing admission, source lowering, or optimization here does not imply native publication works.
 
 ## Ranked native admission
 
-Contract: [control flow and ranking](../../../../../../wiki/spec/terminal-psi/control_flow.md).
-[Selected input admission](src/selected_input.rs) sends natural-ranked
-modules through ordinary Terminal verification and abstract lowering.
-That verifier checks the exact grouped control-cycle evidence, including
-slice-decrease proofs; the route neither requires nor invents a fixed-work
-ceiling. The abstract graph keeps its cyclic edges and structural bindings, and
-the separately verified optimizer input keeps the canonical Terminal module and
-checked producer facts. Admission alone does not show that later
-optimization, target lowering or publication support these cycles.
+Contract: [control flow and ranking](../../../../../../wiki/spec/terminal-psi/control_flow.md). [Selected input admission](src/selected_input.rs) sends natural-ranked modules through standard Terminal checking and abstract lowering. The verifier checks grouped control-cycle proofs (including slice-decrease proofs) without requiring or inventing a fixed-work ceiling. The abstract graph keeps cyclic edges and structural bindings, and the optimizer input keeps the canonical Terminal module and checked producer facts; passing here does not guarantee later optimization, target lowering, or publication support those cycles.
 
-Whole plain owned structural block arrivals keep exact source and destination
-types, access, multiplicity and ordered bindings.
-Independent current-ownership replay consumes all old owned roots before
-establishing destinations, including swaps and self-loops. Whole Linear arrivals
-move each live claim to its exact destination with its identity and typed path,
-without new claims or copied obligations. An
-ordinary call transfer joins that current home, including terminal calls on
-conditional and guarded arms. Alternative arms inherit the same claim identity;
-only the selected call transfers it, and each path accounts for its owner. Affine cleanup runs in reverse establishment order, derived from
-dominance, not from block ID order. Kept frontier snapshots join cleanup and
-rebinding independently. This bounded admission excludes conditional
-claim-lineage changes, claim-bearing result joins, and broader qualified or
-projected Linear transfers. Cleanup of an exact owner-designated scalar
-record keeps its consumed claim roster through an ordinary hook call; discarding
-without code is Affine-only. The parent hook does not cover erased or nested
-Linear children. Plain owned payloads use the ordinary native graph.
+Whole plain owned structural block arrivals keep exact source and destination types, access, multiplicity, and ordered bindings. Independent ownership replay consumes all old owned roots before establishing destinations, handling swaps and self-loops. Whole Linear arrivals move each live claim to its destination with its ID and typed path without creating claims or copying requirements. Ordinary call transfers join that home, including terminal calls on conditional and guarded arms; alternative arms inherit the same claim ID, only the taken call transfers it, and each path accounts for its owner. Affine cleanup runs in reverse establishment order derived from dominance rather than block ID order, with retained active-set snapshots joining cleanup and rebinding independently. This bounded support excludes conditional claim-history changes, claim-bearing result joins, and broader qualified or projected Linear transfers. Cleanup of an owner-designated scalar record passes its consumed claims through an ordinary hook call; code-free discard is Affine-only, and a parent hook never covers erased or nested Linear children. Plain owned payloads use the ordinary native graph.
 
-Reads of Integer and Boolean record fields keep their actual parameter,
-construction-result or block-arrival place; current ownership and dominance
-checks reject sources that are unavailable. Field-only carrier paths keep
-canonical declaration-local IDs through the abstract graph. Independent native
-and image replay rebuild each child declaration and offset from the original
-root; the same leaf ID in another record cannot stand in for that path. Direct
-reads use an empty path. Native local and block-arrival reads use the existing structural
-home and primitive load path, including bounded integer leaves.
-Declarations and independently rebuilt construction obligations are kept; a read's physical width and sign come from that exact carrier. Bounded
-stores are still rejected without a proof that establishes the invariant.
-Indexed and case carriers and broader structural call passing remain separate
-consumer dependencies.
+Integer and Boolean record field reads keep their parameter, construction-result, or block-arrival place; ownership and dominance checks reject unavailable sources. Field-only paths keep canonical declaration-local IDs through the abstract graph, and native/image replay rebuilds each child declaration and offset from the original root so a matching leaf ID in another record cannot substitute for it. Direct reads use an empty path. Native local and block-arrival reads use the existing structural home and primitive load path, including bounded integer leaves, preserving declarations, rebuilt construction checks, and exact physical width and sign. Bounded stores still fail without an invariant proof. Indexed/case paths and broader structural call passing remain separate consumer work.
 
-Initialized primitive locals keep their exact operation-result place and typed
-initializer. Local stores stay separate from stores to incoming parameters;
-fresh reads keep their source place and a new scalar result. Current-IR checking
-rebuilds primitive type, access, claim-free unrestricted storage, dominating
-establishment and non-escape. Optimization cannot treat a read as
-its initializer or as an earlier observation across a mutation. The ordinary
-native graph implements fixed 8/16/32/64-bit integer, Boolean, and IEEE
-binary32/binary64 locals and their borrowed calls, with exact-width reads and
-unchanged payload bits.
+Initialized primitive locals keep their operation-result place and typed initializer. Local stores stay distinct from parameter stores, and fresh reads keep their source place and define a new scalar. Current-IR checks rebuild primitive type, access, claim-free unrestricted storage, dominating establishment, and non-escape; optimization cannot replace a read across a mutation with its initializer or an earlier read. The native graph handles fixed 8/16/32/64-bit integers, Booleans, and IEEE binary32/binary64 locals and their borrowed calls with exact-width reads and preserved payload bits.
 
-A primitive store through a stored reference writes its backing. Native lowering
-retains the reference crossing in the access path, checks write authority there,
-and keeps the containing value's multiplicity and claims intact.
+A primitive store through a stored reference writes its backing; native lowering preserves the reference crossing in the access path, checks write permission there, and leaves the container's multiplicity and claims intact.
 
-Unranked modules take the same ordinary verification and abstract route without
-claiming progress. Scalar cycles go through the shared
-[target control graph](../04_abstract-operations-to-target-operations/src/target_lowering/README.md)
-and the native physical pipeline. Exact verified-source custody, not ranking
-metadata, authorizes later cyclic safety checking.
+Unranked modules take the same checking and abstract path without claiming progress. Scalar cycles go through the [target control graph](../04_abstract-operations-to-target-operations/src/target_lowering/README.md) and native pipeline; verified source ownership, not ranking metadata, governs cyclic safety checks.
 
-The older native handling of unsigned countdowns is unsupported. Admission
-rejects it explicitly instead of erasing its proof requirements or falling back
-to ordinary verification. There is no dedicated countdown target, selected or
-machine-code form. Natural ranking and its grouped certificates are still
-checked on the ordinary path.
+Older unsigned-countdown handling is unsupported and rejected explicitly instead of dropping proof checks or falling back to ordinary verification. No countdown target, selected, or machine-code form remains; natural ranking and its grouped certificates run on the ordinary path.
 
-The [projected-receiver contract](../../../../../../wiki/spec/language/termination.md#ranked-callees-on-projected-receivers)
-still requires composed argument references, call and return, cleanup, checking
-of the callee's measure, and resource evidence. A graph alone does not provide
-them; unsupported transfers are rejected until their operation and proof joins
-exist.
+The [projected-receiver contract](../../../../../../wiki/spec/language/termination.md#ranked-callees-on-projected-receivers) still needs composed argument references, call/return handling, cleanup, callee measure checks, and resource proofs. Unsupported transfers remain rejected until those operation and proof joins exist.
 
 ## Dynamic dispatch
 
-The [dynamic-dispatch contract](../../../../../../wiki/spec/terminal-psi/dynamic_dispatch.md)
-owns runtime machine-value descriptors and `some` package evidence. Source
-`dyn` and whole-trait runtime tables (`SelectImplementation`, `CallDynamic`,
-and section 25 `dynamic_dispatch`) are retired.
+The [dynamic-dispatch contract](../../../../../../wiki/spec/terminal-psi/dynamic_dispatch.md) governs runtime machine-value descriptors and `some` package evidence. Source `dyn` and whole-trait runtime tables (`SelectImplementation`, `CallDynamic`, and section 25 `dynamic_dispatch`) are retired.
 
-`SelectMachine` keeps its exact descriptor and callable scalar result home;
-`CallMachine` lowers to `AbstractOperation::CallStructural` with
-`AbstractCallTarget::Callable`, keeping the callable operand, contract,
-opened-package evidence, and value arguments separate. The abstract plan keeps
-the callable catalog (`plan.callables`). The invoked callable contract owns the
-argument ABI; no implementation supplies a representative signature. Ordinary
-scalar flow carries forwarding, rebinding, storage and joins, separately from
-ownership of borrowed or owned `some` state.
+`SelectMachine` keeps its descriptor and callable scalar result home. `CallMachine` lowers to `AbstractOperation::CallStructural` with `AbstractCallTarget::Callable`, keeping the callable operand, contract, opened-package evidence, and value arguments separate, while the abstract plan keeps `plan.callables`. The callable contract owns argument ABI rather than any implementation supplying a signature. Ordinary scalar flow handles forwarding, rebinding, storage, and joins separately from borrowed or owned `some` state.
 
-The current public callable vocabulary carries Unit or scalar results and ordinary
-structural parameters. It does not carry structural result origins,
-qualification preconditions or ingress claim schemas. Missing metadata is
-rejected, not inferred from private bodies. Native lowering,
-register allocation and image publication use these same targets through their
-ordinary operation owners; table rows without executable callables keep their
-zero trap slots.
+The current callable format supports Unit or scalar results and ordinary structural parameters, without structural result origins, qualification preconditions, or ingress claim schemas; missing metadata fails rather than being inferred from private bodies. Native lowering, register allocation, and image publication handle these targets through their standard operation owners, leaving table rows without executable callables as zero trap slots.

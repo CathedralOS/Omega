@@ -25,7 +25,7 @@ composition = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(composition)
 CONSOLE_BOUNDARY = (FIXTURES / 'console.epsilon').read_bytes()
 CONSOLE = CONSOLE_BOUNDARY + b'data Main { console: Console; }\n'
-EMPTY_MAIN = b'machine Main::main(&mut self) {}\n'
+EMPTY_MAIN = b'machine Main::main(@mutable self) {}\n'
 CONTROLS = [
     ('count', '5', 5), ('call', '5', 6),
     ('add_overflow', '', ('trap', 1)),
@@ -358,6 +358,13 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         b'\x01\x02T',    # left division by zero precedes the call that writes A
         b'\x01\x02TA',   # the left call writes A before division by a literal zero
         b'\x01\x07T',    # invalid left Boolean precedes its right call
+        b'\0' + struct.pack('<i', 0) + b'T',  # named false skips the effect
+        b'\0' + struct.pack('<i', 1) + b'TA',
+        b'\x01\x07T',  # invalid named Boolean traps before the right operand
+        b'\0' + struct.pack('<i', 2) + bytes([14, 41, 50, 65, 65, 0]),
+        b'\x01\x02',    # a reversed comparison still evaluates its left operand first
+        b'\x01\x02A',
+        b'\0' + struct.pack('<i', 1) + bytes([65, 7, 1, 9]),
     ]):
         argument = bytes([mode])
         native = observe(executable, argument)
@@ -365,6 +372,16 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         if native != expected or interpreted != expected:
             raise ValueError((mode, native, interpreted, expected))
         operand_report['cases'].append(identity(native))
+
+    source = boundary + (FIXTURES / 'forwarded_arguments.epsilon').read_bytes()
+    executable, forward_report = program(source, 'forwarded-arguments')
+    forward_report['cases'] = []
+    for mode, expected in enumerate([b'\0' + struct.pack('<i', 42) + b'A',
+                                     b'\x01\x02A', b'\0' + struct.pack('<i', 50) + b'A']):
+        argument = bytes([mode])
+        native = observe(executable, argument)
+        assert native == expected == reference(source, argument, f'forwarded-reference-{mode}'), mode
+        forward_report['cases'].append(identity(native))
 
     line_report = console_lines(boundary, program, observe, reference, compiler)
     digits = digit_scanner(base, boundary, program, observe, reference, compiler)
@@ -389,7 +406,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     assert actual == expected == reference(source, b'', 'compiler-signature-reference')
     signature_report['output'] = identity(actual)
     return {'request': request_report, 'lexer_diagnostic': diagnostic_report,
-            'storage': storage_report, 'binary_operands': operand_report,
+            'storage': storage_report, 'binary_operands': operand_report, 'forwarded_arguments': forward_report,
             'literal_bytes': literal_report, 'lexer_digits': digits, 'console_lines': line_report,
             'compiler_signature': signature_report}
 
@@ -442,6 +459,14 @@ def run(work, vm, producer, realize, seconds):
     try:
         closure = vm.pack('bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources', work / 'evaluator.delta')
         keyword_codes(closure, compile_delta, observe)
+        fields = compile_delta(closure + (FIXTURES / 'record_fields.delta').read_bytes(), 'record-fields')
+        assert observe(fields) == b'\x01' * 4, 'record field updates or snapshots changed'
+        stores = compile_delta(closure + (FIXTURES / 'scalar_stores.delta').read_bytes(), 'scalar-stores')
+        assert observe(stores) == bytes([1, 1, 1, 5]), 'scalar write changed storage or failure behavior'
+        homes = compile_delta(closure + (FIXTURES / 'root_stores.delta').read_bytes(), 'root-stores')
+        assert observe(homes) == b'\x01', 'a write changed a neighboring home or the prior store'
+        windows = compile_delta(closure + (FIXTURES / 'sparse_array_windows.delta').read_bytes(), 'array-windows')
+        assert observe(windows) == bytes([1]) * 13, 'sparse array windows lost a value or accepted corruption'
         compiler_source = composition.compiler_source(closure)
         compiler = compile_delta(compiler_source, 'compiler')
         report['compiler_source'] = identity(compiler_source)
@@ -510,7 +535,7 @@ def run(work, vm, producer, realize, seconds):
         scalar_observations = []
         for name, argument, value in CONTROLS:
             call = f'ep_test_{name}({argument})'.encode()
-            main = b'machine Main::main(&mut self) { let value: i32 = ' + call + b''';
+            main = b'machine Main::main(@mutable self) { let value: i32 = ' + call + b''';
  self.console.write_byte(value & 255);
  self.console.write_byte((value >> 8) & 255);
  self.console.write_byte((value >> 16) & 255);

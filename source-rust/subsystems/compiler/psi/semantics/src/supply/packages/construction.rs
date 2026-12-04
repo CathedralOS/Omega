@@ -57,7 +57,7 @@ pub(super) fn construction(
             .filter(|decl| decl.id == field.field)
             .ok_or("package construction fields differ from its declaration")?;
         let actual = match &field.value {
-            RecordFieldValue::Scalar { value, .. } => {
+            RecordFieldValue::Scalar { value, .. } | RecordFieldValue::PendingScalar { value } => {
                 let ty = scalar_type(machine, *value)
                     .ok_or("package field lacks a unique scalar producer")?;
                 if declaration.field_type.scalar_type() == Some(ty) {
@@ -82,7 +82,8 @@ pub(super) fn construction(
                 continue;
             }
             let input = match &field.value {
-                RecordFieldValue::Scalar { value, .. } => Projected::Descriptor(*value),
+                RecordFieldValue::Scalar { value, .. }
+                | RecordFieldValue::PendingScalar { value } => Projected::Descriptor(*value),
                 RecordFieldValue::Structural(arg) if arg.path.is_empty() => {
                     if declaration
                         .field_type

@@ -430,3 +430,234 @@ fn static_callback_const_binder_rejects_wrong_carrier_and_reach_violation() {
         "calling Console-reaching callback from `reaches none` observer must be rejected"
     );
 }
+
+#[test]
+fn boundary_result_lifetimes_through_retained_borrow_carrying_record_review() {
+    let make_case = |label: &str, holder_visibility: &str, trait_visibility: &str| {
+        let temporary =
+            platform_custody::temporary_directory::TemporaryDirectory::create(label, false)
+                .unwrap();
+        let root = temporary.path();
+        let build = root.join("build.omg");
+        std::fs::write(
+            &build,
+            r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    Build::select_provider::<|app|::SelectedApply, |app|::LinuxX8664Apply>(builder, linux_x86_64);
+    builder.product = BuildProduct::Application { name: "invocation_lifetime_review" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("main.omg"),
+            format!(
+                r#"
+{holder_visibility}data Holder<'held> [copy] {{ reference: @'held u64; }}
+machine pick<'call, Context [copy]>(context: Context, item: @'call u64) -> @'call u64 {{ item }}
+{trait_visibility}data ContextItemApply<Context [copy]> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'fresh u64 reaches none;
+{trait_visibility}boundary trait SelectedApply {{
+    machine apply<'item, Context [copy], const Selected: ContextItemApply<Context>>(context: Context, item: @'item u64) -> @'item u64
+        reaches none;
+}}
+{trait_visibility}LinuxX8664Apply satisfies SelectedApply {{
+    machine apply<'borrow, Environment [copy], const Callback: ContextItemApply<Environment>>(environment: Environment, value: @'borrow u64) -> @'borrow u64
+        reaches none
+    {{ Callback(environment, value) }}
+}}
+machine relay<'call>(context: Holder<'call>, item: @'call u64) -> @'call u64 {{
+    SelectedApply::apply::<Holder<'call>, pick<Holder<'call>>>(context, item)
+}}
+machine main() {{
+    let left: u64 = 17;
+    let right: u64 = 42;
+    let context: Holder = Holder {{ reference: @left }};
+    let _result: @u64 = relay(context, @right);
+}}
+"#
+            ),
+        )
+        .unwrap();
+        (temporary, build)
+    };
+
+    // Positive: private boundary with same-package borrow-carrying record passes review
+    // and encodes into a canonical package policy lock without leaking caller lifetimes.
+    let (_temp_private, build_private) = make_case("review-result-lifetimes-private-ok", "", "");
+    let reviewed = super::try_reviewed_policy(&build_private, TargetProfile::LinuxX64)
+        .expect("same-package borrow-carrying record on closed private boundary requirement should pass review");
+    let encoded = reviewed
+        .policy
+        .canonical_bytes()
+        .expect("private closed boundary policy should encode cleanly");
+    let recovered = review_evidence::record::PackagePolicyBaseline::recover_canonical(
+        &encoded,
+        review_evidence::encoding::PackagePolicyRecoveryLimits::default(),
+    )
+    .expect("private closed boundary policy should decode cleanly");
+    assert_eq!(
+        recovered
+            .canonical_bytes()
+            .expect("recovered private policy should re-encode cleanly"),
+        encoded
+    );
+
+    // Positive: public boundary with public borrow-carrying record passes review
+    // and encodes into a canonical package policy lock.
+    let (_temp_public, build_public) =
+        make_case("review-result-lifetimes-public-ok", "public ", "public ");
+    let reviewed = super::try_reviewed_policy(&build_public, TargetProfile::LinuxX64)
+        .expect("public borrow-carrying record on public boundary requirement should pass review");
+    let encoded = reviewed
+        .policy
+        .canonical_bytes()
+        .expect("public closed boundary policy should encode cleanly");
+    let recovered = review_evidence::record::PackagePolicyBaseline::recover_canonical(
+        &encoded,
+        review_evidence::encoding::PackagePolicyRecoveryLimits::default(),
+    )
+    .expect("public closed boundary policy should decode cleanly");
+    assert_eq!(
+        recovered
+            .canonical_bytes()
+            .expect("recovered public policy should re-encode cleanly"),
+        encoded
+    );
+
+    // Negative: private borrow-carrying record on public boundary must be refused.
+    let (_temp_leak, build_leak) = make_case("review-result-lifetimes-private-leak", "", "public ");
+    assert!(
+        super::try_reviewed_policy(&build_leak, TargetProfile::LinuxX64).is_err(),
+        "private borrow-carrying record in public boundary requirement must not pass review"
+    );
+}
+
+#[test]
+fn public_trait_review_keeps_default_and_template_result_requirements() {
+    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-default-requirement",
+        false,
+    )
+    .unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("build.omg"),
+        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "defaults" }; }"#,
+    )
+    .unwrap();
+    // `Forward::forward` has a default body; `Read::read` returns its trait's
+    // type parameter, so its lifetime frontier is template-dependent. Neither
+    // has a place parameter for a returned borrow to name.
+    std::fs::write(
+        root.join("main.omg"),
+        r#"
+public trait Forward<Value> {
+    machine forward(value: Value) -> Value { value }
+}
+public trait Read<Value> {
+    machine read(value: Value) -> Value;
+}
+public Selected satisfies Forward<u64> {}
+public Reader satisfies Read<u32> { machine read(value: u32) -> u32 { value } }
+"#,
+    )
+    .unwrap();
+    let target = TargetProfile::LinuxX64;
+    let review = reviewed_policy(&root.join("build.omg"), target);
+    let bytes = review.policy.canonical_bytes().unwrap();
+    let saved = PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+    let requirement = |path: &str| {
+        saved
+            .public_api
+            .traits
+            .iter()
+            .flat_map(|row| &row.requirements)
+            .find(|row| row.identity.path == format!("main.omg::{path}"))
+            .unwrap()
+    };
+    let forward = requirement("Forward::forward");
+    assert!(forward.has_default_realization);
+    assert!(forward.returned_borrow_origins.is_empty());
+    let read = requirement("Read::read");
+    assert!(!read.has_default_realization);
+    assert!(read.returned_borrow_origins.is_empty());
+}
+
+#[test]
+fn public_trait_review_keeps_a_type_parameter_result_beside_a_place_parameter() {
+    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-type-parameter-result",
+        false,
+    )
+    .unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("build.omg"),
+        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "lasts" }; }"#,
+    )
+    .unwrap();
+    // `last` reads through a borrowed place but returns its own type
+    // parameter. The place's region is elided, so no type argument can name
+    // it and the result borrows nothing from `bytes`.
+    std::fs::write(
+        root.join("main.omg"),
+        r#"
+public trait Last {
+    machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T requires Count > 0;
+}
+public Selected satisfies Last {
+    machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T requires Count > 0 { bytes[Count - 1] }
+}
+"#,
+    )
+    .unwrap();
+    let review = reviewed_policy(&root.join("build.omg"), TargetProfile::LinuxX64);
+    let bytes = review.policy.canonical_bytes().unwrap();
+    let saved = PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+    let last = saved
+        .public_api
+        .traits
+        .iter()
+        .flat_map(|row| &row.requirements)
+        .find(|row| row.identity.path == "main.omg::Last::last")
+        .unwrap();
+    assert!(last.returned_borrow_origins.is_empty());
+}
+
+#[test]
+fn boundary_review_reads_references_stored_in_a_borrowed_array() {
+    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-array-of-references",
+        false,
+    )
+    .unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("build.omg"),
+        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "picks" }; }"#,
+    )
+    .unwrap();
+    // `last` closes at `T = @'a Ticket`, so its formal is a borrowed array
+    // whose every element stores a reference. The review walks the element
+    // family to the lifetime the result returns.
+    std::fs::write(
+        root.join("main.omg"),
+        r#"
+boundary trait Bytes {
+    machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T reaches none requires Count > 0;
+}
+SelectedBytes satisfies Bytes {
+    machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T requires Count > 0 { bytes[Count - 1] }
+}
+public data Ticket [copy] { number: u64; }
+public machine pick<'a>(first: @'a Ticket, second: @'a Ticket) -> @'a Ticket {
+    let values: [@'a Ticket; 2] = [first, second];
+    let selected: @'a Ticket = Bytes::last::<2u64, @'a Ticket>(@values);
+    selected
+}
+"#,
+    )
+    .unwrap();
+    let review = reviewed_policy(&root.join("build.omg"), TargetProfile::LinuxX64);
+    assert!(review.policy.canonical_bytes().is_ok());
+}

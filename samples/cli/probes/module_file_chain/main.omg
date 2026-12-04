@@ -26,5 +26,5 @@ machine module_file_chain() crashes? Trap {
     }
 
     machine passed() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

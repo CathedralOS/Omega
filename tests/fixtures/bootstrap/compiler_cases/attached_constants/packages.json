@@ -1,0 +1,17 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "helper"
+    ]
+  },
+  {
+    "name": "helper",
+    "files": [
+      "sizes.omg"
+    ]
+  }
+]

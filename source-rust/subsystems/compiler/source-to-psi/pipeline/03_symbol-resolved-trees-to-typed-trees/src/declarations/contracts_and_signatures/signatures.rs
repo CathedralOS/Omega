@@ -12,6 +12,10 @@ pub(crate) mod callable_signature {
         lowerer: &mut Lowerer,
         signature: &resolved::signature::StateSignature,
     ) -> Result<typed::signature::StateSignature, Diagnostic> {
+        let first_type_reference = lowerer
+            .typed_trees
+            .type_reference_table
+            .type_reference_count();
         let mut typed_signature = typed::signature::StateSignature {
             symbol: signature.symbol,
             name: crate::lowerer::name::lower_name(&signature.name),
@@ -101,7 +105,84 @@ pub(crate) mod callable_signature {
             },
         );
 
+        if typed_signature.symbol.is_valid() && typed_signature.symbol != lowerer.source_owner {
+            bind_invocation_lifetimes(
+                &mut lowerer.typed_trees,
+                &typed_signature,
+                first_type_reference,
+            )?;
+        }
+
         Ok(typed_signature)
+    }
+
+    /// A nested structural callable (runtime callable contract, static machine
+    /// parameter contract, or proof parameter contract) has its own invocation
+    /// lifetime binders while its enclosing declaration stays recorded as the
+    /// `operand_lifetime_owner`. Outer captured lifetimes resolve in that
+    /// enclosing declaration; an invocation binder shadows it only in the slots
+    /// where it was written.
+    fn bind_invocation_lifetimes(
+        program: &mut typed::TypedTrees,
+        signature: &typed::signature::StateSignature,
+        first_reference: usize,
+    ) -> Result<(), Diagnostic> {
+        use diagnostics::TypingRefusalKind;
+        use typed::type_identity::LifetimeParameterIdentity;
+        use typed::types::TypeReferenceNode;
+
+        if signature.lifetime_parameters.is_empty() {
+            return Ok(());
+        }
+        let table = &mut program.type_reference_table;
+        let bound = table
+            .type_reference_rows_from(first_reference)
+            .filter_map(|(reference, node)| {
+                let tags = match node {
+                    TypeReferenceNode::Reference {
+                        lifetime: Some(tag),
+                        ..
+                    } => std::slice::from_ref(tag),
+                    TypeReferenceNode::Generic {
+                        lifetime_arguments, ..
+                    } => lifetime_arguments.as_slice(),
+                    _ => return None,
+                };
+                let retained = table.operand_lifetimes(reference);
+                let mut changed = false;
+                let regions = tags
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, tag)| {
+                        let original = retained.get(slot).copied().unwrap_or_default();
+                        if !original.declaration.is_valid()
+                            && let Some(ordinal) = signature
+                                .lifetime_parameters
+                                .iter()
+                                .position(|own| own == tag)
+                        {
+                            changed = true;
+                            LifetimeParameterIdentity {
+                                declaration: signature.symbol,
+                                ordinal,
+                            }
+                        } else {
+                            original
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                changed.then_some((reference, regions))
+            })
+            .collect::<Vec<_>>();
+        for (reference, regions) in bound {
+            table
+                .retain_operand_lifetimes(reference, regions)
+                .map_err(|reason| {
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+                })?;
+        }
+        Ok(())
     }
 }
 pub(crate) mod evidence {
@@ -361,7 +442,7 @@ pub(crate) mod type_parameters {
                     }
                     resolved::data::MachineParameterContract::AuthoredNominal { .. } => {
                         return Err(Diagnostic::error(
-                            "an unresolved nominal machine-parameter requirement reached typed lowering",
+                            "internal compiler error: unresolved named machine-parameter requirement reached type checking",
                         )
                         .with_refusal_kind(
                             diagnostics::TypingRefusalKind::InvalidMachineParameterContract,

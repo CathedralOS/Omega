@@ -7,6 +7,7 @@ use {omega}/language/core/wait_wake.omg as core_wait;
 use arguments.omg;
 use clock.omg;
 use console.omg;
+use cpu_topology.omg;
 use filesystem.omg;
 use stderr.omg;
 use thread.omg;
@@ -43,6 +44,7 @@ use targets/linux_arm64/wait_wake_impl.omg as linux_arm64_wait_wake_impl;
 
 use targets/linux_x86_64/arguments_impl.omg as linux_x86_64_arguments_impl;
 use targets/linux_x86_64/clock_impl.omg as linux_x86_64_wait;
+use targets/linux_x86_64/cpu_topology_impl.omg as linux_cpu_topology_impl;
 use targets/linux_x86_64/filesystem_impl.omg as linux_x86_64_filesystem_impl;
 use targets/linux_x86_64/posix_filesystem_impl.omg as linux_x86_64_posix_filesystem_impl;
 use targets/linux_x86_64/thread_impl.omg as linux_thread_impl;
@@ -51,6 +53,7 @@ use targets/linux_x86_64/wait_wake_impl.omg as linux_x86_64_wait_wake_impl;
 
 use targets/macos_arm64/arguments_impl.omg as macos_arm64_arguments_impl;
 use targets/macos_arm64/clock_impl.omg as macos_arm64_wait;
+use targets/macos_arm64/cpu_topology_impl.omg as macos_cpu_topology_impl;
 use targets/macos_arm64/filesystem_impl.omg as macos_arm64_filesystem_impl;
 use targets/macos_arm64/posix_filesystem_impl.omg as macos_arm64_posix_filesystem_impl;
 use targets/macos_arm64/thread_impl.omg as macos_thread_impl;
@@ -68,6 +71,7 @@ use targets/windows_arm64/console_impl.omg as windows_arm64_console_impl;
 use targets/windows_x86_64/arguments_impl.omg as windows_x86_64_arguments_impl;
 use targets/windows_x86_64/clock_impl.omg as windows_x86_64_wait;
 use targets/windows_x86_64/console_impl.omg as windows_x86_64_console_impl;
+use targets/windows_x86_64/cpu_topology_impl.omg as windows_cpu_topology_impl;
 use targets/windows_x86_64/filesystem/provider.omg as windows_filesystem_provider;
 use targets/windows_x86_64/filesystem_removal/native.omg as windows_filesystem_removal;
 use targets/windows_x86_64/thread_impl.omg as windows_thread_impl;
@@ -102,6 +106,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     configure_process_exit(builder);
     configure_wait_wake(builder);
     configure_threads(builder);
+    configure_cpu_topology(builder);
     configure_uefi_boot_services(builder);
     configure_windows_gui(builder);
     configure_macos_gui(builder);
@@ -168,10 +173,9 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     });
 }
 
-// Each target's filesystem implementations are ordinary named maps; these rows
-// say which one backs each requirement on which target. The portable
-// `Filesystem` sits on the POSIX or Windows raw service, and each
-// POSIX target supplies its own kernel adapters and record layouts.
+// Select each target's filesystem providers. The portable `Filesystem` service
+// delegates to `PosixFilesystemHost` or `WindowsFilesystemHost`, and each
+// POSIX target also selects its own `PosixFilesystemTarget` layout/flags map.
 machine configure_filesystem_providers(builder: @mutable BuildPlan) {
     Build::select_provider::<|filesystem|::Filesystem, |posix_filesystem_adapter|::FilesystemPosixProvider>(builder, linux_x86_64);
     Build::select_provider::<|filesystem|::Filesystem, |posix_filesystem_adapter|::FilesystemPosixProvider>(builder, linux_arm64);
@@ -193,9 +197,8 @@ machine configure_filesystem_providers(builder: @mutable BuildPlan) {
     Build::select_provider::<|windows_gui_host|::WindowsGuiHost, |windows_gui_impl|::NativeWindowsGui>(builder, windows_arm64);
 }
 
-// Package-local raw supply follows the checked provider closure. Applications
-// use Clock without repeating imports or naming the dependency's private seams.
-// Forward the activation's original Build value through this ordinary helper.
+// Select `Clock` providers and bind their native sleep calls so applications
+// can use `Clock` without configuring OS imports themselves.
 machine configure_clock(builder: @mutable BuildPlan) {
     Build::select_provider::<|clock|::Clock, |windows_x86_64_clock|::WindowsX8664Clock>(builder, windows_x86_64);
     Build::select_provider::<|clock|::Clock, |windows_x86_64_clock|::WindowsX8664Clock>(builder, windows_arm64);
@@ -228,8 +231,8 @@ machine configure_clock(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::Syscall { number: 101 });
 }
 
-// TimeHost owns one target-keyed provider map and its package-local raw supply.
-// Ordinary helpers keep the activation's original mutable Build value.
+// Select `TimeHost` providers and bind each target's native clock and sleep
+// calls.
 machine configure_time_host(builder: @mutable BuildPlan) {
     Build::bind_native::<|windows_x86_64_time_read|::WindowsTimeRead::query_performance_counter>(builder, windows_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
@@ -295,11 +298,10 @@ machine configure_time_host(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::Syscall { number: 101 });
 }
 
-// The raw Windows filesystem requirements are backed here; their traits carry
-// every contract, so no forwarding declaration restates one. Several requirements
-// share a DLL function and differ only in the contract they promise.
+// Bind native Win32/NT DLL imports for the Windows filesystem traits. Several
+// trait methods bind the same DLL export with different contracts.
 machine configure_windows_filesystem(builder: @mutable BuildPlan) {
-    // ReadFile/WriteFile split a borrowed view by each target's C ABI.
+    // `ReadFile`/`WriteFile` pass borrowed slices using each target's C ABI.
     Build::select_provider::<|windows_filesystem_transfer|::WindowsFilesystemTransfer, |windows_filesystem_transfer|::WindowsX64FilesystemTransfer>(builder, windows_x86_64);
     Build::select_provider::<|windows_filesystem_transfer|::WindowsFilesystemTransfer, |windows_filesystem_transfer|::WindowsArm64FilesystemTransfer>(builder, windows_arm64);
     Build::bind_native::<|windows_filesystem_directory|::WindowsFilesystemDirectoryIo::next_name>(builder, windows_x86_64,
@@ -640,10 +642,9 @@ machine configure_windows_filesystem(builder: @mutable BuildPlan) {
         } });
 }
 
-// The raw POSIX canonicalize requirements and libc's `errno` view are backed
-// here; the boundary traits carry every contract, so no forwarding declaration
-// restates one. Darwin's filesystem provider reads `errno` through the same
-// `PosixErrno::slot` row.
+// Bind `realpath` and thread-local `errno` (`__errno_location` on glibc,
+// `___error` on macOS). Darwin's filesystem provider reads `errno` through the
+// same `PosixErrno::slot` binding.
 machine configure_posix_canonical(builder: @mutable BuildPlan) {
     Build::bind_native::<|posix_filesystem_adapter|::PosixCanonicalLibc::resolve>(builder, linux_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
@@ -679,10 +680,9 @@ machine configure_posix_canonical(builder: @mutable BuildPlan) {
         } });
 }
 
-// The Linux POSIX filesystem requirements reach the kernel directly; each
-// target binds its own system call numbers. Byte-view requirements carry the
-// per-target calling convention in their boundary trait, so the same member
-// names bind different traits on x86_64 and arm64.
+// Bind Linux filesystem syscalls directly to kernel syscall numbers. Slice
+// operations specify their target ABI on their trait, so `x86_64` and `arm64`
+// bind separate byte-view traits.
 machine configure_posix_filesystem(builder: @mutable BuildPlan) {
     Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::openat>(builder, linux_x86_64,
         |native|::ForeignBinding::Syscall { number: 257 });
@@ -790,8 +790,7 @@ machine configure_posix_filesystem(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::Syscall { number: 55 });
 }
 
-// The Darwin POSIX filesystem requirements resolve against libSystem; every
-// member shares one install name and keeps its authored Mach-O symbol.
+// Bind Darwin POSIX filesystem calls to Mach-O symbols in `libSystem.B.dylib`.
 machine configure_posix_filesystem_darwin(builder: @mutable BuildPlan) {
     Build::bind_native::<|macos_arm64_posix_filesystem_impl|::PosixFilesystemDarwin::c_open>(builder, macos_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
@@ -1503,8 +1502,8 @@ machine configure_macos_gui(builder: @mutable BuildPlan) {
         } });
 }
 
-// Native object storage belongs to the image module; the original Build value
-// records its exact requirements and locators for the macOS deployment target.
+// Select macOS CoreFoundation/CoreGraphics image providers and bind their
+// Mach-O framework symbols for both `macos_arm64` and `macos_x86_64`.
 machine configure_macos_image(builder: @mutable BuildPlan) {
     Build::select_provider::<|macos_image|::MacosImageData, |macos_image|::DarwinArm64ImageDataProvider>(builder, macos_arm64);
     Build::select_provider::<|macos_image|::MacosImageData, |macos_image|::DarwinX86ImageDataProvider>(builder, macos_x86_64);
@@ -1572,8 +1571,8 @@ machine configure_macos_image(builder: @mutable BuildPlan) {
         } });
 }
 
-// Select the checked no-return wrapper. Its authenticated core primitive owns
-// full-process completion; selecting it grants no exit authority.
+// Select the `ProcessExit` provider for each target. Selecting the provider
+// does not grant exit authority; callers must still reach `ProcessExit`.
 machine configure_process_exit(builder: @mutable BuildPlan) {
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, windows_x86_64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, windows_arm64);
@@ -1584,9 +1583,9 @@ machine configure_process_exit(builder: @mutable BuildPlan) {
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, alpha_bootstrap);
 }
 
-// Bind the four UEFI x86-64 Boot Services table slots through their exact
-// reflected formals and `EfiBootServicesFields` members. `UefiBootServicesCalling`
-// marks `this` dispatch-only so firmware receives only the remaining arguments.
+// Bind the six UEFI x86-64 Boot Services methods to their function-pointer
+// fields in `EfiBootServicesFields`. `UefiBootServicesCalling` marks `this` as
+// dispatch-only so firmware receives only the remaining arguments.
 machine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan) {
     let allocate_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pages::this),
@@ -1603,6 +1602,16 @@ machine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan) {
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::get_memory_map),
     };
     Build::bind_native::<|uefi_handoff|::UefiBootServices::get_memory_map>(builder, uefi_x86_64, get_memory_map);
+    let allocate_pool: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pool::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::allocate_pool),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pool>(builder, uefi_x86_64, allocate_pool);
+    let free_pool: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::free_pool::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::free_pool),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::free_pool>(builder, uefi_x86_64, free_pool);
     let exit_boot_services: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::exit_boot_services::this),
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::exit_boot_services),
@@ -1854,6 +1863,85 @@ machine configure_threads(builder: @mutable BuildPlan) {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sysconf"
         } });
     Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::sysconf>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sysconf"
+        } });
+}
+
+// Host CPU and cache topology providers and native bindings for all six hosted targets.
+machine configure_cpu_topology(builder: @mutable BuildPlan) {
+    // Windows (x86-64 and ARM64): kernel32.dll
+    Build::select_provider::<|cpu_topology|::CpuTopologyHost, |windows_cpu_topology_impl|::WindowsCpuTopologyHost>(builder, windows_x86_64);
+    Build::select_provider::<|cpu_topology|::CpuTopologyHost, |windows_cpu_topology_impl|::WindowsCpuTopologyHost>(builder, windows_arm64);
+    Build::bind_native::<|windows_cpu_topology_impl|::WindowsCpuTopologyIo::get_logical_processor_information>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetLogicalProcessorInformation"
+        } });
+    Build::bind_native::<|windows_cpu_topology_impl|::WindowsCpuTopologyIo::get_logical_processor_information>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetLogicalProcessorInformation"
+        } });
+    Build::bind_native::<|windows_cpu_topology_impl|::WindowsCpuTopologyIo::get_system_info>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetSystemInfo"
+        } });
+    Build::bind_native::<|windows_cpu_topology_impl|::WindowsCpuTopologyIo::get_system_info>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetSystemInfo"
+        } });
+
+    // Linux (x86-64 and ARM64): libc.so.6
+    Build::select_provider::<|cpu_topology|::CpuTopologyHost, |linux_cpu_topology_impl|::LinuxCpuTopologyHost>(builder, linux_x86_64);
+    Build::select_provider::<|cpu_topology|::CpuTopologyHost, |linux_cpu_topology_impl|::LinuxCpuTopologyHost>(builder, linux_arm64);
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::sysconf>(builder, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "sysconf", version: "GLIBC_2.2.5"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::sysconf>(builder, linux_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "sysconf", version: "GLIBC_2.17"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::open_topology>(builder, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "__open_2", version: "GLIBC_2.7"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::open_topology>(builder, linux_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "__open_2", version: "GLIBC_2.17"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::read>(builder, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "read", version: "GLIBC_2.2.5"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::read>(builder, linux_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "read", version: "GLIBC_2.17"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::close>(builder, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "close", version: "GLIBC_2.2.5"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::close>(builder, linux_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "close", version: "GLIBC_2.17"
+        } });
+
+    // macOS (ARM64 and x86-64): /usr/lib/libSystem.B.dylib
+    Build::select_provider::<|cpu_topology|::CpuTopologyHost, |macos_cpu_topology_impl|::DarwinCpuTopologyHost>(builder, macos_arm64);
+    Build::select_provider::<|cpu_topology|::CpuTopologyHost, |macos_cpu_topology_impl|::DarwinCpuTopologyHost>(builder, macos_x86_64);
+    Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysctlbyname>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sysctlbyname"
+        } });
+    Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysctlbyname>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sysctlbyname"
+        } });
+    Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysconf>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sysconf"
+        } });
+    Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysconf>(builder, macos_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sysconf"
         } });

@@ -394,6 +394,9 @@ pub struct TableAssemblyFact {
 pub enum AssemblyFactKind {
     Requires,
     Ensures,
+    /// The register a cyclic `asm machine` block ranks its loop by; the
+    /// fact names a value, not a proposition.
+    Ranks,
 }
 
 impl Default for StatementNode {

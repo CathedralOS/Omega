@@ -36,6 +36,7 @@ use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/wait_wake.omg as core_wait;
 use {system}/console.omg;
+use {system}/time_host.omg as time_host;
 use {system}/worker_pool.omg as worker_pool;
 use {system}/worker_pool_state.omg as pool_state;
 
@@ -50,9 +51,11 @@ reaches |process_exit|::ProcessExit
       + |process_authority|::ProcessArguments
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
-      + |core_wait|::WaitWake {
+      + |core_wait|::WaitWake
+      + |time_host|::TimeHost {
     let mutable av: |cli_spec|::CliArgv;
     |cli_live|::read_os_argv(@mutable av);
     transition {
@@ -70,6 +73,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |core_wait|::WaitWake {
@@ -92,6 +96,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |core_wait|::WaitWake {
@@ -109,6 +114,7 @@ reaches |process_exit|::ProcessExit
           + |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation {
         let len: u64 = match count <= line.length { true -> count, _ -> line.length };

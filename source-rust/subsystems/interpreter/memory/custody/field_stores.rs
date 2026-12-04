@@ -70,6 +70,11 @@ impl TerminalExecution<'_> {
         });
         for depth in (0..selected_path.len()).rev() {
             let parent_path = &selected_path[..depth];
+            // A case selects its payload namespace. The enclosing sum owns
+            // the storage and can regain whole-value cleanup after the fill.
+            if matches!(parent_path.last(), Some(StructuralPathSegment::Case(_))) {
+                continue;
+            }
             let parent_type = crate::engine::custody::resolve_structural_path_type(
                 &self.structural_types(),
                 root.structural_type,
@@ -77,25 +82,35 @@ impl TerminalExecution<'_> {
             )?;
             let declaration = self.structural_declaration(parent_type)?;
             let children = match &declaration.shape {
-                StructuralTypeShape::Record { fields, .. } => fields
-                    .iter()
-                    .filter(|field| !field.relevance.is_erased())
-                    .filter_map(|field| {
-                        super::cleanup_field_type(&self.structural_types(), field)
-                            .transpose()
-                            .map(|ty| {
-                                ty.map(|structural_type| {
-                                    let mut path = parent_path.to_vec();
-                                    path.push(StructuralPathSegment::Field(field.identity));
-                                    StructuralAffineDiscard {
-                                        place: destination,
-                                        path,
-                                        structural_type,
-                                    }
+                StructuralTypeShape::Record { .. }
+                | terminal_psi::sum_or_mixed_shape_pattern!() => {
+                    let case = match &declaration.shape {
+                        StructuralTypeShape::Record { .. } => None,
+                        _ => Some(
+                            self.stored_case_at_value(root, parent_path)
+                                .ok_or(malformed())?,
+                        ),
+                    };
+                    terminal_psi::structural_initializer_declarations(&declaration.shape, case)
+                        .ok_or(malformed())?
+                        .filter_map(|(case, field)| {
+                            super::cleanup_field_type(&self.structural_types(), field)
+                                .transpose()
+                                .map(|ty| {
+                                    ty.map(|structural_type| {
+                                        let mut path = parent_path.to_vec();
+                                        path.extend(case.map(StructuralPathSegment::Case));
+                                        path.push(StructuralPathSegment::Field(field.identity));
+                                        StructuralAffineDiscard {
+                                            place: destination,
+                                            path,
+                                            structural_type,
+                                        }
+                                    })
                                 })
-                            })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
+                        })
+                        .collect::<Result<Vec<_>, _>>()?
+                }
                 StructuralTypeShape::FixedArray {
                     element,
                     length: terminal_psi::ArrayExtent::Literal(length),

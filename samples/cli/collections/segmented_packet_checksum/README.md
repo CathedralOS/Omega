@@ -4,7 +4,9 @@ A packet holds four borrowed segments as `Missing` or `Bytes` cases. A rolling
 base-31 checksum consumes their bytes in order without copying or flattening the
 backing storage. Nested state loops visit the segments and their live windows.
 
-The authored oracle is exit 0: windows into bytes 1, 2, 3, 4, 5 yield 986115;
+The sample exits 0 with empty stdout and stderr when its checks pass.
+The borrowed windows contain [1, 2], [], and [3, 4, 5], in that order.
+Folding them yields 986115;
 missing and empty segments add nothing, an empty packet yields zero, a second
 read yields the same result, and the sequence and adjacent sentinel bytes remain
 unchanged. Arithmetic is explicitly modulo 2^32, not cryptographic integrity.

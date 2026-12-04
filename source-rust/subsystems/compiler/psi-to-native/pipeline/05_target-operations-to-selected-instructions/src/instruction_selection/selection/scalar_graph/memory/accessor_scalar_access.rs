@@ -16,7 +16,7 @@ pub(crate) fn emit(
         realization,
         location,
         indices,
-        operand,
+        transfer,
         ..
     } = &row.kind
     else {
@@ -39,22 +39,11 @@ pub(crate) fn emit(
     {
         return Err(invalid());
     }
-    let form = AccessorScalarForm {
-        write: demand.operation == terminal_psi::TerminalAccessorKind::Write,
-        bytes: u8::try_from(demand.transfer_width_bits / 8).map_err(|_| invalid())?,
-    };
-    if form.ordinary_semantic().is_none()
-        || demand.transfer_width_bits != u16::from(form.bytes) * 8
-        || operand.is_some() != form.write
-        || row.result.is_some() == form.write
-    {
-        return Err(invalid());
-    }
-    let constraint = builder
-        .constraints
-        .keys
-        .for_semantic(MachineSemanticKind::AccessorScalarAccess(form))
-        .ok_or_else(invalid)?;
+    let returns_old = demand.operation != terminal_psi::TerminalAccessorKind::Write;
+    let writes = matches!(
+        demand.operation,
+        terminal_psi::TerminalAccessorKind::Write | terminal_psi::TerminalAccessorKind::Swap
+    );
     let base = super::super::structural::place_pointer(builder, row, location.place, 0)?;
     let (referent, consumed) = super::super::structural::runtime_address::cross_references(
         builder,
@@ -82,24 +71,101 @@ pub(crate) fn emit(
         pointer,
         parent,
         geometry.byte_offset,
-        SelectedInstructionProvenance {
-            operations: vec![row.operation],
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![row.operation],
+                ..Default::default()
+            },
+        ),
     )?;
-    let offset = 0;
-    let mut registers = vec![pointer];
-    if let Some(value) = operand {
-        let (_, register, _, scalar) = builder.resolve(*value).ok_or_else(invalid)?;
-        if scalar.as_checking() != demand.scalar {
+    use super::super::structural::{byte_copy, leaf_copy, local_storage};
+    use target_vocabulary::storage::AccessorTransfer;
+    if let AccessorTransfer::Structural {
+        replacement,
+        displaced,
+        shape,
+    } = transfer
+    {
+        let terminal_psi::AccessorValue::Structural(ty) = demand.value else {
+            return Err(invalid());
+        };
+        if !demand.uses_stable_observation()
+            || source.geometry().shape(ty).ok() != Some(*shape)
+            || row.result.is_some()
+            || replacement.is_some() != writes
+            || displaced.is_some() != returns_old
+            || displaced
+                .as_ref()
+                .is_some_and(|result| result.structural_type != ty)
+        {
             return Err(invalid());
         }
-        registers.push(register);
+        // The active exclusive view already owns this exact region. Stage 06
+        // tracks vacancy and custody; native code moves the complete extent.
+        let field = || byte_copy::CopyEnd {
+            place: location.place,
+            pointer,
+            byte_offset: 0,
+            elements: &[],
+        };
+        if let Some(result) = displaced {
+            let slot = builder.transport.push_structural_local_slot(
+                row.operation,
+                result.place,
+                shape.byte_size.max(1),
+                shape.alignment,
+            );
+            let owned =
+                local_storage::address(builder, row, slot, 0, shape.byte_size.max(1), true)?;
+            byte_copy::copy(
+                builder,
+                SelectedMemoryAccessOrigin::Operation(row.operation),
+                operation_provenance(row, Vec::new()),
+                field(),
+                byte_copy::CopyEnd {
+                    place: result.place,
+                    pointer: owned,
+                    byte_offset: 0,
+                    elements: &[],
+                },
+                shape.byte_size,
+            )?;
+            builder.transport.pointers.push((result.place, owned));
+        }
+        if let Some((argument, selectors)) = replacement {
+            leaf_copy::copy_operand(source, row, builder, argument, selectors, field(), *shape)?;
+        }
+        return Ok(true);
     }
-    // Preparation closed the result's type; it must be the accessor's declared scalar.
+    let (
+        terminal_psi::AccessorValue::Scalar(scalar),
+        AccessorTransfer::Scalar {
+            replacement: operand,
+        },
+    ) = (demand.value, transfer)
+    else {
+        return Err(invalid());
+    };
+    let bytes = u8::try_from(demand.transfer_width_bits / 8).map_err(|_| invalid())?;
+    if !matches!(bytes, 1 | 2 | 4 | 8)
+        || demand.transfer_width_bits != u16::from(bytes) * 8
+        || operand.is_some() != writes
+        || row.result.is_some() != returns_old
+    {
+        return Err(invalid());
+    }
+    let replacement = operand
+        .map(|value| {
+            let (_, register, _, carrier) = builder.resolve(value).ok_or_else(invalid)?;
+            if carrier.as_checking() != scalar {
+                return Err(invalid());
+            }
+            Ok(register)
+        })
+        .transpose()?;
     if row
         .result
-        .is_some_and(|result| result.scalar_type.as_checking() != demand.scalar)
+        .is_some_and(|result| result.scalar_type.as_checking() != scalar)
     {
         return Err(invalid());
     }
@@ -107,38 +173,48 @@ pub(crate) fn emit(
         .result
         .map(|result| builder.register(result.value, result.definition_site, result.scalar_type))
         .transpose()?;
-    if let Some(output) = output {
-        registers.push(output);
+    // Stable swap reads the displaced value before installing the replacement.
+    // Both instructions retain the single swap contract and resolved address.
+    let source_values = operand
+        .iter()
+        .copied()
+        .chain(row.result.map(|result| result.value))
+        .collect::<Vec<_>>();
+    let mut provenance = operation_provenance(row, source_values);
+    for (write, register) in [(false, output), (true, replacement)] {
+        let Some(register) = register else {
+            continue;
+        };
+        let form = AccessorScalarForm { write, bytes };
+        let constraint = builder
+            .constraints
+            .keys
+            .for_semantic(MachineSemanticKind::AccessorScalarAccess(form))
+            .ok_or_else(invalid)?;
+        super::super::structural::memory_at_origin(
+            builder,
+            SelectedMemoryAccessOrigin::Operation(row.operation),
+            location.place,
+            0,
+            u32::from(bytes),
+            if write {
+                SelectedMemoryAccessRole::WritePlace
+            } else {
+                SelectedMemoryAccessRole::ReadPlace
+            },
+        )?;
+        builder.emit(
+            SelectedInstructionKind::AccessorScalarAccess {
+                form,
+                contract: realization.contract,
+                byte_offset: 0,
+            },
+            constraint,
+            &[pointer, register],
+            provenance.clone(),
+        )?;
+        provenance.clear_work();
     }
-    super::super::structural::memory_at_origin(
-        builder,
-        SelectedMemoryAccessOrigin::Operation(row.operation),
-        location.place,
-        offset,
-        u32::from(form.bytes),
-        if form.write {
-            SelectedMemoryAccessRole::WritePlace
-        } else {
-            SelectedMemoryAccessRole::ReadPlace
-        },
-    )?;
-    builder.emit(
-        SelectedInstructionKind::AccessorScalarAccess {
-            form,
-            contract: realization.contract,
-            byte_offset: offset,
-        },
-        constraint,
-        &registers,
-        operation_provenance(
-            row,
-            operand
-                .iter()
-                .copied()
-                .chain(row.result.map(|result| result.value))
-                .collect(),
-        ),
-    )?;
     if let (Some(raw), Some(result)) = (output, row.result) {
         let normalization =
             crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(

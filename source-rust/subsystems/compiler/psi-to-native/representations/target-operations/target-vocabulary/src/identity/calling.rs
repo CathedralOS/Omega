@@ -473,7 +473,15 @@ pub fn encode_accessor_scalar_demand(
     bytes.extend_from_slice(&demand.placement_commitment);
     bytes.push(demand.operation as u8);
     bytes.push(demand.access as u8);
-    encode_scalar_type(bytes, demand.scalar);
+    match demand.value {
+        terminal_psi::AccessorValue::Scalar(scalar) => {
+            encode_scalar_type(bytes, scalar);
+        }
+        terminal_psi::AccessorValue::Structural(structural) => {
+            bytes.push(0xff);
+            bytes.extend_from_slice(&structural.get().to_le_bytes());
+        }
+    }
     bytes.extend_from_slice(&demand.byte_offset.to_le_bytes());
     bytes.extend_from_slice(&demand.transfer_width_bits.to_le_bytes());
     bytes.extend_from_slice(&demand.placement_byte_extent.to_le_bytes());

@@ -77,50 +77,79 @@
       (n_copy_pair_words (e_add (e_add stored source 8) dest 8) (- words 1) source dest))
     s))
 
-(def n_promote_cell ((s Int) (top Int) (cell Int) (young_end Int) (forward_tag Int)) Int
+(def n_forward_cell ((s Int) (top Int) (cell Int) (source_end Int) (forward_tag Int)) Int
   (let ((object Int 183) (tag_address Int 184) (from Int 185) (dest Int 186) (tag Int 188)
         (entry Int (s_mark s 44))
         (tag_slot Int (e_add (i_mov entry from cell) from 8))
         (pair_only Int (i_jz (i_load tag_slot tag from) tag 45))
         (loaded Int (i_load pair_only object cell))
-        (young_only Int (i_jlt loaded object young_end 46))
-        (unchanged Int (i_ret (s_mark young_only 45)))
+        (from_region Int (i_jlt loaded object source_end 46))
+        (unchanged Int (i_ret (s_mark from_region 45)))
         (object_tag Int (e_add (i_mov (s_mark unchanged 46) tag_address object) tag_address 8))
         (forwarded Int (i_jeq (i_load object_tag tag tag_address) tag forward_tag 47))
-        (save_dest Int (i_mov forwarded dest top))
+        (save_dest Int (i_mov (n_promotion_room forwarded top) dest top))
         (copied Int (n_copy_pair_words (i_mov save_dest from object) 4 from top))
         (record Int (i_store (i_store copied object dest) tag_address forward_tag))
         (address Int (i_load (s_mark record 47) dest object)))
     (i_ret (i_store address cell dest))))
 
-; Scan the active value stack, then the tagged cells copied into the old area.
-; Newly discovered children extend the second scan. Every possible young
-; pointer addresses initialized data because collection runs on a full area.
-; Count full areas to preserve the original cumulative allocation limit.
-(def n_collect_pairs ((s Int) (top Int) (cell Int) (young_end Int) (forward_tag Int)) Int
-  (let ((full_areas Int 181) (limit Int 188) (first_copy Int 189)
-        (budget Int (- (e_pair_heap_end) (e_pair_heap_base)))
-        (areas Int (c_check (eq (% budget (n_young_size)) 0) (/ budget (n_young_size))))
-        (count Int (e_add (s_mark s 48) full_areas 1))
-        (capacity Int (i_jeq (i_imm count limit areas) full_areas limit 3))
-        (initialized Int (i_jnz capacity top 50))
-        (initial_top Int (i_mov initialized top young_end))
-        (save Int (i_mov (s_mark initial_top 50) first_copy top))
-        (marker Int (i_imm save forward_tag -1))
-        (stack Int (i_imm marker cell (e_value_stack_base)))
+; Evacuate reachable pairs into the region starting at top. Each stack or
+; copied child cell is visited once. Label 44 forwards shared references.
+(def n_trace_pairs ((s Int) (top Int) (cell Int)) Int
+  (let ((first_copy Int 189)
+        (start Int (i_mov (s_mark s 64) first_copy top))
+        (stack Int (i_imm start cell (e_value_stack_base)))
         (stack_done Int (i_jeq (s_mark stack 51) cell 246 52))
         (stack_cell Int (i_call stack_done 44))
         (advance Int (i_jmp (e_add stack_cell cell 16) 51))
         (children Int (i_mov (s_mark advance 52) cell first_copy))
         (children_done Int (i_jeq (s_mark children 53) cell top 54))
         (child_cell Int (i_call children_done 44))
-        (next Int (i_jmp (e_add child_cell cell 16) 53))
-        (reset Int (i_imm (s_mark next 54) 248 (e_pair_heap_base))))
+        (next Int (i_jmp (e_add child_cell cell 16) 53)))
+    (i_ret (s_mark next 54))))
+
+(def n_old_middle () Int
+  (+ (n_young_end) (* 32 (/ (- (e_pair_heap_end) (n_young_end)) 64))))
+
+; Once the nursery is empty every reachable pair is in the old region. If
+; that region occupies less than half the available space, its entire live
+; closure fits in the upper half. Copy it there, then back to the old base.
+; Keeping the old base fixed leaves the entire heap available to large live
+; sets. The next scan requires growth relative to the surviving population.
+(def n_collect_old_pairs ((s Int) (top Int) (source_end Int)) Int
+  (let ((next_scan Int 179) (limit Int 188)
+        (old_base Int (n_young_end)) (growth Int (* 8 (n_young_size)))
+        (mid Int (n_old_middle))
+        (floor Int (i_imm (s_mark s 65) limit (+ old_base growth)))
+        (small Int (i_jlt floor top limit 67))
+        (recent Int (i_jlt small top next_scan 67))
+        (room Int (i_jlt (i_imm recent limit mid) top limit 66))
+        (skip Int (i_ret (s_mark room 67)))
+        (old_end Int (i_mov (s_mark skip 66) source_end top))
+        (first_pass Int (i_call (i_imm old_end top mid) 64))
+        (copy_end Int (i_mov first_pass source_end top))
+        (second_pass Int (i_call (i_imm copy_end top old_base) 64))
+        (live Int (e_add (i_mov second_pass next_scan top) next_scan (- 0 old_base)))
+        (threshold Int (e_add (i_add live next_scan top) next_scan growth)))
+    (i_ret threshold)))
+
+(def n_minor_collection ((s Int)) Int (i_call (i_call s 64) 65))
+
+; The selected storage policy accounts for a full nursery and chooses
+; when to trace the old region. Both use the same roots and forwarding.
+(def n_collect_pairs ((s Int) (top Int) (cell Int) (young_end Int) (forward_tag Int)) Int
+  (let ((walk Int (n_trace_pairs s top cell))
+        (compact Int (n_collect_old_pairs walk top young_end))
+        (initialized Int (i_jnz (n_start_refill (s_mark compact 48)) top 50))
+        (initial_top Int (i_mov initialized top young_end))
+        (marker Int (i_imm (s_mark initial_top 50) forward_tag -1))
+        (collected Int (n_evacuate_nursery marker top))
+        (reset Int (i_imm collected 248 (e_pair_heap_base))))
     (i_jmp reset 55)))
 
 (def n_pair_helpers ((s Int)) Int
   (let ((top Int 180) (cell Int 182) (young_end Int 190) (forward_tag Int 191))
-    (n_collect_pairs (n_promote_cell s top cell young_end forward_tag)
+    (n_collect_pairs (n_forward_cell s top cell young_end forward_tag)
       top cell young_end forward_tag)))
 
 ; Labels 27..39 implement the primitive kinds 7..19. The primitive body

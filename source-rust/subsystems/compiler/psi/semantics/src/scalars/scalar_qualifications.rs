@@ -219,11 +219,15 @@ fn validate_transfers(module: &TerminalModule) -> Result<(), ScalarQualification
             .structural_types
             .iter()
             .find(|ty| ty.id == primitive.structural_type)
-            .is_none_or(|ty| {
-                ty.shape
-                    != terminal_psi::StructuralTypeShape::PrimitiveScalar(
-                        primitive.value_type.scalar_type,
-                    )
+            .is_none_or(|ty| match ty.shape {
+                terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) => {
+                    carrier != primitive.value_type.scalar_type
+                }
+                // A standalone atomic cell is the home of one resident.
+                terminal_psi::StructuralTypeShape::AtomicCell(cell) => {
+                    cell.scalar_type() != primitive.value_type.scalar_type
+                }
+                _ => true,
             })
             || primitive.value_type.qualifications.is_empty()
             || qualification_domains(module, primitive.value_type.qualifications).is_none_or(
@@ -237,12 +241,91 @@ fn validate_transfers(module: &TerminalModule) -> Result<(), ScalarQualification
         {
             return malformed("primitive scalar storage lost its complete declared type");
         }
+        let atomic = module
+            .types
+            .structural_types
+            .iter()
+            .find(|ty| ty.id == primitive.structural_type)
+            .is_some_and(|ty| matches!(ty.shape, terminal_psi::StructuralTypeShape::AtomicCell(_)));
+        if atomic && !atomic_resident_admits_zero(module, primitive.value_type.qualifications)? {
+            return malformed("atomic resident domain does not admit the cell's initial zero");
+        }
     }
     for machine in &module.machines {
         validate_machine_transfers(module, machine)
             .map_err(|error| error.in_machine(machine.id))?;
     }
     Ok(())
+}
+
+/// A raw field default has no qualified SSA value. Its declared predicates
+/// belong to the owner (verified by `validate_field_types`), but its scalar
+/// representation and every route needed to issue the membership are immediate.
+fn validate_pending_scalar(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    field: semantic_vocabulary::StructuralFieldId,
+    operand: &ValueDeclaration,
+    zero_values: &[ValueId],
+) -> Result<(), ScalarQualificationError> {
+    let set = field_qualifications(module, field);
+    let domains = qualification_domains(module, set).ok_or(
+        ScalarQualificationError::MalformedStructuralFoundation(
+            "raw zero field has an absent domain set",
+        ),
+    )?;
+    if domains.is_empty()
+        || !operand.qualifications.is_empty()
+        || zero_values.binary_search(&operand.id).is_err()
+    {
+        return malformed("a qualified mutable default must store an unqualified zero");
+    }
+    let destination = ValueDeclaration {
+        qualifications: set,
+        ..*operand
+    };
+    check_successor_prerequisites(module, operand, &destination, |_| false)?;
+    for id in domains {
+        let domain = scalar_domain(module, *id).ok_or(
+            ScalarQualificationError::MalformedStructuralFoundation(
+                "raw zero field has an absent scalar domain",
+            ),
+        )?;
+        if domain
+            .establishment_routes
+            .as_deref()
+            .is_some_and(|routes| {
+                !machine.declaration.as_ref().is_some_and(|declaration| {
+                    routes
+                        .iter()
+                        .any(|route| issuer_route_authorizes(module, machine, declaration, route))
+                })
+            })
+        {
+            return malformed("a qualified mutable default has no authorized establishment route");
+        }
+    }
+    Ok(())
+}
+
+fn scalar_zero_values(machine: &TerminalMachine) -> Vec<ValueId> {
+    use semantic_vocabulary::{IeeeFloatValue, IntegerValue};
+    use terminal_psi::OperationKind;
+    let mut zeros: Vec<_> = machine
+        .operations()
+        .filter_map(|operation| match operation.kind {
+            OperationKind::BooleanConstant { value: false }
+            | OperationKind::IntegerConstant {
+                value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
+            }
+            | OperationKind::IeeeFloatConstant {
+                value: IeeeFloatValue::Binary32(0) | IeeeFloatValue::Binary64(0),
+            } => operation.result.scalar_ref().map(|result| result.id),
+            _ => None,
+        })
+        .collect();
+    zeros.sort_unstable();
+    zeros
 }
 
 /// The scalar declarations, payload bindings, returns, arguments and
@@ -253,6 +336,7 @@ fn validate_machine_transfers(
 ) -> Result<(), ScalarQualificationError> {
     use terminal_psi::{OperationKind, TargetMachineCallable};
     let declared = ScalarValues::new(machine)?;
+    let zero_values = std::cell::OnceCell::new();
     for declaration in values(machine)
         .chain(machine.result.scalar_ref())
         .chain(&machine.erased_scalar_formals)
@@ -380,6 +464,12 @@ fn validate_machine_transfers(
                         module.types.structural_types.iter(),
                         result.structural_type,
                         |ty| {
+                            // A resident domain was held to admit zero with
+                            // its cell's type (`atomic_resident_admits_zero`).
+                            if matches!(ty.shape, terminal_psi::StructuralTypeShape::AtomicCell(_))
+                            {
+                                return true;
+                            }
                             qualification_domains(module, primitive_qualifications(module, ty.id))
                                 .is_some_and(|domains| {
                                     domains.iter().all(|id| {
@@ -512,8 +602,20 @@ fn validate_machine_transfers(
                 OperationKind::EstablishRecord { fields }
                 | OperationKind::EstablishStructuralCase { fields, .. } => {
                     for field in fields {
-                        if let terminal_psi::RecordFieldValue::Scalar { value, .. } = field.value {
-                            check_write(field.field, value)?;
+                        match field.value {
+                            terminal_psi::RecordFieldValue::Scalar { value, .. } => {
+                                check_write(field.field, value)?
+                            }
+                            terminal_psi::RecordFieldValue::PendingScalar { value } => {
+                                validate_pending_scalar(
+                                    module,
+                                    machine,
+                                    field.field,
+                                    declared.get(value)?,
+                                    zero_values.get_or_init(|| scalar_zero_values(machine)),
+                                )?
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -536,6 +638,14 @@ fn validate_machine_transfers(
                     return malformed(
                         "scalar storage write does not preserve its complete declared type",
                     );
+                }
+                OperationKind::AtomicAccess {
+                    place, path, event, ..
+                } => {
+                    validate_atomic_resident(
+                        module, machine, &declared, operation, *place, path, event,
+                    )?;
+                    continue;
                 }
                 _ => {}
             }
@@ -675,6 +785,28 @@ fn validate_field_types(module: &TerminalModule) -> Result<(), ScalarQualificati
                     || row.value_type.qualifications.is_empty()
                 {
                     return malformed("scalar field qualification changes its declared carrier");
+                }
+                // An atomic field's resident domains are kept by each atomic
+                // event (`validate_atomic_resident`), never by its owner's
+                // `requires`: the cell is not a scalar its owner observes.
+                if field.field_type.atomic_cell_type().is_some() {
+                    for id in qualification_domains(module, row.value_type.qualifications).ok_or(
+                        ScalarQualificationError::MalformedStructuralFoundation(
+                            "atomic field names an absent qualification set",
+                        ),
+                    )? {
+                        if scalar_domain(module, *id)
+                            .is_none_or(|domain| domain.carrier != row.value_type.scalar_type)
+                        {
+                            return malformed("atomic field lost its same-carrier domain");
+                        }
+                    }
+                    if !atomic_resident_admits_zero(module, row.value_type.qualifications)? {
+                        return malformed(
+                            "atomic resident domain does not admit the cell's initial zero",
+                        );
+                    }
+                    continue;
                 }
                 for id in qualification_domains(module, row.value_type.qualifications).ok_or(
                     ScalarQualificationError::MalformedStructuralFoundation(
@@ -1194,6 +1326,176 @@ fn storage_qualification_domains(
         return Ok(Vec::new());
     }
     map_structural_to_scalar_domains(module, tip.id, carrier, &selected)
+}
+
+/// Whether every domain in `set`'s closure holds of zero, which every
+/// atomic cell starts at.
+fn atomic_resident_admits_zero(
+    module: &TerminalModule,
+    set: ScalarQualificationSetId,
+) -> Result<bool, ScalarQualificationError> {
+    let all = &module.types.scalar_qualifications.domains;
+    for id in qualification_domains(module, set).ok_or(
+        ScalarQualificationError::MalformedStructuralFoundation(
+            "atomic resident names an absent qualification set",
+        ),
+    )? {
+        let closure = scalar_domain(module, *id)
+            .and_then(|domain| domain.required_domain_closure(all))
+            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                "atomic resident names an absent domain",
+            ))?;
+        if !closure
+            .iter()
+            .all(|domain| crate::scalar_domain_admits_zero(domain))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The complete resident type of the atomic cell at `place`/`path`: an
+/// atomic field's qualification row, or a standalone cell's primitive row.
+fn atomic_resident_domains(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    place: semantic_vocabulary::PlaceId,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> Result<Vec<ScalarDomainId>, ScalarQualificationError> {
+    let root = machine.structural_place_type(place).ok_or(
+        ScalarQualificationError::MalformedStructuralFoundation(
+            "atomic location has no declared root",
+        ),
+    )?;
+    let set = if let Some(field) =
+        crate::runtime_structural_field(module.types.structural_types.iter(), root, path)
+    {
+        field_qualifications(module, field.id)
+    } else {
+        let tip =
+            crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)
+                .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                    "atomic location has no declared cell",
+                ))?;
+        primitive_qualifications(module, tip.id)
+    };
+    Ok(qualification_domains(module, set)
+        .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+            "atomic resident names an absent qualification set",
+        ))?
+        .to_vec())
+}
+
+/// An atomic cell holds only its resident type (concurrency.md, "Atomic
+/// operations"). Every value an event installs or compares and every
+/// resident it observes has that exact type; a read-modify-write operand is
+/// a bare carrier. A read-modify-write installs `prior op operand`, which no
+/// value names, so a cell whose domains carry predicates or routes requires
+/// that value computed from the observed prior and established into the
+/// resident's domains, which is how its membership is proved for every
+/// prior the cell can hold.
+fn validate_atomic_resident(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    declared: &ScalarValues<'_>,
+    operation: &terminal_psi::Operation,
+    place: semantic_vocabulary::PlaceId,
+    path: &[terminal_psi::StructuralPathSegment],
+    event: &terminal_psi::AtomicAccessEvent,
+) -> Result<(), ScalarQualificationError> {
+    use terminal_psi::{AtomicAccessEvent, AtomicReadModifyWrite as Update, OperationKind};
+    let resident = atomic_resident_domains(module, machine, place, path)?;
+    let domains_of = |value: ValueId| {
+        qualification_domains(module, declared.get(value)?.qualifications).ok_or(
+            ScalarQualificationError::MalformedStructuralFoundation(
+                "atomic operand names an absent qualification set",
+            ),
+        )
+    };
+    let update = match event {
+        AtomicAccessEvent::ReadModifyWrite {
+            operation, operand, ..
+        } => {
+            if !domains_of(*operand)?.is_empty() {
+                return malformed("atomic update operand is not a bare carrier");
+            }
+            Some((*operation, *operand))
+        }
+        _ => {
+            for operand in event.operands() {
+                if domains_of(operand)? != resident.as_slice() {
+                    return malformed("atomic operand does not have the cell's resident type");
+                }
+            }
+            None
+        }
+    };
+    if let Some(result) = operation.result.scalar_ref()
+        && domains_of(result.id)? != resident.as_slice()
+    {
+        return malformed("atomic observation does not have the cell's resident type");
+    }
+    let Some((update, operand)) = update else {
+        return Ok(());
+    };
+    let restricted = resident.iter().try_fold(false, |restricted, id| {
+        let closure = scalar_domain(module, *id)
+            .and_then(|domain| {
+                domain.required_domain_closure(&module.types.scalar_qualifications.domains)
+            })
+            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                "atomic resident names an absent domain",
+            ))?;
+        Ok::<_, ScalarQualificationError>(
+            restricted
+                || closure.iter().any(|domain| {
+                    domain.predicate.is_some() || domain.establishment_routes.is_some()
+                }),
+        )
+    })?;
+    if !restricted {
+        return Ok(());
+    }
+    let Some(prior) = operation.result.scalar_ref().map(|result| result.id) else {
+        return malformed("restricted atomic update does not observe its prior");
+    };
+    let installed = machine.operations().find_map(|candidate| {
+        let computes = match (update, &candidate.kind) {
+            (Update::FetchAdd, OperationKind::WrappingIntegerAdd { left, right })
+            | (Update::FetchSub, OperationKind::WrappingIntegerSubtract { left, right })
+            | (Update::FetchAnd, OperationKind::IntegerBitwiseAnd { left, right })
+            | (Update::FetchOr, OperationKind::IntegerBitwiseOr { left, right })
+            | (Update::FetchXor, OperationKind::IntegerBitwiseXor { left, right }) => {
+                *left == prior && *right == operand
+            }
+            _ => false,
+        };
+        computes
+            .then(|| candidate.result.scalar_ref().map(|result| result.id))
+            .flatten()
+    });
+    let established = installed.is_some_and(|installed| {
+        module
+            .types
+            .scalar_qualifications
+            .coercions
+            .iter()
+            .any(|coercion| {
+                coercion.machine == machine.id
+                    && coercion.source == installed
+                    && declared.get(coercion.destination).is_ok_and(|destination| {
+                        qualification_domains(module, destination.qualifications)
+                            == Some(resident.as_slice())
+                    })
+            })
+    });
+    if !established {
+        return malformed(
+            "restricted atomic update does not establish its installed resident's domains",
+        );
+    }
+    Ok(())
 }
 
 fn storage_type_qualifications(

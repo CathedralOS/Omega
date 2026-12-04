@@ -733,6 +733,7 @@ impl<'a> Lowering<'a> {
                 }))
             }
             ExpressionKind::Record {
+                mutable_omission,
                 fields,
                 erased,
                 package_witnesses,
@@ -742,6 +743,7 @@ impl<'a> Lowering<'a> {
                     fields,
                     erased,
                     package_witnesses,
+                    *mutable_omission,
                     expression.source
                 ));
                 Ok(Reached::Value(Located {
@@ -753,6 +755,7 @@ impl<'a> Lowering<'a> {
                 }))
             }
             ExpressionKind::Case {
+                mutable_omission,
                 case,
                 fields,
                 erased,
@@ -762,6 +765,7 @@ impl<'a> Lowering<'a> {
                     *case,
                     fields,
                     erased,
+                    *mutable_omission,
                     expression.source
                 ));
                 Ok(Reached::Value(Located {

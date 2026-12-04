@@ -47,7 +47,7 @@ ArmDeliver satisfies SelectedDeliver {
 }
 
 
-machine probe(input: u64) -> u64 requires input < 6 { SelectedDeliver::deliver(input) }
+machine probe(input: u64) -> u64 crashes? Trap requires input < 6 { SelectedDeliver::deliver(input) }
 machine main() crashes? Trap {
     let observed: u64 = probe(3);
     let zero: u64 = probe(0);

@@ -40,6 +40,7 @@ machine append_exit(
     destination: |map|::CellId
 )
 requires command.length <= 8
+terminates?
 {
     transition room.exit_count {
         0 -> append_exit_slot_0(room, command, direction, destination),
@@ -56,6 +57,7 @@ requires command.length <= 8
         destination: |map|::CellId
     )
     requires command.length <= 8
+    terminates?
     {
         |buffer|::exit_command_set(@mutable room.exits[0].command, command);
         room.exits[0].direction = direction;
@@ -70,6 +72,7 @@ requires command.length <= 8
         destination: |map|::CellId
     )
     requires command.length <= 8
+    terminates?
     {
         |buffer|::exit_command_set(@mutable room.exits[1].command, command);
         room.exits[1].direction = direction;
@@ -84,6 +87,7 @@ requires command.length <= 8
         destination: |map|::CellId
     )
     requires command.length <= 8
+    terminates?
     {
         |buffer|::exit_command_set(@mutable room.exits[2].command, command);
         room.exits[2].direction = direction;
@@ -98,6 +102,7 @@ requires command.length <= 8
         destination: |map|::CellId
     )
     requires command.length <= 8
+    terminates?
     {
         |buffer|::exit_command_set(@mutable room.exits[3].command, command);
         room.exits[3].direction = direction;

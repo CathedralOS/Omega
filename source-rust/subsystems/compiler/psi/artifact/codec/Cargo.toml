@@ -7,7 +7,7 @@ version.workspace = true
 
 [lib]
 name = "terminal_codec"
-path = "src/lib.rs"
+path = "lib.rs"
 
 [dependencies]
 psi-publication-records = { path = "../publication" }

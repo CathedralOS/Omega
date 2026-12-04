@@ -1,0 +1,34 @@
+use {omega}/language/core/layout.omg;
+
+public data Header [copy] {
+    #1 mode: u3;
+    #2 channel: u5;
+    #3 marker: u8;
+}
+
+WireHeader satisfies |layout|::FixedLayout<Header> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 1 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::Bits { container: 0, container_width: 8, destination_lsb: 5, source_lsb: 1, width: 2 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::Bits { container: 0, container_width: 8, destination_lsb: 0, source_lsb: 0, width: 5 } };
+        entries[3] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::Bits { container: 0, container_width: 8, destination_lsb: 7, source_lsb: 0, width: 1 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 4, size_fixed: 2, size_is_dynamic: false, align: 1 }
+    }
+}
+
+public machine main() crashes? Trap {
+    let mutable header: |layout|::LayoutStorage<Header, WireHeader>;
+    header.marker = 166u8;
+    header.mode = 5u3;
+    header.channel = 27u5;
+    let first: bool = header.mode == 5u3 && header.channel == 27u5;
+    header.mode = 2u3;
+    let bytes: @[u8; 2] = @header as @[u8; 2];
+    transition first && header.mode == 2u3 && header.channel == 27u5 && header.marker == 166u8
+            && bytes[0] == 59u8 && bytes[1] == 166u8 {
+        true -> done(), false -> bad(),
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

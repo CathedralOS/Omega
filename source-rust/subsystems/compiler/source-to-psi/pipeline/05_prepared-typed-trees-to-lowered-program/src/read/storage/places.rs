@@ -62,6 +62,7 @@ pub(in crate::read) fn storage_identity_for_inputs(
 /// and each case with its payload fields, in declaration order, beside the
 /// `RecordType` row of the same identity. Only the reader holds symbols; the
 /// body holds positions.
+#[derive(Clone)]
 #[cfg_attr(test, derive(Default))]
 pub(in crate::read) struct RecordSource {
     /// Symbolic array lengths name inputs of this checking machine. Closed

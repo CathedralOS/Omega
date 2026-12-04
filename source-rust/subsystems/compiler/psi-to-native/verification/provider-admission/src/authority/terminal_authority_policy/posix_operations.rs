@@ -153,6 +153,7 @@ fn reviewed_import(
             (b"___ulock_wait", &[]),
             (b"___ulock_wake", &[]),
             (b"_sysconf", &[]),
+            (b"_sysctlbyname", &[]),
         ];
         let mut imports = Vec::with_capacity(operations.len() * 2 + 2);
         for target in [MacosArm64, MacosX64] {
@@ -404,6 +405,7 @@ mod tests {
             b"___ulock_wait",
             b"___ulock_wake",
             b"_sysconf",
+            b"_sysctlbyname",
         ] {
             let import = darwin(b"/usr/lib/libSystem.B.dylib", symbol, 2);
             let row = mechanism_row(import.into()).unwrap();

@@ -214,7 +214,9 @@ fn contract_with_custody(
     layout_custody: WholeFunctionExitLayoutCustody,
 ) -> WholeFunctionExitContract {
     WholeFunctionExitContract {
-        post_allocation_machine: post_allocation_machine::test_support::placeholder_plan(),
+        post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
+            machine_code::test_support::placeholder_machine(),
+        ),
         register_environment: register_model::TargetRegisterEnvironmentIdentity::from_bytes(
             [4; 32],
         ),
@@ -265,9 +267,9 @@ fn a_linux_exit_abi_cannot_authorize_a_windows_exit_on_the_same_register_model()
 
 #[test]
 fn layout_custody_and_frame_disposition_distinguish_contracts() {
-    let baseline = contract_with_custody(WholeFunctionExitLayoutCustody::BaselineNearLayoutV1);
+    let baseline = contract_with_custody(WholeFunctionExitLayoutCustody::default());
     let mut relaxed = baseline.clone();
-    relaxed.layout_custody = WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8V1;
+    relaxed.layout_custody.relax_conditional_branches = true;
     let mut other_layout = relaxed.clone();
     Arc::make_mut(&mut other_layout.resolved_layout).target = NativeTarget::windows_x64();
     let layout = crate::test_plans::frame_plan();

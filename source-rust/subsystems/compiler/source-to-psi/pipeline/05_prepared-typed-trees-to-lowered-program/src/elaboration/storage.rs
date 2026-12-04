@@ -118,7 +118,8 @@ pub(super) fn finish_storage(
                 QualificationViolation::Block { machine, block } => {
                     (machine, Construct::Block(block), None)
                 }
-                QualificationViolation::Establishment(denied) => (
+                QualificationViolation::Establishment(denied)
+                | QualificationViolation::FreshContent(denied) => (
                     denied.machine,
                     Construct::Edge(denied.edge),
                     sources
@@ -255,7 +256,7 @@ fn storage_plan(
                     .and_then(|source| source.operations.get(operation))
                     .and_then(|origin| origin.span()),
                 detail: if linear {
-                    "whole-value replacement cannot implicitly discard a linear value"
+                    terminal_semantics::plain_affine::Error::linear_replacement_message()
                 } else {
                     "replacement input does not have the checked discardability required by this store"
                 }.into(),

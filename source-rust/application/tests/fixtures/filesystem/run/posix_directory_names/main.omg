@@ -1,23 +1,23 @@
 use filesystem.omg as fs;
 use filesystem_host.omg as paths;
 use posix_filesystem_adapter.omg as adapter;
-machine count(path: @[u8] in |paths|::Path) -> i64 {
+machine count(path: @[u8] in |paths|::Path) -> i64 terminates? {
     let mutable context: |adapter|::PosixFilesystem;
     let out: |fs|::IoResult = |adapter|::posix_filesystem_read_dir_count(@mutable context, path);
     transition out { |fs|::IoResult::Ok { count } -> small(count), |fs|::IoResult::Error { kind } -> (-1) }
     machine small(count: u64) -> i64 { transition count < 10 { true -> (count as i64), false -> (-2) } }
 }
-machine empty(path: @[u8] in |paths|::Path) -> i64 {
+machine empty(path: @[u8] in |paths|::Path) -> i64 terminates? {
     let mutable context: |adapter|::PosixFilesystem;
     let out: |fs|::EmptyResult = |adapter|::posix_filesystem_read_dir_is_empty(@mutable context, path);
     transition out { |fs|::EmptyResult::Empty -> 1, |fs|::EmptyResult::NonEmpty -> 0, _ -> (-1) }
 }
-machine indexed(path: @[u8] in |paths|::Path, n: u64) -> i64 {
+machine indexed(path: @[u8] in |paths|::Path, n: u64) -> i64 terminates? {
     let mutable context: |adapter|::PosixFilesystem;
     let out: |fs|::DirEntryResult = |adapter|::posix_filesystem_read_dir_nth(@mutable context, path, n);
     transition out { |fs|::DirEntryResult::Ok { entry } -> (entry.name[0] as i64), |fs|::DirEntryResult::End -> 0, _ -> (-1) }
 }
-machine main() crashes? Trap {
+machine main() crashes? Trap terminates? {
     let missing: i64 = count("a" as + |paths|::Path);
     let mixed: i64 = count("batches" as + |paths|::Path);
     let late: i64 = count("io" as + |paths|::Path);

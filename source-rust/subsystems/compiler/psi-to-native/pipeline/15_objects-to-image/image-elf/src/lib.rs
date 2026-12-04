@@ -30,6 +30,7 @@ share one canonical encoder for `.dynstr`, `.dynsym`, `.hash`, and version
 requirements.
 */
 
+#[path = "shared_component/shared_component.rs"]
 mod shared_component;
 pub use shared_component::{
     ElfComponentExport, ElfForeignSharedLibraryEmissionError, ElfForeignSharedLibraryImage,
@@ -98,6 +99,7 @@ mod entry_symbol {
 }
 
 mod imports;
+#[path = "static_executable/static_executable.rs"]
 mod static_executable;
 
 pub use dynamic_executable::{

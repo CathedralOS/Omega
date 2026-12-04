@@ -1,0 +1,238 @@
+// Capture the original descriptor before evaluating the start and then the end.
+// Its own private two-word cell also holds the pending start across end emission.
+// No endpoint is evaluated twice and no call parameter is overwritten early.
+machine OmegaScalarCompiler::emit_slice_subrange(@mutable self, expression: i32) -> i32 {
+    let range: OmegaSliceSubrange = self.slice_subranges[expression];
+    let cell: i32 = self.cell_address(49152 + expression);
+    transition range.backing {
+        OmegaSliceBacking::Descriptor{slot} -> incoming(range, cell, slot)
+        OmegaSliceBacking::Array{place, extent} -> array(range, cell, place, extent)
+    }
+    machine incoming(range: OmegaSliceSubrange, cell: i32, slot: i32) {
+        transition (self.emit_value_load(slot) == 1) && (self.emit_value_store(49152 + expression) == 1) {
+            true -> start(range, cell)
+            _ -> return 0
+        }
+    }
+    machine array(range: OmegaSliceSubrange, cell: i32, place: i32, count: i32) {
+        transition (self.emit_place_address(place) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.tape.emit_imm(0, count, 0) == 1) && (self.emit_cell_address(1, cell + 8) == 1) &&
+            (self.tape.emit_rr(11, 1, 0) == 1) { true -> start(range, cell) _ -> return 0 }
+    }
+    machine start(range: OmegaSliceSubrange, cell: i32) {
+        transition range.start < 0 {
+            true -> zero_start(range, cell)
+            _ -> explicit_start(range, cell)
+        }
+    }
+    machine zero_start(range: OmegaSliceSubrange, cell: i32) {
+        transition self.tape.emit_imm(0, 0, 0) { 1 -> end_kind(range, cell) _ -> return 0 }
+    }
+    machine explicit_start(range: OmegaSliceSubrange, cell: i32) {
+        transition self.emit_value(range.start) { 1 -> end_kind(range, cell) _ -> return 0 }
+    }
+    machine end_kind(range: OmegaSliceSubrange, cell: i32) {
+        transition range.end < 0 { true -> omitted_end(cell) _ -> save_start(range, cell) }
+    }
+    machine omitted_end(cell: i32) {
+        transition (self.tape.emit_rr(2, 2, 0) == 1) && (self.emit_slice_subrange_pointer(cell, self.cell_types[49152 + expression]) == 1) &&
+            (self.emit_cell_address(0, cell + 8) == 1) && (self.tape.emit_rr(10, 0, 0) == 1) &&
+            (self.tape.emit_rr(4, 0, 2) == 1) {
+            true -> finish(cell)
+            _ -> return 0
+        }
+    }
+    machine save_start(range: OmegaSliceSubrange, cell: i32) {
+        transition (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_slice_subrange_pointer(cell, self.cell_types[49152 + expression]) == 1) && (self.emit_value(range.end) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(10, 1, 1) == 1) &&
+            (self.tape.emit_rr(4, 0, 1) == 1) {
+            true -> finish(cell)
+            _ -> return 0
+        }
+    }
+    machine finish(cell: i32) {
+        return (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+}
+
+// r0 holds the checked start and is replaced by the captured pointer plus start.
+// r2 is preserved for the omitted-end case's captured length subtraction.
+machine OmegaScalarCompiler::emit_slice_subrange_pointer(@mutable self, cell: i32, kind: i32) -> i32 {
+    return (self.emit_slice_offset(0, kind) == 1) &&
+        (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(10, 1, 1) == 1) &&
+        (self.tape.emit_rr(3, 0, 1) == 1) && (self.emit_cell_address(1, cell) == 1) &&
+        (self.tape.emit_rr(11, 1, 0) == 1);
+}
+
+// The two-word descriptor is staged and copied across every call like other
+// compound arguments. Its address is private to this expression. The first
+// word points into the original array and the second holds the live length.
+machine OmegaScalarCompiler::emit_slice_range(@mutable self, expression: i32) -> i32 {
+    let range: OmegaSliceRange = self.slice_ranges[expression];
+    let cell: i32 = self.cell_address(49152 + expression);
+    let stride: i32 = self.slice_element_stride(self.cell_types[49152 + expression]);
+    return (stride >= 0) && (self.emit_place_address(range.collection) == 1) &&
+        (self.tape.emit_imm(1, range.start * stride, 0) == 1) && (self.tape.emit_rr(3, 0, 1) == 1) &&
+        (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+        (self.tape.emit_imm(0, range.length, 0) == 1) &&
+        (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+        (self.emit_cell_address(0, cell) == 1);
+}
+
+// Only names from this invocation establish a relation. A parameter with
+// the same spelling in another machine or a pattern binding cannot supply it.
+machine OmegaScalarCompiler::emit_slice_read(@mutable self, expression: i32) -> i32 {
+    let slot: i32 = self.value_payloads[expression];
+    let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[self.parser.expressions[expression].payload0];
+    return (self.emit_slice_address(slot, row.index) == 1) &&
+        (self.emit_slice_element(omega_slice_element(self.view_cell_type(slot))) == 1);
+}
+
+machine OmegaScalarCompiler::emit_slice_address(@mutable self, slot: i32, index: i32) -> i32 {
+    return (self.emit_value(index) == 1) && (self.emit_slice_offset(0, self.view_cell_type(slot)) == 1) &&
+        (self.tape.emit_rr(2, 2, 0) == 1) && (self.emit_value_load(slot) == 1) && (self.tape.emit_rr(10, 0, 0) == 1) &&
+        (self.tape.emit_rr(3, 0, 2) == 1);
+}
+
+// An aggregate value travels by its storage address until copied into its destination.
+machine OmegaScalarCompiler::emit_slice_element(@mutable self, element: i32) -> i32 {
+    transition element >= 100000 {
+        true -> return 1
+        _ -> return self.tape.emit_rr(omega_scalar_load_opcode(element), 0, 0)
+    }
+}
+
+// A quoted value is a shared view of bytes owned by the executable image.
+// A caller can copy the descriptor; no invocation owns or initializes the bytes.
+// Write one jumped-over literal span before this unit's machine bodies. Pointer
+// and length are eight-byte Alpha words inside the immutable image itself.
+machine OmegaScalarCompiler::emit_quoted_image(@mutable self, source: @[u8]) -> i32 {
+    transition true { true -> measure(0, 0) }
+    machine measure(index: i32, size: i32) {
+        transition index < self.parser.expression_count {
+            true -> measure_row(index, size, self.parser.expressions[index])
+            _ -> reserve(size)
+        }
+    }
+    machine measure_row(index: i32, size: i32, row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::String -> measure(index + 1, size + 16 + row.payload2)
+            _ -> measure(index + 1, size)
+        }
+    }
+    machine reserve(size: i32) {
+        transition size == 0 {
+            true -> return 1
+            _ -> space(size)
+        }
+    }
+    machine space(size: i32) {
+        transition self.tape.begin_literal_span(size) {
+            1 -> field(0, self.tape.length + size)
+            _ -> return 0
+        }
+    }
+    machine field(index: i32, end: i32) {
+        transition index < self.parser.expression_count {
+            true -> literal(index, end, self.parser.expressions[index])
+            _ -> finish(end)
+        }
+    }
+    machine literal(index: i32, end: i32, row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::String -> descriptor(index, end, row)
+            _ -> field(index + 1, end)
+        }
+    }
+    machine descriptor(index: i32, end: i32, row: OmegaExpressionSyntax) {
+        self.value_payloads[index] = self.tape.length;
+        let bytes: i32 = self.tape.length + 16;
+        self.tape.write_reserved_address(bytes);
+        self.tape.write_reserved_address(row.payload2);
+        transition true { true -> body(index, end, row.payload0 + 1, row.payload1 - 1, bytes + row.payload2) }
+    }
+    machine body(index: i32, end: i32, cursor: i32, limit: i32, target: i32) {
+        transition cursor < limit {
+            true -> byte(index, end, cursor, limit, target)
+            _ -> done(index, end, cursor, limit, target)
+        }
+    }
+    machine byte(index: i32, end: i32, cursor: i32, limit: i32, target: i32) {
+        transition (self.tape.length < target) && (target <= end) {
+            true -> symbol(index, end, cursor, limit, target)
+            _ -> return self.tape.fail_internal(cursor)
+        }
+    }
+    machine symbol(index: i32, end: i32, cursor: i32, limit: i32, target: i32) {
+        transition source[cursor] {
+            92 -> escape(index, end, cursor, limit, target)
+            _ -> write(index, end, cursor + 1, limit, target, source[cursor])
+        }
+    }
+    machine escape(index: i32, end: i32, cursor: i32, limit: i32, target: i32) {
+        transition cursor + 1 < limit {
+            true -> escaped(index, end, cursor + 1, limit, target, source[cursor + 1])
+            _ -> return self.tape.fail_internal(cursor)
+        }
+    }
+    machine escaped(index: i32, end: i32, code: i32, limit: i32, target: i32, value: i32) {
+        transition value {
+            110 -> write(index, end, code + 1, limit, target, 10)
+            114 -> write(index, end, code + 1, limit, target, 13)
+            116 -> write(index, end, code + 1, limit, target, 9)
+            48 -> write(index, end, code + 1, limit, target, 0)
+            34 -> write(index, end, code + 1, limit, target, 34)
+            92 -> write(index, end, code + 1, limit, target, 92)
+            120 -> hex(index, end, code, limit, target)
+            _ -> return self.tape.fail_internal(code)
+        }
+    }
+    machine hex(index: i32, end: i32, code: i32, limit: i32, target: i32) {
+        transition code + 2 < limit {
+            true -> digits(index, end, code, limit, target,
+                omega_hex_value(source[code + 1]), omega_hex_value(source[code + 2]))
+            _ -> return self.tape.fail_internal(code)
+        }
+    }
+    machine digits(index: i32, end: i32, code: i32, limit: i32, target: i32, high: i32, low: i32) {
+        transition (high >= 0) && (low >= 0) {
+            true -> write(index, end, code + 3, limit, target, high * 16 + low)
+            _ -> return self.tape.fail_internal(code)
+        }
+    }
+    machine write(index: i32, end: i32, next: i32, limit: i32, target: i32, value: i32) {
+        self.tape.write_reserved_byte(value);
+        transition true { true -> body(index, end, next, limit, target) }
+    }
+    machine done(index: i32, end: i32, cursor: i32, limit: i32, target: i32) {
+        transition (cursor == limit) && (self.tape.length == target) {
+            true -> field(index + 1, end)
+            _ -> return self.tape.fail_internal(cursor)
+        }
+    }
+    machine finish(end: i32) {
+        transition self.tape.length == end { true -> return 1 _ -> return self.tape.fail_internal(end) }
+    }
+}
+
+machine OmegaScalarCompiler::slice_element_stride(@mutable self, kind: i32) -> i32 {
+    let element: i32 = omega_slice_element(kind);
+    transition element >= 100000 {
+        true -> return self.record_layout_size(element - 100000, -1)
+        _ -> scalar(element)
+    }
+    machine scalar(element: i32) {
+        transition element > 0 { true -> return omega_scalar_stride(element) _ -> return -1 }
+    }
+}
+
+machine OmegaScalarCompiler::emit_slice_offset(@mutable self, register: i32, kind: i32) -> i32 {
+    let stride: i32 = self.slice_element_stride(kind);
+    transition stride == 1 { true -> return 1 _ -> scale(stride) }
+    machine scale(stride: i32) {
+        return (stride >= 0) && (self.tape.emit_imm(1, stride, 0) == 1) && (self.tape.emit_rr(5, register, 1) == 1);
+    }
+}

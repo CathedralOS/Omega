@@ -4,6 +4,9 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[lib]
+path = "src/verify_published_objects.rs"
+
 [dependencies]
 function-identity = { path = "../../representations/function-identity" }
 selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "../../pipeline/06_selected-instructions-to-selected-instructions" }

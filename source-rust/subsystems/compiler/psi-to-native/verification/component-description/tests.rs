@@ -3,8 +3,8 @@
 use super::*;
 use crate::inventory::derive_component_inventory;
 use crate::records::{
-    ComponentDescription, ComponentEntry, ComponentEntryKind, DescriptionFrontier, EntryEvidence,
-    ExportSurface, InstallationObligation, ObligationKind,
+    ComponentDescription, ComponentEntry, ComponentEntryKind, DescriptionDecodeRejection,
+    DescriptionFrontier, EntryEvidence, ExportSurface, InstallationObligation, ObligationKind,
 };
 use crate::retained_plan::ProviderPlanInput;
 use std::collections::BTreeSet;
@@ -239,5 +239,56 @@ fn assumption_rows_bind_the_review_to_verified_description_bytes() {
     assert_ne!(
         rows[&assumption],
         changed.assumption_rows().unwrap()[&assumption]
+    );
+}
+
+#[test]
+fn component_description_and_provider_plan_byte_bounds_admit_above_8mib_and_refuse_above_64mib() {
+    let (mut description, artifact) =
+        decode_component_description_with_artifact(&provider_free_component()).unwrap();
+    let over_8mib = 9 * 1024 * 1024;
+    let over_64mib = crate::records::MAX_COMPONENT_DESCRIPTION_BYTES + 1;
+
+    description.artifact_bytes = vec![0u8; over_8mib];
+    let encoded_9mib = encode_component_description_checked(&description)
+        .expect("a 9 MiB component description fits within the 64 MiB bound");
+    assert!(encoded_9mib.len() > over_8mib);
+    assert!(matches!(
+        decode_component_description_with_artifact(&encoded_9mib),
+        Err(DescriptionDecodeRejection::Corrupt(_))
+    ));
+
+    let oversized_plan = vec![0u8; over_8mib];
+    assert_eq!(
+        ProviderPlanInput::read(&oversized_plan, &content_identity(&oversized_plan)).unwrap_err(),
+        "unknown provider plan input schema"
+    );
+
+    description.artifact_bytes = vec![0u8; over_64mib];
+    assert!(matches!(
+        encode_component_description_checked(&description),
+        Err(DescribeError::BoundExceeded("byte length"))
+    ));
+    let oversized_encoded = encode_component_description(&description);
+    assert!(matches!(
+        decode_component_description_with_artifact(&oversized_encoded),
+        Err(DescriptionDecodeRejection::RosterBoundExceeded(
+            "description byte length"
+        ))
+    ));
+    let request = ComponentVerificationRequest {
+        expected_subject: artifact.view().identity(),
+        accepted_schemas: BTreeSet::from([COMPONENT_DESCRIPTION_SCHEMA_V3]),
+        accepted_assumptions: AcceptedComponentAssumptions::Exact(BTreeSet::new()),
+    };
+    assert!(matches!(
+        verify_component(&oversized_encoded, &request),
+        Err(ComponentVerificationRejection::Corrupt(
+            DescriptionDecodeRejection::RosterBoundExceeded("description byte length")
+        ))
+    ));
+    assert_eq!(
+        ProviderPlanInput::read(&oversized_encoded, &[0u8; 32]).unwrap_err(),
+        "provider plan input differs from its complete commitment"
     );
 }

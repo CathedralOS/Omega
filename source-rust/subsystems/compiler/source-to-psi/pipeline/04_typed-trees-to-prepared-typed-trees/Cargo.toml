@@ -10,7 +10,11 @@ autobenches = false
 [features]
 test-support = ["prepared-source/test-support"]
 
+[lib]
+path = "src/preparation.rs"
+
 [dependencies]
+application-identity = { path = "../../../psi/identities/applications" }
 prepared-source = { path = "../../representations/prepared-source" }
 prepared-source-issuer = { path = "../../representations/prepared-source/issuer" }
 source-admission = { path = "../../representations/source-files/custody" }
@@ -29,5 +33,4 @@ symbols = { path = "../../../foundation/declaration-identity" }
 # The unit tests take prepared trees back to compare them (`into_inner`).
 prepared-source = { path = "../../representations/prepared-source", features = ["test-support"] }
 source-symbol-table = { path = "../../representations/symbol-resolved-trees/symbol-table" }
-application-identity = { path = "../../../psi/identities/applications" }
 record-storage = { path = "../../../../../foundation/record-storage" }

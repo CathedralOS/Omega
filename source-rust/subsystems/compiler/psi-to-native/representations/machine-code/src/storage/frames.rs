@@ -12,7 +12,7 @@ unwind rosters (`FrameUnwindPlan`) are independently replayed by the backend.
 
 use calling_conventions::frame_unwind::FrameProtocolStep;
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
-use post_allocation_machine::PostAllocationMachinePlan;
+use post_allocation_machine::PostAllocationMachinePlanHandle;
 use register_homes::{AllocatedCalleeSavedRequirements, AllocatedCalleeSavedUnitRequirement};
 use register_model::{
     FrameAbiPreservationConvention, PhysicalRegisterModelIdentity,
@@ -170,7 +170,7 @@ impl FunctionTargetFrameLayout {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetFrameLayoutPlan {
-    pub post_allocation_machine: Arc<PostAllocationMachinePlan>,
+    pub post_allocation_machine: PostAllocationMachinePlanHandle,
     pub callee_saved_requirements: AllocatedCalleeSavedRequirements,
     pub callee_save_storage: Arc<NonAuthoritativeCalleeSaveStoragePlan>,
     pub register_environment: TargetRegisterEnvironmentIdentity,

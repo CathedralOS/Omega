@@ -34,7 +34,7 @@ pub(super) fn paths(
         let &origin = path
             .calls
             .last()
-            .ok_or_else(|| unavailable("the origin of an admitted Unsafe path"))?;
+            .ok_or_else(|| unavailable("the origin of an approved Unsafe path"))?;
         let calls = path
             .calls
             .iter()
@@ -43,7 +43,7 @@ pub(super) fn paths(
                     Callable::Machine(id) => elaboration.machines.get(id),
                     Callable::Boundary(id) => elaboration.boundaries.get(id),
                 }
-                .ok_or_else(|| unavailable("a callable on the admitted Unsafe path"))?;
+                .ok_or_else(|| unavailable("a callable on the approved Unsafe path"))?;
                 input.nominal(*symbol)
             })
             .collect::<Result<_, _>>()?;

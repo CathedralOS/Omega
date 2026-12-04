@@ -1,0 +1,137 @@
+// Acyclic programs retain their direct homes. Reentrant programs use a frame
+// per suspended call. r199 is its base and r198 denotes the next call's base.
+// A frame contains the checked parameters, locals and value/argument scratch
+// of its machine and nested states. A tail transfer between those states can
+// reuse it; an ordinary returning call always receives fresh storage.
+data OmegaInvocationKind {
+    case ReturningCall;
+    case NonreturningCall;
+    case Transfer;
+}
+
+machine OmegaScalarCompiler::cell_address(@mutable self, cell: i32) -> i32 {
+    transition self.dynamic_frames {
+        1 -> return self.frame_offsets[cell]
+        _ -> return omega_storage_base() + self.cell_offsets[cell]
+    }
+}
+
+machine OmegaScalarCompiler::emit_cell_address(@mutable self, reg: i32, address: i32) -> i32 {
+    return self.emit_frame_address(reg, address, 199);
+}
+
+machine OmegaScalarCompiler::emit_frame_address(@mutable self, reg: i32, address: i32, base: i32) -> i32 {
+    transition self.tape.emit_imm(reg, address, 0) {
+        1 -> frame()
+        _ -> return 0
+    }
+    machine frame() {
+        transition self.dynamic_frames { 1 -> return self.tape.emit_rr(3, reg, base) _ -> return 1 }
+    }
+}
+
+machine OmegaScalarCompiler::emit_arguments(
+    @mutable self, first_argument: i32, count: i32, target: i32, label: i32, kind: OmegaInvocationKind
+) -> i32 {
+    transition count > 0 {
+        true -> layout(self.parameter_types[self.state_first_parameter(target) + count - 1])
+        _ -> return self.emit_staged_invocation(first_argument, count, target, label, kind, 0)
+    }
+    machine layout(last_type: i32) {
+        transition omega_value_is_indirect(last_type) {
+            1 -> return self.emit_staged_invocation(first_argument, count, target, label, kind, count)
+            _ -> return self.emit_staged_invocation(first_argument, count, target, label, kind, count - 1)
+        }
+    }
+}
+
+// Arguments before the final scalar need a snapshot. A final aggregate also
+// needs a snapshot because its source can overlap a parameter destination.
+machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argument: i32, count: i32,
+    target: i32, label: i32, kind: OmegaInvocationKind, staged: i32) -> i32 {
+    transition true { true -> evaluate(0) }
+    machine evaluate(offset: i32) {
+        transition offset < count { true -> argument(offset) _ -> destination() }
+    }
+    machine argument(offset: i32) {
+        let slot: i32 = first_argument + offset;
+        transition (self.emit_value(self.parser.call_arguments[slot]) == 1) &&
+            ((offset == staged) || (self.emit_value_store(32768 + slot) == 1)) {
+            true -> evaluate(offset + 1)
+            _ -> return 0
+        }
+    }
+    machine destination() {
+        transition self.dynamic_frames { 1 -> frame() _ -> install_last(199) }
+    }
+    machine frame() {
+        transition kind { OmegaInvocationKind::Transfer -> terminal() _ -> next_frame() }
+    }
+    machine terminal() {
+        transition (count > 0) && (self.state_owners[target] != self.state_owners[self.emit_current_state]) {
+            true -> next_frame()
+            _ -> install_last(199)
+        }
+    }
+    machine next_frame() {
+        transition self.emit_frame_address(198, self.frame_sizes[self.state_owners[self.emit_current_state]], 199) { 1 -> install_last(198) _ -> return 0 }
+    }
+    // Frame selection writes r198; the last scalar survives in r0. Store it
+    // before loading the earlier snapshots into that same result register.
+    machine install_last(base: i32) {
+        transition (staged == count) || (self.emit_parameter_store(target, staged, base) == 1) {
+            true -> transfer(0, base)
+            _ -> return 0
+        }
+    }
+    machine transfer(offset: i32, base: i32) {
+        transition offset < staged { true -> parameter(offset, base) _ -> invoke(base) }
+    }
+    machine parameter(offset: i32, base: i32) {
+        transition (self.emit_value_load(32768 + first_argument + offset) == 1) &&
+            (self.emit_parameter_store(target, offset, base) == 1) {
+            true -> transfer(offset + 1, base)
+            _ -> return 0
+        }
+    }
+    machine invoke(base: i32) {
+        transition kind {
+            OmegaInvocationKind::ReturningCall -> call(base)
+            OmegaInvocationKind::NonreturningCall -> jump(base)
+            OmegaInvocationKind::Transfer -> tail(base)
+        }
+    }
+    machine call(base: i32) {
+        transition base { 198 -> framed_call() _ -> return self.tape.emit_jump_label(19, label) }
+    }
+    machine framed_call() {
+        return (self.tape.emit_rr(2, 199, 198) == 1) && (self.tape.emit_jump_label(19, label) == 1) &&
+            (self.tape.emit_imm(1, self.frame_sizes[self.state_owners[self.emit_current_state]], 0) == 1) &&
+            (self.tape.emit_rr(4, 199, 1) == 1);
+    }
+    machine jump(base: i32) {
+        transition base { 198 -> framed_jump() _ -> return self.tape.emit_jump_label(12, label) }
+    }
+    machine framed_jump() {
+        return (self.tape.emit_rr(2, 199, 198) == 1) && (self.tape.emit_jump_label(12, label) == 1);
+    }
+    machine tail(base: i32) {
+        transition base { 198 -> replace_frame(self.state_first_parameter(target) + count - 1)
+                         _ -> return self.tape.emit_jump_label(12, label) }
+    }
+    // A cross-machine tail transfer discards the current invocation. Pending
+    // arguments can overlap the target's parameter homes, so assemble that
+    // prefix above the caller first, then copy it down in increasing order.
+    // No suspended caller's base changes, even across a chain of transfers.
+    machine replace_frame(last: i32) {
+        return (self.tape.emit_rr(2, 0, 198) == 1) && (self.tape.emit_rr(2, 1, 199) == 1) &&
+            (self.emit_copy_words(self.frame_offsets[last] + self.cell_sizes[last]) == 1) &&
+            (self.tape.emit_jump_label(12, label) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_parameter_store(@mutable self, target: i32, offset: i32, base: i32) -> i32 {
+    let cell: i32 = self.state_first_parameter(target) + offset;
+    return (self.emit_frame_address(1, self.cell_address(cell), base) == 1) &&
+        (self.emit_store_at(self.cell_types[cell], self.cell_sizes[cell]) == 1);
+}

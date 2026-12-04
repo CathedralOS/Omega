@@ -17,7 +17,7 @@
 //! of the field at place 1, so each assertion below fails if a name was
 //! looked up where a place should have been counted. Lowering's side of
 //! this handoff is tested in
-//! `05_prepared-typed-trees-to-lowered-program/tests/positional_field_reads.rs`.
+//! `05_prepared-typed-trees-to-lowered-program/tests/places/positional_field_reads.rs`.
 
 #[path = "support/positional_fields.rs"]
 mod program;

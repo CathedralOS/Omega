@@ -1,581 +1,129 @@
 # Instruction selection
 
-This stage chooses machine instructions for the execution plan stage 04
-prepared. Stage 04 decides what must execute: concrete types, placements,
-proof identities and ownership evidence. This stage decides how the target's
-instructions and registers carry that out.
+This stage chooses target machine instructions for Stage 04's execution plan. Stage 04 decides what must execute (concrete types, placements, proof IDs, ownership facts); this stage decides which target instructions and registers implement it.
 
-[`select_instructions`](../lib.rs) consumes a prepared target
-body, its admitted entry and stack requirements. It binds the surviving
-installations to that body, selects instructions using the target register
-environment and returns the selected program and its receipt to stage 06.
+[`select_instructions`](../select_instructions.rs) takes a prepared target body, its accepted entry, and stack requirements, binds surviving installations to the body, selects instructions under the target register environment, and hands stage 06 the selected program and receipt.
 
-When several cleanups run on one edge, each call records the claims transferred with its own argument. The return records its separate ownership events. Object verification compares the transferred claims with the source cleanup at the same edge and action ordinal.
+When multiple cleanups run on one edge, each call records the claims transferred by its own argument and the return records its own ownership events. Object verification compares transferred claims against the source cleanup at the same edge and action ordinal.
 
 ## Installations
 
-The stage binds the interrupt and callback cohorts that survived target
-lowering. [Installation binding](../input.rs) checks the program, target and
-entry before the selector can use them. Each selected body retains the
-installations and private references used to build it.
+This stage binds the interrupt and callback groups that survived target lowering. [Installation binding](../input.rs) validates program, target, and entry before selection runs, and each selected body retains the installations and private references used to build it.
 
 ## Target register environment
 
-The target supplies the register model, instruction constraints and register
-reservations. [Incoming register constraints](register_constraints.rs) connect
-each used parameter to the incoming register required by its calling convention.
-At an internal call that may suspend, selection also forwards the execution
-owner in a private callee-saved register. That register is neither a source
-argument nor the register that selects an indirect callee. Foreign calls keep
-their declared ABI.
+The target supplies the register model, instruction constraints, and reservations. [Incoming register constraints](register_constraints.rs) tie each used parameter to its calling-convention register. For internal calls that may suspend, selection passes the execution owner in a private callee-saved register distinct from source arguments and indirect-callee registers; foreign calls use their declared ABI.
 
 ## Ordinary selected control flow
 
-The prepared plan and [selection](selection.rs) keep
-ordered instructions, block parameters, explicit jumps, branches and returns,
-virtual registers, fixed ABI constraints and machine effects. List order is
-not control-flow order. Arithmetic and calls use the same graph; physical
-registers, liveness, frame storage and emission come later.
+The prepared plan and [selection](selection/selection.rs) represent ordered instructions, block parameters, jumps, branches, returns, virtual registers, fixed ABI constraints, and machine effects; list order is not control-flow order. Arithmetic and calls share one graph, with physical registers, liveness, frames, and emission handled later.
 
-Place declarations in the plan link each runtime place
-to the parameter, result or local that produces it. Primitive locals, byte
-literals and aggregate results combine without a whole-function
-storage-family classifier. Declaration ordinals count declarations, not
-instruction positions. The whole unit keeps dominance and ownership;
-selection's function entry captures the incoming ABI, and call and storage
-instructions use the addresses, homes and placements the target stage kept.
-Instruction building does not rebuild reference custody. The independent
-source/target audit belongs to stage 04, which produced the plan:
-[`verify_execution_plan`](../../../04_abstract-operations-to-target-operations/src/preparation/legalization.rs) derives the plan a second
-way and compares it with the one published. Focused native tests and
-`omega --validator TargetOperationCorrespondence` (or `--every-validator`) run
-it; the default compile path does not, and `check-boundary` rejects a call to
-it from anywhere else.
+Plan place declarations map each runtime place to its producing parameter, result, or local, combining primitive locals, byte literals, and aggregate results without a whole-function storage classifier. Declaration ordinals count declarations, not instruction indices. Function entry captures the incoming ABI, and call/storage instructions reuse the addresses, homes, and placements from stage 04 without rebuilding reference ownership. Stage 04 owns the independent source/target audit via [`verify_execution_plan`](../../../04_abstract-operations-to-target-operations/src/preparation/legalization/legalization.rs), which re-derives the plan and compares it with the published one. Focused tests and `omega --validator TargetOperationCorrespondence` (or `--every-validator`) run it; ordinary compiles skip it, and `check-boundary` forbids calling it elsewhere.
 
-Arguments to direct, normalized foreign and no-normal-return calls use the
-retained selector rows, including the bound and the identity of the accepted
-proof. Preparation looked each proof up in the admitted fact catalog and wrote
-its identity on the row, so selection performs no lookup. Stage 04's
-audit still derives source geometry and available scalar sources,
-and rejects changed bounds, proof keys, strides or scalar correspondences.
-Recovery encoding stores these fields with the argument. A direct call is
-built from only its plan row, not earlier function or unit bodies.
+Direct, normalized foreign, and no-normal-return call arguments use retained selector rows with bounds and accepted proof IDs already resolved by preparation, so selection does no catalog lookup. Stage 04's audit still re-derives geometry and scalar sources and rejects altered bounds, proof keys, strides, or correspondences. Recovery encoding stores these fields with the argument, and direct calls build solely from their plan row without reading earlier bodies.
 
-For a call through a native adapter, the result area carries the layout of the
-returned type. Selection checks the tag and each payload field of a sum as well
-as the size and alignment used by the call.
+For native adapter calls, the result area carries the returned type's layout; selection validates sum tags and payload fields along with call size and alignment.
 
-Function headers likewise use the retained target storage contract, scalar
-ABI parameters and entry block, and scalar definitions follow their parameter
-ordinals. The audit compares the whole structural contract, claims and
-service ceilings included, to the source. Ordinary instruction building reads
-only plan rows; it receives no earlier executable function or unit.
+Function headers likewise build from the retained target storage contract, scalar ABI parameters, and entry block, ordering scalar definitions by parameter ordinal while audits check the full structural contract, claims, and service ceilings against source. Normal instruction building reads only plan rows, never earlier functions or units.
 
-[Control-exit construction](../../../04_abstract-operations-to-target-operations/src/preparation/legalization/control.rs), in stage 04's
-preparation, uses only target terminators, retained storage declarations and
-admitted proof facts. Only the audit uses the earlier body's terminator, as a reference for whole
-exits including work, ownership, cleanup and successor bindings. Return,
-branch, sum dispatch, crash and no-normal exits all work this way, with no
-executable bodies recovered during ordinary building.
+Stage 04's [control-exit builder](../../../04_abstract-operations-to-target-operations/src/preparation/legalization/control.rs) reads only target terminators, storage declarations, and accepted proof facts for returns, branches, sum dispatch, crashes, and no-normal exits; only audits consult earlier terminators as a reference for full exits, work, ownership, cleanup, and successor bindings.
 
-Common instruction annotations also come from the target row, not the old
-optimization node. A missing annotation is refused even if that node is still available. The audit compares the exact
-result definition, logical work, effect order and custody events and reports
-which annotation differs. A block's parameter definitions use its retained
-parameter values and ordinals. Operation kinds, scalar operands and structural
-selectors likewise come from target rows. Only the independent audit reconstructs
-them from earlier bodies and compares the resulting instructions.
+Common instruction annotations, block parameter definitions, operation kinds, scalar operands, and structural selectors all come from target rows rather than optimization nodes, failing if an annotation is missing even when the old node exists. Audits reconstruct them from earlier bodies and report any difference in result definition, logical work, effect order, or ownership events.
 
-Every target function holds its `TargetControlGraph` directly; this stage
-converts no flat bodies or whole-function expression trees. Unit, scalar and
-aggregate results share construction and independent replay, and projected
-structural returns have no second function list. Natural-ranked loops keep
-their ordinary proof obligations on the same route. Older unsigned-countdown native custody is rejected, not let skip verification.
+Every target function carries its `TargetControlGraph` directly—there are no flat bodies or whole-function expression trees. Unit, scalar, and aggregate results share construction and replay with no separate list for projected structural returns. Natural-ranked loops keep their proof checks on the same path, while legacy unsigned-countdown handling is rejected outright.
 
-Each instruction records its operation, obligation, value, definition and work
-provenance. Successor bindings keep semantic identities and explicit register transport,
-with exact edge, polarity, target and taken-edge work. Fixed
-views are constraints, not assigned registers. ISA flags and program counters
-(RFLAGS/RIP, NZCV/PC) do not become fake source values. Compiler-added condition tests, copies and address
-arithmetic invent no Psi operations or charges. Returns keep their Unit/scalar/aggregate role, full result
-constraints and edge work.
+Each instruction keeps its operation, proof check, value, definition, and work origin. Successor bindings keep semantic IDs and register transfers with exact edges, polarities, targets, and taken-edge work. Fixed views are constraints rather than assigned registers; ISA flags and program counters (RFLAGS/RIP, NZCV/PC) never become fake source values; compiler-inserted tests, copies, and address math add no Psi operations or work charges. Returns keep their Unit/scalar/aggregate role, result constraints, and edge work.
 
-Unsigned 64-bit saturation keeps its arithmetic policy on this graph. Exact
-division and remainder accept fixed 8/16/32/64-bit signed and unsigned
-carriers and keep the full definedness obligation: a nonzero divisor and a
-representable quotient, so signed `MIN % -1` is rejected. Normalized operands
-use the existing Exact signed division instructions, except full-width
-unsigned operands, which keep the unsigned form. On x86-64, preparing the
-zero or sign high half keeps explicit scratch constraints and adds no source
-operation or work charge.
+Unsigned 64-bit saturation keeps its arithmetic policy here. Exact division and remainder handle fixed 8/16/32/64-bit signed and unsigned integers with full definedness checks (nonzero divisor and representable quotient, rejecting signed `MIN % -1`). Normalized operands use Exact signed division except full-width unsigned operands, which use unsigned division. On x86-64, preparing zero or sign high halves uses explicit scratch constraints with no extra source operation or work charge.
 
-Integer arithmetic copies each fixed source `Use` into a value local to the
-instruction, as the selected target constraint row requires. A reused source
-value therefore keeps its flexible range across later calls, and equal source
-operands can reach different required registers without a special case. The
-copies keep source identity and definition custody; the arithmetic
-instruction keeps its operation, definedness obligations and work.
-Instruction-local scratch, including unsigned division's explicit zero high
-half, keeps its lineage and fixed constraints. Scratch definitions, early
-clobbers and physical-register checks stay explicit constraints for later
-stages. An early-clobber output also needs distinct physical inputs, so a
-repeated source operand gets a separate copy from the same constraint row,
-even on targets whose operands have no fixed register.
+Integer arithmetic copies each fixed source `Use` into an instruction-local value per its target constraint row, letting reused sources stay flexible across later calls and allowing equal operands to occupy distinct required registers without special cases. Copies keep source identity and definition ownership; the arithmetic instruction keeps its operation, definedness checks, and work. Scratch values (including unsigned division's zero high half), early clobbers, and register checks stay explicit constraints. Early-clobber outputs require distinct physical inputs, so repeated operands get separate copies even without fixed registers.
 
-Fresh sum values use carriers local to the activation. Construction initializes the whole carrier, padding and inactive
-payload bytes included, then writes the declared tag and exact-width scalar
-fields, or copies whole owned structural children through the same field
-transport as records. Case and field identities, recursive payload geometry,
-scalar range obligations and child sources survive legalization and
-independent replay. The carrier-address instruction carries the single
-source-operation charge; the other initializing instructions add none.
-Calls capture every direct result fragment into the caller's result slot;
-returns load every fragment under the same ABI plan. Result definitions are not also unknown call clobbers. Direct carriers
-cover one or two register fragments. Indirect results use the calling plan's
-hidden pointer: RCX/RDI on x86-64 and X8 on AArch64. Function entry captures
-that pointer before any call; the caller reserves result storage before the
-call and publishes its initialized home afterward. x86-64 returns the pointer
-in RAX. Independent replay checks the hidden input, shifted ordinary
-parameters, result storage, exact writes and return convention.
+Fresh sum values use activation-local storage initialized completely (including padding and inactive payload bytes) before writing the tag and exact-width scalar fields or copying owned structural children via record field transport. Case/field IDs, recursive layout, range checks, and child sources survive legalization and replay; only the address instruction charges source work. Calls capture direct result fragments (1–2 registers) into the caller's result slot, returns load them under the same ABI plan, and result definitions are excluded from unknown call clobbers. Indirect results use the hidden pointer (RCX/RDI on x86-64, X8 on AArch64), captured at entry, allocated by callers before calls, published afterward, and returned in RAX on x86-64; replay checks the hidden pointer, shifted parameters, storage, writes, and return convention.
 
-Plain record construction uses the same aggregate homes. Each initializer is
-matched to its declared field, recursive layout, scalar value or completed
-owned child, and range obligation. Selection initializes padding and copies
-nested children at exact widths before publishing the result address. Child
-storage may come from an operation result or from an owned entry parameter
-whose ABI storage is already captured; a borrowed operand cannot stand in for
-an owned child. Records arriving at a block use the existing aggregate edge
-transport with recursive payload geometry. Shared projected calls borrow that
-block's destination home, not an incoming producer or a byte-view descriptor.
-Independent replay rebuilds field placement, child sources, stores and the
-single operation charge.
+Plain record construction uses the same aggregate homes, matching initializers to declared fields, recursive layout, scalars or owned children, and range checks. Selection initializes padding and copies nested children at exact widths before publishing the address; child storage must come from an operation result or captured owned entry parameter, never a borrow. Record block arrivals reuse aggregate edge transport with recursive layout, and shared projected calls borrow that block's destination home rather than an incoming producer or byte-view descriptor. Replay checks field layout, child sources, stores, and the single work charge.
 
-Scalar field reads keep the readable parameter, nominal field, result type and
-original operation. Each read produces a scalar SSA value before any later call
-or store. Target and selected replay rebuild the field offset and exact-width
-load from the declaration; a field of the same type or a later reload cannot
-replace the recorded read.
+Scalar field reads preserve parameter, nominal field, result type, and source operation, defining an SSA scalar before later calls or stores. Replay rebuilds the offset and exact-width load from declarations so same-typed fields or later reloads cannot substitute.
 
-Owned record inputs passed in registers that need field reads, and record or
-sum inputs lent to calls, use one `StructuralParameter` local slot keyed by the
-incoming place. Function entry stores every captured register fragment before
-authored operations. Field reads and borrowed calls use that slot; later whole
-returns or nested copies read its current bytes, not stale entry fragments. A
-borrowed input still refers to its original value and is never copied into this
-slot. Register inputs used only to move the whole value keep fragment-only
-storage. Replay rebuilds the slot, its extent, writes and every read. Shared
-calls on constructed or call-returned sums likewise use their original
-operation-result home; being copyable does not permit lending a payload
-snapshot.
+Register-passed owned records needing field reads, and records or sums lent to calls, share one `StructuralParameter` local slot keyed by incoming place. Entry stores all captured register fragments before authored operations so reads, borrowed calls, returns, and nested copies see live bytes rather than stale entry registers. Borrowed inputs always keep their original reference and are never copied into this slot; register inputs moved whole stay fragment-only. Shared calls on constructed or returned sums likewise borrow their original operation-result home rather than lending a payload copy.
 
-Inline stack inputs already own storage for the whole activation. Entry keeps their incoming frame address, and later reads, calls,
-nested copies and whole returns read the current bytes. Capturing every fragment up front would add needless register pressure across calls.
-This storage is the ABI's copy, not the caller's original; no extra copy is
-needed.
+Inline stack inputs already own activation-lifetime storage, so entry keeps their incoming frame address for reads, calls, nested copies, and returns without eagerly loading fragments or adding copies (the storage is already the ABI's copy).
 
-Indirect owned record inputs instead keep the pointer to the ABI-prepared
-copy, with no second copy or borrowed access. Entry captures the
-pointer bits from the register or incoming stack slot before authored
-operations. The caller's payload-copy offset is not the incoming pointer-slot
-offset. Field reads and nested constructor operands use this backing, even with no
-earlier read. Published pointer homes keep owned and borrowed
-identity apart; the full call plan and graph replay are still required.
-Returning the whole parameter uses the same backing under its own selected
-result ABI, hidden result storage included. Ordinary calls forward the backing
-through the callee's own selected argument ABI. Indirect arguments copy the
-payload into an outgoing `ValueCopy` slot and pass its address in the retained
-register or `Argument` stack slot; the slot roles tell payload and pointer
-apart without inventing another argument ordinal. Microsoft x64 payload copies
-keep 16-byte alignment; odd tails use the same exact-width loads and stores as
-direct aggregate fragments. Construction and receiving replay rebuild these transports.
+Indirect owned record inputs keep the pointer to their ABI-prepared copy (captured from register or stack at entry) without extra copies or borrowed access, keeping payload-copy and incoming pointer-slot offsets separate. Reads, nested constructors, whole returns (using the function's own result ABI, including hidden storage), and forwarded calls all share this backing. Outgoing indirect arguments copy payloads into `ValueCopy` slots and pass addresses in retained registers or `Argument` stack slots, distinguishing payload from pointer without extra ordinals. Microsoft x64 payload copies stay 16-byte aligned; odd tails use exact-width loads and stores, all verified by replay.
 
-Whole arrays of records use the same recursive size, alignment and aggregate
-homes as records. Calls and returns respect padded element strides and field
-offsets; they need no primitive leaves and do not imply element construction
-works. Replay derives the full layout and argument/result ABI again.
+Record arrays share recursive size, alignment, and aggregate homes, honoring padded strides and field offsets across calls and returns without needing primitive leaves or implying element construction.
 
-Primitive arrays share that aggregate storage and call/return path, without a
-sum tag. [Array input](selection/inputs/mod.rs) rebuilds the declared
-dimensions and leaf carrier, and constructor selection writes each row-major
-leaf at its exact width. [Aggregate results](selection/inputs/mod.rs) joins
-array and sum homes to their retained calling plans. Replay checks every
-store, result fragment and the single constructor work charge.
+Primitive arrays share this aggregate path without a sum tag. [Array input](selection/inputs/mod.rs) rebuilds dimensions and leaf type so constructors write row-major leaves at exact widths, and [aggregate results](selection/inputs/mod.rs) bind array and sum homes to calling plans, all checked by replay.
 
-- Owned arguments load those homes or copy captured incoming
-  fragments; returning an incoming array keeps its parameter identity. Each
-  argument is matched to its producer, place, type and destination ABI,
-  mixed borrowed arguments included. Inline stack arguments use one
-  contiguous outgoing slot per call and argument ordinal. Entry keeps the
-  incoming copy's address for the whole activation; only the frame encoder
-  adds the incoming frame and return-address offset. Register operands
-  include only fragments held in registers. Where an input lives does not
-  change the result ABI checks. Inline values keep full graph replay at
-  publication, not pointer-only legacy records.
-- Unit and scalar-result calls use the same full list of structural
-  arguments: each declaration ordinal maps to its absolute ABI parameter
-  ordinal after the scalar parameters. Matching argument count alone admits
-  nothing. Projection and replay rebuild the callee's full plan and check
-  each argument's type, access, producer and placement; an owned value beside
-  a borrowed output is ordinary, not a separate kind of call.
-- Direct fragments are 1 to 8 bytes wide, in up to two
-  registers; Microsoft x64 supports its single-register direct results. Odd
-  widths use `LoadPacked`/`StorePacked` with an explicit scratch register
-  local to the instruction. The ISA expansion touches each meaningful byte
-  exactly once and never rounds the extent up to a machine word. Early-write
-  constraints keep inputs, load results and scratch apart; ordinary
-  interference keeps dead scratch apart from the result. Selection and
-  physical replay keep the exact width and scratch identity rather than
-  borrowing a hidden fixed register.
-- Empty arrays keep their full type and `Some(empty)` ABI placement but
-  have no payload slot, address, register or memory access. The constructor's
-  operation and work provenance is attached to the next instruction in the
-  same block, even a terminator, and replay rebuilds that prefix. Calls and
-  returns with empty results reuse physical Unit instructions without
-  changing their structural contracts. Indirect owned entry arguments keep
-  their incoming copy's pointer, as records do. Zero physical size never
-  erases the semantic array type. Admitting inline stack values does not
-  claim allocation can handle every graph.
-- Array results keep their integer-fragment
-  aggregate ABI; they are not foreign C homogeneous-floating aggregates.
-  Scalar floating inputs use the ordinary float-register transfers before
-  bit-preserving graph and array storage. Calls to array-producing machines
-  reuse the mixed-bank argument constraints, with integer result definitions
-  appended and checked separately by catalog and encoding readers; the
-  floating regression test covers the whole caller. Narrow scalar call
-  results normalize their signed or unsigned 8/16/32-bit carrier before
-  anything reads the whole register; raw array fragments need no such step.
-  Computed Boolean comparisons produce a canonical full-register zero or one
-  before array stores, calls or returns use them, and the Boolean carrier
-  stays distinct from the integer carrier with the same ABI shape.
+- Owned arguments load homes or copy captured fragments, and returning an incoming array keeps its parameter identity. Arguments match producer, place, type, and ABI (including mixed borrows). Inline stack arguments use one contiguous outgoing slot per call and ordinal; entry keeps the incoming copy's address while frame encoding adds frame and return-address offsets. Register operands cover only register-held fragments, input location never changes result ABI checks, and inline values use full graph replay rather than pointer-only legacy records.
+- Unit and scalar-result calls share the full structural argument list, mapping declaration ordinals to absolute ABI ordinals after scalar parameters. Matching counts alone proves nothing; replay checks the callee's full plan, types, access, producers, and placements, treating mixed owned and borrowed arguments normally.
+- Direct fragments span 1–8 bytes in up to two registers (one register on Microsoft x64). Odd widths use `LoadPacked`/`StorePacked` with an explicit instruction-local scratch register, touching each meaningful byte once without rounding up to a machine word. Early-write constraints and interference keep inputs, outputs, and scratch distinct without borrowing hidden fixed registers.
+- Empty arrays keep their type and `Some(empty)` ABI placement with no slot, address, register, or memory access. Constructor provenance and work attach to the next instruction in the block (even a terminator), empty calls/returns reuse physical Unit instructions without altering structural contracts, and indirect empty entry arguments keep their incoming copy pointer. Zero size never erases the array type, and accepting inline stack values does not guarantee allocation handles every graph.
+- Array results use Omega's integer-fragment aggregate ABI rather than C homogeneous-float aggregates. Scalar floats move via float registers before bit-preserving storage, and array-returning calls reuse mixed-bank argument constraints with integer result definitions appended and checked separately. Narrow scalar call results normalize signed/unsigned 8/16/32-bit types before full-register uses (raw array fragments do not), and Boolean comparisons produce canonical 0/1 values while staying distinct from same-shaped integers.
 
-Multi-case dispatch uses ordinary comparisons and explicitly marked
-`CaseDispatch` continuation blocks. A failed comparison takes no semantic edge
-and charges nothing; the chosen edge carries its case payload, destination and
-one-time work through the ordinary edge bridge. Constructors, calls and returns
-keep declaration identity instead of guessing a field from its name. These
-paths share allocation, frame, encoding and publication, and replay checks
-their full list of instructions and storage.
+Multi-case dispatch uses ordinary comparisons and marked `CaseDispatch` continuation blocks: failed checks take no semantic edge and charge nothing, while taken edges transport case payloads, destinations, and one-time work via standard edge bridges. Constructors, calls, and returns rely on declaration IDs rather than names, sharing allocation, framing, encoding, publication, and replay.
 
-Unit graphs use the same transport for `u8`, `u32`, `u64` and `i64` block
-arguments, and materialized Boolean block arguments use it in Unit and
-scalar-result graphs. A block, value or type reference is available only in
-its defining block and the successors it dominates; each arrival keeps its own
-ordered bindings, even when both arms of a branch go to the same block. A
-transferred integer does not inherit byte-length facts. Selection expands
-edge bindings into explicitly marked implementation blocks. Each chosen edge
-snapshots all arguments before copying them into the destination's transfer
-registers, so separate arrivals need not share homes and parallel swaps never
-overwrite an unread argument. Liveness, allocation and encoding handle these copies. Replay checks the expansion and folds it back into the
-source graph, keeping the authored edge and its work once; the final
-implementation jump records lineage, not a second semantic transition. No
-source block or operation is invented.
+Unit graphs transport `u8`, `u32`, `u64`, and `i64` block arguments—and Unit/scalar graphs transport materialized Booleans—with the same mechanism. Blocks, values, and types remain valid only within their defining block and dominated successors; each edge keeps its own bindings even when both branch arms share a target, and transferred integers never inherit byte-length facts. Selection expands edge bindings into marked implementation blocks that snapshot all arguments before writing destination transfer registers so parallel swaps never clobber unread values. Replay folds the expansion back into the source graph, charging authored edge work once while final jumps record origin without adding a second semantic transition.
 
-Owned arrivals use ordinary storage, ABI and cleanup contracts even with an
-unread payload. Each successor declaration has its own home; each
-binding picks its transport from its layout and where its source lives, not
-from a list of allowed operations in the function. Zero-byte owned bindings
-keep `SelectedStructuralTransport::Unused`; nonzero values use the ordinary
-whole-value bridge. Optional optimizers may remove unused physical work only on that general
-route. Inline call values may stay in ABI
-fragments when no operation needs an address; indirect inputs keep their
-pointer-location records at object/image publication. Bounded integer fields
-keep their integer carrier layout and full range declaration. Layout grants no
-ownership or permission to write restricted fields, and the ordered cleanup
-action list keeps executable hooks and exact no-code discards.
+Owned block arrivals follow standard storage, ABI, and cleanup rules even when unread: each successor declaration owns a home and chooses transport from layout and source location rather than an allowlist. Zero-byte bindings use `SelectedStructuralTransport::Unused`, nonzero values use whole-value transport, and optional optimizers may remove unused physical work only on this general path. Inline values stay in ABI fragments until addressed, indirect inputs keep pointer-location records through publication, bounded integer fields preserve layout and range declarations without granting write permission, and cleanup lists preserve both hooks and code-free discards.
 
-Plain-owned scalar sums that are read use
-`SelectedStructuralTransport::WholeValue` with the source pointer, destination
-block-parameter slot, byte extent and alignment. The edge bridge snapshots
-scalar arguments, borrowed descriptors and whole owned values before any
-destination is overwritten. Whole-value copies use existing loads and stores, narrow final chunks
-included, with no per-case instruction. Replay checks
-every snapshot, address, store and memory record against the semantic binding
-and destination layout. The chosen edge keeps its single work and ownership
-transition; its implementation continuation adds neither.
+Read plain-owned scalar sums use `SelectedStructuralTransport::WholeValue` (source pointer, destination slot, byte size, alignment), with edge bridges snapshotting scalars, borrowed descriptors, and whole values before overwriting destinations using standard loads/stores including narrow tails. Replay checks every snapshot, address, store, and memory record, charging work and ownership transitions once on the semantic edge.
 
-Target-input matching also compares `StructuralCase` terminators in `TargetControlGraph` with the validated abstract graph: the
-dominating operation-result or block-parameter home, declared case order and
-tag, field offset, destination block/value/type and edge cleanup must agree.
-Hosted byte results and ordinary scalar sums lower to frame-address, tag-load,
-compare and branch instructions. A used integer payload is loaded only in the
-chosen edge's implementation block, before the destination binding; an unused
-payload keeps its semantic metadata with no load or bridge. Structural reads
-get no invented source value or definition site. Only the semantic edge
-carries no-code affine cleanup and work; its implementation continuation keeps
-payload lineage and register transport, with empty cleanup and work. Selection
-and bridge replay restore the exact legalized case, including the definition
-the destination owns. Returning blocks keep exact no-code discards of their
-own affine byte-read results. Ownership replay for the current unit rebuilds
-each live frontier; target and legalized replay keep its ordered actions,
-return edge and work. A function-wide result list cannot replace per-branch
-ownership. Non-scalar case layouts and executable or residual return cleanup are not yet
-admitted; no new ISA case opcode or physical route is added.
+Input matching verifies `StructuralCase` terminators in `TargetControlGraph` against the abstract graph (dominating home, case order/tag, field offset, destination block/value/type, edge cleanup). Hosted byte results and scalar sums lower to frame-address, tag-load, compare, and branch instructions: used integer payloads load only in the chosen edge's implementation block before destination binding, while unused payloads emit no load or bridge. Structural reads never invent source values; semantic edges hold code-free affine cleanup and work while implementation continuations hold payload lineage and register copies. Returning blocks keep code-free discards of affine byte-read results, and ownership replay rebuilds per-branch live sets rather than using a function-wide list. Non-scalar case layouts and executable/residual return cleanup remain unsupported with no new ISA opcodes.
 
-A comparison value uses the existing sequence: the comparison sets flags and
-the condition materializer right after it defines the Boolean value. Replay
-checks condition, operands, result, flags and the single work charge. Folding
-a comparison into a branch requires that nothing else uses the predicate
-suffix, successor arguments included; a shared value keeps its ordinary
-register definition. Boolean equality keeps Boolean operand types through
-comparison and replay; it uses normalized register values without admitting
-Boolean ordering.
+Comparisons set flags and immediately materialize a Boolean value when needed, verified by replay with one work charge. Branch folding requires that no other instruction or successor argument uses the predicate suffix; shared predicates keep their register definition. Boolean equality uses normalized registers and rejects Boolean ordering.
 
-Natural-ranked Unit writers and integer-result loops use this graph, including
-loop-carried descriptor arrivals, hosted byte output, selected scalar calls
-and scalar returns; unranked loops use the same route. Legalization borrows
-the verified artifact from the validated abstract stage and replays its
-current components. The optimizer fixes the whole Natural or unranked looping
-function, prefixes and exits included, against the verified source; it
-produces no countdown certificate or fixed-work bound, and raw looping units
-cannot replace that custody. Block layout uses reverse postorder when
-backedges prevent a topological order; layout grants no termination
-authority.
+Natural-ranked Unit writers, integer-result loops (including loop-carried descriptors, hosted byte output, scalar calls, and returns), and unranked loops all share this graph. Legalization borrows the verified artifact from abstract lowering and replays its components; the optimizer validates whole looping functions against verified source without producing countdown certificates or fixed-work bounds, and raw looping units cannot replace that ownership. Reverse postorder handles cyclic block layout without granting termination proof.
 
-Demand for physical scalar registers starts at retained instruction operands,
-branch conditions and return values, then follows incoming edge bindings.
-Closed cycles of unused bindings need no registers or copies, and no
-instruction, call, semantic binding or work charge is dropped. Construction
-computes demand once with a backward worklist; replay follows each declared
-value forward to a reader. Expected-set tests cover unused cycles, live
-multi-edge chains, swaps and kept instructions with unused results.
+Physical scalar register demand starts at retained instruction operands, branch conditions, and returns, then propagates backward through incoming edge bindings via one worklist (replayed forward to readers). Unused binding cycles need no registers or copies while keeping all instructions, calls, bindings, and work charges.
 
-Whole, unqualified, unrestricted shared or mutable byte views use the same
-edge bridges. Each block parameter owns a 16-byte descriptor slot in the
-activation, whose address is formed on entry to that block without reading
-uninitialized contents. Descriptor addresses therefore need not survive
-earlier calls; edge bridges address destination slots directly. The chosen
-edge snapshots both words of every incoming descriptor and all scalar
-arguments before overwriting any destination, which keeps parallel swaps and
-earlier aliases correct when a producer's slot is reused. Backing bytes are
-never copied. Replay rejoins the source place, destination block and place,
-offsets and edge; memory metadata tells operation, block-address and edge-copy
-origins apart. Source-graph availability, not address-register
-dominance, shows a descriptor is initialized. Length
-and bounds facts belong to the newly bound destination view, not to some
-predecessor's scalar length.
+Unqualified, unrestricted shared or mutable byte views share these edge bridges. Each block parameter owns a 16-byte activation slot addressed on block entry without reading uninitialized bytes, so descriptor addresses need not live across calls. Chosen edges snapshot both descriptor words and scalar arguments before writing destinations, preserving swaps and aliases without copying backing bytes. Replay checks source place, destination block/place, offsets, edge, and memory metadata; source availability (not address-register dominance) proves initialization, and length/bounds facts attach to the newly bound destination view.
 
-Indexed writes through a mutable view load the original backing pointer, form
-the checked byte address with `ByteViewAddress` and use the ordinary one-byte
-`Store`. The write footprint keeps the destination, index, byte, current
-length, obligation and accepted fact. Replay checks the whole sequence; only
-the store carries the source operation's work. Descriptor words and bytes
-outside the element stay unchanged. Mutable subslices are separate work.
+Indexed mutable-view writes load the backing pointer, compute the checked byte address with `ByteViewAddress`, and emit a 1-byte `Store` carrying destination, index, byte, length, proof check, and accepted fact. Replay verifies the whole sequence with work charged only on the store, leaving descriptor words and other bytes untouched. Mutable subslices remain separate work.
 
-Bounded inline byte fields reuse that one-byte store, adding their statically
-rebuilt payload offset to the runtime index. The original writable record
-pointer stays the backing; no view descriptor, length publication or read of
-displaced bytes is needed. Current-IR validation requires a same-field live-length read that stays fresh across every arrival and
-backedge; capacity alone cannot justify an index. Terminal replay keeps the
-authored field and operands, and selection replay rebuilds the offset,
-single-byte footprint and committing work charge. Replacing a whole field
-still copies only live source bytes before publishing the length through the
-existing `CopyBytes` route.
+Bounded inline byte fields reuse that 1-byte store by adding their static payload offset to the runtime index on the writable record pointer—no descriptor, length update, or read of old bytes is needed. Validation requires a fresh same-field live-length read across arrivals and backedges (capacity alone never justifies an index), while whole-field replacement copies live bytes before updating length via `CopyBytes`.
 
-Ordinary Unit calls may pass an initialized raw fixed-u8 array as a mutable
-byte view, keeping the whole source or exact field-only path. Receiving checks
-rebuild the array extent and offset from declarations; scalar-result calls
-stay excluded. Selection stages only a two-word local descriptor holding the
-original backing pointer and the static length. Existing frame stores,
-addressing and call transport carry it, outgoing stack pointers included. No
-backing bytes are copied, preparing the descriptor adds no work charge, and
-repeated calls keep the original root pointer. Image and installation custody
-rejoin the semantic path, array metadata and selected/frame replay; the
-descriptor's shape alone grants nothing.
+Ordinary Unit calls can pass an initialized fixed-u8 array as a mutable byte view (whole or field-only path), with checks rebuilding extent and offset from declarations (scalar-result calls remain excluded). Selection fills a 2-word local descriptor holding the backing pointer and static length without copying backing bytes or charging work, preserving the root pointer across repeated calls; image and installation replay rejoin path, array metadata, and frame layout rather than trusting descriptor shape alone.
 
-Structural argument snapshots, loads, stores, frame addresses and calls use
-ordinary virtual instructions with exact slot, access and call metadata.
-Copying an owned value into a separate ABI temporary and forwarding a
-borrowed pointer are different transports. Claim completion can record
-evidence at an instruction position without inventing executable work.
-Functions without a frame must not gain storage just because their parameters
-are structural; actual outgoing and preservation storage must be replayed
-against the realized frame.
+Structural snapshots, loads, stores, frame addresses, and calls use ordinary virtual instructions with explicit slot, access, and call metadata. Copying an owned value to an ABI temporary stays distinct from forwarding a borrowed pointer, claim completion records evidence at instruction positions without inventing work, and frameless functions never gain storage merely for having structural parameters—actual outgoing and saved storage must replay against the final frame.
 
-Straight-line Unit field stores through mutable or write-only parameters keep
-the original incoming pointer. Stores of IEEE binary32/binary64, Boolean and
-8-, 16-, 32- and 64-bit integers carry the destination declaration, carrier
-path, scalar field and typed SSA source. Layout replay from the inputs alone
-rebuilds offset and width; selection emits one pointer store with a write
-footprint and the source work charge, without loading the destination. Replay checks pointer, value, write extent and charge.
+Straight-line Unit field stores through mutable or write-only parameters keep the incoming pointer, carrying destination declaration, path, scalar field, and typed SSA source for IEEE binary32/64, Boolean, and 8/16/32/64-bit integers. Layout replay rebuilds offset and width, and selection emits one exact-width pointer store with write footprint and source work charge without loading the destination.
 
-Whole primitive stores use the same exact-width pointer instruction and keep
-`WriteOnlyPrimitiveStore` as their semantic origin. The destination must be an
-unrestricted, unqualified, claim-free mutable or write-only parameter whose
-referent has exactly the SSA source's primitive scalar type. Boolean, fixed
-8/16/32/64-bit integers and IEEE binary32/binary64 are supported; no synthetic
-record, field, readable borrow or IEEE-to-integer conversion is added.
+Whole primitive stores reuse that exact-width store with `WriteOnlyPrimitiveStore` origin for unrestricted, unqualified, claim-free mutable or write-only parameters matching the SSA source's primitive type (Boolean, 8/16/32/64-bit integers, IEEE binary32/64), adding no synthetic record, readable borrow, or float/int conversion.
 
-Projected primitive stores can also target established owned aggregate homes.
-They keep the producing operation and structural result, never an invented
-ABI parameter. Receiving checks rejoin that identity and the full projection;
-selection reuses the aggregate's local pointer and checks the exact-width
-store on its own. Linear or qualified homes are excluded.
+Projected primitive stores also target established owned aggregate homes, keeping the producing operation and structural result rather than fabricating an ABI parameter; Linear and qualified homes stay excluded.
 
-A scalar field store may also write an owned structural block parameter: the
-arrival into which every incoming edge moved its whole value. Its destination
-keeps the owning block and declaration, and its storage is that block's own
-`StructuralBlockParameter` slot, whose address the block entry publishes for
-both reads and stores. A lender's producer home, another block's arrival, a
-loan or a shared declaration is refused. Primitive leaf stores into such an
-arrival are not admitted yet.
+Scalar field stores can also target owned structural block parameters using the block's `StructuralBlockParameter` slot published at block entry for reads and stores, rejecting lender homes, other blocks' arrivals, loans, and shared declarations. Primitive leaf stores into block arrivals are not yet supported.
 
-Primitive locals use activation slots identified by operation and place.
-Each establishment forms the frame address and does one exact-width
-initializing store. Re-entering a loop reuses the slot and
-runs initialization again; the store is not hoisted to function entry. Later
-stores and borrowed Unit/scalar calls use that original pointer, and a scalar
-call keeps its own result.
+Primitive locals use activation slots keyed by operation and place. Each establishment forms the frame address and runs one exact-width initializing store (re-run on loop re-entry, never hoisted to function entry); later stores and borrowed Unit/scalar calls share that pointer.
 
-- Fresh primitive reads use pointer loads and distinct SSA
-  definitions. `Load8`, `Load16`, `Load32` and `Load64` read exactly 1, 2, 4
-  or 8 bytes for Boolean, fixed-width signed/unsigned integers and IEEE
-  binary32/binary64. Narrow loads zero-extend into the general-purpose
-  register (GPR); signed narrow reads then restore the sign with the same
-  normalization as incoming ABI values, before anything uses the result. Only
-  the load charges the read's work; normalization neither widens the memory
-  access nor changes the type. IEEE loads keep the bits without
-  floating-point arithmetic.
-- A materialized Boolean read keeps its scalar home across
-  stores, calls and branches. A branch tests the fresh read with the ordinary
-  zero comparison, never the initializer or an earlier read. Definition
-  availability, readable access and source/home identity are checked
-  separately from the comparison-only predicate suffix rules.
-- Construction and replay keep AddressLocal, WritePlace and
-  ReadPlace records, exact scalar demand, work and the incoming parameter
-  list. Local storage adds no ABI parameter or synthetic aggregate.
+- Fresh primitive reads emit exact-width pointer loads (`Load8`, `Load16`, `Load32`, `Load64`) into new SSA definitions for Booleans, 8/16/32/64-bit integers, and IEEE binary32/64. Narrow loads zero-extend into GPRs, and signed narrow reads normalize sign before use without widening memory accesses, changing types, or charging extra work; IEEE loads preserve raw bits.
+- Materialized Boolean reads keep their scalar home across stores, calls, and branches, and branches test the fresh read against zero rather than the initializer or an earlier read, checked independently from predicate-suffix rules.
+- Construction and replay retain AddressLocal, WritePlace, and ReadPlace records, scalar demand, work, and parameter lists without adding ABI parameters or synthetic aggregates.
 
-The control graph also combines Boolean and fixed-integer primitive writes
-with Boolean and fixed 8/16/32/64-bit integer results. Input replay joins the
-full mixed ABI, the incoming reference, the ordered store source and the
-scalar return. Selection uses the existing pointer store and result
-constraint, adding no Unit wrapper or legacy store-byte records.
-Object/image publication keeps the mixed ABI and incoming borrowed homes
-under the mandatory common-pipeline replay.
+The control graph also combines Boolean and fixed-integer writes with Boolean and 8/16/32/64-bit integer returns via the existing mixed ABI, pointer store, and result constraint, verified through publication without Unit wrappers or legacy store-byte records.
 
-Runtime IEEE Unit arguments use the target's floating registers or
-exact-width stack slots. Explicit raw-bit transfers connect floating ABI
-views to ordinary GPR storage, and the values keep IEEE types. Mixed call
-constraints keep the exact GPR and floating operand views, including
-Microsoft x64's positional gaps. Incoming scalar stack loads and outgoing
-stores use private scalar ABI addresses, not invented places. Replay derives
-source, format, placement, width and call order again. Runtime preservation
-spills keep the IEEE type and use integer-typed slot addresses; floating
-registers never go through GPR spill instructions.
+Runtime IEEE Unit arguments use target floating registers or exact-width stack slots, moving raw bits between float ABI views and GPRs while preserving IEEE types and mixed-bank constraints (including Microsoft x64 positional gaps). Scalar stack loads/stores use private ABI addresses rather than synthetic places, and preservation spills keep IEEE types with integer-typed slot addresses instead of GPR spill ops.
 
-Aggregate results in registers combine with the same mixed input registers.
-Their constraint rows reuse Unit-call inputs and append integer result
-definitions, removing only those result registers from the unknown clobbers.
-Physical operands are ordered GPR inputs, IEEE inputs, then result fragments;
-the authored argument list and each ABI's fixed positions are unchanged. This
-is Omega's integer-fragment array ABI, not a foreign homogeneous-float
-aggregate ABI.
+Register-returned aggregates combine with mixed input registers by reusing Unit-call inputs, appending integer result definitions, and removing those result registers from unknown clobbers. Physical operands list GPR inputs, IEEE inputs, then result fragments while preserving authored argument order and ABI positions (Omega's integer-fragment ABI, not C HFA).
 
-Integer and Boolean stack arguments use the same transport. Incoming loads and
-outgoing stores keep the exact 1/2/4/8-byte width whatever the target's
-stack-slot spacing and alignment. Signed narrow stack loads are sign-extended
-after the raw load; unsigned and Boolean loads already zero-extend. Register
-parameters and ordinary scalar call results likewise normalize the whole GPR
-from their fixed-width type before comparisons or forwarding.
-[`selection/call_abi/mod.rs`](selection/call_abi/mod.rs) picks the width and
-signedness, and entry and call replay require that exact operation. This
-cleans up bits the ABI leaves unspecified; it changes neither the source type
-nor the value and charges no extra Psi work. Already-admitted exact casts normalize their destination carrier without changing proof or
-conversion admission. Replay rejects substituted widths, ABI offsets,
-argument homes and source identities, also when a borrowed pointer follows
-the stack-passed scalars.
+Integer and Boolean stack arguments load and store exact 1/2/4/8-byte widths regardless of stack-slot stride. Signed narrow stack loads sign-extend after loading, while unsigned/Boolean loads zero-extend; register parameters and scalar call results likewise normalize full GPRs via [`selection/call_abi/call_abi.rs`](selection/call_abi/call_abi.rs) to clear unspecified ABI bits without changing type, value, or work charges. Exact casts normalize destination types without changing conversion proofs, and replay rejects wrong widths, offsets, homes, or sources (including when a borrowed pointer follows stack scalars).
 
-Wrapping addition uses the ordinary scalar graph for signed and unsigned
-8/16/32/64-bit integers. `WrappingAddI64` reuses the target's add encoding and
-register constraints but keeps its own semantic identity: it is not an Exact
-add with invented no-overflow evidence. Sub-64-bit results go through the same carrier normalization before their SSA
-definition is available. The raw sum stays private; later comparisons, stores and calls see
-only the normalized value. Replay checks that sequence and charges the
-operation's work once, on the add. Target replay also rejects recomputing an
-earlier expression instead of using its result home. Borrowed record
-parameters keep their pointer ABI when a function returns a scalar; field
-read/write permission is checked at the operation, not inferred from the
-return shape.
+Wrapping addition on 8/16/32/64-bit signed/unsigned integers uses `WrappingAddI64`, reusing target add encoding and constraints while keeping its wrapping identity (never inventing no-overflow proof for Exact add). Sub-64-bit sums normalize privately before exposing the SSA result, charging work once on the add; replay rejects recomputing earlier expressions. Borrowed record parameters keep their pointer ABI in scalar-returning functions, with read/write access checked at each operation.
 
-IEEE literals in field stores and Unit calls keep their defining operation,
-SSA value, format and raw bits as ordinary scalar sources. Receiving replay
-makes the value available only after matching the preceding constant
-operation. The existing raw-bit materialization and floating ABI transfers
-then produce the value, with no numeric conversion or separate call or store
-instructions.
+IEEE literals in field stores and Unit calls keep defining operation, SSA value, format, and raw bits; replay exposes the value only after matching the constant operation, then reuses raw-bit materialization and float ABI transfers without numeric conversion.
 
-Literal and transported subslice descriptors use homes in the activation,
-separate from ABI argument-copy slots. A literal's home holds only its 16-byte
-descriptor: `ImageAddress` names the bytes' read-only image storage by the
-operation and place that created it, and image emission binds that address to
-the literal pool, so a copied literal descriptor outlives the activation. A
-subslice keeps the original backing plus its exact offset and length; a
-subslice passed as a call or block argument gets an addressable 16-byte
-descriptor. Repeated calls forward the descriptor, never its bytes. Producer and result identity, bounds, availability of the source place
-and the selected address's lifetime are still required, also across guarded
-blocks.
+Literal and subslice descriptors live in activation slots separate from ABI argument-copy slots. Literal slots hold only a 16-byte descriptor pointing via `ImageAddress` to the read-only literal pool so copied literal descriptors outlive the activation. Subslices keep original backing, offset, and length, gaining an addressable 16-byte descriptor when passed to calls or blocks and forwarding the descriptor on repeated calls without copying bytes, while checking producer/result identity, bounds, availability, and lifetime across guarded blocks.
 
-Building a collection keeps the carrier's address separate from its backing.
-An empty structural path selects the carrier; collection geometry loads the
-backing pointer once when that storage is borrowed. A child projection starts
-in the root's element storage before applying its offsets. Always resolving a
-view projection first would load the pointer twice and treat payload bytes as
-an address. Construction and replay keep this distinction.
+Collection building separates container address from backing: empty paths select the container, collection layout loads the backing pointer once for borrows, and child projections start in element storage so view projections never double-load pointers or treat payload bytes as addresses.
 
-On the current 64-bit targets, `ByteViewAddress` forms the private
-descriptor's address bits without claiming exact source integer arithmetic.
-Valid root geometry `B + R <= Bound` and view geometry `O + L <= R` imply
-`B + O <= Bound`, and equality forces an empty view. A one-past-the-end
-address at `2^64` therefore becomes zero pointer bits with zero length; it is
-neither an overflow proof nor permission to read address zero. Other empty
-views need not form a dereference either. The original bounds and backing
-still decide access, and this address arithmetic adds no Psi operation or
-work charge. See [extent endpoints](../../../../../wiki/spec/resources/extents.md#conservation-and-loans).
+On 64-bit targets, `ByteViewAddress` computes private descriptor addresses without claiming exact source arithmetic. Valid root bounds `B + R <= Bound` and view bounds `O + L <= R` guarantee `B + O <= Bound`, with equality forcing an empty view—so a one-past-the-end address at `2^64` becomes a zero pointer with zero length, granting neither overflow proof nor address-zero reads and adding no Psi operation or work charge (see [extent endpoints](../../../../../wiki/spec/resources/extents.md#conservation-and-loans)).
 
-The admitted Linux `write_byte(i32)` boundary call keeps its SSA input and
-builtin identity in the same graph. Its selected form owns one byte of local
-scratch named by the boundary operation, not an invented structural place.
-The ISA code stores the low byte, makes the existing stdout write and
-continues only on a positive result, else traps. Registers, flags, local
-memory and the external effect are explicit, and the form does not move the
-stack pointer behind frame allocation's back. Independent decoding checks the
-whole syscall sequence and the resolved slot. Object evidence tells this
-input transport apart from legacy immediate materialization. This Linux
-version does not authorize a macOS or Windows provider or establish writer
-control flow.
+Admitted Linux `write_byte(i32)` stays in this graph with one local scratch byte named by the boundary operation. Emitted code stores the low byte, invokes stdout write, and traps on non-positive results with explicit registers, flags, memory, and external effect without moving SP behind frame allocation's back. Decoding verifies the full syscall and slot; object evidence distinguishes it from immediate materialization, and it grants no macOS/Windows support or writer control flow.
 
-Hosted `exit_process(i32)` uses the ordinary Unit scalar graph, not a
-separate literal-only target operation. Its last boundary node becomes an
-explicit process-exit terminator on Linux x86-64/AArch64 and macOS AArch64.
-The empty Unit return after it in the source stays as a formality: its edge is
-kept, but its work is not charged as executed, and no native return or
-epilogue is emitted. The terminator reads the original runtime i32 carrier,
-needs no scratch and traps if the kernel returns. Source, target, builtin,
-operand and whole exit span are replayed through publication.
+Hosted `exit_process(i32)` uses the ordinary Unit scalar graph, turning its final boundary node into a process-exit terminator on Linux x86-64/AArch64 and macOS AArch64. The trailing source Unit return remains an uncharged formality with no native epilogue or return emitted; the terminator reads the runtime i32 directly with no scratch and traps if the kernel returns, all replayed through publication.
 
-Ordered Unit scalar definitions are matched to their source operations before
-entering the same legalized SSA graph. Total widening between fixed
-8/16/32/64-bit carriers reuses the existing sign- and zero-extension
-instructions, chosen by source width and signedness. Signed-to-unsigned
-conversion is not total and does not take this route. Result type, defining
-operation, source identity and value location are replayed independently; no
-new instruction or forced stack home is needed. Proof-bearing exact casts keep their accepted obligation in ordinary control graphs, replay the source
-and result types, and normalize narrow results by width and signedness.
-Supported casts use fixed 8/16/32/64-bit carriers. Signed-to-signed casts involving sub-64-bit carriers, and widening from a
-16-bit source,
-are still rejected by the existing conversion admission rules. Extending those
-rules means checking the whole producer-to-consumer path; adding ABI
-normalization alone admits no new conversion. Sign-changing casts keep the
-proof that their value is nonnegative.
+Ordered Unit scalar definitions match source operations before entering the legalized SSA graph. Total widening across 8/16/32/64-bit integers reuses sign- or zero-extension instructions chosen by source width and signedness (signed-to-unsigned is not total and excluded). Proof-bearing exact casts keep their accepted proof in ordinary graphs and normalize narrow results; fixed 8/16/32/64-bit types are supported, while sub-64-bit signed-to-signed casts and widening from 16-bit sources remain rejected by conversion rules (ABI normalization alone never admits new conversions), and sign-changing casts keep nonnegativity proofs.
 
-[Construction](selection.rs) and independent validation compute separate
-projections. Replay checks the whole selected program against the
-semantic/optimized input, target plan and register catalog, including exact
-instruction order, ABI copies, call slots, memory accesses and settlements
-that emit no instructions. A producer's success does not validate it.
+[Construction](selection/selection.rs) and independent validation compute separate projections; replay verifies the whole selected program against semantic/optimized input, target plan, and register catalog—including instruction order, ABI copies, call slots, memory accesses, and zero-instruction bindings—never trusting producer success alone.
 
-Newly supported behavior must enter the common graph with
-exact ABI, memory, ownership, proof and frame replay. Unsupported shapes are
-rejected by the stage that owns them; there is no fallback to an
-already-assigned program. [Allocation](../../../07_selected-instructions-to-register-homes/src/allocation/README.md)
-owns register homes and recovery, and [machine emission](README.md)
-owns the physical steps after that.
+New features must enter this common graph with full ABI, memory, ownership, proof, and frame replay. Unsupported shapes fail at their owning stage with no fallback to pre-assigned programs. [Allocation](../../../07_selected-instructions-to-register-homes/src/allocation/README.md) handles register homes and recovery, and [machine emission](README.md) handles the remaining physical stages.

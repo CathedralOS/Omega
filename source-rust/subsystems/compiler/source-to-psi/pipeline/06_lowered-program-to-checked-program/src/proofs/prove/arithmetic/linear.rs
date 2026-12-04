@@ -70,12 +70,14 @@ impl Form {
             {
                 Self::of_scalar(operand)
             }
+            // An exact cast keeps the integer between a count and an address
+            // too, as the kernel's lift reads it.
             ScalarTerm::IntegerExactCast {
                 source_type,
                 target_type,
                 operand,
-            } if exact_ring(source_type)
-                && exact_ring(target_type)
+            } if (exact_ring(source_type) || source_type.is_address())
+                && (exact_ring(target_type) || target_type.is_address())
                 && source_type != target_type
                 && source_type.can_exact_cast_to(*target_type) =>
             {
@@ -233,7 +235,8 @@ pub(in crate::proofs::prove) struct CachedLinearSystem {
     has_math: bool,
     has_opaque_value_equality: bool,
     values: Vec<usize>,
-    equalities: Vec<Proposition>,
+    has_equalities: bool,
+    checked_equalities: Option<OwnedCheckedValueEquations>,
     has_non_value_equality_subject: bool,
     equality_value_ids: Vec<ValueId>,
     equations: Vec<Equation>,
@@ -247,13 +250,16 @@ impl CachedLinearSystem {
         context: &PropositionContext,
         proposition: &Proposition,
     ) -> Option<Proposition> {
-        if self.equalities.is_empty() {
+        if !self.has_equalities {
             return Some(proposition.clone());
         }
         if !self.has_non_value_equality_subject && self.is_bare_unaffected_relation(proposition) {
             return Some(proposition.clone());
         }
-        check_value_equality_denotation(context, proposition, self.equalities.iter()).ok()
+        self.checked_equalities
+            .as_ref()?
+            .denotation(context, proposition)
+            .ok()
     }
 
     fn is_bare_unaffected_relation(&self, proposition: &Proposition) -> bool {
@@ -474,7 +480,8 @@ fn combination(target: &Form, equations: &[Form]) -> Option<Vec<i128>> {
         has_math: true,
         has_opaque_value_equality: false,
         values: Vec::new(),
-        equalities: Vec::new(),
+        has_equalities: false,
+        checked_equalities: None,
         has_non_value_equality_subject: false,
         equality_value_ids: Vec::new(),
         equations: (0..equations.len())
@@ -535,11 +542,12 @@ impl Prover<'_> {
             .iter()
             .map(|&index| self.facts[index].proposition().clone())
             .collect();
-        let denoted = |context: &PropositionContext, proposition: &Proposition| {
-            if equalities.is_empty() {
-                return Some(proposition.clone());
-            }
-            check_value_equality_denotation(context, proposition, equalities.iter()).ok()
+        let checked = (!equalities.is_empty())
+            .then(|| CheckedValueEquations::check(self.context, equalities.iter()).ok());
+        let denoted = |_context: &PropositionContext, proposition: &Proposition| match &checked {
+            None => Some(proposition.clone()),
+            Some(Some(checked)) => checked.denotation(proposition).ok(),
+            Some(None) => None,
         };
         let transported = denoted(self.context, goal)?;
         let wrap_transport = |this: &mut Self, proof: ProofNode| -> ProofNode {
@@ -934,11 +942,18 @@ impl Prover<'_> {
         }
         equality_value_ids.sort_unstable();
         equality_value_ids.dedup();
+        let has_equalities = !equalities.is_empty();
+        let checked_equalities = has_equalities
+            .then(|| OwnedCheckedValueEquations::check(self.context, equalities).ok())
+            .flatten();
         let denoted = |context: &PropositionContext, proposition: &Proposition| {
-            if equalities.is_empty() {
+            if !has_equalities {
                 return Some(proposition.clone());
             }
-            check_value_equality_denotation(context, proposition, equalities.iter()).ok()
+            checked_equalities
+                .as_ref()?
+                .denotation(context, proposition)
+                .ok()
         };
         let equations = self.linear_equations(&denoted);
         if equations.is_empty() {
@@ -962,7 +977,8 @@ impl Prover<'_> {
             has_math,
             has_opaque_value_equality,
             values,
-            equalities,
+            has_equalities,
+            checked_equalities,
             has_non_value_equality_subject,
             equality_value_ids,
             equations,

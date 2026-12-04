@@ -5,11 +5,9 @@ use crate::{wire_enum, wire_record};
 use access_admission::{PlacementSnapshot, ValidatedPlacement};
 use access_vocabulary::{
     AccessExposure, AccessPermissions, AtomicPermissions, BoundaryReach, BoundaryServiceReachId,
-    ExternalRead, FieldAccess, ObservationModel,
+    ExternalRead, FieldAccess, ObservationModel, StablePermissions,
 };
-use layout_plans::{
-    IntegerInterpretation, LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport,
-};
+use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 use terminal_psi::{
     TerminalAccessFieldPlan, TerminalAccessViewPlan, TerminalAccessor, TerminalAccessorKind,
 };
@@ -95,14 +93,9 @@ wire_record! {
 }
 
 wire_enum! {
-    AccessorKind: TerminalAccessorKind, "accessor operation" { 0 => Read, 1 => Take, 2 => Write }
-    Interpretation: IntegerInterpretation, "placement integer interpretation" {
-        0 => Signed,
-        1 => Unsigned,
-    }
+    AccessorKind: TerminalAccessorKind, "accessor operation" { 0 => Read, 1 => Take, 2 => Write, 3 => Swap }
     LayoutSlot: LayoutPlacementReport, "placement layout" {
         0 => At { offset: U64 },
-        1 => IntegerAt { offset: U64, stored_width: U64, interpretation: Interpretation },
         2 => Bits {
             container: U64,
             container_width: U64,
@@ -129,7 +122,7 @@ wire_enum! {
             permissions: RegionPermissions,
             exposure: Exposure,
         },
-        1 => Stable { transfer_width_bits: U16, read: Flag, write: Flag, exposure: Exposure },
+        1 => Stable { transfer_width_bits: U16, operations: StableOperations, exposure: Exposure },
         2 => External {
             transfer_width_bits: U16,
             read: ExternalReadKind,
@@ -137,6 +130,20 @@ wire_enum! {
             exposure: Exposure,
         },
         3 => Atomic { transfer_width_bits: U16, operations: Atomics, exposure: Exposure },
+    }
+}
+
+struct StableOperations;
+impl Field<StablePermissions> for StableOperations {
+    fn write(writer: &mut Writer, value: &StablePermissions) -> Result<(), CodecError> {
+        let [reads, writes] = value.stored_flags();
+        writer.u8(reads);
+        writer.u8(writes);
+        Ok(())
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<StablePermissions, CodecError> {
+        StablePermissions::from_stored_flags(reader.u8()?, reader.u8()?)
+            .ok_or(CodecError::NonCanonicalEncoding)
     }
 }
 
@@ -150,16 +157,12 @@ impl Field<AccessPermissions> for RegionPermissions {
         }
         writer.boolean(value.read);
         writer.boolean(value.take);
-        writer.boolean(value.write);
+        writer.u8(value.ordinary().stored_flags()[1]);
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<AccessPermissions, CodecError> {
-        Ok(AccessPermissions {
-            read: reader.boolean()?,
-            take: reader.boolean()?,
-            write: reader.boolean()?,
-            ..Default::default()
-        })
+        AccessPermissions::from_region_flags(reader.boolean()?, reader.boolean()?, reader.u8()?)
+            .ok_or(CodecError::NonCanonicalEncoding)
     }
 }
 
@@ -191,5 +194,100 @@ impl Field<ValidatedPlacement> for ValidatedLayout {
         }
         .validate()
         .map_err(|error| CodecError::AccessPlan(error.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_and_fragment_placements_keep_their_wire_tags() {
+        use LayoutPlacementReport::{At, Bits};
+        for (placement, tag) in [
+            (At { offset: 3 }, 0),
+            (
+                Bits {
+                    container: 1,
+                    container_width: 8,
+                    destination_lsb: 3,
+                    source_lsb: 0,
+                    width: 2,
+                },
+                2,
+            ),
+        ] {
+            let mut writer = Writer::default();
+            LayoutSlot::write(&mut writer, &placement).unwrap();
+            let bytes = writer.finish();
+            assert_eq!(bytes[0], tag);
+            assert_eq!(
+                LayoutSlot::read(&mut Reader::new(&bytes)).unwrap(),
+                placement
+            );
+        }
+        assert!(matches!(
+            LayoutSlot::read(&mut Reader::new(&[1])),
+            Err(CodecError::InvalidTag("placement layout", 1))
+        ));
+    }
+
+    #[test]
+    fn repeated_permissions_preserve_destructive_read_and_identify_stable_swap() {
+        for (bits, operations) in [
+            ([false, true, false, false], [0, 1, 0]),
+            ([true, true, true, true], [1, 1, 3]),
+            ([false, false, false, true], [0, 0, 2]),
+        ] {
+            let [read, take, write, swap] = bits;
+            let permissions = AccessPermissions {
+                read,
+                take,
+                write,
+                swap,
+                ..Default::default()
+            };
+            let mut writer = Writer::default();
+            RegionPermissions::write(&mut writer, &permissions).unwrap();
+            assert_eq!(writer.finish(), operations);
+            assert_eq!(
+                RegionPermissions::read(&mut Reader::new(&operations)).unwrap(),
+                permissions
+            );
+        }
+        assert!(RegionPermissions::read(&mut Reader::new(&[1, 1, 4])).is_err());
+    }
+
+    #[test]
+    fn stable_scalar_permissions_preserve_legacy_bytes_and_roundtrip_all_operations() {
+        let mut input = [1, 32, 0, 0, 0, 0];
+        for reads in 0..=3 {
+            for writes in 0..=3 {
+                input[3] = reads;
+                input[4] = writes;
+                let field = FieldAccessKind::read(&mut Reader::new(&input)).unwrap();
+                assert_eq!(
+                    field,
+                    FieldAccess::Stable {
+                        transfer_width_bits: 32,
+                        operations: StablePermissions {
+                            read: reads & 1 != 0,
+                            take: reads & 2 != 0,
+                            write: writes & 1 != 0,
+                            swap: writes & 2 != 0
+                        },
+                        exposure: AccessExposure::Exported,
+                    }
+                );
+                let mut writer = Writer::default();
+                FieldAccessKind::write(&mut writer, &field).unwrap();
+                assert_eq!(writer.finish(), input);
+            }
+        }
+        for position in [3, 4] {
+            let mut invalid = input;
+            invalid[position] = 4;
+            assert!(FieldAccessKind::read(&mut Reader::new(&invalid)).is_err());
+        }
     }
 }

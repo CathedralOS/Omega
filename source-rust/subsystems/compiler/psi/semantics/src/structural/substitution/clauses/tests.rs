@@ -675,4 +675,98 @@ mod sufficient_goal_tests {
             "strengthening the premise would hide the case where only it is true"
         );
     }
+
+    #[test]
+    fn substitute_callback_ensures_preserves_borrowed_structural_observations() {
+        use semantic_vocabulary::{
+            ByteSequencePredicate, IntegerSign, IntegerType, StructuralCaseSubject,
+            StructuralFieldId,
+        };
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let place1 = PlaceId::new(1).unwrap();
+        let place2 = PlaceId::new(2).unwrap();
+        let field_left = CanonicalStructuralPathSegment::Field(StructuralFieldId::new(1).unwrap());
+        let field_first = CanonicalStructuralPathSegment::Field(StructuralFieldId::new(2).unwrap());
+        let case_some = StructuralCaseId::new(1).unwrap();
+        let result_formal =
+            ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u64_ty));
+        let result_actual =
+            ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(u64_ty));
+
+        let clauses = vec![
+            Proposition::Equal(
+                result_formal.clone(),
+                ScalarTerm::ViewExtent {
+                    root: place1,
+                    path: Vec::new(),
+                    scalar_type: u64_ty,
+                },
+            ),
+            Proposition::Equal(
+                ScalarTerm::ByteSequencePredicate {
+                    predicate: ByteSequencePredicate::AsciiOnly,
+                    root: place1,
+                    path: Vec::new(),
+                },
+                ScalarTerm::Boolean(true),
+            ),
+            Proposition::StructuralCaseMembership {
+                subject: StructuralCaseSubject::new(place1, vec![field_first]),
+                case: case_some,
+            },
+            Proposition::Equal(
+                result_formal,
+                ScalarTerm::StructuralRead {
+                    root: place1,
+                    path: vec![ScalarReadProjection::Static(field_first)],
+                    scalar_type: ScalarType::Integer(u64_ty),
+                },
+            ),
+        ];
+
+        let actual_place = StructuralCaseSubject::new(place2, vec![field_left]);
+        let substituted = substitute_callback_ensures(
+            &clauses,
+            std::slice::from_ref(&result_actual),
+            &[actual_place.into()],
+        )
+        .unwrap();
+
+        assert_eq!(
+            substituted,
+            vec![
+                Proposition::Equal(
+                    result_actual.clone(),
+                    ScalarTerm::ViewExtent {
+                        root: place2,
+                        path: vec![field_left],
+                        scalar_type: u64_ty,
+                    },
+                ),
+                Proposition::Equal(
+                    ScalarTerm::ByteSequencePredicate {
+                        predicate: ByteSequencePredicate::AsciiOnly,
+                        root: place2,
+                        path: vec![field_left],
+                    },
+                    ScalarTerm::Boolean(true),
+                ),
+                Proposition::StructuralCaseMembership {
+                    subject: StructuralCaseSubject::new(place2, vec![field_left, field_first]),
+                    case: case_some,
+                },
+                Proposition::Equal(
+                    result_actual,
+                    ScalarTerm::StructuralRead {
+                        root: place2,
+                        path: vec![
+                            ScalarReadProjection::Static(field_left),
+                            ScalarReadProjection::Static(field_first),
+                        ],
+                        scalar_type: ScalarType::Integer(u64_ty),
+                    },
+                ),
+            ]
+        );
+    }
 }

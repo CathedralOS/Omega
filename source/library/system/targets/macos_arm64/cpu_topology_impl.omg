@@ -1,0 +1,125 @@
+use cpu_topology.omg as cpu_topology;
+use {omega}/language/core/wait_wake.omg as core_wait;
+
+// Darwin host CPU and cache topology provider over `/usr/lib/libSystem.B.dylib`
+// (`_sysctlbyname`, `_sysconf`), shared by `macos_arm64` and `macos_x86_64`.
+//
+// Queries:
+//   - "hw.physicalcpu"
+//   - "hw.logicalcpu"   (falls back to `_sysconf(_SC_NPROCESSORS_ONLN = 58)`)
+//   - "hw.cachelinesize"
+//   - "hw.l1dcachesize"
+//   - "hw.l2cachesize"
+//
+// Both `macos_arm64` and `macos_x86_64` are little-endian. Passing a
+// zero-initialized `u64` with `oldlen = 8` safely accepts both 4-byte
+// (`CTLTYPE_INT`) and 8-byte (`CTLTYPE_QUAD`) sysctl results.
+
+boundary trait DarwinCpuTopologyIo {
+    machine sysctlbyname(
+        name: @[u8; 32],
+        oldp: @mutable u64,
+        oldlenp: @mutable u64,
+        newp: u64,
+        newlen: u64
+    ) -> i32
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    // Darwin `_SC_NPROCESSORS_ONLN` is 58.
+    machine sysconf(name: i32) -> i64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}
+
+public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
+    machine query() -> |cpu_topology|::CpuTopology
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort {
+        // "hw.physicalcpu\0"
+        let key_phys: [u8; 32] = [
+            104u8, 119u8, 46u8, 112u8, 104u8, 121u8, 115u8, 105u8,
+            99u8, 97u8, 108u8, 99u8, 112u8, 117u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+        ];
+        // "hw.logicalcpu\0"
+        let key_log: [u8; 32] = [
+            104u8, 119u8, 46u8, 108u8, 111u8, 103u8, 105u8, 99u8,
+            97u8, 108u8, 99u8, 112u8, 117u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+        ];
+        // "hw.cachelinesize\0"
+        let key_line: [u8; 32] = [
+            104u8, 119u8, 46u8, 99u8, 97u8, 99u8, 104u8, 101u8,
+            108u8, 105u8, 110u8, 101u8, 115u8, 105u8, 122u8, 101u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+        ];
+        // "hw.l1dcachesize\0"
+        let key_l1d: [u8; 32] = [
+            104u8, 119u8, 46u8, 108u8, 49u8, 100u8, 99u8, 97u8,
+            99u8, 104u8, 101u8, 115u8, 105u8, 122u8, 101u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+        ];
+        // "hw.l2cachesize\0"
+        let key_l2: [u8; 32] = [
+            104u8, 119u8, 46u8, 108u8, 50u8, 99u8, 97u8, 99u8,
+            104u8, 101u8, 115u8, 105u8, 122u8, 101u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+        ];
+
+        let raw_log: u64 = read_sysctl(@key_log);
+        let logical: u64 = match raw_log > 0u64 {
+            true -> raw_log,
+            false -> fallback_sysconf_cpus()
+        };
+        let raw_phys: u64 = read_sysctl(@key_phys);
+        let physical: u64 = match raw_phys > 0u64 { true -> raw_phys, false -> logical };
+        let raw_line: u64 = read_sysctl(@key_line);
+        let line: u64 = match raw_line > 0u64 { true -> raw_line, false -> 64u64 };
+        let raw_l1d: u64 = read_sysctl(@key_l1d);
+        let l1d: u64 = match raw_l1d > 0u64 { true -> raw_l1d, false -> 32768u64 };
+        let raw_l2: u64 = read_sysctl(@key_l2);
+        let l2: u64 = match raw_l2 > 0u64 { true -> raw_l2, false -> 524288u64 };
+
+        |cpu_topology|::CpuTopology {
+            physical_cores: physical,
+            logical_cores: logical,
+            cache_line_bytes: line,
+            l1d_cache_bytes: l1d,
+            l2_cache_bytes: l2
+        }
+
+        machine read_sysctl(key: @[u8; 32]) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            let mutable value: u64 = 0u64;
+            let mutable size: u64 = 8u64;
+            let rc: i32 = DarwinCpuTopologyIo::sysctlbyname(
+                key,
+                @mutable value,
+                @mutable size,
+                0u64,
+                0u64
+            );
+            transition rc == 0i32 && (size == 4u64 || size == 8u64) {
+                true -> value,
+                false -> 0u64
+            }
+        }
+
+        machine fallback_sysconf_cpus() -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap crashes? Abort {
+            let raw: i64 = DarwinCpuTopologyIo::sysconf(58i32);
+            transition raw > 0i64 {
+                true -> raw as u64,
+                false -> 1u64
+            }
+        }
+    }
+}

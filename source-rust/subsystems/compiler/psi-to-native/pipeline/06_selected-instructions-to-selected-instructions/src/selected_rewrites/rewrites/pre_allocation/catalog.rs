@@ -42,80 +42,80 @@ const fn row(
 
 pub(crate) const PRE_ALLOCATION_RULE_CATALOG: [PreAllocationRuleCatalogEntry; 10] = [
     row(
-        Optimization::SelectedSameBlockCopyI64RemovalV1,
-        PreAllocationPolicy::SAME_BLOCK_COPY_I64_V1,
+        Optimization::SelectedSameBlockCopyI64Removal,
+        PreAllocationPolicy::SAME_BLOCK_COPY_I64,
         PreAllocationRuleAdmission::new(
             PreAllocationCandidateSurface::body(is_copy_i64),
             copy_removal_candidate,
         ),
     ),
     row(
-        Optimization::SelectedRedundantExtensionRemovalV1,
-        PreAllocationPolicy::REDUNDANT_EXTENSION_V1,
+        Optimization::SelectedRedundantExtensionRemoval,
+        PreAllocationPolicy::REDUNDANT_EXTENSION,
         PreAllocationRuleAdmission::new(
             PreAllocationCandidateSurface::body(is_extension_candidate),
             extension_removal_candidate,
         ),
     ),
     row(
-        Optimization::SelectedAddressOffsetFoldV1,
-        PreAllocationPolicy::ADDRESS_FOLD_V1,
+        Optimization::SelectedAddressOffsetFold,
+        PreAllocationPolicy::ADDRESS_FOLD,
         PreAllocationRuleAdmission::new(
             PreAllocationCandidateSurface::body(is_fold_consumer),
             address_fold_candidate,
         ),
     ),
     row(
-        Optimization::SelectedConstantBooleanFoldV1,
-        PreAllocationPolicy::CONSTANT_BOOLEAN_V1,
+        Optimization::SelectedConstantBooleanFold,
+        PreAllocationPolicy::CONSTANT_BOOLEAN,
         PreAllocationRuleAdmission::new(
             PreAllocationCandidateSurface::body(is_boolean_reader),
             constant_boolean_candidate,
         ),
     ),
     row(
-        Optimization::SelectedConstantBranchFoldV1,
-        PreAllocationPolicy::CONSTANT_BRANCH_V1,
+        Optimization::SelectedConstantBranchFold,
+        PreAllocationPolicy::CONSTANT_BRANCH,
         PreAllocationRuleAdmission::new(
             PreAllocationCandidateSurface::terminator(is_branch_reader),
             constant_branch_candidate,
         ),
     ),
     row(
-        Optimization::SelectedDeadCompareRemovalV1,
-        PreAllocationPolicy::DEAD_COMPARE_V1,
+        Optimization::SelectedDeadCompareRemoval,
+        PreAllocationPolicy::DEAD_COMPARE,
         PreAllocationRuleAdmission::new(
             PreAllocationCandidateSurface::body(is_compare_publisher),
             dead_compare_candidate,
         ),
     ),
     row(
-        Optimization::SelectedRedundantCompareRemovalV1,
-        PreAllocationPolicy::REDUNDANT_COMPARE_V1,
+        Optimization::SelectedRedundantCompareRemoval,
+        PreAllocationPolicy::REDUNDANT_COMPARE,
         PreAllocationRuleAdmission::new(
             PreAllocationCandidateSurface::body(is_compare_publisher),
             redundant_compare_candidate,
         ),
     ),
     row(
-        Optimization::SelectedEquivalentCompareRemovalV1,
-        PreAllocationPolicy::EQUIVALENT_COMPARE_V1,
+        Optimization::SelectedEquivalentCompareRemoval,
+        PreAllocationPolicy::EQUIVALENT_COMPARE,
         PreAllocationRuleAdmission::new(
             PreAllocationCandidateSurface::body(is_compare_publisher),
             equivalent_compare_candidate,
         ),
     ),
     row(
-        Optimization::SelectedCopiedCallOperandFoldV1,
-        PreAllocationPolicy::COPIED_CALL_OPERAND_V1,
+        Optimization::SelectedCopiedCallOperandFold,
+        PreAllocationPolicy::COPIED_CALL_OPERAND,
         PreAllocationRuleAdmission::new(
             PreAllocationCandidateSurface::body(is_call_consumer),
             copied_call_operand_candidate,
         ),
     ),
     row(
-        Optimization::SelectedStoredLoadForwardingV1,
-        PreAllocationPolicy::STORED_LOAD_FORWARDING_V1,
+        Optimization::SelectedStoredLoadForwarding,
+        PreAllocationPolicy::STORED_LOAD_FORWARDING,
         PreAllocationRuleAdmission::new(
             PreAllocationCandidateSurface::body(is_load_candidate),
             stored_load_forwarding_candidate,

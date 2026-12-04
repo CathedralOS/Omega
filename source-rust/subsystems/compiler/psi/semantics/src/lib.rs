@@ -74,6 +74,9 @@ pub use access::accessor_scalar_boundaries::{
 };
 pub use calls::closed_conformances;
 pub use calls::closed_reach;
+pub use calls::program_launcher::{
+    CapturedRunResultShape, HostedProgramLauncherShape, RunResultShape, hosted_program_launcher,
+};
 pub use descriptors::descriptor_results;
 pub use owned_sequence_bounds::closed_owned_sequence_bounds;
 pub use references::resident_references::{
@@ -112,9 +115,11 @@ pub use domain_preservation::{
 };
 pub use references::reference_completion::{
     BorrowedLoanSource, BorrowedLoanSources, CallLifetimeIndex, ReferenceCompletionError,
-    ReferenceCompletionOccurrence, RetainedCallLoan, borrowed_loan_source, borrowed_loan_sources,
-    disposed_reference_on_return, incoming_view_occurrence, reference_call_lifetimes,
-    reference_call_lifetimes_indexed, validate_reference_result_completion,
+    ReferenceCompletionOccurrence, RetainedCallLoan, borrowed_contents_loan_sources,
+    borrowed_loan_source, borrowed_loan_sources, callee_may_store_references,
+    disposed_reference_on_return, incoming_view_occurrence, incoming_view_query,
+    reference_call_lifetimes, reference_call_lifetimes_indexed,
+    validate_reference_result_completion,
 };
 pub use references::reference_origins::{
     BorrowedResultLeaf, BorrowedResultLeafKind, ReferenceCallContract, ReferenceCallOrigin,
@@ -131,7 +136,6 @@ pub use references::reference_storage_geometry::{
     authored_field_storage_extent, layout_is_symbolic, reference_scalar_storage,
     reference_storage_layout, reference_storage_projection, reference_storage_region,
     reference_storage_size, scalar_field_storage_geometry, schema_field_layout_source,
-    validate_storage_destination_intervals,
 };
 pub use references::{DeclaredReferenceResult, selected_reference_result};
 pub use references::{
@@ -189,7 +193,7 @@ pub use references::reference_views::{
 };
 pub use references::representation_geometry::{
     all_bit_patterns_are_valid, is_proof_gated_boolean_view, reference_view_compatible,
-    reference_view_offset_is_zero, validate_reference_view_source,
+    reference_view_offset_is_zero, validate_reference_view_source, validate_reference_view_target,
 };
 pub(crate) use scalars::proof_bearing_scalar::ProofBearingScalarSemanticRow;
 pub use scalars::proof_bearing_scalar::{
@@ -197,13 +201,14 @@ pub use scalars::proof_bearing_scalar::{
     proof_bearing_scalar_leaf_semantics, trapping_integer_semantics,
 };
 pub use scalars::scalar_array::{
-    PackedArrayRole, packed_float_array_type, packed_integer_array_type,
-    packed_integer_unary_array_type, scalar_array_application_leaf, scalar_array_leaf_declaration,
-    scalar_array_leaf_path, scalar_array_leaf_shape,
+    PackedArrayRole, PackedFloatRole, packed_float_array_type, packed_float_binary_operand_type,
+    packed_float_ternary_operand_type, packed_integer_array_type, packed_integer_unary_array_type,
+    scalar_array_application_leaf, scalar_array_leaf_declaration, scalar_array_leaf_path,
+    scalar_array_leaf_shape,
 };
 pub use scalars::scalar_field_requirements::{
-    scalar_field_accepts_literal, scalar_field_requirement, scalar_field_requires_evidence,
-    scalar_field_requires_initialization_evidence,
+    scalar_domain_admits_zero, scalar_field_accepts_literal, scalar_field_requirement,
+    scalar_field_requires_evidence, scalar_field_requires_initialization_evidence,
 };
 pub(crate) use scalars::scalar_field_requirements::{
     scalar_field_accepts_zero, scalar_field_entails,
@@ -228,7 +233,8 @@ pub use storage::collection_backing::{
     collection_backing, collection_view_descriptor,
 };
 pub(crate) use storage::storage_regions::{
-    canonical_field_storage_region, crosses_unaliased_reference, projected_storage_region,
+    canonical_field_storage_region, canonical_storage_region, crosses_unaliased_reference,
+    projected_storage_region,
 };
 pub(crate) use storage::zero_valid_storage::scalar_declaration_accepts_zero;
 pub use structural::atomic_cell::atomic_cell_type;
@@ -257,7 +263,7 @@ pub use structural::record_field::{
     record_field_carrier, resolved_structural_path, runtime_structural_field,
     sequence_field_allows_observation, static_field_projection,
 };
-pub use structural::shared_mutation::{SharedMutation, shared_mutation};
+pub use structural::shared_mutation::{SharedMutation, shared_mutation, shared_mutation_indexed};
 pub(crate) use structural::static_path::canonical_storage_dependencies;
 pub use structural::static_path::{
     canonical_case_leaf_type, canonical_structural_path_tip, canonical_structural_storage_path,
@@ -311,10 +317,11 @@ pub use structural::structural_claims::{
 };
 
 pub use scalars::scalar_observations::{
-    fixed_array_length, known_storage_alignment, layout_observation_bound,
-    scalar_application_read_equation, storage_alignment_bounds, storage_alignment_fact,
-    structural_observation_bound, structural_observation_upper_bound, structural_read_scalar_type,
-    structural_read_type_with_crossings, structural_read_type_with_extents,
+    fixed_array_length, indexed_borrowed_scalar_declaration, known_storage_alignment,
+    layout_observation_bound, scalar_application_read_equation, storage_alignment_bounds,
+    storage_alignment_fact, structural_observation_bound, structural_observation_upper_bound,
+    structural_read_scalar_type, structural_read_type_with_crossings,
+    structural_read_type_with_extents,
 };
 
 pub use access::access_ram_origins::{

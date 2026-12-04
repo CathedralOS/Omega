@@ -72,13 +72,11 @@ fn linear(raw_place: u64, path: Vec<StructuralPathSegment>) -> LiveClaim {
     }
 }
 
-#[test]
-fn decomposition_partitions_custody_without_moving_its_home() {
-    use terminal_psi::{
-        BindingRelevance, StructuralAffineDiscard, StructuralFieldDeclaration, StructuralFieldType,
-        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
-    };
-    let declaration = |id, shape| StructuralTypeDeclaration {
+fn affine_declaration(
+    id: u64,
+    shape: terminal_psi::StructuralTypeShape,
+) -> terminal_psi::StructuralTypeDeclaration {
+    terminal_psi::StructuralTypeDeclaration {
         requires: Vec::new(),
         quotient_carrier: None,
         id: structural_type(id),
@@ -92,9 +90,149 @@ fn decomposition_partitions_custody_without_moving_its_home() {
         nominal_cleanup: None,
         scalar_restriction: None,
         shape,
+    }
+}
+
+#[test]
+fn omission_cleans_up_the_occupied_member_in_its_own_namespace() {
+    for authored_layout in [false, true] {
+        check_omitted_member_cleanup(authored_layout);
+    }
+}
+
+fn check_omitted_member_cleanup(authored_layout: bool) {
+    use terminal_psi::{
+        BindingRelevance, RecordFieldInitializer, RecordFieldValue, StructuralAffineDiscard,
+        StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+    let case = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
+    let member_id = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+    let member = StructuralFieldDeclaration {
+        declaration_identity: TerminalIdentityIndex(1),
+        inline_carrier: None,
+        id: member_id,
+        identity: TerminalIdentityIndex(1),
+        relevance: BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Structural(structural_type(2)),
+        storage: None,
+    };
+    let fields = vec![member.clone()];
+    let cases = vec![StructuralCaseDeclaration {
+        id: case,
+        identity: TerminalIdentityIndex(3),
+        declaration_identity: TerminalIdentityIndex(3),
+        fields: vec![member],
+    }];
+    let shape = if authored_layout {
+        let byte = layout_plans::StorageGeometry {
+            byte_size: 1,
+            byte_alignment: 1,
+        };
+        let mut geometry =
+            layout_plans::packing::conventional_sum_geometry(byte, [byte], [[byte]]).unwrap();
+        geometry.case_tag_values = Some(vec![42]);
+        StructuralTypeShape::TargetSum {
+            fields,
+            cases,
+            storage: terminal_psi::StructuralSumStorage::Resolved(Box::new(geometry)),
+        }
+    } else {
+        StructuralTypeShape::Mixed { fields, cases }
     };
     let declarations = [
-        declaration(
+        affine_declaration(1, shape),
+        affine_declaration(2, StructuralTypeShape::Opaque),
+    ];
+    let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
+    let root = StructuralAffineDiscard {
+        place: place(1),
+        path: vec![],
+        structural_type: structural_type(1),
+    };
+    let home = value(77, 1, vec![]);
+    let cases = BTreeMap::from([(
+        crate::boundary::values::StructuralRuntimePlace::from(&home),
+        crate::boundary::structural_inputs::case_membership::StructuralCaseContents {
+            structural_type: root.structural_type,
+            case,
+        },
+    )]);
+    let values = RuntimeRows::from_rows(None, [(root.place, home)]).unwrap();
+    for omit_payload in [false, true] {
+        let members = [!omit_payload, omit_payload].map(|omitted| RecordFieldInitializer {
+            field: member_id,
+            value: if omitted {
+                RecordFieldValue::Uninitialized
+            } else {
+                RecordFieldValue::Structural(StructuralArgument::whole(
+                    place(2),
+                    StructuralAccess::Owned,
+                ))
+            },
+        });
+        let mut frontier = std::collections::BTreeSet::from([root.clone()]);
+        super::exclude_uninitialized_fields(
+            &types,
+            &mut frontier,
+            &root,
+            (Some(case), &members),
+            &|_| Some(case),
+        )
+        .unwrap();
+        let direct = vec![field("left")];
+        let payload = vec![StructuralPathSegment::Case(case), field("left")];
+        for (member, vacant) in [(&direct, !omit_payload), (&payload, omit_payload)] {
+            assert_eq!(
+                terminal_psi::uninitialized_constructor_member(
+                    &declarations[0].shape,
+                    Some(case),
+                    &members,
+                    member
+                ),
+                vacant
+            );
+        }
+        let (retained, omitted) = if omit_payload {
+            (direct, payload)
+        } else {
+            (payload, direct)
+        };
+        let discard = |frontier: &mut std::collections::BTreeSet<StructuralAffineDiscard>, path| {
+            super::consume_affine_discard(
+                &types,
+                &values,
+                &cases,
+                frontier,
+                std::iter::empty(),
+                &StructuralAffineDiscard {
+                    place: root.place,
+                    path,
+                    structural_type: structural_type(2),
+                },
+            )
+        };
+        assert_eq!(
+            discard(&mut frontier, omitted),
+            Err(TerminalInterpretError::AffineFrontierMismatch)
+        );
+        discard(&mut frontier, retained.clone()).unwrap();
+        assert!(frontier.is_empty());
+        assert_eq!(
+            discard(&mut frontier, retained),
+            Err(TerminalInterpretError::AffineFrontierMismatch)
+        );
+    }
+}
+
+#[test]
+fn decomposition_partitions_custody_without_moving_its_home() {
+    use terminal_psi::{
+        BindingRelevance, StructuralAffineDiscard, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralRecordStorage, StructuralTypeShape,
+    };
+    let declarations = [
+        affine_declaration(
             1,
             StructuralTypeShape::Record {
                 storage: StructuralRecordStorage::Packed,
@@ -109,7 +247,7 @@ fn decomposition_partitions_custody_without_moving_its_home() {
                 }],
             },
         ),
-        declaration(2, StructuralTypeShape::Opaque),
+        affine_declaration(2, StructuralTypeShape::Opaque),
     ];
     let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
     let home = value(77, 1, Vec::new());
@@ -185,7 +323,7 @@ fn decomposition_partitions_custody_without_moving_its_home() {
         declarations[1].multiplicity = StructuralMultiplicity::Linear;
         declarations[1].owns_linear_claim = true;
         if has_sibling {
-            let sibling = declaration(3, StructuralTypeShape::Opaque);
+            let sibling = affine_declaration(3, StructuralTypeShape::Opaque);
             declarations.push(sibling);
             let StructuralTypeShape::Record { fields, .. } = &mut declarations[0].shape else {
                 panic!("record wrapper");

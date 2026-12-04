@@ -158,7 +158,7 @@ fn mask_compiler_rows_cannot_be_overridden() {
 fn mask_policy_epoch_and_commitment_bind_reviewed_identity() {
     let policy = current_terminal_authority_policy();
     let identity = policy.identity();
-    assert_eq!(identity.version(), 15);
+    assert_eq!(identity.version(), 16);
     assert_eq!(
         identity,
         terminal_authority_policy_with_rows(vec![])

@@ -1570,3 +1570,66 @@ public machine emit_elf64_linked(
         }
     }
 }
+
+// Zero-copy streaming static Linux x86-64 ELF64 header + `_start` prefix writer (134 bytes, up to 128 MiB `.text`).
+public const ELF64_MAX_STREAM_CODE: u64 = 134217728;
+public const ELF64_STREAM_HDR_LEN: u64  = 134;
+
+public machine write_elf64_stream_header(
+    code_len: u64,
+    main_off: u64,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> u64 terminates? {
+    transition code_len > 0 && code_len <= ELF64_MAX_STREAM_CODE && main_off < code_len && img.cap >= 134 && b.length >= 134 {
+        true -> do_write(code_len, main_off, img, b),
+        _ -> fail_h(img)
+    }
+    machine fail_h(img: @mutable |slab|::ImageView) -> u64 terminates? {
+        img.ok = false;
+        img.len = 0;
+        img.err_code = |slab|::SLAB_ERR_CAPACITY;
+        0
+    }
+    machine do_write(code_len: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> u64
+    requires code_len <= ELF64_MAX_STREAM_CODE, main_off < code_len terminates? {
+        let total: u64 = 134 + code_len;
+        let ok: bool = |slab|::img_view_zero_range(img, b, 0, 134)
+            && |slab|::img_view_put_u8(img, b, 0, 127)
+            && |slab|::img_view_put_u8(img, b, 1, 69)
+            && |slab|::img_view_put_u8(img, b, 2, 76)
+            && |slab|::img_view_put_u8(img, b, 3, 70)
+            && |slab|::img_view_put_u8(img, b, 4, 2)
+            && |slab|::img_view_put_u8(img, b, 5, 1)
+            && |slab|::img_view_put_u8(img, b, 6, 1)
+            && |slab|::img_view_put_u16_le(img, b, 16, 2)       // ET_EXEC
+            && |slab|::img_view_put_u16_le(img, b, 18, 62)      // EM_X86_64
+            && |slab|::img_view_put_u32_le(img, b, 20, 1)       // EV_CURRENT
+            && |slab|::img_view_put_u64_le(img, b, 24, 4194424) // e_entry = 0x400078
+            && |slab|::img_view_put_u64_le(img, b, 32, 64)      // e_phoff = 64
+            && |slab|::img_view_put_u16_le(img, b, 52, 64)      // e_ehsize
+            && |slab|::img_view_put_u16_le(img, b, 54, 56)      // e_phentsize
+            && |slab|::img_view_put_u16_le(img, b, 56, 1)       // e_phnum
+            && |slab|::img_view_put_u32_le(img, b, 64, 1)       // PT_LOAD
+            && |slab|::img_view_put_u32_le(img, b, 68, 5)       // PF_R | PF_X
+            && |slab|::img_view_put_u64_le(img, b, 72, 0)       // p_offset
+            && |slab|::img_view_put_u64_le(img, b, 80, 4194304) // p_vaddr = 0x400000
+            && |slab|::img_view_put_u64_le(img, b, 88, 4194304) // p_paddr = 0x400000
+            && |slab|::img_view_put_u64_le(img, b, 96, total)   // p_filesz
+            && |slab|::img_view_put_u64_le(img, b, 104, total)  // p_memsz
+            && |slab|::img_view_put_u64_le(img, b, 112, 4096)   // p_align = 4 KiB
+            // 14-byte `_start` at offset 120 (0x78): call main (rel32 = 9 + main_off); mov edi, eax; mov eax, 60; syscall
+            && |slab|::img_view_put_u8(img, b, 120, 232)
+            && |slab|::img_view_put_u32_le(img, b, 121, (9 + main_off) as u32)
+            && |slab|::img_view_put_u8(img, b, 125, 137)
+            && |slab|::img_view_put_u8(img, b, 126, 199)
+            && |slab|::img_view_put_u8(img, b, 127, 184)
+            && |slab|::img_view_put_u32_le(img, b, 128, 60)
+            && |slab|::img_view_put_u8(img, b, 132, 15)
+            && |slab|::img_view_put_u8(img, b, 133, 5);
+        transition ok {
+            true -> { img.len = 134; img.ok = true; 134 },
+            _ -> fail_h(img)
+        }
+    }
+}

@@ -3,20 +3,53 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "atomic/atomic.rs"]
 pub mod atomic;
-mod builtin_function;
-pub use builtin_function::BuiltinFunction;
-pub mod build_operations;
-pub mod build_protocol;
-pub mod bundled_files;
-pub mod byte_predicates;
-pub mod core_vocabulary;
-pub mod float_operations;
-pub mod inline_assembly;
-pub mod sealed_intrinsics;
-mod source_semantics;
-
 pub use atomic::{AtomicOrderingPlan, MemoryOrdering};
+
+#[path = "build/operations.rs"]
+pub mod build_operations;
+#[path = "build/protocol.rs"]
+pub mod build_protocol;
+
+#[path = "catalogs/builtin_function.rs"]
+mod builtin_function;
+#[path = "catalogs/bundled_files.rs"]
+pub mod bundled_files;
+#[path = "catalogs/byte_predicates.rs"]
+pub mod byte_predicates;
+#[path = "catalogs/core_vocabulary/core_vocabulary.rs"]
+pub mod core_vocabulary;
+#[path = "catalogs/float_operations/float_operations.rs"]
+pub mod float_operations;
+#[path = "catalogs/sealed_intrinsics/sealed_intrinsics.rs"]
+pub mod sealed_intrinsics;
+pub use builtin_function::BuiltinFunction;
+
+#[path = "layout/data_layout_queries.rs"]
+pub mod data_layout_queries;
+#[path = "layout/layout_storage.rs"]
+pub mod layout_storage;
+
+#[path = "native/descriptor_tables.rs"]
+pub mod descriptor_tables;
+#[path = "inline_assembly/inline_assembly.rs"]
+pub mod inline_assembly;
+#[path = "native/native_call.rs"]
+pub mod native_call;
+#[path = "native/static_interrupts.rs"]
+pub mod static_interrupts;
+
+/// Imports and generated sources use the same package-relative filenames.
+#[path = "source_semantics/logical_filename.rs"]
+pub mod logical_filename;
+
+#[path = "source_semantics/cast_form.rs"]
+pub mod cast_form;
+#[path = "source_semantics/operator_spelling.rs"]
+pub mod operator_spelling;
+#[path = "source_semantics/source_semantics.rs"]
+mod source_semantics;
 pub use cast_form::CastForm;
 pub use operator_spelling::OperatorSpelling;
 pub use source_semantics::callable_contract::{
@@ -35,20 +68,3 @@ pub use source_semantics::{
     DomainClassification, DomainPredicatePresence, LocalBindingRole, Multiplicity,
     OperationalModality, PatternComponent, PatternSelector, ReferenceAccess,
 };
-
-/// Imports and generated sources use the same package-relative filenames.
-pub mod logical_filename;
-
-pub mod cast_form;
-
-pub mod data_layout_queries;
-
-pub mod descriptor_tables;
-
-pub mod layout_storage;
-
-pub mod operator_spelling;
-
-pub mod static_interrupts;
-
-pub mod native_call;

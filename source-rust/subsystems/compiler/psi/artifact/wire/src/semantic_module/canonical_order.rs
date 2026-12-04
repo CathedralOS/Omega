@@ -361,7 +361,8 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
                 );
                 check_order!(all cases, |c| c.fields.iter().map(|f| f.id), "structural case fields by StructuralFieldId");
             }
-            StructuralTypeShape::Mixed { fields, cases } => {
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                 check_order!(
                     fields.iter().map(|f| f.id),
                     "mixed structural fields by StructuralFieldId"

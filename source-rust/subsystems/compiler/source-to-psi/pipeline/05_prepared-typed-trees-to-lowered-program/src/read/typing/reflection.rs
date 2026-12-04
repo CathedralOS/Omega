@@ -154,6 +154,7 @@ impl Program<'_> {
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Record {
+                mutable_omission: None,
                 package_witnesses: Vec::new(),
                 fields: values,
                 erased: Vec::new(),
@@ -182,10 +183,11 @@ impl Program<'_> {
         Ok((result, record, field_regions))
     }
 
-    fn field_description(
+    fn member_description(
         &mut self,
         machine: MachineId,
         query: symbols::SymbolHandle,
+        description_kind: ReflectionDeclaration,
         call: &TableCallExpression,
         expected: Option<ValueType>,
         source: SourceOrigin,
@@ -194,14 +196,14 @@ impl Program<'_> {
 
         let fail = |detail| invalid(machine, detail);
         if !call.machine_arguments.is_empty() {
-            return Err(fail("a field query accepts no static query arguments"));
+            return Err(fail("a member query accepts no static query arguments"));
         }
         let [operand] = self
             .typed
             .expression_table
             .expression_handles(call.arguments)
         else {
-            return Err(fail("a field query requires exactly one declaration path"));
+            return Err(fail("a member query requires exactly one declaration path"));
         };
         let operand = self
             .typed
@@ -209,47 +211,67 @@ impl Program<'_> {
             .map_err(|reason| invalid(machine, reason))?;
         let author = StaticArgumentCall::Expression(ExpressionHandle::invalid(), call)
             .lexical_owner(self.typed);
-        let description =
-            crate::source_state::reflection::construction::field_description_identity(
-                self.typed, &operand, author,
-            )
-            .map_err(|reason| invalid(machine, reason))?;
-        let bytes = [
-            ("member_identity", description.member_identity),
-            ("case_identity", description.case_identity),
-            ("owner_identity", description.owner_identity),
-            ("owner_application", description.owner_application),
-            ("name", description.name),
-            ("qualified_type", description.qualified_type),
-            ("source_revision", description.source_revision),
-        ];
-        let position = description.declaration_position;
-        let stable_number = description
-            .has_stable_number
-            .then_some(description.stable_number);
-        let erased = description.is_erased;
-        // A field description comes from the declaration, including erased
-        // members whose runtime storage cannot supply a value.
+        use crate::source_state::reflection::construction::{
+            case_description_identity, field_description_identity,
+        };
+        let (bytes, position, stable_number, erased) = match description_kind {
+            ReflectionDeclaration::CaseInfo => {
+                let case = case_description_identity(self.typed, &operand, author)
+                    .map_err(|reason| invalid(machine, reason))?;
+                (
+                    vec![
+                        ("member_identity", case.member_identity),
+                        ("owner_identity", case.owner_identity),
+                        ("owner_application", case.owner_application),
+                        ("name", case.name),
+                    ],
+                    case.declaration_position,
+                    case.has_stable_number.then_some(case.stable_number),
+                    None,
+                )
+            }
+            ReflectionDeclaration::FieldInfo => {
+                let field = field_description_identity(self.typed, &operand, author)
+                    .map_err(|reason| invalid(machine, reason))?;
+                (
+                    vec![
+                        ("member_identity", field.member_identity),
+                        ("case_identity", field.case_identity),
+                        ("owner_identity", field.owner_identity),
+                        ("owner_application", field.owner_application),
+                        ("name", field.name),
+                        ("qualified_type", field.qualified_type),
+                        ("source_revision", field.source_revision),
+                    ],
+                    field.declaration_position,
+                    field.has_stable_number.then_some(field.stable_number),
+                    Some(field.is_erased),
+                )
+            }
+            _ => return Err(fail("unexpected declaration description kind")),
+        };
         let (_, entry) = self.declaration(machine, query)?;
         let result_type = entry.return_type;
         let result = self
             .typed
             .closed_data_definition(result_type)
-            .ok_or_else(|| fail("a field query lost its result declaration"))?;
+            .ok_or_else(|| fail("a member query lost its result declaration"))?;
         if self.typed.core_vocabulary(result.symbol)
-            != Some(CoreVocabulary::Reflection(ReflectionDeclaration::FieldInfo))
+            != Some(CoreVocabulary::Reflection(description_kind))
         {
-            return Err(fail("a field query lost its toolchain FieldInfo result"));
+            return Err(fail("a member query lost its toolchain description result"));
         }
         let (result, record, field_regions) = self.description_result(
             machine,
             result_type,
             expected,
-            "a field description requires structured storage",
+            "a member description requires structured storage",
         )?;
         let fields = self.data_type(machine, record)?.fields().to_vec();
-        if fields.len() != 11 || !self.data_type(machine, record)?.cases().is_empty() {
-            return Err(fail("a field description has another result field roster"));
+        if fields.len() != bytes.len() + 3 + usize::from(erased.is_some())
+            || !self.data_type(machine, record)?.cases().is_empty()
+        {
+            return Err(fail("a member description has another result field roster"));
         }
         let mut values = Vec::with_capacity(fields.len());
         for (name, bytes) in bytes {
@@ -259,9 +281,9 @@ impl Program<'_> {
                 .filter(|(_, field)| field.identity == name);
             let (position, field) = matches
                 .next()
-                .ok_or_else(|| fail("field description lost a byte field"))?;
+                .ok_or_else(|| fail("member description lost a byte field"))?;
             if matches.next().is_some() {
-                return Err(fail("field description repeats a byte field"));
+                return Err(fail("member description repeats a byte field"));
             }
             let field_type = self.substitute(field.value_type, &field_regions);
             values.push((
@@ -284,17 +306,19 @@ impl Program<'_> {
                 "has_stable_number",
                 ExpressionKind::Boolean(stable_number.is_some()),
             ),
-            ("is_erased", ExpressionKind::Boolean(erased)),
-        ] {
+        ]
+        .into_iter()
+        .chain(erased.map(|is_erased| ("is_erased", ExpressionKind::Boolean(is_erased))))
+        {
             let mut matches = fields
                 .iter()
                 .enumerate()
                 .filter(|(_, field)| field.identity == name);
             let (position, field) = matches
                 .next()
-                .ok_or_else(|| fail("field description lost a scalar field"))?;
+                .ok_or_else(|| fail("member description lost a scalar field"))?;
             if matches.next().is_some() {
-                return Err(fail("field description repeats a scalar field"));
+                return Err(fail("member description repeats a scalar field"));
             }
             let expected = match kind {
                 ExpressionKind::Integer(_) => {
@@ -307,7 +331,7 @@ impl Program<'_> {
                 _ => false,
             };
             if !expected {
-                return Err(fail("field description scalar has another declared type"));
+                return Err(fail("member description scalar has another declared type"));
             }
             values.push((
                 position,
@@ -323,6 +347,7 @@ impl Program<'_> {
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Record {
+                mutable_omission: None,
                 package_witnesses: Vec::new(),
                 fields: values,
                 erased: Vec::new(),
@@ -442,6 +467,7 @@ impl Program<'_> {
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Record {
+                mutable_omission: None,
                 package_witnesses: Vec::new(),
                 fields: vec![(0, value)],
                 erased: Vec::new(),
@@ -506,9 +532,13 @@ impl Program<'_> {
                 .schema_description(machine, declaration, call, expected, source, result)
                 .map(Some);
         }
-        if query == ReflectionDeclaration::Field {
+        if let Some(kind) = match query {
+            ReflectionDeclaration::CaseOf => Some(ReflectionDeclaration::CaseInfo),
+            ReflectionDeclaration::Field => Some(ReflectionDeclaration::FieldInfo),
+            _ => None,
+        } {
             return self
-                .field_description(machine, declaration, call, expected, source)
+                .member_description(machine, declaration, kind, call, expected, source)
                 .map(Some);
         }
         if query == ReflectionDeclaration::Parameter {
@@ -627,6 +657,7 @@ impl Program<'_> {
         Ok(Some(Expression {
             call_context: None,
             kind: ExpressionKind::Case {
+                mutable_omission: None,
                 case: case_index,
                 fields,
                 erased: Vec::new(),

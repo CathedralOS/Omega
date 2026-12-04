@@ -24,20 +24,26 @@ corrupting the host interpreter or replaying side effects.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod host_clock;
+#[path = "host_filesystem/host_filesystem.rs"]
 mod host_filesystem;
 mod host_process;
 #[cfg(windows)]
 mod host_windows_gui;
 mod ipc;
+#[path = "private_filesystem/private_filesystem.rs"]
 mod private_filesystem;
 mod runtime;
+#[path = "../native_worker.rs"]
+mod worker;
 
-pub(crate) use ipc::{channel, shared_backing, wire, worker};
+pub(crate) use ipc::{channel, shared_backing, wire};
 pub(crate) use runtime::{
     native_code, native_provider_runtime, pointer_links, provider_references,
 };
 
 pub use host_clock::read_host_clock_nanoseconds;
+#[cfg(target_os = "macos")]
+pub use host_filesystem::DarwinFilesystem;
 #[cfg(windows)]
 pub use host_filesystem::WindowsFilesystem;
 pub use host_filesystem::{KernelOperand, KernelResult, LINUX_AT_FDCWD, LinuxFilesystem};
@@ -63,5 +69,5 @@ mod physical_tests;
 pub mod transport {
     pub use crate::ipc::channel::prepare;
     pub use crate::ipc::wire::{Duplex, Packet, exchange};
-    pub use crate::ipc::worker::{CHANNEL_ENV, PARENT_ENV, ROOT_ENV, TIMEOUT_ENV};
+    pub use crate::worker::{CHANNEL_ENV, PARENT_ENV, ROOT_ENV, TIMEOUT_ENV};
 }

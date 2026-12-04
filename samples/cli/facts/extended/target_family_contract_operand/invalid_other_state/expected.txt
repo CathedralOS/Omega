@@ -1,2 +1,1 @@
-machine `WindowsChoice::choose` realizes `Choosing::choose` but requires `input <= 41`
-which the requirement does not imply
+cannot prove that requirement `choose` implies `input <= 41` required by implementation `WindowsChoice::choose`

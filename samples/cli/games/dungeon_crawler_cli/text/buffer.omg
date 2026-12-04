@@ -11,11 +11,13 @@ machine text_buffer_live(buffer: @TextBuffer) -> @[u8] in Ascii {
 machine text_buffer_copy(buffer: @mutable [u8; 128] in Ascii, bytes: @[u8] in Ascii, start: u64)
 requires start <= 128, bytes.length <= 128 - start
 ensures buffer in Ascii
+terminates?
 {
     transition { _ -> copying(buffer, bytes, start, 0) }
     machine copying(buffer: @mutable [u8; 128] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 128, index <= 128
     ensures buffer in Ascii
+    terminates?
     {
         transition index < bytes.length && start + index < 128 {
             true -> writing(buffer, bytes, start, index),
@@ -25,21 +27,24 @@ ensures buffer in Ascii
     machine writing(buffer: @mutable [u8; 128] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 128, index < 128, index < bytes.length, start + index < 128
     ensures buffer in Ascii
+    terminates?
     {
         (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
-    machine done() {}
+    machine done() terminates? {}
 }
 
 machine text_buffer_set(buffer: @mutable TextBuffer, bytes: @[u8] in Ascii)
 requires bytes.length <= 128
+terminates?
 {
     text_buffer_copy(@mutable buffer.storage, bytes, 0);
     buffer.used = bytes.length;
 }
 machine join(buffer: @mutable TextBuffer, left: @[u8] in Ascii, right: @[u8] in Ascii)
 requires left.length <= 24, right.length <= 100
+terminates?
 {
     text_buffer_copy(@mutable buffer.storage, left, 0);
     text_buffer_copy(@mutable buffer.storage, right, left.length);
@@ -58,11 +63,13 @@ ensures result.length == buffer.used && result.length <= 8
 machine exit_command_copy(buffer: @mutable [u8; 8] in Ascii, bytes: @[u8] in Ascii, start: u64)
 requires start <= 8, bytes.length <= 8 - start
 ensures buffer in Ascii
+terminates?
 {
     transition { _ -> copying(buffer, bytes, start, 0) }
     machine copying(buffer: @mutable [u8; 8] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 8, index <= 8
     ensures buffer in Ascii
+    terminates?
     {
         transition index < bytes.length && start + index < 8 {
             true -> writing(buffer, bytes, start, index),
@@ -72,15 +79,17 @@ ensures buffer in Ascii
     machine writing(buffer: @mutable [u8; 8] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 8, index < 8, index < bytes.length, start + index < 8
     ensures buffer in Ascii
+    terminates?
     {
         (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
-    machine done() {}
+    machine done() terminates? {}
 }
 
 machine exit_command_set(buffer: @mutable ExitCommand, bytes: @[u8] in Ascii)
 requires bytes.length <= 8
+terminates?
 {
     exit_command_copy(@mutable buffer.storage, bytes, 0);
     buffer.used = bytes.length;
@@ -99,11 +108,13 @@ ensures result.length == buffer.used && result.length <= 16
 machine room_label_copy(buffer: @mutable [u8; 16] in Ascii, bytes: @[u8] in Ascii, start: u64)
 requires start <= 16, bytes.length <= 16 - start
 ensures buffer in Ascii
+terminates?
 {
     transition { _ -> copying(buffer, bytes, start, 0) }
     machine copying(buffer: @mutable [u8; 16] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 16, index <= 16
     ensures buffer in Ascii
+    terminates?
     {
         transition index < bytes.length && start + index < 16 {
             true -> writing(buffer, bytes, start, index),
@@ -113,15 +124,17 @@ ensures buffer in Ascii
     machine writing(buffer: @mutable [u8; 16] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 16, index < 16, index < bytes.length, start + index < 16
     ensures buffer in Ascii
+    terminates?
     {
         (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
-    machine done() {}
+    machine done() terminates? {}
 }
 
 machine room_label_set(buffer: @mutable RoomLabel, bytes: @[u8] in Ascii)
 requires bytes.length <= 16
+terminates?
 {
     room_label_copy(@mutable buffer.storage, bytes, 0);
     buffer.used = bytes.length;
@@ -140,11 +153,13 @@ ensures result.length == buffer.used && result.length <= 24
 machine enemy_name_copy(buffer: @mutable [u8; 24] in Ascii, bytes: @[u8] in Ascii, start: u64)
 requires start <= 24, bytes.length <= 24 - start
 ensures buffer in Ascii
+terminates?
 {
     transition { _ -> copying(buffer, bytes, start, 0) }
     machine copying(buffer: @mutable [u8; 24] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 24, index <= 24
     ensures buffer in Ascii
+    terminates?
     {
         transition index < bytes.length && start + index < 24 {
             true -> writing(buffer, bytes, start, index),
@@ -154,15 +169,17 @@ ensures buffer in Ascii
     machine writing(buffer: @mutable [u8; 24] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 24, index < 24, index < bytes.length, start + index < 24
     ensures buffer in Ascii
+    terminates?
     {
         (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
-    machine done() {}
+    machine done() terminates? {}
 }
 
 machine enemy_name_set(buffer: @mutable EnemyName, bytes: @[u8] in Ascii)
 requires bytes.length <= 24
+terminates?
 {
     enemy_name_copy(@mutable buffer.storage, bytes, 0);
     buffer.used = bytes.length;
@@ -180,11 +197,13 @@ ensures result.length == buffer.used && result.length <= 64
 machine room_description_copy(buffer: @mutable [u8; 64] in Ascii, bytes: @[u8] in Ascii, start: u64)
 requires start <= 64, bytes.length <= 64 - start
 ensures buffer in Ascii
+terminates?
 {
     transition { _ -> copying(buffer, bytes, start, 0) }
     machine copying(buffer: @mutable [u8; 64] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 64, index <= 64
     ensures buffer in Ascii
+    terminates?
     {
         transition index < bytes.length && start + index < 64 {
             true -> writing(buffer, bytes, start, index),
@@ -194,15 +213,17 @@ ensures buffer in Ascii
     machine writing(buffer: @mutable [u8; 64] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 64, index < 64, index < bytes.length, start + index < 64
     ensures buffer in Ascii
+    terminates?
     {
         (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
-    machine done() {}
+    machine done() terminates? {}
 }
 
 machine room_description_set(buffer: @mutable RoomDescription, bytes: @[u8] in Ascii)
 requires bytes.length <= 64
+terminates?
 {
     room_description_copy(@mutable buffer.storage, bytes, 0);
     buffer.used = bytes.length;

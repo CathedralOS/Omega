@@ -1,3 +1,4 @@
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
@@ -12,14 +13,14 @@ use {system}/console.omg;
 
 domain [u8]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 domain [u8; 2]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 
 data Main {
     pause: [u8; 256];
-    buffer: [u8; 2] in Utf8;
+    buffer: [u8; 2];
     value: i32;
     tens: i32;
     ones: i32;
@@ -27,7 +28,7 @@ data Main {
     ones_byte: u8;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("format_number: rendering the number 25 into a text carrier digit by digit");
     main.buffer = "00";
     main.value = 25;
@@ -43,18 +44,18 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.buffer[0] = main.tens_byte;
     main.buffer[1] = main.ones_byte;
 
-    transition main.buffer == "25" {
+    transition @main.buffer[..] == "25" {
         true -> blocks? ok(main),
         _ -> blocks? bad(main)
     }
 
-    machine ok(main: @mutable Main) blocks? {
+    machine ok(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: buffer matches '25' (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: formatted text mismatch (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -63,7 +64,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

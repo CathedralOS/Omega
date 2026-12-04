@@ -69,19 +69,21 @@ pub(crate) fn emit(
         },
         key,
         &operands,
-        SelectedInstructionProvenance {
-            operations: vec![operation.operation],
-            values: call
-                .arguments
-                .iter()
-                .filter_map(|argument| argument.scalar_source())
-                .chain(call.target.selector())
-                .chain(std::iter::once(result.value))
-                .collect(),
-            obligations: call.requirement_obligations.clone(),
-            work: operation.work.clone(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![operation.operation],
+                values: call
+                    .arguments
+                    .iter()
+                    .filter_map(|argument| argument.scalar_source())
+                    .chain(call.target.selector())
+                    .chain(std::iter::once(result.value))
+                    .collect(),
+                obligations: call.requirement_obligations.clone(),
+                work: operation.work.clone(),
+                ..Default::default()
+            },
+        ),
     )?;
     let output = builder.register(result.value, result.definition_site, scalar_type)?;
     let (kind, key) = incoming_float_transfer(scalar_type.as_checking(), &builder.constraints.keys)

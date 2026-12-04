@@ -14,14 +14,13 @@ from cached summaries, and refuses (`OptimizationUnitValidationError`) when the
 unit does not support the answer.
 
 The whole-unit validator, the rewrite-candidate replay and the ownership-frontier
-reconstruction served only the native abstract-operations optimizer. They are
-archived beside it under
-`_recycling/source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit-semantics/`.
+reconstruction served only the native abstract-operations optimizer.
 */
 
 pub use structural_storage_queries::access_reference_validation as access_references;
 pub mod callable_values;
 mod current_ownership;
+#[path = "descriptor_results/descriptor_results.rs"]
 pub mod descriptor_results;
 mod error;
 mod unit_validation;

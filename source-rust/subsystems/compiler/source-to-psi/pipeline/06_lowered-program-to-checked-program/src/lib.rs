@@ -61,18 +61,24 @@ fn prepare_fixture(typed: source_state::TypedTrees) -> prepared_source::Prepared
 }
 
 // Stage orchestration: publication (single entry) -> verdict -> discharge.
+#[path = "discharge/discharge.rs"]
 mod discharge;
+#[path = "publication/publication.rs"]
 mod publication;
+#[path = "verdict/verdict.rs"]
 mod verdict;
 
 mod calls {
     pub(crate) mod call_contracts;
     pub(crate) mod callable_arrivals;
+    pub(crate) mod content_summaries;
+    #[path = "entry_inputs/entry_inputs.rs"]
     pub(crate) mod entry_inputs;
     pub(crate) mod external_providers;
     pub(crate) mod nominal_calls;
     pub(crate) mod refinement;
     pub(crate) mod result_summaries;
+    #[path = "static_contracts/static_contracts.rs"]
     pub(crate) mod static_contracts;
 }
 mod effects {
@@ -83,15 +89,21 @@ mod effects {
 }
 mod control_flow {
     pub(crate) mod arrivals;
+    #[path = "graph/graph.rs"]
     pub(crate) mod graph;
+    #[path = "joins/joins.rs"]
     pub(crate) mod joins;
     pub(crate) mod rankings;
 }
 mod proofs {
+    #[path = "equality/equality.rs"]
     pub(crate) mod equality;
+    #[path = "known/known.rs"]
     pub(crate) mod known;
+    #[path = "laws/laws.rs"]
     pub(crate) mod laws;
     pub(crate) mod membership_tests;
+    #[path = "prove/prove.rs"]
     pub(crate) mod prove;
     pub(crate) mod reuse;
     pub(crate) mod theorems;
@@ -99,9 +111,11 @@ mod proofs {
 mod storage {
     pub(crate) mod generic_storage;
     pub(crate) mod owned_cleanup;
+    #[path = "places/places.rs"]
     pub(crate) mod places;
 }
 mod obligations {
+    #[path = "formation/formation.rs"]
     pub(crate) mod formation;
     pub(crate) mod machine_batch;
     pub(crate) mod machine_inputs;
@@ -142,15 +156,15 @@ use terminal_check_tables::{
 // Internal crate-root re-exports for sibling modules inside Stage 06.
 pub(crate) use discharge::{
     ArrivalDisposition, ArrivalOutcome, Bindings, CaseAnswer, ElaborationView, FormedMachine,
-    Hypotheses, InferenceAnalyses, KnowledgeIndex, MachineStructure, MachineStructures,
-    ModuleReplays, PreparedMachine, Unbound, Unreached, VerifiedAffine, VerifiedArrivalEvidence,
-    at_call_actuals, bound, decide, decide_identity, decide_indexed, decide_indexed_with_arrivals,
-    derive_theorem_obligation, entry_goal, entry_snapshot_conjuncts, erased_actuals,
-    finish_discharge, goal, hypotheses, operation_result, position, prepare_discharge,
-    publish_rankings, push_knowledge, refusal, result_equation, returned_for_result, scalar_actual,
-    scalar_actuals, search_certificate, semantics_refusal, storage_conjuncts, substitute,
-    substitute_goal, substitute_observed_premise, terminal_machine, unproved,
-    unproved_conservation, verify, verify_certificate, with_prepared_machine,
+    Hypotheses, InferenceAnalyses, KnowledgeIndex, KnowledgeIndexPool, MachineStructure,
+    MachineStructures, ModuleReplays, PreparedMachine, Unbound, Unreached, VerifiedAffine,
+    VerifiedArrivalEvidence, at_call_actuals, bound, decide, decide_identity, decide_indexed,
+    decide_indexed_with_arrivals, derive_theorem_obligation, entry_goal, entry_snapshot_conjuncts,
+    erased_actuals, finish_discharge, goal, hypotheses, operation_result, position,
+    prepare_discharge, publish_rankings, push_knowledge, refusal, result_equation,
+    returned_for_result, scalar_actual, scalar_actuals, search_certificate, semantics_refusal,
+    storage_conjuncts, substitute, substitute_goal, substitute_observed_premise, terminal_machine,
+    unproved, unproved_conservation, verify, verify_certificate, with_prepared_machine,
 };
 #[cfg(test)]
 pub(crate) use discharge::{

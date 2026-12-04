@@ -1,0 +1,182 @@
+//! Construct the policy's ordinary Schema value from its actual field roster.
+//! Inactive array tails are valid records with alignment one; they do not name
+//! a field that a returned layout may place.
+
+use super::reflection::{LayoutCase, LayoutSchema};
+use crate::compile_time_invocations::BuildTimeValue as Value;
+use crate::source_state::{
+    PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
+};
+
+const FIELD_CAPACITY: usize = 64;
+const CASE_PAYLOAD_CAPACITY: usize = 32;
+const CASE_CAPACITY: usize = 32;
+
+fn record(name: &str, fields: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
+    Value::Struct {
+        type_name: name.into(),
+        fields: fields
+            .into_iter()
+            .map(|(name, value)| (name.into(), value))
+            .collect(),
+    }
+}
+
+fn case(name: &str) -> Value {
+    Value::Case {
+        variant: name.into(),
+        payload: Vec::new(),
+    }
+}
+
+fn count(value: u64) -> Value {
+    // The declared formal supplies signedness. BuildTimeValue carries the
+    // same 64 bits for u64 and i64, including identities above i64::MAX.
+    Value::Int(value as i64)
+}
+
+fn optional_identity(identity: Option<u64>) -> Value {
+    match identity {
+        None => case("None"),
+        Some(identity) => Value::Case {
+            variant: "Some".into(),
+            payload: vec![("value".into(), count(identity))],
+        },
+    }
+}
+
+fn field(field: Option<&PlanLaidSchemaField>) -> Value {
+    let key = field.map_or(0, |field| field.key);
+    let size = field.map_or(0, |field| field.byte_size);
+    let align = field.map_or(1, |field| field.byte_alignment);
+    let identity = field.and_then(|field| field.identity);
+    let number = identity.map_or(-1, |identity| identity as i64);
+    let kind = match field.map(|field| field.kind) {
+        None | Some(PlanLaidSchemaFieldKind::Scalar) => "Scalar",
+        Some(PlanLaidSchemaFieldKind::Nested) => "Nested",
+        Some(PlanLaidSchemaFieldKind::Repeated) => "Repeated",
+    };
+    let source = match field.map(|field| field.layout_source) {
+        None | Some(PlanLaidFieldLayoutSource::Default) => "Default",
+        Some(PlanLaidFieldLayoutSource::Scalar) => "Scalar",
+        Some(PlanLaidFieldLayoutSource::Explicit) => "Explicit",
+    };
+    record(
+        "SchemaField",
+        [
+            ("key", count(key)),
+            ("size", count(size)),
+            ("align", count(align)),
+            ("identity", optional_identity(identity)),
+            ("number", Value::Int(number)),
+            ("kind", case(kind)),
+            ("layout_source", case(source)),
+        ],
+    )
+}
+
+fn field_list(
+    fields: &[PlanLaidSchemaField],
+    placeholder: &Value,
+    capacity: usize,
+) -> Result<Value, String> {
+    if fields.len() > capacity {
+        return Err("layout exceeds the core Schema's complete field capacity".into());
+    }
+    let mut values = fields
+        .iter()
+        .map(|entry| field(Some(entry)))
+        .collect::<Vec<_>>();
+    values.resize(capacity, placeholder.clone());
+    Ok(Value::Array(values))
+}
+
+fn retirements(numbers: &[u64], capacity: usize) -> Result<Value, String> {
+    if numbers.len() > capacity {
+        return Err("layout exceeds the core Schema's complete retirement capacity".into());
+    }
+    let mut values = numbers.iter().copied().map(count).collect::<Vec<_>>();
+    values.resize(capacity, count(0));
+    Ok(Value::Array(values))
+}
+
+fn case_argument(member: Option<&LayoutCase>, placeholder: &Value) -> Result<Value, String> {
+    let fields = member.map_or(&[][..], |case| case.fields.as_slice());
+    let retired = member.map_or(&[][..], |case| case.retired.as_slice());
+    Ok(record(
+        "SchemaCase",
+        [
+            ("key", count(member.map_or(0, |case| case.key))),
+            (
+                "identity",
+                optional_identity(member.and_then(|case| case.identity)),
+            ),
+            (
+                "payload_fields",
+                field_list(fields, placeholder, CASE_PAYLOAD_CAPACITY)?,
+            ),
+            ("payload_field_count", count(fields.len() as u64)),
+            (
+                "retired_payload_identities",
+                retirements(retired, CASE_PAYLOAD_CAPACITY)?,
+            ),
+            (
+                "retired_payload_identity_count",
+                count(retired.len() as u64),
+            ),
+        ],
+    ))
+}
+
+/// Supply a complete checked schema, including valid inactive array tails.
+/// A top-level retirement belongs to the declaration's member scope.
+pub(super) fn argument(schema: &LayoutSchema) -> Result<Value, String> {
+    if schema.cases.len() > CASE_CAPACITY {
+        return Err("layout exceeds the core Schema's complete case capacity".into());
+    }
+    let placeholder = field(None);
+    let mut cases = schema
+        .cases
+        .iter()
+        .map(|case| case_argument(Some(case), &placeholder))
+        .collect::<Result<Vec<_>, _>>()?;
+    cases.resize(CASE_CAPACITY, case_argument(None, &placeholder)?);
+    let field_retirements = if !schema.fields.is_empty() || schema.cases.is_empty() {
+        schema.retired.as_slice()
+    } else {
+        &[]
+    };
+    let case_retirements = if schema.cases.is_empty() {
+        &[]
+    } else {
+        schema.retired.as_slice()
+    };
+    Ok(record(
+        "Schema",
+        [
+            (
+                "fields",
+                field_list(&schema.fields, &placeholder, FIELD_CAPACITY)?,
+            ),
+            ("field_count", count(schema.fields.len() as u64)),
+            (
+                "retired_field_identities",
+                retirements(field_retirements, FIELD_CAPACITY)?,
+            ),
+            (
+                "retired_field_identity_count",
+                count(field_retirements.len() as u64),
+            ),
+            ("cases", Value::Array(cases)),
+            ("case_count", count(schema.cases.len() as u64)),
+            (
+                "retired_case_identities",
+                retirements(case_retirements, CASE_CAPACITY)?,
+            ),
+            (
+                "retired_case_identity_count",
+                count(case_retirements.len() as u64),
+            ),
+        ],
+    ))
+}

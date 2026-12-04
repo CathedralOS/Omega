@@ -153,7 +153,13 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
     let cast_source = input.current_source_span();
     input = input.take_keyword(KeywordKind::As, "as")?;
     if at_cast_entry(input) {
-        return parse_cast_entries(syntax_trees, expression, input, false);
+        return parse_cast_entries(syntax_trees, expression, input, false, false);
+    }
+    if at_bracketed_cast_entry(input) {
+        input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
+        (expression, input) = parse_cast_entries(syntax_trees, expression, input, false, true)?;
+        input = input.take_punctuation(PunctuationKind::RightBracket, "]")?;
+        return Ok((expression, input));
     }
     let mut form = language_core::cast_form::CastForm::Value;
     if input.at_punctuation(PunctuationKind::At) {
@@ -182,7 +188,7 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
     if input.at_contextual("in") {
         if !form.is_recast() {
             return Err(input.error_here(
-                "the value cast `as T in D` is retired. Add a domain with `as +D`, or use `as T +D` when changing carrier",
+                "cast syntax `as T in D` has been removed; use `as +D` to add a domain, or `as T +D` to also change the base type",
             ));
         }
         let after_in = input.take_contextual("in")?;
@@ -212,7 +218,7 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
                 input.error_here("a recast re-views a place's bytes and takes no domain entries")
             );
         }
-        (expression, input) = parse_cast_entries(syntax_trees, expression, input, true)?;
+        (expression, input) = parse_cast_entries(syntax_trees, expression, input, true, false)?;
     }
     Ok((expression, input))
 }
@@ -221,6 +227,12 @@ fn at_cast_entry(input: Input<'_, '_>) -> bool {
     input.at_punctuation(PunctuationKind::Plus)
         || input.at_punctuation(PunctuationKind::Minus)
         || input.at_punctuation(PunctuationKind::Equal)
+}
+
+fn at_bracketed_cast_entry(input: Input<'_, '_>) -> bool {
+    input
+        .take_punctuation(PunctuationKind::LeftBracket, "[")
+        .is_ok_and(at_cast_entry)
 }
 
 /*
@@ -235,6 +247,7 @@ fn parse_cast_entries<'tokens, 'source>(
     mut expression: ExpressionHandle,
     mut input: Input<'tokens, 'source>,
     after_carrier: bool,
+    slice_element: bool,
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     use language_core::cast_form::{CastEntry, CastEntryKind, CastForm};
     let mut first = true;
@@ -249,7 +262,7 @@ fn parse_cast_entries<'tokens, 'source>(
         let sign = kind.sign();
         if after_carrier && kind != CastEntryKind::Add {
             return Err(input.error_here(format!(
-                    "a carrier cast `as T` may only add domains; `{sign}` entries belong to a domain-only cast written first, as in `value as -D as T +D`. For arithmetic on the cast result, parenthesise the cast: `(value as T) {sign} ...`",
+                    "type cast `as T` can only add domains; put `{sign}` in a domain cast first (`value as -D as T +D`), or parenthesize arithmetic: `(value as T) {sign} ...`",
                 )));
         }
         let entry_start = input;
@@ -261,7 +274,7 @@ fn parse_cast_entries<'tokens, 'source>(
         };
         if !after_sign.at_path_head() {
             return Err(after_sign.error_here(format!(
-                    "`{sign}` after a cast begins a domain entry such as `{sign}Km` and must be followed by a domain path; for arithmetic on the cast result, parenthesise the cast: `(value as T) {sign} ...`",
+                    "`{sign}` after a cast starts a domain entry like `{sign}Km` and expects a domain path; parenthesize the cast for arithmetic: `(value as T) {sign} ...`",
                 )));
         }
         let (domain_name, rest) = crate::types::references::parse_static_name(after_sign)?;
@@ -302,6 +315,7 @@ fn parse_cast_entries<'tokens, 'source>(
                     kind,
                     first,
                     after_carrier,
+                    slice_element,
                 }),
             }));
         // Each entry reports at its own sign, not at the shared `as`.

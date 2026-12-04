@@ -58,16 +58,15 @@ use crate::read::contracts::{ClauseScope, DataSubject, ResultTerm};
 use crate::read::{Program, Slot};
 use crate::{ClauseText, Unserved};
 
-/// One authored clause of a declared domain: either an ordinary Boolean
-/// expression or a membership test (`self.field in D`) over a subexpression.
+/// One authored domain clause: a Boolean expression or a membership test
+/// (`self.field in D`).
 #[derive(Clone, Copy)]
 enum PredicateFact<'t> {
     Expression(ExpressionHandle),
     Membership(&'t crate::source_state::domain::ProofMembershipFact),
 }
 
-/// One predicate of a declared domain: the symbol its `self` resolved to
-/// and the clause's expression or membership fact.
+/// One domain predicate: its domain definition and clause fact.
 struct Predicate<'t> {
     instance: crate::body::DomainInstance,
     domain: &'t crate::source_state::domain::DomainDefinition,
@@ -75,7 +74,7 @@ struct Predicate<'t> {
 }
 
 impl<'t> Program<'t> {
-    /// Predicate-only readers cannot discard nominal evidence obligations.
+    /// Predicate-only readers cannot drop nominal membership requirements.
     pub(in crate::read) fn runtime_membership_clause(
         &mut self,
         id: MachineId,
@@ -94,9 +93,8 @@ impl<'t> Program<'t> {
         Ok(clause)
     }
 
-    /// An authored runtime membership states the selected domain's predicates
-    /// of the actual value. It supplies a normal contract goal or premise;
-    /// selecting the declaration itself supplies no membership evidence.
+    /// Reads an authored runtime membership as a contract goal or premise
+    /// (plus any required nominal membership fact).
     pub(in crate::read) fn runtime_membership(
         &mut self,
         id: MachineId,
@@ -185,9 +183,8 @@ impl<'t> Program<'t> {
                 let plain = actual
                     .qualified(Qualification::NONE)
                     .ok_or_else(|| unavailable("runtime membership of a rigid storage value"))?;
-                // The ordinary type owner checks the exact carrier, generic
-                // eligibility and remaining domain requirements before reading
-                // its predicates; equal fields or names cannot substitute it.
+                // Validate exact carrier type, generic eligibility, and
+                // domain prerequisites before reading predicates.
                 check_carrier(self, actual)?;
                 let subject = plain
                     .qualified(qualification)
@@ -223,9 +220,8 @@ impl<'t> Program<'t> {
             .map(|(clause, _)| clause)
             .collect::<Vec<_>>();
         if nominal {
-            // An ensures names either the result or the same formal storage at
-            // normal completion. Match each by its local identity before the
-            // service surface assigns portable parameter positions.
+            // Match `ensures` subjects against the result or formal storage by
+            // local identity before portable parameter positions are assigned.
             let result_subject = match (&subject, scope.result) {
                 (
                     crate::body::RuntimeMembershipSubject::Scalar(ScalarTerm::Value { id, .. }),
@@ -342,9 +338,8 @@ impl<'t> Program<'t> {
         Ok((fact, Some((proposition, text))))
     }
 
-    /// The predicates of every declared domain in `qualification`, in the
-    /// domains' order and each domain's authored order. A clause that says
-    /// nothing (`requires true`) is left out.
+    /// Collects predicates of every domain in `qualification` in declaration
+    /// order, skipping trivial `requires true` clauses.
     fn predicates(
         &self,
         id: MachineId,
@@ -403,9 +398,8 @@ impl<'t> Program<'t> {
                     definition,
                     member.value,
                 ) {
-                    // A written refinement already carries its parent in the type.
-                    // A predicate `self in D` must prove D's complete theory on the
-                    // same value, including any parent of that tested domain.
+                    // Refinement types already carry their parent; an explicit
+                    // `self in D` clause must prove `D` and its parents.
                     if !nested && parent == Some(member) {
                         continue;
                     }
@@ -480,18 +474,14 @@ impl<'t> Program<'t> {
         Ok(())
     }
 
-    /// Open a clause-application collection scope for a non-callable subject
-    /// (a domain predicate, cast, or data declaration) when no outer callable
-    /// signature is already collecting clause calls.
+    /// Runs `read` in an isolated clause-call scope so `self`-bound calls
+    /// check against `parameters` instead of leaking into an enclosing machine.
     pub(in crate::read) fn with_subject_clause_calls<T>(
         &mut self,
         id: MachineId,
         parameters: Vec<ValueType>,
         read: impl FnOnce(&mut Self) -> Checked<T>,
     ) -> Checked<T> {
-        if self.reading_clause_calls.is_some() {
-            return read(self);
-        }
         let outer_calls = self.reading_clause_calls.replace(Vec::new());
         let outer_phase = std::mem::replace(&mut self.clause_at_completion, false);
         let outer_premises = std::mem::take(&mut self.enclosing_requires);
@@ -511,10 +501,8 @@ impl<'t> Program<'t> {
         Ok(value)
     }
 
-    /// Ancestor predicates of every refinement domain in `qualification`
-    /// (`A::B::C` inherits `A::B`) that are not already in `qualification`.
-    /// Reading a child domain's clauses may rely on its parents' predicates,
-    /// because establishing the child always establishes every ancestor first.
+    /// Returns ancestor domains of refinements in `qualification` not already
+    /// present; child clauses may assume ancestor predicates.
     fn ancestor_domains(
         &self,
         id: MachineId,
@@ -562,8 +550,7 @@ impl<'t> Program<'t> {
         })
     }
 
-    /// Read one domain predicate fact (expression or subexpression membership)
-    /// in `scope`, guarding against recursive domain membership cycles.
+    /// Reads one domain predicate fact in `scope`, rejecting recursive cycles.
     fn read_predicate_fact(
         &mut self,
         id: MachineId,
@@ -644,8 +631,8 @@ impl<'t> Program<'t> {
         }
     }
 
-    /// The predicates of `qualification` about one scalar value, `subject`,
-    /// read in `scope` with each clause's `self` bound to that value.
+    /// Reads the predicates of `qualification` for scalar `subject`, binding
+    /// each clause's `self` to `subject`.
     fn of_value(
         &mut self,
         id: MachineId,
@@ -702,11 +689,8 @@ impl<'t> Program<'t> {
         read
     }
 
-    /// What the domains of a callable's formals and result add to its
-    /// contract: entry clauses over each formal in a domain with
-    /// predicates, and guarantees over a result in one. `entry` and `exit`
-    /// are the scopes the callable's authored `requires` and `ensures` are
-    /// read in.
+    /// Collects domain predicates added by a callable's parameters and result,
+    /// reading them in the callable's `entry` and `exit` clause scopes.
     pub(in crate::read) fn signature_predicates(
         &mut self,
         id: MachineId,
@@ -727,9 +711,8 @@ impl<'t> Program<'t> {
                         return unserved("erased formal in a domain with predicates");
                     }
                     let root = crate::read::contracts::formal_place(id, entry.slots, position)?;
-                    // A borrowed input must hand back storage satisfying its declared
-                    // predicates. Its return clause observes completion contents,
-                    // using the same binding as an authored postcondition.
+                    // Borrowed inputs must satisfy their domain predicates on
+                    // return as well, using completion storage bindings.
                     if slot.borrowed.is_some() {
                         for (clause, fact) in
                             self.storage_predicates(id, exit, slot.value_type, root, &[])?
@@ -802,8 +785,7 @@ impl<'t> Program<'t> {
         Ok(added)
     }
 
-    /// A domain clause's text with the formal at `position` where the
-    /// domain wrote `self`.
+    /// Formats a domain clause with the parameter at `position` replacing `self`.
     fn subject_text(
         &self,
         slots: &[Slot],
@@ -822,8 +804,7 @@ impl<'t> Program<'t> {
         self.clause_text(&renamed, expression)
     }
 
-    /// The symbol of the first name in a clause: a domain clause names only
-    /// its `self` and literals, so that is the subject.
+    /// Finds the subject symbol in a domain clause (its `self` reference).
     fn clause_subject(&self, expression: ExpressionHandle) -> SymbolHandle {
         use crate::source_state::expression::ExpressionNode;
         let table = &self.typed.expression_table;
@@ -845,11 +826,7 @@ impl<'t> Program<'t> {
         SymbolHandle::invalid()
     }
 
-    /// The predicates `value as +D` proves, for the domains `added` to a
-    /// scalar of `carrier`: each clause over the one value `ValueId(1)`,
-    /// which lowering replaces by the parameter of the block the cast
-    /// continues in (`canonical::substitute`). Beside them, the domain and
-    /// the predicates as written.
+    /// Translates and attaches predicate clauses for every declared domain.
     pub(crate) fn prepare_domain_predicates(&mut self, id: MachineId) -> Checked<()> {
         let mut slot = 0;
         while let Some(domain) = self.declared_domains.get(slot) {
@@ -883,8 +860,8 @@ impl<'t> Program<'t> {
         let domain = &self.declared_domains[slot];
         let instance = domain.instance;
         let carrier = domain.carrier;
-        // An entry may use a domain from outside the requested package subjects.
-        // Its concrete predicate cannot establish formation for the whole family.
+        // Validate the domain's predicate form even when imported from outside
+        // the requested package.
         if let Some(declaration) = self.typed.domain_definition(instance.declaration) {
             self.require_domain_predicate_form(id, declaration);
         }
@@ -895,9 +872,8 @@ impl<'t> Program<'t> {
             policy: None,
             domains,
         };
-        // Successful clause translation completes a predicate theory,
-        // including clauses that simplify to true. Unsupported semantic
-        // definitions must not become complete from a missing proposition.
+        // Mark the predicate theory complete only if the domain definition
+        // itself has a complete theory, not just because translation returned none.
         self.declared_domains[slot].complete_predicate_theory = self
             .domain_theory(id, instance)?
             .has_complete_predicate_theory();
@@ -945,6 +921,8 @@ impl<'t> Program<'t> {
         Ok(())
     }
 
+    /// Builds predicates for `value as +D` on a scalar over `ValueId(1)`
+    /// (substituted with the continuation block parameter by `canonical::substitute`).
     pub(crate) fn cast_predicates(
         &mut self,
         id: MachineId,
@@ -999,14 +977,10 @@ impl<'t> Program<'t> {
         Ok((clauses, stated, const_values))
     }
 
-    /// The predicates `value as +D` proves of an array, a record or a
-    /// reference `result`, for the domains `added`: each clause over the
-    /// plain value at the one structural subject `self_place()`, which
-    /// lowering binds to the structural parameter of the block the cast
-    /// continues in (`canonical::substitute_parameters`). A shared
-    /// reference's clauses read the referent it shows through one
-    /// `Referent` step; a shared referent cannot change while it is lent,
-    /// so what the cast proves holds while the reference does.
+    /// Builds predicates for `value as +D` on an array, record, or shared
+    /// reference over `self_place()` (bound to the continuation block parameter
+    /// by `canonical::substitute_parameters`). Shared referents stay immutable
+    /// while borrowed, so the proved predicate holds for the borrow.
     pub(crate) fn record_cast_predicates(
         &mut self,
         id: MachineId,
@@ -1014,8 +988,7 @@ impl<'t> Program<'t> {
         result: ValueType,
     ) -> Checked<(Vec<Proposition>, String)> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
-        // A shared view can establish a predicate over bytes that stay
-        // unchanged for the duration of its loan.
+        // Shared byte views can establish predicates since their bytes stay immutable.
         if let ValueType::Record(row, _, _) = result
             && matches!(
                 self.data_type(id, row)?.shape,
@@ -1055,16 +1028,14 @@ impl<'t> Program<'t> {
         Ok((clauses, self.stated(id, added)?))
     }
 
-    /// The domains of `added` and their predicates as written, for a
-    /// diagnostic.
+    /// Formats the domains in `added` and their predicates for diagnostics.
     fn stated(&self, id: MachineId, added: Qualification) -> Checked<String> {
         Ok(self
             .predicates(id, added)?
             .iter()
             .map(|predicate| {
                 let name = predicate.domain.name.as_str();
-                // A bracketed domain's lookup name abstracts its carrier. The
-                // diagnostic can print the selected target's element and extent.
+                // Replace abstract bracketed lookup names with the concrete carrier type.
                 let domain = match name.split_once("]::") {
                     Some((_, path)) => format!(
                         "{}::{path}",
@@ -1092,8 +1063,7 @@ impl<'t> Program<'t> {
             .join(" and "))
     }
 
-    /// Read domain clauses while their source types and declarations can still
-    /// be retained. Publication consumes these clauses after discovery closes.
+    /// Reads domain clauses while source types remain available for publication.
     pub(in crate::read) fn declared_domain_schema(
         &mut self,
         id: MachineId,
@@ -1167,10 +1137,8 @@ impl<'t> Program<'t> {
             }
             return Ok(());
         }
-        // A slice domain has a logical, unsized subject. Authenticate its
-        // complete primitive clause without materializing that subject as
-        // executable storage. Its explicit shared range still owes the
-        // ordinary operator selection on the actual declared slice type.
+        // Validate primitive byte-slice domain predicates without creating
+        // runtime storage for the unsized slice; still check the range operator.
         if let Some((expression, _)) =
             crate::source_state::byte_predicates::byte_slice_domain_predicate(
                 self.typed, definition,
@@ -1219,8 +1187,7 @@ impl<'t> Program<'t> {
                         .map(|_| ())
                 })
             }
-            // Registration requires Qualifications to read the generic
-            // predicate before the module can reach the lowered checker.
+            // Record predicates are translated later during `prepare_domain_predicates`.
             ValueType::Record(..) => Ok(()),
             ValueType::Rigid(_) => Err(refuse_at(
                 id,
@@ -1229,9 +1196,8 @@ impl<'t> Program<'t> {
         }
     }
 
-    /// A domain's `self` is its plain carrier at the exact declared storage
-    /// root. Fields, invocation inputs and results share this binding; their
-    /// surrounding contract selects entry or completion observations.
+    /// Reads domain predicates with `self` bound to storage at `root`/`path`;
+    /// the surrounding `scope` selects entry or completion observations.
     fn storage_predicates(
         &mut self,
         id: MachineId,
@@ -1306,10 +1272,8 @@ impl<'t> Program<'t> {
                         .ok_or_else(|| {
                             refuse_at(id, Unserved::Type("primitive byte domain identity"))
                         })?;
-                    // Retain the exact descriptor membership and its theory.
-                    // The ordinary clause reader below also states the canonical
-                    // byte predicate at this storage root, so every call and
-                    // return must prove it from the actual source.
+                    // Record byte-view domain membership; the reader below also
+                    // emits the byte predicate so calls and returns must prove it.
                     self.retain_byte_domains(
                         id,
                         carrier,
@@ -1348,18 +1312,15 @@ impl<'t> Program<'t> {
         read
     }
 
-    /// Instantiate domain clauses at a field path under `self`. An empty
-    /// path gives the declaration's own predicate over its plain carrier.
+    /// Reads domain predicates at `path` under `self` (empty path = whole value).
     pub(crate) fn field_predicates(
         &mut self,
         id: MachineId,
         path: &[CanonicalStructuralPathSegment],
         value_type: ValueType,
     ) -> Checked<Vec<Proposition>> {
-        // The encoded PredicateByteSequence field type already owns proof
-        // of its primitive predicates at every store. Authenticate each full
-        // domain theory before avoiding a duplicate enclosing-record clause;
-        // ordinary or extra-theory domains keep the full clause path.
+        // Byte-view fields check primitive byte predicates on every store, so
+        // skip duplicate record-level clauses once all domains are verified primitive.
         if let ValueType::Record(carrier, qualification, _) = value_type
             && self.is_readable_byte_view(id, carrier)?
         {
@@ -1410,8 +1371,7 @@ impl<'t> Program<'t> {
     }
 }
 
-/// The clauses the domains of a callable's formals and result add to its
-/// contract, each with its text.
+/// Domain `requires` and `ensures` clauses added by a callable's signature.
 #[derive(Default)]
 pub(in crate::read) struct SignaturePredicates {
     pub(in crate::read) requires: Vec<(Proposition, ClauseText)>,

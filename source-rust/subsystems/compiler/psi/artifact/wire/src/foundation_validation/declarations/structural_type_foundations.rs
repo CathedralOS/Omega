@@ -37,6 +37,8 @@ pub(crate) fn validate_type_shape(
         &StructuralCatalog::from(module),
         declaration,
         attachment_storage,
+        true,
+        None,
     )
 }
 
@@ -64,7 +66,19 @@ pub(crate) fn validate_catalog_type_shape(
     module: &StructuralCatalog<'_>,
     declaration: &StructuralTypeDeclaration,
     attachment_storage: &[StructuralTypeId],
+    little_endian: bool,
+    selected: Option<&terminal_psi::TargetLayoutRealization>,
 ) -> Result<(), CodecError> {
+    if matches!(
+        declaration.shape,
+        StructuralTypeShape::TargetSum {
+            storage: terminal_psi::StructuralSumStorage::Resolved(_),
+            ..
+        }
+    ) {
+        return malformed("resolved sum storage cannot replace its target policy application");
+    }
+
     terminal_semantics::validate_inline_carriers(module.structural_types, declaration)
         .map_err(|error| CodecError::MalformedStructuralFoundation(error.reason))?;
     if declaration.owns_linear_claim && declaration.multiplicity != StructuralMultiplicity::Linear {
@@ -76,6 +90,7 @@ pub(crate) fn validate_catalog_type_shape(
             StructuralTypeShape::Record { .. }
                 | StructuralTypeShape::Sum { .. }
                 | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
         )
     {
         return malformed("erased lifetime custody requires a record, sum, or mixed declaration");
@@ -176,52 +191,34 @@ pub(crate) fn validate_catalog_type_shape(
                             );
                         }
                         let extent = extent!(module => field => field_storage => record.byte_size)?;
-                        if let AuthoredFieldStorage::Fragmented(recipe) = field_storage {
-                            for fragment in recipe.fragments() {
-                                let start = u128::from(fragment.container_byte_offset) * 8
-                                    + u128::from(fragment.destination_lsb);
-                                destinations.push((start, start + u128::from(fragment.width)));
-                            }
-                        } else if let Some((offset, extent)) = extent
-                            && extent != 0
+                        let input = selected.and_then(|row| {
+                            row.schema_argument
+                                .fields
+                                .iter()
+                                .find(|input| input.record_field == field.id)
+                        });
+                        let group = selected.and_then(|row| row.overlay_group(field.id));
+                        let size = extent
+                            .map(|(_, size)| size)
+                            .or_else(|| input.map(|input| input.byte_size));
+                        if size.is_some()
+                            || matches!(field_storage, AuthoredFieldStorage::Fragmented(_))
                         {
-                            let start = u128::from(offset) * 8;
-                            destinations.push((start, start + u128::from(extent) * 8));
-                        }
-                        if let Some(stored) = field_storage.stored_scalar() {
-                            let logical = field
-                                .field_type
-                                .scalar_type()
-                                .or_else(|| {
-                                    let identity = field.field_type.as_structural()?;
-                                    let StructuralTypeShape::PrimitiveScalar(scalar) =
-                                        terminal_psi::find_structural_type(
-                                            module.structural_types,
-                                            identity,
-                                        )?
-                                        .shape
-                                    else {
-                                        return None;
-                                    };
-                                    Some(scalar)
-                                })
-                                .ok_or(CodecError::MalformedStructuralFoundation(
-                                    "encoded field requires a scalar referent",
-                                ))?;
-                            let width = terminal_semantics::reference_storage_byte_width(stored)
-                                .ok_or(CodecError::MalformedStructuralFoundation(
-                                    "encoded field has no byte-aligned scalar footprint",
-                                ))?;
-                            if !terminal_semantics::reference_storage_view_is_compatible(
-                                stored, logical,
-                            ) || field_storage
-                                .byte_offset()
-                                .and_then(|offset| offset.checked_add(u64::from(width)))
-                                .is_none_or(|end| end > record.byte_size)
-                            {
-                                return malformed(
-                                    "encoded field footprint or interpretation is incompatible",
-                                );
+                            let bits = field_storage
+                                .occupied_bits(size.unwrap_or(0), little_endian)
+                                .map_err(CodecError::MalformedStructuralFoundation)?;
+                            for (start, end) in bits {
+                                if end > u128::from(record.byte_size) * 8 {
+                                    return malformed(
+                                        "authored field extent exceeds its record storage",
+                                    );
+                                }
+                                destinations.push(layout_plans::overlay::FieldBits {
+                                    start,
+                                    end,
+                                    field: field.id,
+                                    group,
+                                });
                             }
                         }
                     }
@@ -235,7 +232,9 @@ pub(crate) fn validate_catalog_type_shape(
                     "erased structural field must use its opaque semantic type identity",
                 )?;
             }
-            validate_authored_destination_intervals(destinations)?;
+            if layout_plans::overlay::conflicting_fields(&mut destinations).is_some() {
+                return malformed("authored field destination bits overlap");
+            }
         }
         StructuralTypeShape::FixedArray { element, .. } => {
             if !has_structural_type(module, *element) {
@@ -274,7 +273,8 @@ pub(crate) fn validate_catalog_type_shape(
                 }
             }
         }
-        StructuralTypeShape::Mixed { fields, cases } => {
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
             require_unique_nonempty_identities(
                 fields.iter().map(|field| field.identity),
                 "mixed structural field identity",
@@ -355,13 +355,6 @@ fn validate_authored_field_extent(
     .map_err(CodecError::MalformedStructuralFoundation)
 }
 
-fn validate_authored_destination_intervals(
-    destinations: Vec<(u128, u128)>,
-) -> Result<(), CodecError> {
-    terminal_semantics::validate_storage_destination_intervals(destinations)
-        .map_err(CodecError::MalformedStructuralFoundation)
-}
-
 fn validate_field_storage_envelope(shape: &StructuralTypeShape) -> Result<(), CodecError> {
     if matches!(
         shape,
@@ -376,7 +369,9 @@ fn validate_field_storage_envelope(shape: &StructuralTypeShape) -> Result<(), Co
         .direct_fields()
         .is_some_and(|fields| fields.iter().any(|field| field.storage.is_some()));
     let case_storage = match shape {
-        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => cases
+        StructuralTypeShape::Sum { cases }
+        | StructuralTypeShape::Mixed { cases, .. }
+        | StructuralTypeShape::TargetSum { cases, .. } => cases
             .iter()
             .flat_map(|case| &case.fields)
             .any(|field| field.storage.is_some()),
@@ -463,6 +458,75 @@ mod authored_storage_envelope_tests {
     }
 
     #[test]
+    fn a_whole_field_and_a_low_transfer_byte_overlap_according_to_the_target() {
+        let module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let field = |id, storage| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+            )),
+            storage: Some(storage),
+        };
+        let low =
+            AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 16,
+                destination_lsb: 0,
+                source_lsb: 0,
+                width: 8,
+            }]));
+        for (little, low_byte) in [(true, 0), (false, 1)] {
+            for whole in [low_byte, 1 - low_byte] {
+                let received = StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    requires: Vec::new(),
+                    quotient_carrier: None,
+                    owns_linear_claim: false,
+                    no_code_affine_cleanup: false,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    scalar_restriction: None,
+                    id: StructuralTypeId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(3),
+                    shape: StructuralTypeShape::Record {
+                        storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                            byte_size: 2,
+                            byte_alignment: 1,
+                        }),
+                        fields: vec![
+                            field(1, low.clone()),
+                            field(2, AuthoredFieldStorage::Direct { byte_offset: whole }),
+                        ],
+                    },
+                };
+                let result = super::validate_catalog_type_shape(
+                    &super::StructuralCatalog::from(&module),
+                    &received,
+                    &[],
+                    little,
+                    None,
+                );
+                if whole == low_byte {
+                    assert!(
+                        result
+                            .unwrap_err()
+                            .to_string()
+                            .contains("destination bits overlap")
+                    );
+                } else {
+                    result.expect("the other byte in the transfer container is disjoint");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn contiguous_fields_must_fit_the_whole_footprint() {
         let mut module = TerminalModule::for_entry(MachineId::new(1).expect("entry"));
         let scalar_type = StructuralTypeId::new(1).expect("scalar type");
@@ -518,6 +582,19 @@ mod authored_storage_envelope_tests {
             extent!(&super::StructuralCatalog::from(&module) => &field => &offset => u64::MAX)
                 .is_err()
         );
+        for (sign, bits, matches) in [
+            (IntegerSign::Signed, 64, true),
+            (IntegerSign::Signed, 8, false),
+            (IntegerSign::Unsigned, 64, false),
+        ] {
+            let storage = AuthoredFieldStorage::Scalar {
+                byte_offset: 0,
+                stored_scalar: Some(ScalarType::Integer(IntegerType::new(sign, bits).unwrap())),
+            };
+            let result =
+                extent!(&super::StructuralCatalog::from(&module) => &field => &storage => 8);
+            assert_eq!(result.is_ok(), matches);
+        }
     }
 
     #[test]

@@ -159,6 +159,9 @@ fn visit(
             ForeignStackExtent::Admitted(contribution) => {
                 composition.reports.insert(contribution.report_identity());
                 composition.commitments.insert(contribution.commitment());
+                composition
+                    .hosted
+                    .extend(contribution.hosted_foreign_frames());
                 contribution.bytes()
             }
             ForeignStackExtent::NativeBinding { bytes, commitment } => {
@@ -262,6 +265,16 @@ impl StackDemand {
     /// the unbounded foreign frames of a hosted import.
     pub const fn known_stack_bytes(&self) -> u64 {
         self.ceiling_bytes
+    }
+
+    /// The bytes an opaque same-stack caller provisions for this entry, with
+    /// the hosted bindings whose unbounded frames run above them. Hosted
+    /// frames pass to the caller, which must run on a hosted loader stack;
+    /// a compiler import has no published receipt to pass, so it still refuses.
+    pub fn same_stack_supply(&self) -> Option<(u64, &BTreeSet<[u8; 32]>)> {
+        self.compiler_imports
+            .is_empty()
+            .then_some((self.ceiling_bytes, &self.hosted_native_bindings))
     }
 
     pub fn requires_host_stack(&self) -> bool {

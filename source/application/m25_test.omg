@@ -170,7 +170,17 @@ machine test_g3_identity_rollback_preopt_and_proof_protect(prog: @mutable |arena
     let s_prot: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_DEAD_PURE, false);
     let prot_ok: bool = s_prot.ok && ir.insts[10].op == |fir|::OP_CONST_INT;
 
-    id_ok && rb_ok && prot_ok
+    id_ok && rb_ok && prot_ok && named_layout_rollbacks()
+}
+
+// The rollback flag takes exact native rule names even when the caller runs Psi.
+machine named_layout_rollbacks() -> bool terminates? {
+    let thread: [u8; 23] = "X86ThreadDirectBranches";
+    let elide: [u8; 24] = "X86ElideFallthroughJumps";
+    let first: u64 = |popt|::psi_opt_pass_bit(@thread[..]);
+    let second: u64 = |popt|::psi_opt_pass_bit(@elide[..]);
+    first == (1u64 << 58) && second == (1u64 << 59)
+        && ((first | second) & |popt|::OPT_ALL_MASK) == (first | second)
 }
 
 // --- G4: Lock-Order Acyclic Total Order, Self-Loop (184) & Multi-Worker Cycle (185) ---
@@ -229,8 +239,33 @@ machine test_g4_deadlock_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @
     let neg_self_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
 
     pos1 && pos2 && neg_cyc_ok && neg_self_ok
+        && test_serial_lock_orders(prog, ir, cs)
         && test_g4_try_lock_backoff(prog, ir, cs)
         && test_g4_dynamic_lock_rank(prog, ir, cs)
+}
+
+// Reversing the order after both releases is safe until another worker takes
+// one of the same orders. The shared edge must retain both workers.
+machine test_serial_lock_orders(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+    |arena|::reset_program(prog);
+    let serial: bool = check_order(prog, ir, cs, 1, 1, 2) && check_order(prog, ir, cs, 1, 2, 1);
+    let concurrent: bool = check_order(prog, ir, cs, 2, 1, 2);
+    serial && !concurrent && cs.err_kind == |chk|::CHK_DEADLOCK_LOCK_CYCLE
+
+    machine check_order(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, worker: u64, first: u64, second: u64) -> bool terminates? {
+        |fir|::reset_flat_ir(ir);
+        ir.decl_id = worker;
+        ir.ret_type = |fir|::TY_UNIT;
+        _ = |fir|::open_block(ir, 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, first, 1, worker), 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, second, 1, worker), 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, second, 0, 0), 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, first, 0, 0), 0);
+        let ret: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+        _ = |fir|::close_block(ir, ret, 0);
+        ir.ok = true;
+        |chk|::check_machine(prog, ir, cs)
+    }
 }
 
 // Deadlock Completeness #1 (`wiki/spec/language/concurrency.md` L240):
@@ -391,7 +426,7 @@ machine test_g5_completion_signals(prog: @mutable |arena|::ProgramArena, ir: @mu
 
 machine test_g6_cfg_exact_held_wait(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
 
-    // Positive: B1 acquires L1, branches to B2 (releases L1 -> B4) and B3 (releases L1 -> B4); B4 waits with held == 0
+    // Either arm can release the lock before the common wait.
     |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 1; ir.ret_type = |fir|::TY_UNIT;
@@ -419,11 +454,26 @@ machine test_g6_cfg_exact_held_wait(prog: @mutable |arena|::ProgramArena, ir: @m
     ir.ok = true;
     let pos_ok: bool = |chk|::check_machine(prog, ir, cs);
 
-    // Negative twin: B3 forgets to release L1 before jumping to B4 -> union held mask at B4 has L1 set -> CHK_DEADLOCK_HELD_WAIT (187)!
-    ir.insts[6].op = |fir|::OP_NOP; // delete B3's OP_LOCK_RELEASE
-    let neg_ok: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_HELD_WAIT;
+    // Only the true arm releases. Flipping the condition changes which arm runs.
+    ir.insts[6].op = |fir|::OP_NOP;
+    let released_wait: bool = |chk|::check_machine(prog, ir, cs);
+    ir.insts[1].imm = 0;
+    let held_wait: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_HELD_WAIT;
 
-    pos_ok && neg_ok
+    ir.insts[8] = mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1);
+    let held_acquire: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+    ir.insts[1].imm = 1;
+    let released_acquire: bool = |chk|::check_machine(prog, ir, cs);
+
+    // A caller-supplied condition keeps both arms possible.
+    let mutable param: |fir|::Place = mk_local(|fir|::TY_BOOL, 0);
+    param.kind = |fir|::PLACE_PARAM;
+    let pid: u64 = |fir|::push_place(ir, param, 0);
+    ir.vals[1].kind = |fir|::VAL_READ_PLACE;
+    ir.insts[1] = mk_inst(|fir|::OP_READ, |fir|::TY_BOOL, 1, pid, 0, 0);
+    let unknown_acquire: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+
+    pos_ok && released_wait && held_wait && held_acquire && released_acquire && unknown_acquire
 }
 
 // --- G7: Runtime Callback Under Empty Held-Lock Set (188) & IRQ Preemption (189) ---

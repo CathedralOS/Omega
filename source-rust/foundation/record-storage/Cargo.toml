@@ -4,5 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+path = "record_storage.rs"
+
 [dependencies]
 record-storage-derive = { path = "derive" }

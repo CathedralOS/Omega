@@ -1,13 +1,13 @@
 # Lexical scanning
 
-Start at [src/lib.rs](src/lib.rs). It turns loaded UTF-8 source into ordered token
-streams. The [streaming parser](../../driver/parse_source_batch.rs) calls
+Start at [src/lexer.rs](src/lexer.rs). It turns loaded UTF-8 source into ordered token
+streams. The [streaming parser](../../driver/parse_source_batch/parse_source_batch.rs) calls
 `lex_file` for each file and recycles token buffers between files.
 `lex_unit_reusing` scans one borrowed text slice for source-editing callers.
 The [source-files representation](../../representations/source-files/source_files.rs) carries the captured text, origin and scope.
 
 Run the scanner and batch tests with `mbx test --locked -p source-lexer`.
-Inside `src/lib.rs`, `ByteScanner::scan_token` dispatches on the first byte.
+Inside `src/lexer.rs`, `ByteScanner::scan_token` dispatches on the first byte.
 The scanner writes each token directly into the parser’s reusable stream. Its
 offsets refer to the original UTF-8 file.
 
@@ -49,7 +49,7 @@ fingerprint and consumed token/root counts.
 
 For paired comparisons, build without running with
 `mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run`. Retain the
-executable at the printed path and use [omega-bench](../../../../../../_recycling/tools/benchmark/README.md)'s `reported_work`
+executable at the printed path and use [omega-bench](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tools/benchmark/README.md)'s `reported_work`
 plans. Keep input files and executables unchanged during a run. The
 [initial comparison](../../../../../../wiki/drafts/measurements/rust_lexer_2026_11_16.md)
 records the measured changes and host limitations.

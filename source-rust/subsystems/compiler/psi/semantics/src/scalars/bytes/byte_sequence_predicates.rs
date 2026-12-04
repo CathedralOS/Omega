@@ -638,8 +638,8 @@ fn concatenation_operand_predicates(
 
 fn may_change_owned_source(operation: &Operation, source: PlaceId) -> bool {
     match &operation.kind {
-        OperationKind::ByteSequenceWrite { destination, .. }
-        | OperationKind::ByteSequenceStore { destination, .. }
+        OperationKind::ByteSequenceWrite { destination, .. } => destination.place == source,
+        OperationKind::ByteSequenceStore { destination, .. }
         | OperationKind::WriteOnlyPrimitiveStore { destination, .. }
         | OperationKind::StructuralByteSequenceFieldStore { destination, .. }
         | OperationKind::StructuralByteSequenceFieldByteStore { destination, .. }
@@ -1240,6 +1240,16 @@ impl ScalarConstants {
     }
 
     fn index(&self, value: semantic_vocabulary::ValueId) -> Option<usize> {
+        // Fast path: when ValueIds are contiguous (the common case in a machine),
+        // probe the exact slot in O(1) before falling back to binary search.
+        if let Some(&(first_id, _)) = self.values.first()
+            && let Some(offset) = value.get().checked_sub(first_id.get())
+            && let Ok(offset) = usize::try_from(offset)
+            && let Some(&(candidate, _)) = self.values.get(offset)
+            && candidate == value
+        {
+            return Some(offset);
+        }
         self.values.binary_search_by_key(&value, |(id, _)| *id).ok()
     }
 
@@ -1259,7 +1269,10 @@ impl ScalarConstants {
         if !self.valid {
             return None;
         }
-        self.index(value)?;
+        let root_index = self.index(value)?;
+        if let ScalarConstantState::Complete(cached) = self.values[root_index].1 {
+            return cached;
+        }
         enum Step {
             Visit(ValueId),
             Complete(ValueId, ScalarConstantOrigin),

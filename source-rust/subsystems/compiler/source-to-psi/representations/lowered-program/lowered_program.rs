@@ -51,3 +51,32 @@ pub struct PreparedCompilation {
     /// Every mathematical declaration of the subject, as one kernel signature.
     pub mathematics: mathematics::MathematicalSignature,
 }
+
+impl PreparedCompilation {
+    pub fn lowered_instruction_count(&self) -> u64 {
+        let mut total = self
+            .closure
+            .as_ref()
+            .map_or(0, Elaboration::lowered_instruction_count);
+        for form_group in &self.forms {
+            if let Ok(forms) = &form_group.forms {
+                for form in forms {
+                    total = total.saturating_add(form.lowered_instruction_count());
+                }
+            }
+        }
+        for elaboration in self.witnesses.iter().flatten() {
+            total = total.saturating_add(elaboration.lowered_instruction_count());
+        }
+        total
+    }
+}
+
+impl TerminalCompilation {
+    pub fn lowered_instruction_count(&self) -> u64 {
+        match self {
+            Self::Prepared(prepared) => prepared.lowered_instruction_count(),
+            Self::FormationFailures(_) | Self::FormationDefect(_) => 0,
+        }
+    }
+}

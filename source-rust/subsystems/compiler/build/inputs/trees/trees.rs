@@ -37,6 +37,7 @@ mod capture;
 mod captured_source;
 mod materialization;
 mod portable_paths;
+#[path = "staged_output_tree/staged_output_tree.rs"]
 mod staged_output_tree;
 #[cfg(test)]
 mod tree_from_entries;

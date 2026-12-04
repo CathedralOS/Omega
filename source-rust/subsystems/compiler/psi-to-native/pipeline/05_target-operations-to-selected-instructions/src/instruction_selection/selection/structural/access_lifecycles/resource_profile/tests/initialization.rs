@@ -42,8 +42,11 @@ pub(crate) fn aligned_placement() -> access_admission::ValidatedPlacement {
         0,
         FieldAccess::Stable {
             transfer_width_bits: 64,
-            read: true,
-            write: true,
+            operations: access_vocabulary::StablePermissions {
+                read: true,
+                write: true,
+                ..Default::default()
+            },
             exposure: AccessExposure::Exported,
         },
     )
@@ -56,8 +59,11 @@ pub(crate) fn aligned_placement() -> access_admission::ValidatedPlacement {
             access.entries()[0].key(),
             FieldAccess::Stable {
                 transfer_width_bits: 64,
-                read: true,
-                write: true,
+                operations: access_vocabulary::StablePermissions {
+                    read: true,
+                    write: true,
+                    ..Default::default()
+                },
                 exposure: AccessExposure::Exported,
             },
         )

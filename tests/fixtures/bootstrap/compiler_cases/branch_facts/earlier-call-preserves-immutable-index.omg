@@ -1,0 +1,7 @@
+data Cell {index:u32;}
+        machine bump(cell:@mutable Cell)->u32 {cell.index=3;42}
+        machine bounded(value:u32,i:u32)->u32 requires i<3 {value}
+        machine run(cell:@mutable Cell,i:u32)->u32 {
+            transition i<3 {true->bounded(bump(cell),i),_->0}
+        }
+        machine main()->u8 {let mutable cell:Cell;match run(@mutable cell,2)==42 && cell.index==3 {true->42,_->7}}

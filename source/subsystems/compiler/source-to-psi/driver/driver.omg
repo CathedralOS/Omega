@@ -1,0 +1,285 @@
+// Check source from one file or an already indexed project. Run and build use
+// the same body selection, lowering and checks before consuming the result.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use index.omg as index;
+use mono.omg as mono;
+use lower.omg as lower;
+use check.omg as chk;
+use private_progress.omg as progress;
+use psi_opt.omg as popt;
+
+public machine check_source(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    |index|::scan_file(src, ts, prog) && check_program(src, false, ts, prog, ir, cs)
+}
+
+public machine check_loaded_program(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    check_program(src, true, ts, prog, ir, cs)
+}
+
+machine check_program(
+    src: @[u8],
+    project: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    let mutable mt: |mono|::MonoTable;
+    |mono|::reset_mono(@mutable mt);
+    transition prog.has_atomic_types {
+        true -> private_progress(src, 0, 0, 0, project, ts, prog, ir, cs),
+        _ -> walk(src, project, ts, prog, @mutable mt, 1, ir, cs)
+    }
+    machine walk(
+        src: @[u8],
+        project: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState
+    ) -> bool terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, project, ts, prog, mt, did, ir, cs),
+            _ -> true
+        }
+    }
+    machine step(
+        src: @[u8],
+        project: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState
+    ) -> bool
+    requires did < 512 terminates? {
+        let ok: bool = !selects_body(prog, did, project)
+            || check_body(src, prog, mt, did, ts, ir, cs);
+        transition ok {
+            true -> walk(src, project, ts, prog, mt, did + 1, ir, cs),
+            _ -> false
+        }
+    }
+}
+
+public machine check_body(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |mono|::MonoTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool
+requires did < 512 terminates? {
+    lower_decl_with_mono(src, prog, mt, did, ts, ir) && |chk|::check_machine(prog, ir, cs)
+}
+
+public machine optimize_body(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |mono|::MonoTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    disable_opt: bool
+) -> bool
+requires did < 512 terminates? {
+    lower_decl_with_mono(src, prog, mt, did, ts, ir)
+        && |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok
+}
+
+machine lower_decl_with_mono(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |mono|::MonoTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+requires did < 512 terminates? {
+    let mid: u64 = prog.decls[did].mono_id;
+    let sub: |mono|::TypeSubst = match mid > 0 {
+        true -> |mono|::load_subst(mt, mid),
+        _ -> |mono|::empty_subst()
+    };
+    |lower|::lower_machine_mono(src, prog, mt, did, @sub, 0, ts, ir)
+}
+
+public machine is_main_decl_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
+    let want: [u8; 4] = "main";
+    |index|::span_eq_lit(src, s, l, @want[..])
+}
+
+machine is_entry_start_decl_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
+    let want: [u8; 11] = "entry_start";
+    |index|::span_eq_lit(src, s, l, @want[..])
+}
+
+machine decl_is_user_pkg(prog: @|arena|::ProgramArena, d: |arena|::Decl) -> bool terminates? {
+    transition d.file_id > 0 && d.file_id < 64 {
+        true -> (prog.mods.file_pkg_id[d.file_id] != |arena|::PKG_OMEGA),
+        _ -> true
+    }
+}
+
+machine decl_has_mono_gparam(prog: @|arena|::ProgramArena, did: u64) -> bool
+requires did < 512 terminates? {
+    let d: |arena|::Decl = prog.decls[did];
+    walk(prog, d.first_gparam, d.gparam_count, 0)
+    machine walk(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool terminates? {
+        transition k < gc && fg > 0 && fg < 256 && k < 32 && fg + k < 256 {
+            true -> step(prog, fg, gc, k),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool
+    requires fg < 256, k < 32, fg + k < 256 terminates? {
+        transition prog.gparams[fg + k].kind != |arena|::GPARAM_LIFETIME {
+            true -> true,
+            _ -> walk(prog, fg, gc, k + 1)
+        }
+    }
+}
+
+machine decl_is_generic_tpl(prog: @|arena|::ProgramArena, did: u64) -> bool
+requires did < 512 terminates? {
+    let d: |arena|::Decl = prog.decls[did];
+    let self_gen: bool = d.gparam_count > 0 && d.mono_origin_decl == 0
+        && decl_has_mono_gparam(prog, did);
+    let par: u64 = d.parent_decl;
+    let par_gen: bool = par > 0 && par < 512 && prog.decls[par].gparam_count > 0
+        && prog.decls[par].mono_origin_decl == 0 && decl_has_mono_gparam(prog, par);
+    self_gen || par_gen
+}
+
+public machine decl_matches_entry(
+    src: @[u8],
+    d: |arena|::Decl,
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64
+) -> bool terminates? {
+    let fid_ok: bool = entry_fid == 0 || d.file_id == entry_fid;
+    transition fid_ok {
+        true -> match entry_name_l > 0 {
+            true -> |index|::spans_eq(src, d.name_start, d.name_len, entry_name_s, entry_name_l),
+            _ -> is_entry_start_decl_name(src, d.name_start, d.name_len)
+                || is_main_decl_name(src, d.name_start, d.name_len)
+        },
+        _ -> false
+    }
+}
+
+// A retry may depend on a field initialized or released by the caller. Verify
+// all reachable steps from the selected entry before publishing that product.
+machine private_progress(
+    src: @[u8],
+    efid: u64,
+    ens: u64,
+    enl: u64,
+    project: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    let mutable bodies: |progress|::Bodies;
+    let mutable mt: |mono|::MonoTable;
+    |mono|::reset_mono(@mutable mt);
+    walk(src, efid, ens, enl, project, ts, prog, ir, cs, @mutable bodies, @mutable mt, 1, 0)
+    machine walk(
+        src: @[u8],
+        efid: u64,
+        ens: u64,
+        enl: u64,
+        project: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState,
+        b: @mutable |progress|::Bodies,
+        mt: @mutable |mono|::MonoTable,
+        did: u64,
+        root: u64
+    ) -> bool terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> one(src, efid, ens, enl, project, ts, prog, ir, cs, b, mt, did, root),
+            _ -> |chk|::check_closed_progress(prog, b, root, cs)
+        }
+    }
+    machine one(
+        src: @[u8],
+        efid: u64,
+        ens: u64,
+        enl: u64,
+        project: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState,
+        b: @mutable |progress|::Bodies,
+        mt: @mutable |mono|::MonoTable,
+        did: u64,
+        root: u64
+    ) -> bool
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let body: bool = selects_body(prog, did, project);
+        let entry: bool = body && match project {
+            true -> decl_matches_entry(src, d, efid, ens, enl),
+            _ -> is_main_decl_name(src, d.name_start, d.name_len)
+        };
+        let next_root: u64 = match { !entry -> root, root == 0 -> did, _ -> 512 };
+        let valid: bool = !body || (lower_decl_with_mono(src, prog, mt, did, ts, ir)
+            && |chk|::check_and_retain_machine(prog, ir, b, cs));
+        transition valid {
+            true -> walk(src, efid, ens, enl, project, ts, prog, ir, cs, b, mt, did + 1, next_root),
+            _ -> false
+        }
+    }
+}
+
+public machine prepare_private_progress(
+    src: @[u8],
+    efid: u64,
+    ens: u64,
+    enl: u64,
+    project: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    prog.private_progress_checked = false;
+    let ok: bool = !prog.has_atomic_types || private_progress(src, efid, ens, enl, project, ts, prog, ir, cs);
+    prog.private_progress_checked = prog.has_atomic_types && ok;
+    ok
+}
+
+public machine selects_body(prog: @|arena|::ProgramArena, did: u64, project: bool) -> bool
+requires did < 512 terminates? {
+    let d: |arena|::Decl = prog.decls[did];
+    d.kind == |arena|::DECL_MACHINE
+        && (d.flags & |arena|::FLAG_HAS_BODY) != 0
+        && !decl_is_generic_tpl(prog, did)
+        && (!project || decl_is_user_pkg(prog, d))
+}

@@ -16,7 +16,7 @@
 
 ; SHA-256 of the packed epsilon_compiler.delta.sources closure.
 (def epsilon_edge_closure_sha256 () Bytes
-  "9db254181ea02c7428d18dc89e6feaf4be99f2384429851ab900165abb416f86")
+  "ea40be3725182119158e0a8ecd72ff72dcba5aa42be2488cd6cb0503b7f55639")
 
 (def epsilon_edge_digest_byte ((hex Bytes) (index Int)) Int
   (let first Int (* 2 index)

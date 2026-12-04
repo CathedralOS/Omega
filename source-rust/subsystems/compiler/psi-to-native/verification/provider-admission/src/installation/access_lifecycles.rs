@@ -18,7 +18,6 @@ use crate::{
     AdmittedTerminalMechanism, SettledCompilerBuiltin, TerminalAuthorityPolicy,
 };
 use diagnostics::Diagnostic;
-use layout_plans::LayoutPlacementReport;
 use native_intrinsics::CompilerIntrinsicExecutionIdentity;
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use semantic_vocabulary::{InvocationSite, MachineId, OperationId, StructuralTypeId};
@@ -395,9 +394,13 @@ pub(crate) fn settle_native_accessors<'execution>(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]
         })?;
-        if demand.operation == terminal_psi::TerminalAccessorKind::Take {
+        if matches!(
+            demand.operation,
+            terminal_psi::TerminalAccessorKind::Take | terminal_psi::TerminalAccessorKind::Swap
+        ) && !demand.uses_stable_observation()
+        {
             return Err(vec![
-                Diagnostic::error("placed scalar native access does not support destructive take")
+                Diagnostic::error("native accessor custody transfer requires stable storage")
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]);
         }
@@ -470,42 +473,15 @@ fn require_image_contract(
     let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err("native lifecycle has no complete record image");
     };
-    require_runtime_value(module, plan.schema, &mut Vec::new())?;
-    if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::Initialize {
-        return Ok(());
-    }
-    for (field, access) in plan
-        .image_fields
-        .iter()
-        .zip(plan.placement.access().plan().entries())
+    if plan.operation == terminal_psi::TerminalAccessLifecycleOperation::Initialize
+        && plan
+            .image_fields
+            .iter()
+            .any(|id| !fields.iter().any(|field| field.id == *id))
     {
-        let field = fields
-            .iter()
-            .find(|candidate| candidate.id == *field)
-            .ok_or("native lifecycle image field is absent")?;
-        for entry in plan
-            .placement
-            .layout()
-            .entries
-            .iter()
-            .filter(|entry| entry.field == access.field())
-        {
-            if let LayoutPlacementReport::IntegerAt { stored_width, .. } = entry.placement {
-                let scalar = field
-                    .field_type
-                    .scalar_type()
-                    .ok_or("stored integer image field has no scalar carrier")?;
-                let bytes = terminal_semantics::reference_storage_byte_width(scalar)
-                    .ok_or("stored integer image field has no fixed width")?;
-                if stored_width != u64::from(bytes) * 8 {
-                    return Err(
-                        "native lifecycle narrowing requires checked concrete-value fitting evidence",
-                    );
-                }
-            }
-        }
+        return Err("native lifecycle image field is absent");
     }
-    Ok(())
+    require_runtime_value(module, plan.schema, &mut Vec::new())
 }
 
 fn require_runtime_value(
@@ -527,7 +503,8 @@ fn require_runtime_value(
                 require_fields(module, &case.fields, active)?;
             }
         }
-        StructuralTypeShape::Mixed { fields, cases } => {
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
             require_fields(module, fields, active)?;
             for case in cases {
                 require_fields(module, &case.fields, active)?;

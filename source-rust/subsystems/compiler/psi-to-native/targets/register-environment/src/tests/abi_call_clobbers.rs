@@ -316,7 +316,13 @@ fn encoded_mut(
     semantic: MachineSemanticKind,
     index: usize,
 ) -> &mut MachineEncodedEffects {
-    &mut declaration_mut(catalog, key, semantic).alternatives[index].encoded
+    let declaration = declaration_mut(catalog, key, semantic);
+    let cloned: Vec<std::sync::Arc<selected_instructions::MachineAlternative>> =
+        declaration.alternatives.to_vec();
+    declaration.alternatives = std::sync::Arc::from(cloned);
+    let slice = std::sync::Arc::get_mut(&mut declaration.alternatives)
+        .expect("freshly created Arc slice is uniquely owned");
+    &mut std::sync::Arc::make_mut(&mut slice[index]).encoded
 }
 
 fn assert_faulting_trap(encoded: &MachineEncodedEffects, key: RegisterConstraintKey) {

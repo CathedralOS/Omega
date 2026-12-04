@@ -2,55 +2,57 @@
 
 ## Scope
 
-This is the selected source model for the [mathematical foundation](foundation.md).
-Ordinary machines establish contracts;
-mathematical definitions name terms; ordinary data and squash carry witnesses
-and existence evidence. No `forall`, `exists`, `claim`, `proposition`, or
-`implies` syntax is added by this settlement. Dedicated formula declarations and
-proposition-returning machines remain optional, unaccepted naming proposals.
+This page specifies the source forms for the [mathematical foundation](foundation.md).
+Ordinary machines establish contracts, parameterized top-level `let` definitions
+name mathematical terms and predicates, and ordinary constrained records,
+domains, theorem parameters, and squash carry witnesses and existence evidence.
+Omega has no `forall`, `exists`, `claim`, `proposition`, or `implies` keywords,
+no dedicated formula declarations, and no proposition-returning machines.
+Formula-less `proposition` declarations and `proposition ... evidence ...`
+declarations with named evidence outputs are retired and rejected by the parser;
+assembly effects such as `|assembly_model|::port_written` are compiler-known
+declarations of the core library with no authored `proposition` syntax for other
+packages.
 
-Psi owns elaboration to the common calculus, with independently checked terms,
-contracts and assumption closure.
+Psi elaborates these forms into the common calculus, with independently checked
+terms, contracts, and assumption closure.
 
 ## Importing the mathematical foundation
 
-The toolchain file `{omega}/language/core/foundation.omg` exposes `Level`, `Type`,
-`Strict`, `Squash`, `Box`, and `Identity` as public declarations. Examples
-on this page use the following file-local import.
+The toolchain file `{omega}/language/core/foundation.omg` exports `Level`,
+`Type`, `Strict`, `Squash`, `Box`, and `Identity`. Examples below use this
+file-local import:
 
 ```omega
 use {omega}/language/core/foundation.omg as proof;
 ```
 
 Ordinary [file lookup](../language/modules.md#names-and-imports) resolves the
-alias and member. The proof kernel recognizes the exact declaration exposed
-by that toolchain file and applies its existing formation and elimination
-rules. Choosing a different alias preserves that identity. A local declaration
-or another package's declaration with the same name has its ordinary meaning.
-These names are available to authors as identifiers. Only the explicit
-import exposes these core members to another file.
+alias and member. The proof kernel recognizes those exact declarations from that
+toolchain file and applies their formation and elimination rules, regardless of
+the local alias name. Same-named declarations in local code or other packages
+keep their ordinary meaning, and these names remain normal identifiers. Only an
+explicit import exposes these core declarations to another file.
 
-The sealed core mathematical declaration `|proof|::Identity::<T>(left, right)`
-exposes proof-relevant identity, with its type/universe and exact subjects
-checked by the existing `Id` formation rules. It does not return an executable
-Boolean, assume its own proof or introduce arbitrary proposition-returning
-machines. Value `==` retains ordinary operator selection in facts; see
+The sealed core declaration `|proof|::Identity::<T>(left, right)` exposes
+proof-relevant identity, checked by the `Id` formation rules for its type,
+universe, and subjects. It neither returns an executable Boolean, assumes its
+own proof, nor introduces arbitrary proposition-returning machines. Value `==`
+keeps ordinary operator selection in facts; see
 [data identity in facts](contracts.md#data-identity-in-facts).
 
-For `S : |proof|::Strict<u>`, the imported declaration `|proof|::Box<S>`
-forms a type in `|proof|::Type<u>`. The kernel's `BoxIntro` rule constructs
-a boxed value from evidence of `S`. Its `BoxElim` rule opens the box in a
-dependent proof whose result may lie in either `Type` or `Strict`. Opening a
-box constructed from a proof supplies that proof to the elimination body.
-When `S` is `|proof|::Squash<W>`, the evidence obtained on opening the box
-still has type `|proof|::Squash<W>` and follows the ordinary squash elimination
-rule. See [the kernel rules](kernel_metatheory.md) and their use in
-[set quotients](quotients.md#set-quotient-foundation).
+For `S : |proof|::Strict<u>`, `|proof|::Box<S>` forms a type in
+`|proof|::Type<u>`. The kernel's `BoxIntro` rule wraps evidence of `S` into a
+box, and `BoxElim` opens the box in a dependent proof targeting either `Type` or
+`Strict`, passing the wrapped proof to the elimination body. When `S` is
+`|proof|::Squash<W>`, opening the box yields `|proof|::Squash<W>`, which still
+obeys ordinary squash elimination. See [the kernel rules](kernel_metatheory.md)
+and their use in [set quotients](quotients.md#set-quotient-foundation).
 
 ## Universes and mathematical function types
 
-Compiler-known core names expose the selected universe hierarchy without new
-reserved sort keywords:
+Compiler-known core names expose the universe hierarchy without reserving sort
+keywords:
 
 ```text
 u: |proof|::Level                    universe-level binder
@@ -60,46 +62,45 @@ F: A -> |proof|::Type<v>             dependent family of types
 f: (value: A) -> F(value)            dependent mathematical function
 ```
 
-`|proof|::Level` denotes the checked universe-binder kind, not a runtime integer
-carrier or a type containing all universe levels as ordinary values. It is
-admitted in generic telescopes; level expressions use the selected calculus's
-level grammar and constraints. A level binder may use a builtin type spelling
-such as `u`. A reference to it resolves in the level role under the ordinary
+`|proof|::Level` is the checked universe-binder kind—not a runtime integer
+carrier or a type of ordinary values. Generic telescopes accept it, and level
+expressions follow the calculus's level grammar and constraints. A level binder
+may reuse a builtin type name such as `u`, which resolves as a level under the
 [builtin naming rules](../language/modules.md#builtin-type-names).
-`|proof|::Type` and `|proof|::Strict` resolve to fixed
-compiler-known declarations, not ordinary structs, import-sensitive conventions
-or per-binding modifiers. Display aliases cannot change those identities.
-Sort formation, equality and elimination follow the foundation; `[erased]`,
-multiplicity and runtime representation remain separate judgments.
+`|proof|::Type` and `|proof|::Strict` resolve to fixed compiler-known
+declarations, not structs, import-sensitive conventions, or binding modifiers;
+display aliases cannot alter their identity. Sort formation, equality, and
+elimination follow the foundation, separate from `[erased]`, multiplicity, and
+runtime representation.
 
-In the mathematical notation above, arrows denote dependent Π-types. This
-notation does not supply an inline function-type spelling for an Omega
-generic argument. `A -> B` abbreviates a Π whose
-result does not depend on the argument. Arrows associate to the right; a named
-domain binder scopes over its codomain, never over earlier parameters. A type
-family `A -> |proof|::Type<v>` does not itself require a dependent arrow; applying
-that family in a function's result type does.
+In the notation above, arrows represent dependent Π-types (this notation is not
+an inline function-type spelling for an Omega generic argument). `A -> B`
+abbreviates a non-dependent Π. Arrows associate to the right, and a named domain
+binder scopes over its codomain, never over earlier parameters. A type family
+`A -> |proof|::Type<v>` needs no dependent arrow itself; applying that family in
+a function's result type does.
 
-In proof use, a well-formed mathematical function type can instantiate a
-generic type parameter at its checked universe level. For the Cauchy
-sequence's field `state: S`, the theorem may supply a function from
-natural numbers to rationals. Projecting `state` gives that same term,
-and the named sampler can apply it to an index. Any
-demand for execution still requires a checked realization.
+In proofs, a well-formed mathematical function type can instantiate a generic
+type parameter at its checked universe level. For a Cauchy sequence's field
+`state: S`, a theorem may supply a function from natural numbers to rationals;
+projecting `state` recovers that function, and the named sampler can apply it to
+an index. Any runtime use still requires a checked realization.
 
-Universe inference may omit routine written levels at definitions and calls.
-Generalization must deterministically publish the full level telescope and
-constraints from the declared interface, independently of private body edits.
-The body checks under that interface; it cannot silently strengthen it. Require
-annotations where inference/generalization is underdetermined. Preserve explicit
-levels and constraints in checked interfaces even when documentation elides them.
-No inferred universal sort, impredicativity or implicit resizing is permitted.
+Universe inference may omit routine levels at definitions and calls, but
+generalization must deterministically publish the full level telescope and
+constraints from the declared interface alone, independent of private body
+edits. The body checks against that interface and cannot silently strengthen it.
+Where inference or generalization is underdetermined, the compiler requires
+explicit annotations. Checked interfaces keep all explicit levels and
+constraints even when documentation elides them. No inferred universal sort,
+impredicativity, or implicit resizing is allowed.
 
 ## Named mathematical definitions
 
-Extend top-level `let` with an explicitly typed parameter telescope and a term
-body. The declaration may be package/module-scoped; dependencies are parameters
-or explicitly resolved declarations, not implicit captures of machine locals.
+Top-level `let` accepts an explicitly typed parameter telescope and a term body.
+The declaration may be package- or module-scoped; its dependencies come from its
+parameters or explicitly resolved declarations, never implicit captures of
+machine locals.
 
 ```omega
 let greater_than(limit: i32, value: i32): |proof|::Strict<0> =
@@ -111,17 +112,17 @@ let compose<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
 ): C = f(g(value));
 ```
 
-This is one form for mathematical functions, predicates and type-valued results,
-not a predicate-specific declaration category. It introduces a transparent checked
-term definition. Naming a proposition does not prove it; naming a mathematical
-term does not request its evaluation. [Constants](../language/constants.md)
-still request evaluated values. Local ordinary `let` retains its binding rules;
-local parameterized definitions and anonymous mathematical expression syntax are
-not introduced. Empty ordinary parameter lists may name nullary definitions.
+This single form covers mathematical functions, predicates, and type-valued
+definitions; there is no predicate-specific declaration kind. It creates a
+transparent checked term definition. Naming a proposition neither proves it nor
+triggers evaluation (unlike [constants](../language/constants.md), which request
+evaluated values). Local `let` keeps its ordinary binding rules; Omega adds
+neither local parameterized definitions nor anonymous mathematical expression
+syntax. An empty ordinary parameter list declares a nullary definition.
 
-Definitions elaborate by abstraction over their ordered parameters to nested
-dependent functions. Generic arguments are resolved first under their own binder
-rules. Ordinary mathematical arguments then apply left to right by prefix:
+Definitions elaborate into nested dependent functions over their ordered
+parameters. Generic arguments resolve first under their own binder rules, then
+ordinary arguments apply left to right by prefix:
 
 ```text
 let f(x: A, y: B(x)): C(x,y) = ...
@@ -131,15 +132,16 @@ f(a)    : (y: B(a)) -> C(a,y)
 f(a,b)  : C(a,b)
 ```
 
-Fewer ordinary arguments produce the remaining function term; they do not infer
-missing ordinary arguments from context. Excess arguments require the preceding
-result itself to be a function, otherwise they reject. Substitution is
-capture-avoiding and binder-identity based, including dependent types and level
-applications. Retained arguments, exact subjects and assumption dependencies
-remain represented. Alpha-renaming is immaterial; accidentally capturing a
-shadowing local is not. Ordinary visibility and qualified-name resolution apply.
+Passing fewer ordinary arguments yields the remaining function term; the
+compiler never infers missing ordinary arguments from context. Passing extra
+arguments rejects unless the preceding result is itself a function. Substitution
+is capture-avoiding and keyed by binder identity, including across dependent
+types and level applications, while keeping retained arguments, exact subjects,
+and assumption dependencies intact. Alpha-renaming does not matter, but
+capturing a shadowing local is forbidden. Ordinary visibility and qualified-name
+resolution apply.
 
-The following descriptions are mathematical types, not successive runtime states:
+These types are mathematical, not successive runtime states:
 
 ```text
 greater_than        : i32 -> i32 -> |proof|::Strict<0>
@@ -147,24 +149,24 @@ greater_than(10)    : i32 -> |proof|::Strict<0>
 greater_than(10,20) : |proof|::Strict<0>
 ```
 
-The last expression is a proposition, not its proof or an executable Boolean.
-A partial application is a complete term. There is no obligation to finish it,
-no pending execution and no cleanup debt introduced by partial application itself.
-It allocates no implicit runtime closure. Existing ownership obligations are not
-waived; mathematical abstraction cannot duplicate runtime authority.
+The final expression is a proposition, not its proof or an executable Boolean. A
+partial application is a complete term: it creates no obligation to supply more
+arguments, no pending execution, no cleanup debt, and no runtime closure.
+Ordinary ownership rules still apply, so mathematical abstraction cannot
+duplicate runtime authority.
 
-Mathematical conversion unfolds checked definitions and uses the selected beta
-and typed-eta rules. Recursive definitions must elaborate through justified
-recursion in the selected core; arbitrary self-reference is not a definition.
-A kernel lambda is an elaboration result, not an anonymous source machine.
+Mathematical conversion unfolds checked definitions and applies beta and
+typed-eta rules. Recursive definitions must elaborate to justified recursion in
+the core; arbitrary self-reference is rejected. A kernel lambda is an
+elaboration product, not an anonymous source machine.
 
 ## Logical hypotheses and machine use
 
 A theorem declares each proof its caller must supply as an explicit generic
 parameter, such as `Step: NonzeroIsPositive`. A
 [named alias](../language/machine_values.md#named-structural-callable-types)
-defines the hypothesis's premises and conclusions over its own formal
-parameters. The theorem header determines the order of the proof arguments.
+states the hypothesis's premises and conclusions over its formal parameters, and
+the theorem header fixes the proof-argument order:
 
 ```omega
 data NonzeroIsPositive = machine(x: u8)
@@ -179,103 +181,101 @@ ensures n > 0
 }
 ```
 
-A citation such as `use_step::<nonzero_is_positive>(7)` supplies a proof that
-works for every `x` admitted by the alias. The theorem supplies the premise
-for the particular application `Step(n)`. Reject an inline `requires machine`
-hypothesis at the declaration, including one that repeats a header parameter.
-Reject a citation that omits a required proof argument.
+A call such as `use_step::<nonzero_is_positive>(7)` supplies a proof valid for
+every `x` admitted by the alias, and the theorem body establishes the premise
+for its specific use `Step(n)`. The compiler rejects any inline
+`requires machine` hypothesis at a declaration (even if it repeats a header
+parameter) and rejects any call that omits a required proof argument.
 
-A proof argument may cite a named theorem, instantiate another theorem, or
-project checked evidence from a bundle. Check the evidence against the full
-aliased contract after substituting its arguments. If the contract itself
-takes a proof parameter, that parameter belongs to the contract's own header.
-The outer caller supplies one proof of the whole contract.
+A proof argument may name a theorem, instantiate another theorem, or project
+checked evidence from a bundle. The checker validates it against the full
+aliased contract after substituting arguments. If the contract takes its own
+proof parameter, that parameter belongs to the contract's header and the outer
+caller supplies one proof of the complete contract.
 
-Checked theorem citations may supply logical evidence under the expected
-requirement without adding a dummy Type result to theorem machines. This is
-proof application, not treating the ordinary runtime result of a resultless
-call as a function. Evidence projected from a bundle follows its declared type
-and subject bindings; no search among visible declarations supplies it implicitly.
+Checked theorem citations supply logical evidence where expected without giving
+theorem machines a dummy Type result. This is proof application, not treating a
+resultless runtime call as a function. Evidence projected from a bundle keeps
+its declared type and subject bindings; the checker never searches visible
+declarations to supply evidence implicitly.
 
-This expected-evidence rule also applies to ordinary typed field initializers,
+The same expected-evidence rule governs ordinary typed field initializers,
 including [trait schemas](../language/conformances.md#implementations-are-operation-records).
-An initializer explicitly citing a checked machine in a mathematical-evidence
-position supplies evidence for the declared type, not a machine-selection
-field. For a dependent function type, introduce every input under its exact
-binder, establish the cited contract's premises, and check its guarantee against
-the expected codomain. A theorem restricted to positive inputs cannot supply
-unconditional evidence for all integers. Sibling operation selections are
-substituted exactly before checking; matching signatures are insufficient.
-The same elaboration must work outside traits, with no trait-proof-field
-conversion or automatic search. It neither runs the machine nor assumes the
-unfinished record's own constraint.
+Citing a checked machine in a mathematical-evidence position supplies evidence
+for the declared type rather than a callable selection. For a dependent function
+type, the checker introduces every input under its exact binder, establishes the
+cited contract's premises, and checks its guarantee against the expected
+codomain—so a theorem requiring positive inputs cannot supply unconditional
+evidence for all integers. Sibling operation selections substitute verbatim
+before checking; matching signatures alone are not enough. This elaboration
+works identically outside traits, with no special trait-proof-field conversion
+or automatic search; it neither runs the machine nor assumes the unfinished
+record's own constraint.
 
 ### Pointwise theorem citations
 
-The same evidence rule applies when a theorem requirement's `ensures`
-unfolds to a dependent arrow. After the requirement's ordinary parameters,
-the cited theorem may take the arrow's binders as trailing explicit parameters,
-in order. Its body uses its own parameter names. For each arbitrary input at
-its dependent type, the checker establishes the cited theorem's premises from
-the available hypotheses and checks its guarantee against the instantiated
-codomain. This applies to theorem evidence in conformance rows and to
-congruence evidence for quotient lifts. Ordinary machine calls still supply
-all their arguments.
+The same rule applies when a theorem requirement's `ensures` unfolds to a
+dependent arrow: after the requirement's ordinary parameters, the cited theorem
+may accept the arrow's binders as trailing explicit parameters in order, using
+its own parameter names. For each arbitrary input at its dependent type, the
+checker establishes the cited theorem's premises from available hypotheses and
+checks its guarantee against the instantiated codomain. This covers theorem
+evidence in conformance rows and congruence evidence for quotient lifts;
+ordinary machine calls still pass all their arguments.
 
-For example, suppose `agree(x, z)` unfolds to `(n: Nat) -> close(x, z, n)`.
-A row requiring `agree(x, y)` and `agree(y, z)` and ensuring `agree(x, z)` can
-cite a theorem taking `x, y, z, n` that proves `close(x, z, n)` under those
-premises. A theorem that additionally requires `n > 0` leaves the case
-`n = 0` uncovered.
+For example, if `agree(x, z)` unfolds to `(n: Nat) -> close(x, z, n)`, a row
+requiring `agree(x, y)` and `agree(y, z)` and ensuring `agree(x, z)` may cite a
+theorem over `x, y, z, n` proving `close(x, z, n)` under those premises. A
+theorem that also requires `n > 0` fails because `n = 0` is uncovered.
 
-Identity follows the evidence's actual sort under the
-[foundation](foundation.md#logical-proofs-and-mathematical-witnesses).
-Strict evidence does not retain a cited machine's selection identity; relevant
-witnesses do not collapse merely because the same proposition is established.
-The citation retains its derivation and assumption dependencies in either case.
-An expected callable type instead selects a machine under ordinary callable
-construction and refinement; erasure or resultlessness does not change that type.
+Evidence identity follows its actual sort under the
+[foundation](foundation.md#logical-proofs-and-mathematical-witnesses): strict
+evidence drops the cited machine's selection identity, whereas relevant
+witnesses never collapse just because they prove the same proposition. Both keep
+their derivation and assumption dependencies. Where a callable type is expected
+instead, ordinary callable construction and refinement select the machine,
+unaffected by erasure or resultlessness.
 
-The checked application records logical evidence versus executable declaration
-supply explicitly. Logical evidence must establish the contract's implication
-over fixed mathematical subjects and all its admitted parameters. Premises are
-introduced under those exact binders, conclusions proved under them, and the
-premises discharged at abstraction; application supplies their proof at the exact
-substitution. Nested hypotheses use the same rule and ordinary lexical scope.
+Checked applications explicitly distinguish logical evidence from executable
+declarations. Logical evidence must prove the contract's implication over fixed
+mathematical subjects and all admitted parameters: the checker introduces
+premises under those exact binders, checks conclusions under them, discharges
+the premises on abstraction, and requires their proof under exact substitution
+at each application. Nested hypotheses follow the same rule and lexical scope.
 
-Ratified 2026-11-27: A sum input in a logical contract denotes a single
-mathematical value of that sum's checked inductive declaration, not a flattened
-tuple of case Booleans and scalar payload fields. Logical contracts over sum
-inputs may test the active case, read payload fields under the required case
-knowledge, compare whole sums (including `==` and `|proof|::Identity`), and pass
-the sum value to mathematical definitions uniformly for both non-recursive and
-recursive sums.
+A sum input in a logical contract represents one mathematical value of that
+sum's checked inductive declaration, not a flattened tuple of case Booleans and
+scalar payloads. Uniformly for recursive and non-recursive sums, logical
+contracts may test the active case, read payload fields when the case is known,
+compare whole sums (including `==` and `|proof|::Identity`), and pass the sum to
+mathematical definitions.
 
-This premise supply is also required for named proof-machine calls and
-result-bearing mathematical machine applications, under the common
-[call-precondition rule](../language/machines.md#call-preconditions). Forming a
-result without citing its guarantees is not a bypass. Recursive citations must
-establish both the substituted premises and the independent descent obligation.
+Named proof-machine calls and result-bearing mathematical machine applications
+obey the same [call-precondition rule](../language/machines.md#call-preconditions):
+forming a result without citing its guarantees never bypasses preconditions.
+Recursive citations must establish both the substituted premises and the
+independent descent obligation.
 
-This does not generalize executable static callback selection. A logical
+This mechanism does not generalize executable static callbacks. A logical
 hypothesis cannot promise an observed Type result, runtime mutation, ownership
-transfer, authority acquisition/consumption, scheduling or other executable action.
-Operational clauses cannot be justified by a logical Π-term. No-result, empty
-reach, termination and absent failure ceilings alone do not classify a contract
-as logical: a resultless reset through `@mutable` still promises a state change.
-References to live pre/post-state relationships must retain their operational
-meaning, not be reinterpreted as independent mathematical parameters.
+transfer, authority acquisition/consumption, scheduling, or any other executable
+action, and a logical Π-term cannot justify operational clauses. Returning
+nothing, reaching no services, terminating, and having no failure ceilings do
+not make a contract logical—for instance, a resultless reset through `@mutable`
+still promises a state change. Live pre/post-state relationships must keep their
+operational meaning rather than turning into independent mathematical
+parameters.
 
-If an application demands execution, it requires an implementation satisfying
-the complete operational contract. Missing ordinary machine arguments still
-reject. A machine declaration is not implicitly a mathematical function value;
-an eligible denotation needs its checked correspondence. Merely omitting
-arguments cannot construct one. Mathematical evidence must never produce a
-callback entry, effect acknowledgment or resource receipt.
+Any application that demands execution requires an implementation satisfying the
+full operational contract. Omitting ordinary machine arguments still rejects. A
+machine declaration is not implicitly a mathematical function value; an eligible
+denotation needs checked correspondence, and omitting arguments cannot construct
+one. Mathematical evidence never produces a callback entry, effect
+acknowledgment, or resource receipt.
 
 ## Witnesses, existence and proof construction
 
-For a strict predicate, an ordinary constrained record supplies the source shape:
+For a strict predicate, an ordinary constrained record gives the source form:
 
 ```omega
 data Witness<u: |proof|::Level, v: |proof|::Level,
@@ -287,22 +287,22 @@ requires
 }
 ```
 
-Construction establishes the complete default domain; zero storage is not
-evidence of `P(value)`. The mathematical interpretation retains the witness and
-checked predicate evidence (using the core's strict/relevant bridge where needed).
-No authored proof field is needed for this strict constraint. That fact is not
-permission to drop derivation or assumption dependencies.
+Constructing a `Witness` must establish the full default domain; zero storage is
+not evidence of `P(value)`. Its mathematical meaning keeps both the witness and
+the checked predicate evidence (bridging strict/relevant sorts where needed),
+with no authored proof field required and no permission to drop derivation or
+assumption dependencies.
 
-`|proof|::Squash<Witness<u,v,A,P>>` expresses witness-hidden existence. Ordinary
-squash elimination may reason into an eligible strict conclusion; it does not
-extract an accessible witness. General dependent pairs remain in scope now:
-when evidence is relevant, a bundle carries that evidence explicitly, rather
-than identifying it with predicate gating. Universe levels of bundles and
-squashes follow the checked formation rules, never a fixed level-zero shortcut.
+`|proof|::Squash<Witness<u,v,A,P>>` expresses witness-hidden existence. Squash
+elimination can prove an eligible strict conclusion without extracting an
+accessible witness. General dependent pairs remain available: when evidence is
+relevant, a bundle stores it explicitly rather than treating it as predicate
+gating. Bundle and squash universe levels follow checked formation rules, never
+a fixed level-zero shortcut.
 
-The following theorem transfers existence from predicate `P` to predicate `Q`.
-The alias takes the predicates explicitly so its contract applies to exactly
-the predicates named in the theorem header.
+This theorem transfers existence from `P` to `Q`, passing both predicates
+explicitly so the alias contract binds the exact predicates in the theorem
+header:
 
 ```omega
 data Implication<
@@ -325,17 +325,17 @@ ensures |proof|::Squash::<Witness<u,w,A,Q>>
 }
 ```
 
-The conclusion is squashed `Q` witness existence. The proof
-eliminates the input squash into that strict conclusion, obtains the temporary
-witness and its premise, applies `Step`, constructs the `Q` witness and squashes
-it. The witness does not escape; choice is unnecessary. Explicit constructors,
-eliminators and named proof-machine calls elaborate to checked terms. Automation
-may supply those terms but cannot replace them with a success assertion.
+Because the conclusion is strict squashed `Q` existence, the proof eliminates
+the input squash into that conclusion, obtains the temporary witness and its
+premise, applies `Step`, builds the `Q` witness, and squashes it. The witness
+never escapes, and choice is not needed. Explicit constructors, eliminators, and
+named proof-machine calls elaborate to checked terms; automation may construct
+those terms but never substitute an unchecked success claim.
 
 ## Assumptions and executable demand
 
-`boundary let` is the same mathematical declaration signature without a body,
-explicitly classified as a mathematical assumption:
+`boundary let` uses the same mathematical signature without a body to declare an
+explicit mathematical assumption:
 
 ```omega
 boundary let choose<u: |proof|::Level, A: |proof|::Type<u>>(
@@ -343,37 +343,45 @@ boundary let choose<u: |proof|::Level, A: |proof|::Type<u>>(
 ): A;
 ```
 
-It has an exact declaration/trust identity, no implementation-search slot and no
-implied algorithm. Its term and transitive dependencies require the receiver's
-admission for the relevant claim role. Existing admission-bearing theorem
-contracts remain valid; this is not a replacement for all boundary machines.
-Checked mathematical definitions and eligible machine denotations retain their
-separate routes. All use the same conversion-independent assumption closure.
+It has an exact declaration and trust identity, no provider-search slot, and no
+implied algorithm. The receiver must admit it and its transitive dependencies
+for the relevant claim role. Existing admission-bearing theorem contracts remain
+valid (`boundary let` does not replace all boundary machines), while checked
+mathematical definitions and eligible machine denotations keep their own routes.
+All share the same conversion-independent assumption closure.
 
-A chosen member of a nonempty subset of `u32` is a valid mathematical subject.
-Choice can yield a relevant mathematical witness, not automatically executable
-bits. Source checking, [evaluation](../language/evaluation.md#invocation-admission)
-and lowering reject unjustified demanded data/control, including a choice-driven
-branch with constant arms. Erased proof references demand no executable value
-while retaining trust. A checked computation or realization may supply bits;
-do not diagnose an axiom as an ordinary missing provider.
+A chosen member of a nonempty subset of `u32` is a valid mathematical subject:
+choice yields a relevant mathematical witness, not automatically executable
+bits. Source checking, [evaluation](../language/evaluation.md#invocation-admission),
+and lowering reject any unjustified runtime demand—including a choice-driven
+branch whose arms are constants. Erased proof references make no executable
+demand while keeping their trust closure. A checked computation or realization
+may provide runtime bits, and the compiler must never diagnose an axiom as a
+missing provider.
 
 An admitted total Boolean computation may define the proposition that its result
-is true. Apply the complete invocation-sensitive evaluation/denotation rules,
-not an abbreviated purity checklist. A proposition is not implicitly an
-executable condition. Mathematical term binding is not itself a runtime demand;
-the demanding use, its type and its realization determine that judgment.
+is true under the complete invocation-sensitive evaluation/denotation rules, not
+an abbreviated purity checklist. A proposition is not implicitly an executable
+condition. Binding a mathematical term creates no runtime demand by itself; the
+demanding use, its type, and its realization decide executability.
 
 ## Delivery controls
 
-Require source-to-Terminal-to-independent-checker demonstrations, with invalid
-controls, of: the flagship theorem supplied with derived rather than named
-universal evidence; `greater_than(limit)` under an enclosing symbolic parameter;
-dependent result substitution and nested shadowing; independent universe levels
-and stable inferred interfaces; relevant witness bundles and strict squash
-elimination; and admitted/refused choice with direct and branch materialization.
-Include an operational reset/callback rejecting proof-only supply, missing machine
-arguments rejecting, partial mathematical applications accepted where a function
-is expected and rejected where a proposition/Boolean is expected. General
-mathematical coverage, metatheory and executable correspondence are separate
-obligations; these examples do not establish them all.
+End-to-end tests from source through Terminal Psi to the independent checker
+must include both valid cases and invalid controls for:
+
+- the flagship theorem instantiated with derived (not just named) universal
+  evidence;
+- `greater_than(limit)` under an enclosing symbolic parameter;
+- dependent result substitution and nested shadowing;
+- independent universe levels and stable inferred interfaces;
+- relevant witness bundles and strict squash elimination;
+- admitted and refused choice, covering both direct use and branch
+  materialization;
+- an operational reset/callback rejecting proof-only supply, and missing machine
+  arguments rejecting;
+- partial mathematical applications accepted where a function is expected and
+  rejected where a proposition or Boolean is expected.
+
+General mathematical coverage, metatheory, and executable correspondence remain
+separate obligations that these examples do not establish by themselves.

@@ -199,9 +199,9 @@ impl<'a> Replay<'a> {
                 return None;
             }
             let mut slots = Vec::new();
-            for relative in self
-                .slot_kind
-                .owned_slots(self.types, element.root, element_type)?
+            for relative in
+                self.slot_kind
+                    .owned_slots_indexed(&self.type_index, element.root, element_type)?
             {
                 let mut source = element.clone();
                 source.path.extend_from_slice(&relative.path);
@@ -858,8 +858,8 @@ impl<'a> Replay<'a> {
                 continue;
             };
             let slots = if self.slot_kind.tracks_references() {
-                let inventory = self.slot_kind.writable_inventory(
-                    self.types,
+                let inventory = self.slot_kind.writable_inventory_indexed(
+                    &self.type_index,
                     row.place,
                     structural_type,
                     access,
@@ -890,10 +890,23 @@ impl<'a> Replay<'a> {
                                 lost |= exit.contents_invalidated;
                                 origins.extend(packet);
                             }
-                            Some(packet) if !packet.is_empty() && packet.iter().all(|origin| {
-                                matches!(origin, Origin::Incoming(source)
-                                    if self.unknown_contents_type(machine, source) == Some(expected))
-                            }) => origins.extend(packet),
+                            Some(packet)
+                                if !packet.is_empty()
+                                    && packet.iter().all(|origin| match origin {
+                                        Origin::Incoming(source) => {
+                                            self.unknown_contents_type(machine, source)
+                                                == Some(expected)
+                                        }
+                                        Origin::IncomingContents(source, projection) => {
+                                            *projection == Projection::new(&[])
+                                                && self.unknown_contents_query_type(machine, source)
+                                                    == Some(expected)
+                                        }
+                                        _ => false,
+                                    }) =>
+                            {
+                                origins.extend(packet);
+                            }
                             None if exit.contents_invalidated => lost = true,
                             _ => return None,
                         }

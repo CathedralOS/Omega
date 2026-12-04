@@ -24,13 +24,13 @@ requires
     |bytes|::valid_utf8(@self[..]);
 
 // Only the borrowed input, position and rolling hash survive an iteration.
-machine hash_text(text: @[u8; 5] in Utf8) -> u32 in |numeric_policy|::Wrapping {
+machine hash_text(text: @[u8; 5] in Utf8) -> u32 in |numeric_policy|::Wrapping  terminates?{
     transition { _ -> step(text, 0, 2166136261u32 as + |numeric_policy|::Wrapping) }
 
     // Loop over the string's bytes, bounded by its runtime length.
     machine step(text: @[u8; 5] in Utf8, position: i32,
                hash: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
-    requires position >= 0
+    requires position >= 0 terminates?
     {
         transition position < text.length {
             true -> mix(text, position, hash),
@@ -41,7 +41,7 @@ machine hash_text(text: @[u8; 5] in Utf8) -> u32 in |numeric_policy|::Wrapping {
     // Fold the current byte into the hash (FNV-1a: xor then multiply).
     machine mix(text: @[u8; 5] in Utf8, position: i32,
               hash: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
-    requires position >= 0 && position < text.length
+    requires position >= 0 && position < text.length terminates?
     {
         let byte: u8 = (text as -Utf8)[position];
         let widened: u32 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_u8_to_u32(byte) as u32 + |numeric_policy|::Wrapping;
@@ -55,14 +55,14 @@ machine hash_text(text: @[u8; 5] in Utf8) -> u32 in |numeric_policy|::Wrapping {
 
     machine bump(text: @[u8; 5] in Utf8, position: i32,
                hash: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
-    requires position >= 0 && position < 8
+    requires position >= 0 && position < 8 terminates?
     {
         let next_position: i32 = position + 1;
         transition { _ -> step(text, next_position, hash) }
     }
 }
 
-machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("string_hash: FNV-1a hashes the bytes of the string omega");
     let text: [u8; 5] in Utf8 = "omega" as +Utf8;
     let hash: u32 in |numeric_policy|::Wrapping = hash_text(@text);
@@ -75,6 +75,6 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
     |process_exit|::ProcessExit::exit_process(output);
 }
 
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     blocks? main();
 }

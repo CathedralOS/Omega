@@ -204,7 +204,7 @@ pub(super) fn check_ordinary_exit_roster(
             }
             for (origin, actual) in block.instructions.iter().zip(&machine_block.instructions) {
                 let instruction = &actual.source;
-                let control = origin.control.as_ref().map_err(|_| ArtifactMismatch)?;
+                let control = origin.control().map_err(|_| ArtifactMismatch)?;
                 let edge = match control {
                     Control::Return { psi_return_edge } => Some(*psi_return_edge),
                     _ => None,
@@ -220,11 +220,8 @@ pub(super) fn check_ordinary_exit_roster(
                 let (resolved_block, resolved) = layout_rows
                     .get(&key)
                     .ok_or(MissingInstruction(instruction.id))?;
-                let relaxed_comparison = matches!(
-                    contract.layout_custody,
-                    WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8V1
-                ) && (instruction.comparison_branch
-                    == Some(actual.alternative.key.family))
+                let relaxed_comparison = contract.layout_custody.relax_conditional_branches
+                    && (instruction.comparison_branch() == Some(actual.alternative.key.family))
                     && actual.alternative.key.variant == 0
                     && resolved.alternative.family == actual.alternative.key.family
                     && resolved.alternative.variant == 1;
@@ -329,7 +326,7 @@ pub(super) fn check_ordinary_exit_roster(
                         claimed_return,
                         encoded,
                     )?;
-                } else if instruction.call.is_some() {
+                } else if let Some(call_target) = instruction.call() {
                     if function_frame.is_none() {
                         return Err(NonReturnControlEffect(instruction.id));
                     }
@@ -338,19 +335,14 @@ pub(super) fn check_ordinary_exit_roster(
                         physical,
                         context.stack_pointer,
                         instruction.id,
-                        instruction.call.ok_or(
-                            WholeFunctionExitContractError::NonReturnControlEffect(instruction.id),
-                        )?,
+                        call_target,
                         encoding_row,
                         resolved,
                         encoded,
                     )?;
-                } else if instruction.foreign.is_some() {
+                } else if let Some(foreign_constraint) = instruction.foreign() {
                     if function_frame.is_none()
-                        && instruction
-                            .foreign
-                            .ok_or(NonReturnControlEffect(instruction.id))?
-                            .family
+                        && foreign_constraint.family
                             != register_model::RegisterConstraintFamily::SystemCall
                     {
                         return Err(NonReturnControlEffect(instruction.id));
@@ -359,9 +351,7 @@ pub(super) fn check_ordinary_exit_roster(
                         &exits.abi,
                         context.stack_pointer,
                         instruction.id,
-                        instruction
-                            .foreign
-                            .ok_or(NonReturnControlEffect(instruction.id))?,
+                        foreign_constraint,
                         encoding_row,
                         resolved,
                         encoded,
@@ -446,7 +436,7 @@ fn check_claimed_return(
         .checked_add(u64::try_from(claimed.bytes.len()).map_err(|_| OffsetOverflow)?)
         .ok_or(OffsetOverflow)?;
     require_artifact(actual_end == end)?;
-    require_artifact(&claimed.value == selected.returned.as_ref().map_err(Clone::clone)?)?;
+    require_artifact(&claimed.value == selected.returned()?)?;
     let effects = &footprint.encoded;
     require_artifact(
         claimed.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1

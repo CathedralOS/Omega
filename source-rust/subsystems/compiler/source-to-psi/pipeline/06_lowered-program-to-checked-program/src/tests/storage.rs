@@ -1,17 +1,32 @@
 //! Stage 06 storage checker tests.
 
+#[path = "storage/collections/array_lengths/array_lengths.rs"]
 pub(super) mod array_lengths;
+#[path = "storage/collections/arrays.rs"]
 pub(super) mod arrays;
 pub(super) mod boxed;
+#[path = "storage/data/case_payloads.rs"]
 pub(super) mod case_payloads;
+#[path = "storage/collections/collection_members.rs"]
 pub(super) mod collection_members;
+#[path = "storage/data/empty_records.rs"]
 pub(super) mod empty_records;
+#[path = "storage/data/erased_fields.rs"]
 pub(super) mod erased_fields;
+#[path = "storage/data/nested_cases.rs"]
 pub(super) mod nested_cases;
+#[path = "storage/data/nested_data.rs"]
 pub(super) mod nested_data;
+#[path = "storage/data/record_identity.rs"]
 pub(super) mod record_identity;
 pub(super) mod representation_views;
+#[path = "storage/data/result_fields.rs"]
 pub(super) mod result_fields;
+#[path = "storage/collections/runtime_indexed_elements.rs"]
 pub(super) mod runtime_indexed_elements;
+#[path = "storage/collections/sequence.rs"]
 pub(super) mod sequence;
+#[path = "storage/collections/sequence_regions.rs"]
 pub(super) mod sequence_regions;
+#[path = "storage/data/zero_case.rs"]
+pub(super) mod zero_case;

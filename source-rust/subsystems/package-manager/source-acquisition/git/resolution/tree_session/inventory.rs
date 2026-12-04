@@ -134,7 +134,7 @@ impl GitWorkspaceSession {
                 }
                 let (byte_count, content_identity) = identity.finish();
                 Ok(CapturedLocalSource {
-                    selection_identity: crate::local::operations::selection_identity(
+                    selection_identity: crate::local::selection_identity(
                         &crate::selection::SourceCaptureRequest::entire_tree(),
                     ),
                     requested_root: root.clone(),

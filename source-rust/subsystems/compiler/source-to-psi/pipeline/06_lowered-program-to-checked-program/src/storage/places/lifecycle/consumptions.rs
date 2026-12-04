@@ -66,22 +66,29 @@ impl<'a> Storage<'a> {
             }
             for (edge, actions) in block.terminator.cleanup_rosters() {
                 for (ordinal, action) in actions.iter().enumerate() {
-                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
-                    {
-                        let used = vec![self.argument(&cleanup.subject, Construct::Edge(edge))?];
-                        touches.push(Touch {
-                            cleanup: Some((edge, crate::position(ordinal, self.machine)?)),
-                            at: Construct::Edge(edge),
-                            block: block.id,
-                            up_to: block.operations.len(),
-                            named: used.clone(),
-                            used,
-                            relied: Vec::new(),
-                            how: Touching::Whole,
-                            judged: true,
-                            releases: true,
-                        });
+                    use terminal_psi::TerminalAffineCleanupAction as Action;
+                    let is_call = matches!(action, Action::InvokeOwned(_));
+                    if !is_call && tables.mutable_omission_constructions.is_empty() {
+                        continue;
                     }
+                    let at = Construct::Edge(edge);
+                    let used = vec![self.stored_at(action.place(), action.path(), at)?];
+                    touches.push(Touch {
+                        cleanup: Some((edge, crate::position(ordinal, self.machine)?)),
+                        at,
+                        block: block.id,
+                        up_to: block.operations.len(),
+                        named: used.clone(),
+                        used,
+                        relied: Vec::new(),
+                        how: if is_call {
+                            Touching::Whole
+                        } else {
+                            Touching::Retirement
+                        },
+                        judged: is_call,
+                        releases: is_call,
+                    });
                 }
             }
             let (edge, used) = match &block.terminator {
@@ -230,6 +237,46 @@ impl<'a> Storage<'a> {
                 releases,
             });
         }
+        let runtime_touches = touches.len();
+        for &(block, home) in &tables.omission_scope_exits {
+            let block = self.block(block)?;
+            let Terminator::Jump {
+                edge,
+                ref cleanup_actions,
+                ..
+            } = block.terminator
+            else {
+                return Err(self.foreign(
+                    Construct::Block(block.id),
+                    "a lexical scope exit has no normal jump",
+                ));
+            };
+            if cleanup_actions
+                .iter()
+                .any(|action| action.place() == home && action.path().is_empty())
+            {
+                continue;
+            }
+            let at = Construct::Edge(edge);
+            let used = vec![self.stored_at(home, &[], at)?];
+            touches.push(Touch {
+                cleanup: None,
+                at,
+                block: block.id,
+                up_to: usize::MAX,
+                named: used.clone(),
+                used,
+                relied: Vec::new(),
+                how: Touching::Retirement,
+                judged: false,
+                releases: false,
+            });
+        }
+        if touches.len() != runtime_touches {
+            // The diagnostic names the first consumption. A proof-only block
+            // exit therefore precedes the return in the later join block.
+            touches.sort_by_key(|touch| (touch.block, touch.up_to));
+        }
         Ok(touches)
     }
 
@@ -243,21 +290,43 @@ impl<'a> Storage<'a> {
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
+        omission_transfers: &omission::OmissionTransfers,
         empty_contracts: &terminal_semantics::inhabitation::TerminalContracts<'_>,
         empty_types: &terminal_semantics::inhabitation::Inhabitation,
     ) -> Checked<(Vec<StorageUse>, Vec<CaseGoal>)> {
         let mut uses = Vec::new();
         let mut goals = Vec::new();
+        let holes = self.initialization_holes(references, tables, omission_transfers)?;
         for touch in self.touches(references, tables)? {
+            if self.consumes_hole(references, tables, &holes, &touch)? {
+                uses.push(StorageUse {
+                    at: touch.at,
+                    verdict: Err(refusal(
+                        RefusalReason::Unestablished,
+                        self.machine,
+                        touch.at,
+                        "a mutable literal's omitted field is used or leaves scope before it is initialized",
+                    )),
+                });
+                continue;
+            }
             if !touch.judged {
                 continue;
             }
             let point = self.point(&touch)?;
             let mut judge = || {
+                // Direct assignment transfers the literal's populated fields and
+                // its vacancies together. All other whole stores consume a value.
+                let transfers_initialization = matches!(touch.at, Construct::Operation(op)
+                    if tables.mutable_omission_stores.binary_search_by_key(&op, |(_, store)| *store).is_ok());
                 self.judged(
                     references,
                     tables,
-                    &touch.used,
+                    if transfers_initialization {
+                        &[]
+                    } else {
+                        &touch.used
+                    },
                     &touch.named,
                     (touch.block, touch.up_to),
                     touch.how,
@@ -308,6 +377,7 @@ impl<'a> Storage<'a> {
                     return Err(self.foreign(touch.at, "a dispatch names no subject"));
                 }
                 (Touching::Whole | Touching::Leaf | Touching::Membership, _) => judge()?,
+                (Touching::Retirement, _) => unreachable!("retirement is a release, not a read"),
             };
             let verdict = verdict.map(|names| {
                 if !names.is_empty() {
@@ -477,6 +547,7 @@ impl<'a> Storage<'a> {
                 .filter(|row| {
                     row.path.is_empty()
                         || row.path.as_slice() == [terminal_psi::StructuralPathSegment::Referent]
+                        || row.path.as_slice() == [terminal_psi::StructuralPathSegment::AllElements]
                 })
                 .any(|row| implies_broken(row.domain))
     }
@@ -518,6 +589,9 @@ impl<'a> Storage<'a> {
             StructuralTypeShape::Reference {
                 access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
                 ..
+            } | StructuralTypeShape::ElementView {
+                access: Some(StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow),
+                ..
             }
         );
         Ok(exclusive && !self.formal_requires_domain(dest, broken_domain))
@@ -533,7 +607,7 @@ impl<'a> Storage<'a> {
         window: &Window,
     ) -> Checked<bool> {
         use terminal_psi::{StructuralAccess, StructuralTypeShape};
-        if window.initial
+        if window.origin != WindowOrigin::Mutation
             || touch.releases
             || touch.cleanup.is_some()
             || !backings.relied.is_empty()
@@ -562,11 +636,10 @@ impl<'a> Storage<'a> {
                         ) {
                             return Ok(false);
                         }
-                        if backings
-                            .used
-                            .iter()
-                            .any(|used| overlap(used, watched) && used.strictly_contains(watched))
-                        {
+                        if backings.used.iter().any(|used| {
+                            crate::places::overlap(&self.field_overlaps, used, watched)
+                                && used.strictly_contains(watched)
+                        }) {
                             return Ok(false);
                         }
                         let block = self.block(touch.block)?;
@@ -610,11 +683,10 @@ impl<'a> Storage<'a> {
                             )?)
                     }
                     OperationKind::ReleaseReference { source, path } if path.is_empty() => {
-                        if backings
-                            .used
-                            .iter()
-                            .any(|used| overlap(used, watched) && used.strictly_contains(watched))
-                        {
+                        if backings.used.iter().any(|used| {
+                            crate::places::overlap(&self.field_overlaps, used, watched)
+                                && used.strictly_contains(watched)
+                        }) {
                             return Ok(false);
                         }
                         let StructuralPlaceKind::BlockParameter { block, .. } =
@@ -657,7 +729,7 @@ impl<'a> Storage<'a> {
                     return Ok(false);
                 }
                 for (arg, used) in structural_arguments.iter().zip(&backings.used) {
-                    if !overlap(used, watched) {
+                    if !crate::places::overlap(&self.field_overlaps, used, watched) {
                         continue;
                     }
                     if used.strictly_contains(watched)
@@ -692,7 +764,7 @@ impl<'a> Storage<'a> {
     ) -> Checked<bool> {
         use terminal_psi::{StructuralAccess, StructuralTypeShape, TargetMachineCallable};
 
-        if window.initial || !touch.releases || touch.cleanup.is_some() {
+        if window.origin == WindowOrigin::RawStorage || !touch.releases || touch.cleanup.is_some() {
             return Ok(false);
         }
         let Construct::Operation(op_id) = touch.at else {
@@ -752,37 +824,13 @@ impl<'a> Storage<'a> {
                     | StructuralTypeShape::ElementView {
                         element: referent, ..
                     } => pending.push(*referent),
-                    StructuralTypeShape::Record { fields, .. } => {
-                        for field in fields {
-                            if let terminal_psi::StructuralFieldType::Structural(next) =
-                                field.field_type
-                            {
-                                pending.push(next);
-                            }
-                        }
-                    }
-                    StructuralTypeShape::Sum { cases } => {
-                        for case in cases {
-                            for field in &case.fields {
-                                if let terminal_psi::StructuralFieldType::Structural(next) =
-                                    field.field_type
-                                {
-                                    pending.push(next);
-                                }
-                            }
-                        }
-                    }
-                    StructuralTypeShape::Mixed { fields, cases } => {
-                        for field in fields
-                            .iter()
-                            .chain(cases.iter().flat_map(|case| case.fields.iter()))
-                        {
-                            if let terminal_psi::StructuralFieldType::Structural(next) =
-                                field.field_type
-                            {
-                                pending.push(next);
-                            }
-                        }
+                    StructuralTypeShape::Record { .. }
+                    | terminal_psi::sum_or_mixed_shape_pattern!() => {
+                        pending.extend(
+                            decl.shape
+                                .fields()
+                                .filter_map(|field| field.field_type.as_structural()),
+                        );
                     }
                     StructuralTypeShape::PrimitiveScalar(_)
                     | StructuralTypeShape::ByteSequence(_) => {}
@@ -791,8 +839,11 @@ impl<'a> Storage<'a> {
         }
         let watched = &window.backing;
         for (used, formal) in backings.used.iter().zip(&contract.structural_parameters) {
-            if !overlap(used, watched) {
+            if !crate::places::overlap(&self.field_overlaps, used, watched) {
                 continue;
+            }
+            if window.origin != WindowOrigin::Mutation {
+                return Ok(false);
             }
             let Some(broken_domain) = window.owner.requirement.domain() else {
                 // Data type default domains must hold on arrival.
@@ -820,20 +871,37 @@ impl<'a> Storage<'a> {
         backings: &TouchBackings,
         window: &Window,
     ) -> Checked<bool> {
+        if matches!(touch.how, Touching::Retirement)
+            && window.origin != WindowOrigin::MutableLiteral
+        {
+            return Ok(false);
+        }
         let watched = &window.backing;
         if self.call_preserves_open_window(touch, backings, window)?
             || self.weakening_cast_preserves_open_window(touch, backings, window)?
         {
             return Ok(false);
         }
-        let released = touch.releases && !window.initial;
+        if let WindowOrigin::InitializationOperand(store) = window.origin
+            && touch.at == Construct::Operation(store)
+        {
+            return Ok(false);
+        }
+        let released = touch.releases
+            && matches!(
+                window.origin,
+                WindowOrigin::Mutation | WindowOrigin::MutableLiteral
+            );
         let aimed = released
             || backings.used.iter().any(|used| {
-                overlap(used, watched)
-                    && (window.initial
+                crate::places::overlap(&self.field_overlaps, used, watched)
+                    && (window.origin != WindowOrigin::Mutation
                         || matches!(touch.how, Touching::Whole) && !watched.strictly_contains(used))
             })
-            || backings.relied.iter().any(|leaf| overlap(leaf, watched));
+            || backings
+                .relied
+                .iter()
+                .any(|leaf| crate::places::overlap(&self.field_overlaps, leaf, watched));
         if !aimed
             || !self.open_at(
                 references,
@@ -846,11 +914,11 @@ impl<'a> Storage<'a> {
         {
             return Ok(false);
         }
-        if !window.initial {
+        if window.origin != WindowOrigin::RawStorage {
             return Ok(true);
         }
         for (raw, used) in touch.used.iter().zip(&backings.used) {
-            if !overlap(used, watched) {
+            if !crate::places::overlap(&self.field_overlaps, used, watched) {
                 continue;
             }
             if self.any_leaf(
@@ -860,7 +928,7 @@ impl<'a> Storage<'a> {
                 |_, _| false,
                 |references, leaf| {
                     let leaf = self.backing_for_touch(references, leaf, touch)?;
-                    if overlap(&leaf, watched) {
+                    if crate::places::overlap(&self.field_overlaps, &leaf, watched) {
                         self.open_at(references, tables, &leaf, window.opened_by, &[], touch)
                     } else {
                         Ok(false)

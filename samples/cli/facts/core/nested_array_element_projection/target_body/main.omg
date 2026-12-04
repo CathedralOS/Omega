@@ -54,6 +54,7 @@ ArmReadAndSub satisfies SelectedReadAndSub {
 }
 
 machine probe(row: Row, idx: u64) -> u64
+crashes? Trap
 requires idx < 4 && row.cells[idx] <= 80
 {
     SelectedReadAndSub::read_and_sub(row, idx)
@@ -65,7 +66,7 @@ machine main() crashes? Trap {
         true -> run(row),
         _ -> bad()
     }
-    machine run(r: Row) {
+    machine run(r: Row) crashes? Trap {
         let spare: u64 = probe(r, 2);
         transition spare == 30 {
             true -> done(),

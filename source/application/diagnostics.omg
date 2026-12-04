@@ -98,6 +98,16 @@ public machine resolve_line_col(src: @[u8], byte_pos: u64) -> LineSpan terminate
 // --- Complete `CHK_*` Diagnostic Message Table (0..=181) ---
 
 public machine chk_message(code: u8) -> @[u8] terminates? {
+    transition {
+        code <= 30 -> msg_1(code),
+        code <= 60 -> msg_2(code),
+        code <= 90 -> msg_3(code),
+        code <= 120 -> msg_4(code),
+        code <= 150 -> msg_5(code),
+        code <= 180 -> msg_6(code),
+        _ -> msg_7(code)
+    }
+    machine msg_1(code: u8) -> @[u8] terminates? {
     transition code {
         0   -> "no error",
         1   -> "read of uninitialized place",
@@ -130,6 +140,11 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         28  -> "monomorphization recursion depth exceeded",
         29  -> "invalid integer bit width",
         30  -> "integer bit width exceeds target limit",
+        _   -> "compiler check error"
+    }
+    }
+    machine msg_2(code: u8) -> @[u8] terminates? {
+    transition code {
         31  -> "cannot infer generic type argument",
         32  -> "type equality proof failed",
         33  -> "trait implementation missing required operation",
@@ -160,6 +175,11 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         58  -> "mathematical type used in runtime position",
         59  -> "theorem obligation not proved",
         60  -> "lemma precondition not proved",
+        _   -> "compiler check error"
+    }
+    }
+    machine msg_3(code: u8) -> @[u8] terminates? {
+    transition code {
         61  -> "induction step proof failed",
         62  -> "quantifier instantiation or proof failed",
         63  -> "invalid atomic memory ordering",
@@ -190,6 +210,11 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         88  -> "SIMD slice access out of bounds",
         89  -> "declare the callable signature with `data Name = machine(...);` and use its alias here",
         90  -> "open callable value cannot escape to runtime",
+        _   -> "compiler check error"
+    }
+    }
+    machine msg_4(code: u8) -> @[u8] terminates? {
+    transition code {
         91  -> "callable contract refinement violation",
         92  -> "callable capture not closed",
         93  -> "existential some return type not uniform",
@@ -220,6 +245,11 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         118 -> "DMA buffer confinement violated",
         119 -> "DMA memory ordering role mismatch",
         120 -> "content projection out of bounds",
+        _   -> "compiler check error"
+    }
+    }
+    machine msg_5(code: u8) -> @[u8] terminates? {
+    transition code {
         121 -> "content extent conservation violated",
         122 -> "storage growth not proved bounded",
         123 -> "invalid input result contract",
@@ -250,6 +280,11 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         148 -> "invalid package identity key",
         149 -> "invalid lockfile format version",
         150 -> "stale lockfile input digest",
+        _   -> "compiler check error"
+    }
+    }
+    machine msg_6(code: u8) -> @[u8] terminates? {
+    transition code {
         151 -> "lockfile contains assumed binding",
         152 -> "invalid lockfile control state",
         153 -> "package dependency graph contains cycle",
@@ -280,6 +315,11 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         178 -> "unresolved symbol during Psi link",
         179 -> "executable image section overflow",
         180 -> "build dependency graph contains cycle",
+        _   -> "unknown compiler diagnostic code"
+    }
+    }
+    machine msg_7(code: u8) -> @[u8] terminates? {
+    transition code {
         181 -> "invalid host filesystem path",
         182 -> "invalid exact-file import path or missing alias",
         183 -> "duplicate file import alias in source file",
@@ -290,6 +330,8 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         188 -> "retired module header is not valid; use exact file imports",
         189 -> "unsupported optimization pass requested",
         190 -> "post-optimization IR failed Pass 3 recheck",
+        233 -> "cannot prove progress for the private atomic retry",
+        234 -> "synchronization deadlock: the private atomic flag cannot change while this worker retries",
         191 -> "lock acquired while already held (self-loop)",
         192 -> "cyclic lock acquisition order detected",
         193 -> "completion signal reset after publication",
@@ -303,6 +345,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         201 -> "published executable violates W^X section/segment permissions",
         202 -> "invalid entry point, relocation target, or code signature",
         _   -> "unknown compiler diagnostic code"
+    }
     }
 }
 

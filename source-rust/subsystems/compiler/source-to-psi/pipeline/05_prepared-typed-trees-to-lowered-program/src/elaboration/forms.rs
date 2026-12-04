@@ -2,7 +2,11 @@
 //! closures, generic templates, finite type-family alternatives, and callee
 //! operational summaries.
 
-use super::finish::{BodyScope, finish_reading, finish_reading_into};
+#[cfg(any(test, feature = "test-support"))]
+use super::elaborate_source_for;
+use super::finish::finish_reading;
+#[cfg(any(test, feature = "test-support"))]
+use crate::Compilation;
 #[cfg(any(test, feature = "test-support"))]
 use crate::Elaboration;
 use crate::body::Body;
@@ -11,7 +15,7 @@ use crate::shared::SharedReading;
 #[cfg(any(test, feature = "test-support"))]
 use crate::shared::shared_reading;
 use crate::source_state::TypedTrees;
-use crate::{Compilation, Unserved, read, refuse};
+use crate::{Unserved, read, refuse};
 use arena::IdTable;
 use semantic_vocabulary::MachineId;
 use symbols::SymbolHandle;
@@ -54,129 +58,6 @@ pub fn elaborate_for(
         prepared.pending_publication.take(),
     )?;
     Ok(prepared.program)
-}
-
-pub(crate) fn elaborate_source_for<'source>(
-    typed: &'source TypedTrees,
-    compilation: Compilation<'_>,
-    publication: terminal_codec::TerminalPublication,
-    captures: SharedReading,
-    domain_schemas: &[prepared_source::DomainSchema],
-) -> Result<PreparedProgram<'source>, Vec<Refusal>> {
-    let shared_for_warm = captures.clone();
-    let mut program = read::Program::with_captures(typed, false, compilation.purpose, captures);
-    program.local_summary_scope = Some(read::LocalSummaryScope::Compilation(
-        compilation.subjects.to_vec(),
-    ));
-    program.publication = publication;
-    program.declaration_metadata = compilation.declaration_metadata.to_vec();
-    let first = MachineId::new(1).expect("1 is nonzero");
-    let alone = |refused: Refusal| vec![refused];
-    program
-        .build_entry_context(first, compilation.purpose, compilation.entries)
-        .map_err(alone)?;
-    // Every claimed declaration and every body is read even after one is
-    // refused, so one compilation names every machine the checker cannot
-    // read yet (`read::Program::keep`). The first entry is the exception:
-    // it is machine 1, the frame every other refusal is reported in.
-    program.collected = Some(Vec::new());
-    let parallel_machines = worker_budget::current_workers() > 1;
-    let mut read_all_bodies = || -> Result<_, Vec<Refusal>> {
-        let entry = if let Some((entry, others)) = compilation.entries.split_first() {
-            let entry = program.machine(*entry).map_err(alone)?;
-            program
-                .fixed_contracts
-                .push(read::FixedContract::Interface(entry));
-            for other in others {
-                match program.machine(*other) {
-                    Ok(other) => program
-                        .fixed_contracts
-                        .push(read::FixedContract::Interface(other)),
-                    Err(refused) => program.keep(Err(refused)).map_err(alone)?,
-                }
-            }
-            Some(entry)
-        } else {
-            // A source check still claims every subject declaration. It creates
-            // a declaration module, not an executable entry inferred from a name
-            // or from whichever subject machine happens to be read first.
-            None
-        };
-        for selected in compilation.selected {
-            let read = program.selected_declarations(first, std::slice::from_ref(selected));
-            program.keep(read).map_err(alone)?;
-        }
-        for supply in compilation.supplies {
-            let read = program.supplied_slots(first, std::slice::from_ref(supply));
-            program.keep(read).map_err(alone)?;
-        }
-        program
-            .subject_declarations(
-                first,
-                compilation.subjects,
-                compilation.purpose,
-                domain_schemas,
-            )
-            .map_err(alone)?;
-        let bodies = read_bodies(&mut program, first).map_err(alone)?;
-        Ok((entry, bodies))
-    };
-    let (entry, bodies) = if parallel_machines
-        && compilation.purpose == source_provenance::DependencyScope::Product
-        && !compilation.declaration_metadata.is_empty()
-    {
-        let (_, res) = rayon::join(
-            || {
-                if !compilation.subjects.is_empty() {
-                    rayon::join(
-                        || {
-                            let _ = shared_for_warm.calling_catalog(typed, compilation.purpose);
-                        },
-                        || {
-                            let _ = shared_for_warm.declaration_references(typed);
-                        },
-                    );
-                } else {
-                    let _ = shared_for_warm.calling_catalog(typed, compilation.purpose);
-                }
-            },
-            read_all_bodies,
-        );
-        res?
-    } else {
-        read_all_bodies()?
-    };
-    // Past reading, each step works over the whole closure, so the first
-    // refusal there ends it, except the storage plan of each machine
-    // (`finish_storage`).
-    let refused = program.collected.take().unwrap_or_default();
-    if !refused.is_empty() {
-        return Err(refused);
-    }
-    let mut further = Vec::new();
-    let mut elaboration = finish_reading_into(
-        program,
-        entry,
-        bodies,
-        Some(typed),
-        compilation.calling,
-        compilation.providers,
-        &mut further,
-        parallel_machines,
-        BodyScope::All,
-    )
-    .map_err(|first| {
-        let mut refused = vec![first];
-        refused.append(&mut further);
-        refused
-    })?;
-    elaboration.selected_calls = crate::compilation::prepare_selected_signatures(
-        typed,
-        &elaboration.program,
-        &elaboration.source,
-    )
-    .map_err(alone)?;
-    Ok(elaboration)
 }
 
 /// Reads the body of every machine discovered so far, and of each callee

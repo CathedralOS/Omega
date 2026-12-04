@@ -1,7 +1,4 @@
-use crate::plan_policy::normalized_identities::{
-    authoritative_access_interpretation, non_authoritative_access_compatibility_fingerprint,
-};
-use crate::validate_access_fields;
+use crate::validate_placement;
 use crate::{AccessFields, AccessPlanDiagnostic, BoundaryReach, ValidatedAccessFields};
 use layout_plans::LayoutPlanReport;
 
@@ -215,34 +212,6 @@ impl ValidatedPlacement {
     pub const fn reach(&self) -> &BoundaryReach {
         &self.reach
     }
-}
-
-/// Join an independently validated layout with complete physical operation
-/// decisions. Semantic policy normalization does not call this to invent
-/// layout, supply, issuance or permission.
-pub fn validate_placement(
-    layout: LayoutPlanReport,
-    access: AccessFields,
-    reach: BoundaryReach,
-) -> Result<ValidatedPlacement, AccessPlanDiagnostic> {
-    let access = validate_access_fields(access, &layout)?;
-    let identity = non_authoritative_access_compatibility_fingerprint(access.identity(), &reach);
-    let mut validated = ValidatedPlacement {
-        identity,
-        content_interpretation:
-            extent_contracts::ExtentContentInterpretation::from_sha256_commitment(
-                extent_contracts::ExtentContentInterpretationId::from_normalized_identity(
-                    identity.compatibility_fingerprint(),
-                )
-                .map_err(|diagnostic| AccessPlanDiagnostic(diagnostic.to_string()))?,
-                [0; 32],
-            ),
-        layout,
-        access,
-        reach,
-    };
-    validated.content_interpretation = authoritative_access_interpretation(&validated);
-    Ok(validated)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

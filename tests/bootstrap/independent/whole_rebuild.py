@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests/bootstrap"))
 from route import save_report
 
-constructor = runpy.run_path(str(ROOT / "source/application/construction/construct.py"))
+constructor = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))
 digest = constructor["digest"]
 
 

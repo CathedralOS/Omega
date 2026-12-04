@@ -62,73 +62,73 @@ impl LiteralFoldPolicy {
         | Self::WRAPPING_REMAINDER_MINUS_ONE_BIT
         | Self::SATURATING_SUBTRACT_UPPER_BOUND_BIT;
 
-    pub const EXACT_ADD_V1: Self = Self {
+    pub const EXACT_ADD: Self = Self {
         enabled_rules: Self::EXACT_ADD_BIT,
     };
-    pub const EXACT_SUBTRACT_V1: Self = Self {
+    pub const EXACT_SUBTRACT: Self = Self {
         enabled_rules: Self::EXACT_SUBTRACT_BIT,
     };
-    pub const COMPARE_V1: Self = Self {
+    pub const COMPARE: Self = Self {
         enabled_rules: Self::COMPARE_BIT,
     };
-    pub const EXTENSION_V1: Self = Self {
+    pub const EXTENSION: Self = Self {
         enabled_rules: Self::EXTENSION_BIT,
     };
-    pub const LOAD8_INDEXED_V1: Self = Self {
+    pub const LOAD8_INDEXED: Self = Self {
         enabled_rules: Self::LOAD8_INDEXED_BIT,
     };
-    pub const COPY_V1: Self = Self {
+    pub const COPY: Self = Self {
         enabled_rules: Self::COPY_BIT,
     };
-    pub const BYTE_VIEW_ADDRESS_V1: Self = Self {
+    pub const BYTE_VIEW_ADDRESS: Self = Self {
         enabled_rules: Self::BYTE_VIEW_ADDRESS_BIT,
     };
-    pub const EXACT_DIVIDE_V1: Self = Self {
+    pub const EXACT_DIVIDE: Self = Self {
         enabled_rules: Self::EXACT_DIVIDE_BIT,
     };
-    pub const WRAPPING_REMAINDER_V1: Self = Self {
+    pub const WRAPPING_REMAINDER: Self = Self {
         enabled_rules: Self::WRAPPING_REMAINDER_BIT,
     };
-    pub const BITWISE_AND_ZERO_V1: Self = Self {
+    pub const BITWISE_AND_ZERO: Self = Self {
         enabled_rules: Self::BITWISE_AND_ZERO_BIT,
     };
-    pub const BITWISE_XOR_ZERO_V1: Self = Self {
+    pub const BITWISE_XOR_ZERO: Self = Self {
         enabled_rules: Self::BITWISE_XOR_ZERO_BIT,
     };
-    pub const WRAPPING_ADD_ZERO_V1: Self = Self {
+    pub const WRAPPING_ADD_ZERO: Self = Self {
         enabled_rules: Self::WRAPPING_ADD_ZERO_BIT,
     };
-    pub const BITWISE_AND_ONES_V1: Self = Self {
+    pub const BITWISE_AND_ONES: Self = Self {
         enabled_rules: Self::BITWISE_AND_ONES_BIT,
     };
-    pub const WRAPPING_REMAINDER_ZERO_V1: Self = Self {
+    pub const WRAPPING_REMAINDER_ZERO: Self = Self {
         enabled_rules: Self::WRAPPING_REMAINDER_ZERO_BIT,
     };
-    pub const EXACT_DIVIDE_ZERO_V1: Self = Self {
+    pub const EXACT_DIVIDE_ZERO: Self = Self {
         enabled_rules: Self::EXACT_DIVIDE_ZERO_BIT,
     };
-    pub const SATURATING_ADD_ZERO_V1: Self = Self {
+    pub const SATURATING_ADD_ZERO: Self = Self {
         enabled_rules: Self::SATURATING_ADD_ZERO_BIT,
     };
-    pub const SATURATING_SUBTRACT_ZERO_V1: Self = Self {
+    pub const SATURATING_SUBTRACT_ZERO: Self = Self {
         enabled_rules: Self::SATURATING_SUBTRACT_ZERO_BIT,
     };
-    pub const SATURATING_DIVIDE_ONE_V1: Self = Self {
+    pub const SATURATING_DIVIDE_ONE: Self = Self {
         enabled_rules: Self::SATURATING_DIVIDE_ONE_BIT,
     };
-    pub const SATURATING_DIVIDE_ZERO_V1: Self = Self {
+    pub const SATURATING_DIVIDE_ZERO: Self = Self {
         enabled_rules: Self::SATURATING_DIVIDE_ZERO_BIT,
     };
-    pub const SATURATING_SUBTRACT_ZERO_MINUEND_V1: Self = Self {
+    pub const SATURATING_SUBTRACT_ZERO_MINUEND: Self = Self {
         enabled_rules: Self::SATURATING_SUBTRACT_ZERO_MINUEND_BIT,
     };
-    pub const SATURATING_ADD_UPPER_BOUND_V1: Self = Self {
+    pub const SATURATING_ADD_UPPER_BOUND: Self = Self {
         enabled_rules: Self::SATURATING_ADD_UPPER_BOUND_BIT,
     };
-    pub const WRAPPING_REMAINDER_MINUS_ONE_V1: Self = Self {
+    pub const WRAPPING_REMAINDER_MINUS_ONE: Self = Self {
         enabled_rules: Self::WRAPPING_REMAINDER_MINUS_ONE_BIT,
     };
-    pub const SATURATING_SUBTRACT_UPPER_BOUND_V1: Self = Self {
+    pub const SATURATING_SUBTRACT_UPPER_BOUND: Self = Self {
         enabled_rules: Self::SATURATING_SUBTRACT_UPPER_BOUND_BIT,
     };
 

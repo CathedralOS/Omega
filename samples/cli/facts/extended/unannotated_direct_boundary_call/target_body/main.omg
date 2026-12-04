@@ -29,13 +29,13 @@ boundary trait SelectedReadMark {
         reaches Mark, SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 X86ReadMark satisfies SelectedReadMark {
-    machine read_mark() -> u64 {
+    machine read_mark() -> u64 crashes? Trap {
         SelectedBodyCheck::require_tag(17u64);
         Mark::read()
     }
 }
 ArmReadMark satisfies SelectedReadMark {
-    machine read_mark() -> u64 {
+    machine read_mark() -> u64 crashes? Trap {
         SelectedBodyCheck::require_tag(29u64);
         Mark::read()
     }

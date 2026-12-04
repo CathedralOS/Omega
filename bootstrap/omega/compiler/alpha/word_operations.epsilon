@@ -1,0 +1,198 @@
+// Ordinary word operations use Alpha subroutines. Reserve a label on first use
+// and append each referenced body after all source machines have been emitted.
+machine OmegaScalarCompiler::emit_word_operation(@mutable self, expression: i32) -> i32 {
+    let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
+    transition self.emit_word_operands(expression, row) {
+        1 -> operation(row.operator)
+        _ -> return 0
+    }
+    machine operation(kind: OmegaBinaryOperatorKind) {
+        transition kind {
+            OmegaBinaryOperatorKind::BitwiseAnd -> helper(0)
+            OmegaBinaryOperatorKind::BitwiseOr -> helper(1)
+            OmegaBinaryOperatorKind::BitwiseXor -> helper(4)
+            OmegaBinaryOperatorKind::ShiftLeft -> helper(2)
+            OmegaBinaryOperatorKind::ShiftRight -> helper(3)
+            _ -> return 0
+        }
+    }
+    machine helper(slot: i32) {
+        transition self.word_helper_labels[slot] < 0 {
+            true -> allocate(slot)
+            _ -> invoke(slot)
+        }
+    }
+    machine allocate(slot: i32) {
+        self.word_helper_labels[slot] = self.tape.new_label();
+        transition self.word_helper_labels[slot] >= 0 { true -> invoke(slot) _ -> return 0 }
+    }
+    machine invoke(slot: i32) { return self.tape.emit_jump_label(19, self.word_helper_labels[slot]); }
+}
+
+machine OmegaScalarCompiler::emit_word_helpers(@mutable self) -> i32 {
+    transition true { true -> next(0) }
+    machine next(slot: i32) {
+        transition slot < 5 { true -> label(slot, self.word_helper_labels[slot]) _ -> return 1 }
+    }
+    machine label(slot: i32, entry: i32) {
+        transition entry >= 0 { true -> emit(slot, entry) _ -> next(slot + 1) }
+    }
+    machine emit(slot: i32, entry: i32) {
+        transition slot {
+            2 -> emitted(slot, self.emit_rt_shl(entry))
+            3 -> emitted(slot, self.emit_rt_shr(entry))
+            _ -> emitted(slot, self.emit_rt_bitop(entry, slot))
+        }
+    }
+    machine emitted(slot: i32, success: i32) {
+        transition success { 1 -> next(slot + 1) _ -> return 0 }
+    }
+}
+
+machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, operation: i32) -> i32 {
+    let lp: i32 = self.tape.new_label();
+    let setb: i32 = self.tape.new_label();
+    let skip: i32 = self.tape.new_label();
+    let aneg: i32 = self.tape.new_label();
+    let adn: i32 = self.tape.new_label();
+    let bneg: i32 = self.tape.new_label();
+    let bdn: i32 = self.tape.new_label();
+    let dn: i32 = self.tape.new_label();
+    transition (lp >= 0) && (setb >= 0) && (skip >= 0) && (aneg >= 0) && (adn >= 0) &&
+        (bneg >= 0) && (bdn >= 0) && (dn >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_rr(2, 210, 0) == 1) &&
+        (self.tape.emit_rr(2, 211, 2) == 1) &&
+        (self.tape.emit_imm(212, 0, 0) == 1) &&
+        (self.tape.emit_imm(213, 1, 0) == 1) &&
+        (self.tape.emit_imm(214, 64, 0) == 1) &&
+        (self.tape.emit_imm(215, 2, 0) == 1) &&
+        (self.tape.emit_imm(216, 1, 0) == 1) &&
+        (self.tape.emit_imm(218, 0, -2147483648) == 1) &&
+        (self.tape.emit_imm(219, 0, 1073741824) == 1) &&
+        (self.tape.emit_imm(220, 0, 0) == 1) &&
+        (self.tape.define_label(lp) == 1) &&
+        (self.tape.emit_rx_label(13, 214, dn) == 1) {
+        true -> check_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
+        _ -> return 0
+    }
+    machine check_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
+        transition operation {
+            4 -> xor_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
+            1 -> or_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
+            _ -> and_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
+        }
+    }
+    machine and_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
+        transition (self.tape.emit_rr(2, 217, 210) == 1) &&
+            (self.tape.emit_rr(7, 217, 215) == 1) &&
+            (self.tape.emit_rx_label(13, 217, skip) == 1) &&
+            (self.tape.emit_rr(2, 217, 211) == 1) &&
+            (self.tape.emit_rr(7, 217, 215) == 1) &&
+            (self.tape.emit_rx_label(13, 217, skip) == 1) &&
+            (self.tape.define_label(setb) == 1) &&
+            (self.tape.emit_rr(3, 212, 213) == 1) {
+            true -> shift_operands(lp, skip, aneg, adn, bneg, bdn, dn)
+            _ -> return 0
+        }
+    }
+    machine or_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
+        transition (self.tape.emit_rr(2, 217, 210) == 1) &&
+            (self.tape.emit_rr(7, 217, 215) == 1) &&
+            (self.tape.emit_rx_label(14, 217, setb) == 1) &&
+            (self.tape.emit_rr(2, 217, 211) == 1) &&
+            (self.tape.emit_rr(7, 217, 215) == 1) &&
+            (self.tape.emit_rx_label(13, 217, skip) == 1) &&
+            (self.tape.define_label(setb) == 1) &&
+            (self.tape.emit_rr(3, 212, 213) == 1) {
+            true -> shift_operands(lp, skip, aneg, adn, bneg, bdn, dn)
+            _ -> return 0
+        }
+    }
+    machine xor_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
+        // Signed remainders may be -1 or 1 for odd operands. Their sum
+        // is odd exactly when one operand has its low bit set.
+        transition (self.tape.emit_rr(2, 217, 210) == 1) &&
+            (self.tape.emit_rr(7, 217, 215) == 1) &&
+            (self.tape.emit_rr(2, 221, 211) == 1) &&
+            (self.tape.emit_rr(7, 221, 215) == 1) &&
+            (self.tape.emit_rr(3, 217, 221) == 1) &&
+            (self.tape.emit_rr(7, 217, 215) == 1) &&
+            (self.tape.emit_rx_label(13, 217, skip) == 1) &&
+            (self.tape.define_label(setb) == 1) &&
+            (self.tape.emit_rr(3, 212, 213) == 1) {
+            true -> shift_operands(lp, skip, aneg, adn, bneg, bdn, dn)
+            _ -> return 0
+        }
+    }
+    machine shift_operands(lp: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
+        return (self.tape.define_label(skip) == 1) &&
+            (self.tape.emit_rrx_label(15, 210, 220, aneg) == 1) &&
+            (self.tape.emit_rr(6, 210, 215) == 1) &&
+            (self.tape.emit_jump_label(12, adn) == 1) &&
+            (self.tape.define_label(aneg) == 1) &&
+            (self.tape.emit_rr(3, 210, 218) == 1) &&
+            (self.tape.emit_rr(6, 210, 215) == 1) &&
+            (self.tape.emit_rr(3, 210, 219) == 1) &&
+            (self.tape.define_label(adn) == 1) &&
+            (self.tape.emit_rrx_label(15, 211, 220, bneg) == 1) &&
+            (self.tape.emit_rr(6, 211, 215) == 1) &&
+            (self.tape.emit_jump_label(12, bdn) == 1) &&
+            (self.tape.define_label(bneg) == 1) &&
+            (self.tape.emit_rr(3, 211, 218) == 1) &&
+            (self.tape.emit_rr(6, 211, 215) == 1) &&
+            (self.tape.emit_rr(3, 211, 219) == 1) &&
+            (self.tape.define_label(bdn) == 1) &&
+            (self.tape.emit_rr(3, 213, 213) == 1) &&
+            (self.tape.emit_rr(4, 214, 216) == 1) &&
+            (self.tape.emit_jump_label(12, lp) == 1) &&
+            (self.tape.define_label(dn) == 1) &&
+            (self.tape.emit_rr(2, 0, 212) == 1) &&
+            (self.tape.emit_ret() == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_rt_shl(@mutable self, entry: i32) -> i32 {
+    let lp: i32 = self.tape.new_label();
+    let dn: i32 = self.tape.new_label();
+    return (lp >= 0) && (dn >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_rr(2, 214, 2) == 1) &&
+        (self.tape.emit_imm(216, 1, 0) == 1) &&
+        (self.tape.define_label(lp) == 1) &&
+        (self.tape.emit_rx_label(13, 214, dn) == 1) &&
+        (self.tape.emit_rr(3, 0, 0) == 1) &&
+        (self.tape.emit_rr(4, 214, 216) == 1) &&
+        (self.tape.emit_jump_label(12, lp) == 1) &&
+        (self.tape.define_label(dn) == 1) &&
+        (self.tape.emit_ret() == 1);
+}
+
+machine OmegaScalarCompiler::emit_rt_shr(@mutable self, entry: i32) -> i32 {
+    let lp: i32 = self.tape.new_label();
+    let neg: i32 = self.tape.new_label();
+    let nxt: i32 = self.tape.new_label();
+    let dn: i32 = self.tape.new_label();
+    return (lp >= 0) && (neg >= 0) && (nxt >= 0) && (dn >= 0) &&
+        (self.tape.define_label(entry) == 1) &&
+        (self.tape.emit_rr(2, 214, 2) == 1) &&
+        (self.tape.emit_imm(215, 2, 0) == 1) &&
+        (self.tape.emit_imm(216, 1, 0) == 1) &&
+        (self.tape.emit_imm(218, 0, -2147483648) == 1) &&
+        (self.tape.emit_imm(219, 0, 1073741824) == 1) &&
+        (self.tape.emit_imm(220, 0, 0) == 1) &&
+        (self.tape.define_label(lp) == 1) &&
+        (self.tape.emit_rx_label(13, 214, dn) == 1) &&
+        (self.tape.emit_rrx_label(15, 0, 220, neg) == 1) &&
+        (self.tape.emit_rr(6, 0, 215) == 1) &&
+        (self.tape.emit_jump_label(12, nxt) == 1) &&
+        (self.tape.define_label(neg) == 1) &&
+        (self.tape.emit_rr(3, 0, 218) == 1) &&
+        (self.tape.emit_rr(6, 0, 215) == 1) &&
+        (self.tape.emit_rr(3, 0, 219) == 1) &&
+        (self.tape.define_label(nxt) == 1) &&
+        (self.tape.emit_rr(4, 214, 216) == 1) &&
+        (self.tape.emit_jump_label(12, lp) == 1) &&
+        (self.tape.define_label(dn) == 1) &&
+        (self.tape.emit_ret() == 1);
+}

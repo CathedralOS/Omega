@@ -92,6 +92,24 @@ impl<'a> Prover<'a> {
         let (term, limit, direction) = match (left, right) {
             (term, IntegerMathTerm::IntegerLiteral(_)) => (term, right, Direction::Upper),
             (IntegerMathTerm::IntegerLiteral(_), term) => (term, left, Direction::Lower),
+            (term, limit)
+                if proof_admission::ClosedIntegerEvaluator::default()
+                    .evaluate_closed(limit)
+                    .ok()
+                    .flatten()
+                    .is_some() =>
+            {
+                (term, limit, Direction::Upper)
+            }
+            (limit, term)
+                if proof_admission::ClosedIntegerEvaluator::default()
+                    .evaluate_closed(limit)
+                    .ok()
+                    .flatten()
+                    .is_some() =>
+            {
+                (term, limit, Direction::Lower)
+            }
             (term @ IntegerMathTerm::Add(..), _) => (term, right, Direction::Upper),
             (_, term @ IntegerMathTerm::Add(..)) => (term, left, Direction::Lower),
             _ => return Err("arithmetic goal between two open terms"),
@@ -123,22 +141,7 @@ impl<'a> Prover<'a> {
         let Ok(interval) = interval else {
             return Ok(related);
         };
-        let limit = |proof: &ProofNode| match (&proof.conclusion, direction) {
-            (Proposition::IntegerMathLessOrEqual(_, limit), Direction::Upper)
-            | (Proposition::IntegerMathLessOrEqual(limit, _), Direction::Lower) => {
-                Some(limit.clone())
-            }
-            _ => None,
-        };
-        let stronger = limit(&related)
-            .zip(limit(&interval))
-            .is_some_and(|(related, interval)| {
-                direction.prefers(
-                    compare_integer_math_terms(&related, &interval)
-                        .ok()
-                        .flatten(),
-                )
-            });
+        let stronger = direction.improves_image(&related, Some(&interval));
         Ok(if stronger { related } else { interval })
     }
 
@@ -285,7 +288,19 @@ impl<'a> Prover<'a> {
             IntegerMathTerm::Subtract(first, second) => (Arithmetic::Subtract, first, second),
             IntegerMathTerm::Multiply(first, second) => (Arithmetic::Multiply, first, second),
             IntegerMathTerm::ShiftLeft { value, count } => {
-                return Ok((self.shift_left_image(value, count, direction), None));
+                let leaf = |term: &IntegerMathTerm| match term {
+                    IntegerMathTerm::MathValue { source_type, value } => Ok((
+                        *source_type,
+                        ScalarTerm::value(*value, ScalarType::Integer(*source_type)),
+                    )),
+                    _ => Err("shift operand is not a value"),
+                };
+                let (value_type, value) = leaf(value)?;
+                let (count_type, count) = leaf(count)?;
+                let shift =
+                    ScalarTerm::exact_integer_shift_left(value_type, count_type, value, count)
+                        .map_err(|_| "shift term")?;
+                return Ok((self.shift_image(&shift, direction), None));
             }
             IntegerMathTerm::MathValue { source_type, value } => {
                 let interval = self.value_image(*source_type, *value, term, direction);
@@ -623,8 +638,9 @@ impl<'a> Prover<'a> {
                 .iter()
                 .map(|&index| self.facts[self.equations[index]].proposition())
         };
-        let actual = check_value_equality_denotation(self.context, retained, definitions()).ok()?;
-        let needed = check_value_equality_denotation(self.context, aligned, definitions()).ok()?;
+        let checked = CheckedValueEquations::check(self.context, definitions()).ok()?;
+        let actual = checked.denotation(retained).ok()?;
+        let needed = checked.denotation(aligned).ok()?;
         (actual == needed).then(|| {
             transport
                 .selected

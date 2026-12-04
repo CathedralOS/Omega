@@ -116,7 +116,7 @@ pub use operations::atomic::{AtomicForm, AtomicOperation, AtomicWidth};
 pub use program::blocks::{BlockSlotEvent, BlockSlotSummary, SelectedBlocks};
 pub use program::functions::SelectedFunctions;
 pub use program::program_contracts::SelectedProgramContracts;
-pub use provenance::SelectedInstructionProvenance;
+pub use provenance::{SelectedInstructionProvenance, SelectedInstructionProvenanceData};
 pub use structural_case::{
     SelectedCaseDispatchSource, SelectedCasePayloadBinding, SelectedCasePayloadTransport,
     SelectedStructuralCaseEdge,
@@ -152,6 +152,53 @@ impl SelectedInstructionPlan {
 
     pub fn blocks(&self) -> impl Iterator<Item = &SelectedBlock> + '_ {
         self.functions.iter().flat_map(|function| &function.blocks)
+    }
+
+    pub fn instruction_count(&self) -> u64 {
+        self.blocks()
+            .map(|block| (block.instructions.len() + 1) as u64)
+            .sum()
+    }
+}
+
+/// Names a `SelectedInstructionPlan` without keeping its functions alive.
+/// Two handles agree when they name the same plan, or when both plans are
+/// still alive and structurally equal.
+#[derive(Clone)]
+pub struct SelectedInstructionPlanHandle(std::sync::Weak<SelectedInstructionPlan>);
+
+impl SelectedInstructionPlanHandle {
+    pub fn of(plan: &std::sync::Arc<SelectedInstructionPlan>) -> Self {
+        Self(std::sync::Arc::downgrade(plan))
+    }
+
+    pub fn names(&self, plan: &SelectedInstructionPlan) -> bool {
+        std::ptr::eq(self.0.as_ptr(), plan) || self.0.upgrade().is_some_and(|named| *named == *plan)
+    }
+
+    pub fn upgrade(&self) -> Option<std::sync::Arc<SelectedInstructionPlan>> {
+        self.0.upgrade()
+    }
+}
+
+impl PartialEq for SelectedInstructionPlanHandle {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Weak::ptr_eq(&self.0, &other.0)
+            || match (self.0.upgrade(), other.0.upgrade()) {
+                (Some(left), Some(right)) => left == right,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for SelectedInstructionPlanHandle {}
+
+impl std::fmt::Debug for SelectedInstructionPlanHandle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("SelectedInstructionPlanHandle")
+            .field(&self.0.as_ptr())
+            .finish()
     }
 }
 

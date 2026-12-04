@@ -585,7 +585,7 @@ pub(crate) fn route_conformance_requirement_calls(
     .map(|(declaring_trait, implementation, call)| {
         let trait_name = program.symbols.display_path(declaring_trait, "::");
         Diagnostic::error(format!(
-            "default body in trait `{trait_name}` calls `{}`, which is not a requirement of `{trait_name}` or a trait it inherits; its instantiation for `{implementation}` cannot name what that conformance adds",
+            "default method in trait `{trait_name}` calls `{}`, which is not a requirement of `{trait_name}` or its supertraits (when instantiating `{implementation}`)",
             call.as_str()
         ))
         .with_source_span(call.source_span())
@@ -1052,10 +1052,12 @@ fn normalize_one(
                         state.return_type.clone().unwrap_or(TypeReference::Unit),
                     ))
                     .collect();
-                if super::callable_inference::same_type_values(
+                if super::callable_inference::same_type_values_in_binders(
                     program,
                     expected,
                     supplied,
+                    program.data_type_parameters(requirement.signature.type_parameters),
+                    program.data_type_parameters(program.machines[machine.ordinal].type_parameters),
                     authored.requirement_name.source_span(),
                 )? {
                     complete.push((requirement, machine, state));
@@ -1103,7 +1105,7 @@ fn normalize_one(
                     .with_source_span(authored.requirement_name.source_span()));
                 }
                 return Err(Diagnostic::error(format!(
-                    "closed conformance `{subject_name} satisfies {trait_name}` member `{}` does not identify one exact inherited overload; qualify the declaring trait and match the complete parameter/result-domain signature",
+                    "in `{subject_name} satisfies {trait_name}`, member `{}` does not match a unique inherited overload; qualify the declaring trait and match its full signature",
                     authored.requirement_name
                 ))
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConformanceMember)

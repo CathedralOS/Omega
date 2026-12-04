@@ -1124,7 +1124,9 @@ mod captured_evidence_retention_tests {
                     ..Default::default()
                 }],
                 supplying_application: supplying,
+                supplying_call: Default::default(),
                 conformance_application: application,
+                closed_members: Vec::new(),
             },
         );
         let removed = std::collections::HashSet::from([owner]);

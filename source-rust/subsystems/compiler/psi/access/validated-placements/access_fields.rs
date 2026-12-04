@@ -407,8 +407,7 @@ impl FieldRegion {
         match self.observation {
             ObservationModel::Stable => FieldAccess::Stable {
                 transfer_width_bits: self.transfer_width_bits,
-                read: self.permissions.read,
-                write: self.permissions.write,
+                operations: self.permissions.ordinary(),
                 exposure: self.exposure,
             },
             ObservationModel::External => FieldAccess::External {

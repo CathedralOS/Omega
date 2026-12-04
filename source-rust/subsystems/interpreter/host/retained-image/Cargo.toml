@@ -5,7 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [lib]
-path = "execution.rs"
+path = "retained_image.rs"
 
 [dependencies]
 native-artifact = { path = "../../../compiler/psi-to-native/pipeline/15_objects-to-image/native-artifact" }

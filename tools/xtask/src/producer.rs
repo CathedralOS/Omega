@@ -350,8 +350,6 @@ fn build_command(root: &Path, arguments: &[&str]) -> Command {
         .args(arguments)
         .current_dir(root)
         .stdin(Stdio::null())
-        .env("CARGO_PROFILE_DEV_OPT_LEVEL", "1")
-        .env("CARGO_PROFILE_TEST_OPT_LEVEL", "1")
         .env("CARGO_UNSTABLE_CHECKSUM_FRESHNESS", "true")
         .env("CARGO_BUILD_FINGERPRINT", "content");
     command
@@ -392,11 +390,12 @@ pub fn prepare(root: &Path, directory: &Path) -> Result<Producer, String> {
     execution::write_json(
         &directory.join("build-inputs.json"),
         &json!({"host": host_target(), "environment": environment,
-        "forced_profile": {"dev": "1", "test": "1"}, "freshness": "checksum/content"}),
+        "forced_profile": "release", "freshness": "checksum/content"}),
     )?;
     let name = "cli-build";
     let arguments = [
         "build",
+        "--release",
         "--locked",
         "--message-format=json",
         "-p",

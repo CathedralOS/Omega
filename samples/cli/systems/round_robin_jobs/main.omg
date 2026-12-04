@@ -15,7 +15,7 @@ data Job<'view> { ticket: Ticket; label: Label; worker: @'view Worker; }
 machine hand_over(job: Job) -> Job { job }
 machine complete_ticket(ticket: Ticket) -> u32 {
     let number: u32 = ticket.number;
-    drop(ticket);
+    drop_ticket(ticket);
     number
 }
 
@@ -88,5 +88,5 @@ machine main() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

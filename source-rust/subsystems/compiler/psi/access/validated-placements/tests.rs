@@ -1,4 +1,3 @@
-use crate::plan_policy::access_fields_validation::validate_entry_geometry;
 use crate::test_support::*;
 use crate::*;
 use layout_plans::test_support::*;
@@ -37,14 +36,6 @@ fn field_access_bit_positions_must_fit_the_logical_extent() {
         (
             LayoutPlacementReport::At {
                 offset: last_byte + 1,
-            },
-            8,
-        ),
-        (
-            LayoutPlacementReport::IntegerAt {
-                offset: last_byte + 1,
-                stored_width: 8,
-                interpretation: IntegerInterpretation::Unsigned,
             },
             8,
         ),
@@ -102,35 +93,6 @@ fn region_projection_checks_the_last_layout_bit() {
     }
 }
 
-#[test]
-fn stored_integer_geometry_uses_the_exact_encoded_width() {
-    let layout = layout_report(
-        vec![layout_field_entry(
-            "value",
-            LayoutPlacementReport::IntegerAt {
-                offset: 3,
-                stored_width: 16,
-                interpretation: IntegerInterpretation::Signed,
-            },
-        )],
-        None,
-        Some(8),
-        1,
-    );
-    let (offset, logical, effect) = validate_entry_geometry("value", 16, &layout, 8)
-        .expect("the access transfer matches the stored integer width");
-    assert_eq!(offset, 3);
-    assert_eq!(logical.fragments[0].layout_bit_offset, 24);
-    assert_eq!(logical.fragments[0].width_bits, 16);
-    assert_eq!(effect.length_bytes, 2);
-    let error = validate_entry_geometry("value", 32, &layout, 8)
-        .expect_err("semantic carrier width is not the stored transfer width");
-    assert!(
-        error
-            .0
-            .contains("32-bit transfer over a 16-bit stored integer")
-    );
-}
 #[test]
 fn access_validation_replays_retained_layout_structure_not_only_fingerprint() {
     let layout = LayoutPlanReport {
@@ -196,4 +158,84 @@ fn field_keys_reject_cross_layout_and_out_of_cardinality_use() {
         )
         .expect_err("out-of-cardinality key must reject");
     assert!(error.0.contains("outside the schema cardinality"));
+}
+
+#[test]
+fn stable_transfer_permissions_survive_placement_and_require_mutable_backing() {
+    let layout = layout_report(
+        vec![layout_field_entry(
+            "slot",
+            LayoutPlacementReport::At { offset: 0 },
+        )],
+        None,
+        Some(8),
+        8,
+    );
+    let mut commitments = std::collections::BTreeSet::new();
+    for is_region in [false, true] {
+        for (take, swap) in [(true, false), (false, true), (true, true)] {
+            let operations = StablePermissions {
+                take,
+                swap,
+                ..Default::default()
+            };
+            let field = if is_region {
+                FieldAccess::Region {
+                    byte_length: 8,
+                    byte_alignment: 8,
+                    transfer_width_bits: 64,
+                    observation: ObservationModel::Stable,
+                    permissions: operations.into(),
+                    exposure: AccessExposure::Exported,
+                }
+            } else {
+                FieldAccess::Stable {
+                    transfer_width_bits: 64,
+                    operations,
+                    exposure: AccessExposure::Exported,
+                }
+            };
+            let issued = validate_placement(
+                layout.clone(),
+                access_plan(&layout, &[("slot", field.clone())]),
+                uart_reach(),
+            )
+            .unwrap();
+            let snapshot = issued.snapshot();
+            assert_eq!(snapshot.access, vec![field]);
+            let restored = snapshot.validate().unwrap();
+            assert_eq!(
+                issued.content_interpretation(),
+                restored.content_interpretation()
+            );
+            assert!(commitments.insert(restored.content_interpretation().commitment()));
+            for supply in [
+                StableCapability::Read,
+                StableCapability::Write,
+                StableCapability::ReadWrite,
+            ] {
+                let mut profile = uart_resource_profile_data(8, &uart_reach());
+                profile.regions[0].stable = supply;
+                let granted = validate_resource_profile(profile, 8).unwrap();
+                assert_eq!(
+                    validate_access_resources(&restored, &granted).is_ok(),
+                    supply == StableCapability::ReadWrite
+                );
+            }
+        }
+    }
+    let external_swap = FieldAccess::Region {
+        byte_length: 8,
+        byte_alignment: 8,
+        transfer_width_bits: 64,
+        observation: ObservationModel::External,
+        permissions: AccessPermissions {
+            swap: true,
+            ..Default::default()
+        },
+        exposure: AccessExposure::Exported,
+    };
+    assert!(
+        validate_access_fields(access_plan(&layout, &[("slot", external_swap)]), &layout).is_err()
+    );
 }

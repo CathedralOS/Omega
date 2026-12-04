@@ -33,8 +33,7 @@ use terminal_check_tables::values::RigidType;
 use crate::body::ValueType;
 use crate::read::Program;
 
-/// One field of `integer::Carrier`, by the name the exact toolchain
-/// declaration gives it.
+/// Field of `integer::Carrier`, matched by its toolchain declaration name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::read) enum Facet {
     Integer,
@@ -53,9 +52,8 @@ impl Facet {
     }
 }
 
-/// What is known of one type's carrier family. A closed type knows every
-/// facet; a rigid type parameter knows what its premises say, each other
-/// facet `None`.
+/// Known integer-family properties for a type. Closed types know every facet;
+/// rigid type parameters know only what premises state (`None` otherwise).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct CarrierFacts {
     integer: Option<bool>,
@@ -64,7 +62,7 @@ pub(crate) struct CarrierFacts {
 }
 
 impl CarrierFacts {
-    /// Every type that is not a computational integer.
+    /// Facts for any type that is not a computational integer.
     const NOT_INTEGER: Self = Self {
         integer: Some(false),
         signed: Some(false),
@@ -79,8 +77,8 @@ impl CarrierFacts {
         }
     }
 
-    /// The facet, with what the others imply: a signed or fixed-width
-    /// carrier is an integer, and a type that is no integer is neither.
+    /// Returns `facet` including direct implications: signed or fixed-width
+    /// implies integer, and non-integer implies neither.
     pub(in crate::read) fn facet(self, facet: Facet) -> Option<bool> {
         match facet {
             Facet::Integer => self
@@ -93,8 +91,7 @@ impl CarrierFacts {
         }
     }
 
-    /// Records that the facet has `truth`. `false` when it already has the
-    /// other truth: the premises contradict each other.
+    /// Records `facet == truth`; returns `false` if this contradicts an existing fact.
     fn assume(&mut self, facet: Facet, truth: bool) -> bool {
         if self.facet(facet).is_some_and(|known| known != truth) {
             return false;
@@ -109,17 +106,16 @@ impl CarrierFacts {
     }
 }
 
-/// A type as a call writes it as a static argument: a type tree, or, where
-/// preparation recorded only the name it resolved (a call in a contract
-/// clause), that name's symbol.
+/// Type written as a static call argument: either a full type reference or a
+/// resolved symbol (for contract-clause calls where preparation kept only the symbol).
 #[derive(Debug, Clone, Copy)]
 pub(in crate::read) enum Written {
     Reference(TypeReferenceHandle),
     Symbol(SymbolHandle),
 }
 
-/// One of the five disjoint carrier families that partition all Omega types
-/// for integer-carrier classification without enumerating widths.
+/// One of five disjoint families partitioning all Omega types for integer
+/// classification without enumerating widths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CarrierFamily {
     Fixed(IntegerSign),
@@ -157,10 +153,9 @@ impl CarrierFamily {
     }
 }
 
-/// What a type parameter stands for while a static type proposition is
-/// evaluated: a value type of the machine being read (`Program::scope`),
-/// a type written at a call whose callee's contract is being evaluated,
-/// or a closed carrier family being tested for admission.
+/// Binding for a type parameter during static proposition evaluation: a value
+/// type in `Program::scope`, a type argument at a call site, or a closed
+/// family being tested for eligibility.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::read) enum Bound {
     Value(ValueType),
@@ -168,8 +163,8 @@ pub(in crate::read) enum Bound {
     Facts(CarrierFacts),
 }
 
-/// The type parameters a static type proposition is evaluated under: the
-/// machine being read, or a callee whose contract is read at one call.
+/// Type-parameter scope for evaluating a static proposition: the current
+/// machine (`Own`) or a callee's contract at a call site (`Callee`).
 #[derive(Debug, Clone, Copy)]
 pub(in crate::read) enum Scope<'s> {
     Own,
@@ -192,11 +187,8 @@ impl Program<'_> {
         }
     }
 
-    /// What a written type comes to under `scope`: the value type of a type
-    /// parameter in scope, with any qualification of the written type left
-    /// on its carrier, or the written type itself. A written type names
-    /// types of its call's author, so one that is no parameter there is read
-    /// where it stands, never as the callee's own parameter.
+    /// Resolves a written type in `scope`, unwrapping domain constraints and
+    /// substituting parameters from the caller's scope (never the callee's).
     pub(in crate::read) fn resolve_written(&self, scope: Scope<'_>, written: Written) -> Bound {
         let symbol = match written {
             Written::Symbol(symbol) => symbol,
@@ -221,8 +213,7 @@ impl Program<'_> {
         }
     }
 
-    /// The carrier family of a value type of the machine being read. A
-    /// qualified carrier is its carrier: classifying it keeps its domains.
+    /// Returns the integer-family facts for a value type, ignoring domain qualifications.
     pub(in crate::read) fn value_carrier(&self, value_type: ValueType) -> CarrierFacts {
         match value_type {
             ValueType::Scalar(ScalarType::Integer(integer), _) if !integer.is_address() => {
@@ -238,11 +229,9 @@ impl Program<'_> {
         }
     }
 
-    /// The carrier family of a written type under `scope`, or `None` for a
-    /// type this reader cannot resolve. A builtin integer is fixed-width at
-    /// its sign; an integer family applied at any width (`u<N>`, closed or a
-    /// width parameter) is too, and its head alone is the unbounded integer
-    /// of its sign. Data, nominal or applied, is no integer.
+    /// Returns the integer-family facts of a written type in `scope`, or `None`
+    /// if unresolved. Builtin and width-applied integers (`u<N>`) are fixed-width;
+    /// bare `i`/`u` are unbounded; data types are non-integers.
     pub(in crate::read) fn written_carrier(
         &self,
         scope: Scope<'_>,
@@ -317,9 +306,8 @@ impl Program<'_> {
         self.typed.machine_by_symbol(owner)
     }
 
-    /// Whether `call` is the carrier metadata query, by its exact toolchain
-    /// declaration (`CoreVocabulary`), through a machine stage 04 generated
-    /// from it as well.
+    /// Returns true if `call` invokes the integer-kind metadata query
+    /// (`CoreVocabulary`), including specializations generated by stage 04.
     pub(in crate::read) fn is_carrier_query(&self, call: &TableCallExpression) -> bool {
         use language_core::core_vocabulary::{CoreVocabulary, IntegerCarrierDeclaration};
         self.called_machine(call).is_some_and(|machine| {
@@ -346,11 +334,9 @@ impl Program<'_> {
         })
     }
 
-    /// The type arguments a call gives its callee, by the callee's parameter
-    /// symbol: the authored application, or the one stage 04 generated the
-    /// callee from. An application whose bindings preparation did not record,
-    /// as in a contract clause, gives its written arguments in the callee's
-    /// declaration order, one per type parameter.
+    /// Returns the callee's type-parameter bindings from the authored call or
+    /// stage-04 specialization, falling back to positional arguments for
+    /// contract clauses where preparation recorded no binding rows.
     pub(in crate::read) fn call_bindings(
         &self,
         call: &TableCallExpression,
@@ -407,8 +393,7 @@ impl Program<'_> {
             .collect()
     }
 
-    /// The carrier query a member reads and the facet it reads, when
-    /// `expression` is `integer::carrier::<X>().field`: `X` as written.
+    /// Extracts `(X, facet)` when `expression` is `integer::carrier::<X>().field`.
     fn carrier_read(&self, expression: ExpressionHandle) -> Option<(Written, Facet)> {
         let table = &self.typed.expression_table;
         if !expression.is_valid() {
@@ -436,9 +421,8 @@ impl Program<'_> {
         Some((argument, facet))
     }
 
-    /// The facet `expression` reads of the carrier query, when it is
-    /// `integer::carrier::<X>().field`: `Some(None)` when `X`'s family leaves
-    /// that facet open, `None` when the expression is no such read.
+    /// Evaluates `integer::carrier::<X>().field` in `scope`: returns
+    /// `Some(None)` if `X` leaves that facet open, or `None` if not such a read.
     pub(in crate::read) fn carrier_member(
         &self,
         scope: Scope<'_>,
@@ -448,11 +432,10 @@ impl Program<'_> {
         Some(self.written_carrier(scope, argument)?.facet(facet))
     }
 
-    /// Takes the classifying `requires` clauses of a generic check form as
-    /// premises about its rigid type parameters. Only conjunctions of facets
-    /// teach anything, directly or through a callee's stated result; any
-    /// other clause teaches nothing, so a requirement that needs it stays
-    /// open and is not established.
+    /// Extracts integer-family premises for rigid type parameters from a
+    /// generic check form's `requires` clauses. Only conjunctions of facets
+    /// (direct or via a callee's `ensures`) contribute; other clauses leave
+    /// requirements unproved.
     pub(in crate::read) fn assume_premises(
         &mut self,
         id: MachineId,
@@ -524,12 +507,9 @@ impl Program<'_> {
         }
     }
 
-    /// The type arguments `call` gives its callee's parameters and the
-    /// value its callee's contract says it returns, `E` of its one
-    /// `ensures result == E`: a call with no value arguments, of a machine
-    /// with no `requires` that declares it cannot crash and terminates, so
-    /// the call always returns and denotes that value. `None` for any other
-    /// call, which states nothing static.
+    /// Returns type bindings and `E` when `call` takes no value arguments and
+    /// calls a terminating, non-crashing machine with no `requires` and a
+    /// single `ensures result == E`. Returns `None` otherwise.
     pub(in crate::read) fn contract_value(
         &self,
         scope: Scope<'_>,
@@ -604,9 +584,8 @@ impl Program<'_> {
         Some((bindings, stated?))
     }
 
-    /// Which of the five disjoint carrier families `clauses` admit for `parameter`.
-    /// Each clause's top-level `&&` conjuncts are evaluated independently so a
-    /// carrier requirement in any position excludes ineligible families.
+    /// Returns which of the five integer/other families `clauses` allow for
+    /// `parameter`, evaluating top-level `&&` conjuncts independently.
     pub(crate) fn admitted_carrier_families(
         &self,
         parameter: SymbolHandle,
@@ -747,7 +726,7 @@ impl Program<'_> {
             StatementNode::Call(call) => {
                 pending.extend_from_slice(
                     self.typed
-                        .expression_table
+                        .statement_table
                         .expression_handles(call.arguments),
                 );
             }

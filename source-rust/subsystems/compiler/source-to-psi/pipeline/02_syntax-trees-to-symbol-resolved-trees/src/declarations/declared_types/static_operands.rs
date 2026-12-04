@@ -83,6 +83,29 @@ impl Expansion<'_, '_> {
         bound: &[String],
     ) -> Result<(), Diagnostic> {
         let proof_scopes = proof_bindings(syntax, &expressions);
+        // An applied case path may also be written as a value. Preserve the path
+        // when the enclosing call will describe its declaration and application.
+        let declaration_operands = expressions
+            .iter()
+            .filter_map(|expression| {
+                let ExpressionNode::Call(call) = syntax.expressions.expression(*expression) else {
+                    return None;
+                };
+                let [operand] = syntax.expressions.expression_handles(call.arguments) else {
+                    return None;
+                };
+                (call.target_is_static
+                    && matches!(
+                        syntax.expressions.expression(*operand),
+                        ExpressionNode::Name {
+                            application: Some(_),
+                            ..
+                        }
+                    )
+                    && self.selection.describes_declaration(syntax, call.callee))
+                .then_some(*operand)
+            })
+            .collect::<HashSet<_>>();
         let mut expressions = expressions.into_iter().collect::<Vec<_>>();
         expressions
             .sort_unstable_by_key(|expression| (expression.arena_index(), expression.generation()));
@@ -94,7 +117,9 @@ impl Expansion<'_, '_> {
                 scoped
             });
             let bound = scoped_bound.as_deref().unwrap_or(bound);
-            self.applied_case_value(syntax, expression, bound)?;
+            if !declaration_operands.contains(&expression) {
+                self.applied_case_value(syntax, expression, bound)?;
+            }
             let equal_operands = match syntax.expressions.expression(expression) {
                 ExpressionNode::Binary(binary)
                     if matches!(

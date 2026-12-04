@@ -324,8 +324,13 @@ fn a_quotient_by_a_positive_value_is_at_most_its_nonnegative_dividend() {
     }
     let (elaboration, result) = run(vec![program(0, fits + 1)]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety).last().unwrap().1);
-    // A dividend that may be negative is outside the rule.
+    // A signed dividend in [-1, 1000] divided by b >= 1 still has quotient in
+    // [-1, 1000], so adding `fits` stays in i32 range while `fits + 1` does not.
     let (elaboration, result) = run(vec![program(-1, fits)]);
+    for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
+        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
+    }
+    let (elaboration, result) = run(vec![program(-1, fits + 1)]);
     assert_unproved(verdicts(&elaboration, &result, 1, safety).last().unwrap().1);
 }
 
@@ -815,4 +820,140 @@ fn a_unit_divisor_can_hit_the_exclusive_end_of_a_slice() {
         }),
         "{unproved:?}"
     );
+}
+
+#[test]
+fn signed_and_narrow_slice_indices_prove_nonnegativity_and_bounds() {
+    let valid = r#"
+machine read_signed(items: @[u64], index: i32) -> u64
+requires 0 <= index && index < items.length
+{
+    items[index]
+}
+machine read_narrow(items: @[u64], index: u16) -> u64
+requires index < items.length
+{
+    items[index]
+}
+"#;
+    let checked = match crate::tests::entryless::judged(valid, false) {
+        RouteVerdict::Accepted(checked) => checked,
+        verdict => panic!("bounded signed and narrow slice indices must accept: {verdict:?}"),
+    };
+    let mut source = checked.elaboration.clone();
+    let mut activity = crate::ProofSearchActivity::default();
+    let mut replay = crate::prepare_replay(&mut source, &mut activity).unwrap();
+    for (machine, discharge) in checked.discharge.machines.iter() {
+        for (id, verdict) in discharge.verdicts.iter() {
+            if let Ok(Discharged::Certificate(evidence)) = verdict {
+                crate::reverify(
+                    &mut replay,
+                    machine,
+                    id,
+                    &evidence.certificate,
+                    &mut activity,
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    let missing_lower = "machine read_signed(items: @[u64], index: i32) -> u64
+        requires index < items.length
+        { items[index] }";
+    let RouteVerdict::Rejected { unproved, .. } =
+        crate::tests::entryless::judged(missing_lower, false)
+    else {
+        panic!("signed slice index without nonnegativity must reject");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. })),
+        "missing lower bound must reject at exact conversion safety: {unproved:?}"
+    );
+
+    let missing_upper = "machine read_signed(items: @[u64], index: i32) -> u64
+        requires 0 <= index && index <= items.length
+        { items[index] }";
+    let RouteVerdict::Rejected { unproved, .. } =
+        crate::tests::entryless::judged(missing_upper, false)
+    else {
+        panic!("signed slice index at exclusive upper bound must reject");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::CollectionRequirement { .. })),
+        "out-of-bounds signed index must reject at collection requirement: {unproved:?}"
+    );
+}
+
+#[test]
+fn signed_range_endpoints_and_peer_arithmetic_hints_enforce_bounds_without_widening() {
+    let valid = r#"
+machine window_from_expr<'a>(items: @'a [u64; 4], index: i64) -> @'a [u64]
+requires index == 0
+ensures result.length == 2
+{
+    @items[0..index + 2]
+}
+machine window_ordered<'a>(items: @'a [u64], start: i32, end: i64) -> @'a [u64]
+requires 0 <= start && start <= end && end <= items.length
+{
+    @items[start..end]
+}
+machine window_inclusive<'a>(items: @'a [u64], last: i32) -> @'a [u64]
+requires 0 <= last && last < items.length
+{
+    @items[0..=last]
+}
+"#;
+    match crate::tests::entryless::judged(valid, false) {
+        RouteVerdict::Accepted(_) => {}
+        verdict => panic!("bounded signed range windows must accept: {verdict:?}"),
+    }
+
+    let negative_start = "machine bad<'a>(items: @'a [u64], start: i32) -> @'a [u64]
+        requires items.length == 4 && start <= 2
+        { @items[start..2] }";
+    assert!(
+        matches!(
+            crate::tests::entryless::judged(negative_start, false),
+            RouteVerdict::Rejected { .. }
+        ),
+        "signed range start without nonnegativity must reject"
+    );
+
+    let negative_inclusive_end = "machine bad<'a>(items: @'a [u64], last: i32) -> @'a [u64]
+        requires items.length == 4 && last < 4
+        { @items[0..=last] }";
+    assert!(
+        matches!(
+            crate::tests::entryless::judged(negative_inclusive_end, false),
+            RouteVerdict::Rejected { .. }
+        ),
+        "signed inclusive range end without nonnegativity must reject"
+    );
+
+    let no_implicit_widening = "machine build_entry(index: i64) -> u64 requires index == 0 {
+        let out: u64 = index + 2;
+        out
+    }";
+    match crate::tests::build_purpose::judge_build(no_implicit_widening) {
+        Ok(RouteVerdict::Accepted(_)) => {
+            panic!("peer-preferred arithmetic hint must not widen `index + 2` from i64 to u64")
+        }
+        Ok(RouteVerdict::FallBack(refusal))
+        | Err(crate::CompilationRefusal::Elaboration(refusal)) => {
+            assert!(
+                !refusal
+                    .detail
+                    .contains("integer arithmetic operand types differ"),
+                "`index + 2` must land `2` in peer carrier i64 before refusing assignment to u64: {refusal:?}"
+            );
+        }
+        Ok(RouteVerdict::Rejected { .. }) | Err(_) => {}
+        other => panic!("expected refusal or rejection for i64 -> u64 assignment: {other:?}"),
+    }
 }

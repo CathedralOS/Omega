@@ -135,7 +135,30 @@ impl CallableApplication {
             );
             let selected_lifetime_telescope = declared.symbol == self.lifetime_declaration;
             if !selected_lifetime_telescope {
-                let owner = self.symbol(declared.symbol);
+                let candidate = self
+                    .symbols
+                    .iter()
+                    .rev()
+                    .find(|(symbol, _)| *symbol == declared.symbol)
+                    .map_or(declared.symbol, |(_, replacement)| *replacement);
+                // Generated copies of static callback parameters keep their
+                // original parameter's lifetime declaration owner
+                // (`TypedTrees::lifetime_declaration_owner`), matching
+                // `executable_lifetime_parameters(applied.symbol)`.
+                let owner = if candidate != declared.symbol
+                    && candidate.is_valid()
+                    && program.symbols.symbols().nodes().is_valid(candidate)
+                    && program
+                        .retained_static_machine_contract(declared.symbol)
+                        .is_some()
+                    && program.symbols.get(candidate).generated_from == declared.symbol
+                {
+                    program.lifetime_declaration_owner(declared.symbol)
+                } else if candidate.is_valid() {
+                    program.lifetime_declaration_owner(candidate)
+                } else {
+                    candidate
+                };
                 self.lifetimes
                     .extend(declared.lifetime_parameters.iter().enumerate().map(
                         |(ordinal, parameter)| CallableLifetimeBinding {

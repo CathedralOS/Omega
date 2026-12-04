@@ -474,12 +474,10 @@ fn owned_addresses(
                 output,
                 declared_addresses,
             )?,
-            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
-                if let StructuralTypeShape::Mixed {
-                    fields: declarations,
-                    ..
-                } = &carrier.shape
-                {
+            StructuralTypeShape::Sum { cases }
+            | StructuralTypeShape::Mixed { cases, .. }
+            | StructuralTypeShape::TargetSum { cases, .. } => {
+                if let Some(declarations) = carrier.shape.direct_fields() {
                     fields(
                         types,
                         identities,

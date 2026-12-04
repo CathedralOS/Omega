@@ -194,7 +194,8 @@ pub(crate) fn leaf_paths(
             }
             StructuralTypeShape::Record { .. }
             | StructuralTypeShape::Sum { .. }
-            | StructuralTypeShape::Mixed { .. } => {
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
                 let fields = declaration
                     .shape
                     .direct_fields()
@@ -314,7 +315,7 @@ pub(super) fn source_contract(
         .map(|leaf| leaf.carrier_type)
 }
 
-pub(super) fn direct_storage_type(
+pub(crate) fn direct_storage_type(
     function: &AbstractFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
@@ -329,7 +330,9 @@ pub(super) fn direct_storage_type(
             let result = live.view_result(function, source.place)?;
             (result.structural_type, StructuralAccess::Owned)
         };
-    if !source.access.admits(access) {
+    // A direct value can be transferred from an owned home or borrowed
+    // with the access its home grants. This query also serves owned operands.
+    if !terminal_psi::structural_access_covers(access, source.access) {
         return None;
     }
     if source.access == StructuralAccess::SharedBorrow

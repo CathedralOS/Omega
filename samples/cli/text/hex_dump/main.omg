@@ -13,15 +13,8 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: 4f 6d 65 00
 
-domain [u8]::Utf8
-requires
-    valid_utf8(self);
-domain [u8; 16]::Utf8
-requires
-    valid_utf8(self);
-
 data Main {
-    data: [u8; 16] in Utf8;
+    bytes: [u8; 16];
     // Counters are `in Wrapping`: increments are defined arithmetic; the index
     // uses stay bounded by the `i < 16` loop guards.
     i: i32 in |numeric_policy|::Wrapping;
@@ -33,26 +26,37 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("hex_dump: 16 bytes as one canonical dump line (offset, hex pairs, gutter)");
     |console|::Console::write("0000: ");
-    main.data = "Omega Psi tape!!";
-    main.data[3] = 0;
-    main.data[9] = 127;
-    main.i = 0;
+    main.bytes = "Omega Psi tape!!";
+    main.bytes[3] = 0;
+    main.bytes[9] = 127;
+    main.i = 0 as + |numeric_policy|::Wrapping;
     transition {
         _ -> blocks? hex_loop(main)
     }
 
-    machine hex_loop(main: @mutable Main) blocks? {
-        transition main.i < 16 {
+    machine hex_loop(main: @mutable Main) terminates? blocks? crashes? Trap {
+        transition (main.i as - |numeric_policy|::Wrapping) >= 0 && (main.i as - |numeric_policy|::Wrapping) < 16 {
             true -> blocks? read_byte(main),
             _ -> blocks? gutter_start(main)
         }
     }
 
-    machine read_byte(main: @mutable Main) blocks? {
-        main.b = main.data[main.i];
+    machine read_byte(main: @mutable Main) terminates? blocks? crashes? Trap {
+        let idx: i32 = main.i as - |numeric_policy|::Wrapping;
+        transition idx >= 0 && idx < 16 {
+            true -> blocks? read_byte_in_bounds(main, idx),
+            _ -> blocks? finish(main)
+        }
+    }
+
+    machine read_byte_in_bounds(main: @mutable Main, idx: i32)
+    requires idx >= 0 && idx < 16
+    terminates? blocks? crashes? Trap
+    {
+        main.b = main.bytes[idx];
         main.bw = |numeric_conversion|::widen_u8_to_u32(main.b) as u32 + |numeric_policy|::Wrapping;
         main.hi = main.bw / 16;
         main.lo = main.bw - (main.hi * 16);
@@ -61,56 +65,56 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine hi_digit(main: @mutable Main) blocks? {
-        transition main.hi < 10 {
+    machine hi_digit(main: @mutable Main) terminates? blocks? crashes? Trap {
+        transition (main.hi as - |numeric_policy|::Wrapping) < 10 {
             true -> blocks? hi_num(main),
             _ -> blocks? hi_alpha(main)
         }
     }
 
-    machine hi_num(main: @mutable Main) blocks? {
+    machine hi_num(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.hi + 48) as - |numeric_policy|::Wrapping);
         transition {
             _ -> blocks? write_hi(main)
         }
     }
 
-    machine hi_alpha(main: @mutable Main) blocks? {
+    machine hi_alpha(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.hi + 87) as - |numeric_policy|::Wrapping);
         transition {
             _ -> blocks? write_hi(main)
         }
     }
 
-    machine write_hi(main: @mutable Main) blocks? {
+    machine write_hi(main: @mutable Main) terminates? blocks? crashes? Trap {
         |console|::Console::write_byte(main.chi);
         transition {
             _ -> blocks? lo_digit(main)
         }
     }
 
-    machine lo_digit(main: @mutable Main) blocks? {
-        transition main.lo < 10 {
+    machine lo_digit(main: @mutable Main) terminates? blocks? crashes? Trap {
+        transition (main.lo as - |numeric_policy|::Wrapping) < 10 {
             true -> blocks? lo_num(main),
             _ -> blocks? lo_alpha(main)
         }
     }
 
-    machine lo_num(main: @mutable Main) blocks? {
+    machine lo_num(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.lo + 48) as - |numeric_policy|::Wrapping);
         transition {
             _ -> blocks? write_lo(main)
         }
     }
 
-    machine lo_alpha(main: @mutable Main) blocks? {
+    machine lo_alpha(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.lo + 87) as - |numeric_policy|::Wrapping);
         transition {
             _ -> blocks? write_lo(main)
         }
     }
 
-    machine write_lo(main: @mutable Main) blocks? {
+    machine write_lo(main: @mutable Main) terminates? blocks? crashes? Trap {
         |console|::Console::write_byte(main.chi);
         |console|::Console::write_byte(32);
         main.i = main.i + 1;
@@ -119,39 +123,50 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine gutter_start(main: @mutable Main) blocks? {
+    machine gutter_start(main: @mutable Main) terminates? blocks? {
         |console|::Console::write(" ");
-        main.i = 0;
+        main.i = 0 as + |numeric_policy|::Wrapping;
         transition {
             _ -> blocks? gutter_loop(main)
         }
     }
 
-    machine gutter_loop(main: @mutable Main) blocks? {
-        transition main.i < 16 {
+    machine gutter_loop(main: @mutable Main) terminates? blocks? {
+        transition (main.i as - |numeric_policy|::Wrapping) >= 0 && (main.i as - |numeric_policy|::Wrapping) < 16 {
             true -> blocks? read_glyph(main),
-            _ -> finish(main)
+            _ -> blocks? finish(main)
         }
     }
 
-    machine read_glyph(main: @mutable Main) {
-        main.b = main.data[main.i];
+    machine read_glyph(main: @mutable Main) terminates? blocks? {
+        let idx: i32 = main.i as - |numeric_policy|::Wrapping;
+        transition idx >= 0 && idx < 16 {
+            true -> blocks? read_glyph_in_bounds(main, idx),
+            _ -> blocks? finish(main)
+        }
+    }
+
+    machine read_glyph_in_bounds(main: @mutable Main, idx: i32)
+    requires idx >= 0 && idx < 16
+    terminates? blocks?
+    {
+        main.b = main.bytes[idx];
         main.bw = |numeric_conversion|::widen_u8_to_u32(main.b) as u32 + |numeric_policy|::Wrapping;
-        transition main.bw >= 32 && main.bw < 127 {
-            true -> keep_glyph(main),
-            _ -> dot_glyph(main)
+        transition (main.bw as - |numeric_policy|::Wrapping) >= 32 && (main.bw as - |numeric_policy|::Wrapping) < 127 {
+            true -> blocks? keep_glyph(main),
+            _ -> blocks? dot_glyph(main)
         }
     }
 
-    machine keep_glyph(main: @mutable Main) blocks? {
-        |console|::Console::write_byte(main.b as i32);
+    machine keep_glyph(main: @mutable Main) terminates? blocks? {
+        |console|::Console::write_byte(|numeric_conversion|::widen_u8_to_i32(main.b));
         main.i = main.i + 1;
         transition {
             _ -> blocks? gutter_loop(main)
         }
     }
 
-    machine dot_glyph(main: @mutable Main) blocks? {
+    machine dot_glyph(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_byte(46);
         main.i = main.i + 1;
         transition {
@@ -159,7 +174,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine finish(main: @mutable Main) blocks? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -168,7 +183,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

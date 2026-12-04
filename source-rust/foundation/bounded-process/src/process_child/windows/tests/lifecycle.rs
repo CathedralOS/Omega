@@ -4,7 +4,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use super::super::lifecycle::WindowsJobChild;
+use super::super::WindowsJobChild;
 use super::support::{test_limits, wait_bounded};
 
 #[test]

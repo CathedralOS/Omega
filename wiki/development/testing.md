@@ -1,139 +1,124 @@
 # Local testing
 
-Run focused checks that show the changed behavior works, then land through
-[admission and a squash merge](landing.md). Admission stays light and
-compiles and tests no Rust code; heavy checks run on the LAN VMs, never on a
-GitHub runner ([AGENTS.md](../../AGENTS.md#heavy-checks-run-on-the-lan-vms)).
+Run focused checks proving your change works, then land via
+[admission and a squash merge](landing.md). Admission stays light and compiles
+or tests no Rust code; heavy checks run on LAN VMs, never GitHub runners
+([AGENTS.md](../../AGENTS.md#heavy-checks-run-on-the-lan-vms)).
 
-[AGENTS.md](../../AGENTS.md) holds the common workflow; this guide covers test
-choice, run records and platforms.
-[.github/workflows/](../../.github/workflows/) is what actually runs.
-The older qualification procedures below do not bring back retired checks.
+[AGENTS.md](../../AGENTS.md) covers the standard workflow; this guide covers
+test selection, evidence records, and platform setup.
+[.github/workflows/](../../.github/workflows/) defines what CI actually runs;
+historical notes below never revive retired checks.
 
-`xtask` commands that need a repository use the nearest Omega workspace that
-contains the directory you run them from, even if the binary was built in
-another checkout. Run them inside the checkout to inspect; outside one they
-refuse instead of using the build checkout.
-Explicit paths such as `fmt --repository` and `rust-producer-omission --root`
-still choose their inputs. `fmt` already defaulted to the current directory.
+Repository-aware `xtask` commands target the nearest Omega workspace containing
+the current working directory, even if the binary came from another checkout,
+and fail outside a checkout instead of guessing. Explicit flags like
+`fmt --repository` and `rust-producer-omission --root` still override inputs
+(`fmt` already defaults to the current directory).
 
-Keep a Rust test’s inputs under its crate’s `tests/fixtures/<feature>/<tier>/<case>/`. Multiple owners can share the same input under the repository’s `tests/fixtures/`. Shared Rust harness code lives in `tests/support/`.
-
-Bootstrap tests live in `tests/bootstrap/`, grouped by candidate. The `interpreted/` suite contains its rung and cross-rung gates. The portable [bootstrap checks](../../tests/bootstrap/conformance/README.md) and their expected outcomes can be copied alongside the selected chain. Retired gates and fixtures are available in [the archive](../../_recycling/tests/).
+Put crate-local Rust test inputs in
+`tests/fixtures/<feature>/<tier>/<case>/`, shared inputs in repository
+`tests/fixtures/`, and shared Rust harness code in `tests/support/`. Bootstrap
+tests live in `tests/bootstrap/` grouped by candidate, with `interpreted/`
+holding rung and cross-rung gates; copy portable
+[bootstrap checks](../../tests/bootstrap/conformance/README.md) beside a chosen
+chain. Git history preserves retired gates and fixtures.
 
 ## Validation scope
 
-Prove the thing you built with tests on the changed code, then a very small
-area around it. If that is fine, land. If it is not, investigate that failure.
-There is no fixture corpus to run and no ledger: everything that ran or
-recorded the corpus under `tests/omega/` (`corpus_runner`, `cargo xtask corpus`,
-`cargo xtask corpus-gate`, the corpus row measurement and the published
-ledger) was removed on the owner's ruling of 2026-11-13, and the fixtures
-themselves were deleted with it.
-[tests/README.md](../../_recycling/tests/README.md) says how to read a deleted fixture from
-history. A program a test reads is kept beside the tests, under
+Test the changed code and a small radius around it: if it passes, land; if it
+fails, fix it. There is no fixture corpus or ledger—the `tests/omega/` corpus
+(`corpus_runner`, `cargo xtask corpus`, `cargo xtask corpus-gate`, row
+measurements, and published ledger) was deleted on 2026-11-13
+([tests/README.md](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/README.md)
+explains recovery from history). Test programs live beside their tests under
 `tests/fixtures/`.
 
-Iterate on focused tests. Landing shows the change works and explains
-failures in what it affects; a release runs the full release matrix. An
-unrelated failing base need not block a checkpoint but does not pass a release.
-Add tests for behavior no test yet distinguishes, not combinations or counts.
+Iterate on focused tests. Landing proves your change works and explains any
+affected failures; releases run the full matrix. An unrelated broken base need
+not block a checkpoint, though it blocks a release. Add tests only for behavior
+no existing test distinguishes, not combinations or counts.
 
-After a round of compiler work, an agent may take a
-[development-health outcome](../../TASKS.md#development-health-outcomes) to address
-a slow build or missing test coverage.
-Name the blocked workflow and what would be good enough, fix the bottleneck
-or test path, show the result and stop. Do not quietly turn a feature task into
-profiling or repeated broad runs.
+Between compiler tasks, an agent may take a
+[development-health outcome](../../TASKS.md#development-health-outcomes) to fix
+a slow build or test gap: name the bottleneck and target bar, fix it, measure
+the result, and stop. Do not let feature work drift into profiling or broad
+reruns.
 
-Routine changes, including `advance`, run the regression tests for the change,
-the affected crates' checks and the relevant integration tests. Pick checks
-from the changed behavior and the code that depends on or reads it, not
-because the worktree is new. Run check and Clippy per affected crate. For prose-only instructions, check consistency, links and
-skill metadata; run source audits only when their input rules change. Editing
-workflow prose needs no Rust build.
+Routine changes (including `advance`) run their regression tests, affected-crate
+checks/Clippy, and relevant integration tests—chosen by affected behavior and
+consumers, not because a worktree is fresh. Prose-only edits check consistency,
+links, and skill metadata without building Rust; run source audits only when
+their rules change. Bug fixes need a reproducer test and affected-behavior
+checks. Reuse passing results when inputs are unchanged. Full-workspace runs are
+user-triggered only (baseline, health, or release), never routine work.
 
-A bug fix needs a test that shows the bug and checks of the affected behavior.
-Reuse passing results whose inputs are unchanged. Full workspace runs are
-baseline, health or release work only the user starts; an unverified base is no
-reason for a routine task to run one.
-
-Explain an unexpected failure from its diagnostic and the change's dependencies
-and readers, without before/after runs against a moving `main`. A failure confirmed unrelated does not block landing:
-keep its command, revision and evidence, and report it without fixing it in
-the same task. New or unexplained failures in affected behavior must be fixed
-before landing. Do not rerun broad suites to find which change broke one test.
+Diagnose unexpected failures from their diagnostics and dependencies instead of
+before/after runs against a moving `main`. Confirmed unrelated failures do not
+block landing: record command, revision, and evidence without fixing them in the
+same PR. Fix new or unexplained failures in affected behavior before landing,
+and never run broad suites just to bisect one test.
 
 ### Merge validation budget
 
-Run the affected crates' unit tests and Clippy locally, plus the tests of the
-same mechanism and the samples known to be affected. Reuse a verified warm
-compiler build when its inputs still apply. A filter that runs no tests proves
-nothing. Accepting a compiled program still needs its real Psi and native runs.
-If resources block a needed run, name the blocker; do not dispatch the
-retired `compiler.yml` or `compiler-regression.yml` workflows.
+Run unit tests and Clippy on affected crates, nearby tests for the same
+mechanism, and known affected samples, reusing warm compiler builds when inputs
+match. Empty test filters prove nothing. Compiled program acceptance still
+requires real Psi and native runs. If resource limits block a run, report the
+blocker; never trigger retired `compiler.yml` or `compiler-regression.yml`
+workflows.
 
-For each planned build or test, say what it decides, what behavior it covers
-and why existing results are not enough, and estimate its time and resources,
-compilation included. Reuse a result only when its revision,
-toolchain, configuration, dependencies and dependents still apply; say whether
-it was a cold or warm build. Keep the command, inputs and outcome.
+For each planned build or test, note what it proves, why existing results fall
+short, and its estimated time (including compile time). Reuse results only when
+revision, toolchain, config, dependencies, and dependents still match, noting
+cold vs. warm builds along with command, inputs, and outcome.
 
-If a run goes over budget, check progress, CPU use, logs and blockers, then
-continue, narrow or change it and record why; do not blindly wait, restart or
-widen the suite.
-A budget is neither a timeout nor a pass. Reviewers rerun checks to fill real
-gaps in the evidence, not every expensive build. Required CI and release gates
-still apply.
+If a run exceeds budget, inspect progress, CPU, logs, and blockers, then
+continue, narrow, or pivot and note why—never wait blindly, restart, or widen
+the suite. Budgets are neither timeouts nor passes. Reviewers rerun checks only
+to close real evidence gaps. Required CI and release gates still apply.
 
-Before a build, write a short plan in the PR or claim: the changed behavior,
-the smallest checks that show it, reusable results and expected build and run
-time. Pick by affected behavior, not every test added this session. The acceptance for a whole capability is not automatically the
-suite for every PR that advances it.
+Before building, jot a brief plan in the PR or claim: changed behavior, minimal
+checks, reusable results, and expected time. Pick checks by affected behavior,
+not every test touched in a session—a whole-feature acceptance bar is not the
+suite for every checkpoint PR.
 
-Routine merge testing should take minutes. Rethink the scope if a planned run
-exceeds about 15 minutes or another repair grows the plan. Count compilation:
-seven seconds of tests can need a 25-minute build. Reuse a verified warm build,
-select the affected crate and tests, or use a hosted check that covers the
-behavior. A truly needed slow check can run; say which change requires it. This is not a permission step,
-and a check that did not run never counts as a pass.
+Routine merge checks should take minutes; rethink scope if a plan exceeds ~15
+minutes (including builds: 7 seconds of tests can hide a 25-minute compile).
+Reuse warm builds, narrow crates/tests, or use a hosted check covering the same
+behavior. Genuinely needed slow checks may run if justified, and skipped checks
+never count as passes.
 
-A routine progress PR does not need full Product compilation, self-hosting,
-bootstrap reconstruction, broad runtime groups or release qualification unless
-its assigned acceptance does. A compiler performance problem
-found during an extra run does not attach its fix and another full test chain
-to an otherwise complete PR. Record it separately; affected-behavior failures
-still block, and the larger capability continues after the finished step lands.
+Routine PRs do not need full Product compilation, self-hosting, bootstrap
+rebuilds, broad runtime suites, or release qualification unless explicitly
+required. Do not bolt unrelated compiler performance fixes onto an otherwise
+ready PR—log them separately, fix affected-behavior failures, and land.
 
-Once the scoped checks and any required review pass, push, update the PR and
-follow [admission and squash-merge landing](landing.md). Do not add suites,
-rebuild an unchanged compiler or re-review scripts and manifests for comfort. A required semantic review looks at the changed meaning and the
-relevant controls; it does not redo earlier reviews. Keep the revision, command
-and outcome in the existing PR or claim, not a new qualification framework. Report pending or failed extended tests honestly, without calling the
-whole compiler or release qualified.
-
-The [PR #730 retrospective](../drafts/measurements/merge_validation_2026_10_31/README.md)
-records the cost and failure pattern behind this rule.
+Once scoped checks and required reviews pass, push and follow
+[admission and squash-merge landing](landing.md) without padding extra suites or
+rebuilding unchanged code. Semantic reviews inspect changed behavior and
+controls without redoing earlier reviews. Keep revision, command, and outcome in
+the PR or claim, reporting pending or failed extended tests honestly. See the
+[PR #730 retrospective](../drafts/measurements/merge_validation_2026_10_31/README.md)
+for the cost analysis behind this budget.
 
 ### Historical pilot records
 
-The earlier pilot workflow was removed in #2080; use the Rust qualification
-below for new program runs. Old pilot records keep their original source,
-compiler, profile and executor identities; judge reuse by the
-[execution evidence rule](#execution-evidence-and-replay-inputs).
-The [historical pilot protocol](https://github.com/CathedralOS/Omega/blob/868574432568c7bb2586952397d3e8a217ad79a0/tools/testing.md#exact-fixtures-on-a-hosted-pilot)
-explains those original records, including replay plans and SDK-specific controls.
+The old pilot workflow was removed in #2080; use Rust qualification below for
+new runs. Old records keep their source, compiler, profile, and executor
+identities; judge reuse by the
+[execution evidence rule](#execution-evidence-and-replay-inputs). See the
+[historical pilot protocol](https://github.com/CathedralOS/Omega/blob/868574432568c7bb2586952397d3e8a217ad79a0/tools/testing.md#exact-fixtures-on-a-hosted-pilot)
+for details.
 
 ### Current Rust qualification
 
-`mbx xtask qualify` runs a named list of at most 200 sample programs through
-the ordinary CLI sample gate and keeps the evidence. Name the programs with
-`--samples samples/project,...` (exact paths, not search fragments) and a new
-output directory with `--output`; an existing directory is refused so runs do
-not mix. Each program's expected results are checked before the compiler is
-built. `--target <host>` defaults to this host and must match it; each
-sample must bind that target. The command refuses a dirty source tree: it
-qualifies only committed sources.
+`mbx xtask qualify` runs up to 200 named samples through the CLI sample gate and
+saves full evidence. Pass exact paths via `--samples samples/project,...` and a
+fresh directory via `--output` (existing directories fail to prevent mixing).
+Expectations validate before building the compiler. `--target <host>` defaults
+to and must match the current host, and each sample must bind that target. Dirty
+working trees fail so only committed sources qualify.
 
 ```sh
 mbx xtask qualify \
@@ -141,332 +126,228 @@ mbx xtask qualify \
   --output build/qualification-local
 ```
 
-Run it on the matching authorized host and keep its output directory, even
-on failure. Acceptance requires actual native and Psi exits at
-the authored values, agreement, and any output oracle. A rejection counts only
-with the sample's intended diagnostic.
-
-The directory contains the exact request, source revision/tree and a standard Git
-ZIP source archive, per-command stdout/stderr and exit receipts, parsed outcomes,
-producer Cargo artifacts and fingerprints, binary digests, relevant build inputs,
-and before/after source identities, with the accepted review decisions and
-consumed project/dependency locks. Never commit the raw directory. A failed
-summary is unfinished qualification.
-
-Qualification records what happened. It does not approve a design, work out
-every dependency, or replace review and [landing](landing.md).
+Run on the matching host and keep the output directory even on failure.
+Acceptance requires native and Psi exits matching authored values, agreement,
+and any output oracle; negative samples must match their intended diagnostic.
+The output holds the request, commit/tree and Git ZIP archive, command logs and
+exit receipts, parsed outcomes, Cargo artifacts/fingerprints, binary hashes,
+build inputs, before/after source identities, accepted review decisions, and
+consumed locks. Never commit this directory; a failed summary is unfinished
+qualification. Qualification records observations without approving designs or
+replacing review and [landing](landing.md).
 
 ### Optimized validation compilers
 
-Gates build their executables with `mbx` from their own checkout and tie each
-binary's digest to Cargo's optimized profile and matching fingerprint,
-including the Rust flags in effect. They refuse optimization level 0, hidden
-response-file flags, a missing fingerprint, or binary or source bytes that
-change during the build. They keep the toolchain, host, jobs, flags and
-profile; they never record credentials or the full environment.
+Gates build their executables with `mbx` from the current checkout and tie each
+binary hash to Cargo's optimized profile, fingerprint, and active Rust flags,
+rejecting opt-level 0, hidden response-file flags, missing fingerprints, or
+mid-build source/binary changes. Receipts store toolchain, host, jobs, flags,
+and profile—never credentials or full environments.
 
-Building the Rust compiler has no time limit: waiting for shared mbx capacity
-is not a compiler failure. Receipts record elapsed time with a null
-`timeout_ms`. Other commands keep their explicit or default limits, as do
-native execution and Psi work budgets.
+Compiler builds have no timeout (waiting on shared mbx slots is not a failure)
+and log a null `timeout_ms`; other commands, native runs, and Psi budgets keep
+their limits.
 
-Every shared command runs under `bounded-process` through its trusted tooling
-API, in a Unix process group or a Windows Job Object started suspended. If
-Windows cannot assign or resume the job, it stops and reaps the process the
-same way bounded runtime launches do; the resource-capped runtime
-constructors are unchanged. On timeout, wait failure, normal exit or panic,
-it kills the remaining child processes and reaps the command, leaving other
-jobs alone. Receipts retain the actual command status, original stdout/stderr,
-container identity and cleanup errors; a cleanup failure cannot become a pass.
-`timeout_cleanup.reaped` records reaping the owned command, not a claim that
-every orphaned Unix descendant was adopted by this process. The same cleanup
-is recorded as `container_cleanup` for non-timeout completion.
+Shared commands run under `bounded-process` in a Unix process group or suspended
+Windows Job Object (stopping and reaping on Windows assignment/resume errors).
+On timeout, wait error, normal exit, or panic, it kills remaining children and
+reaps the command without touching other jobs. Receipts store actual status,
+raw stdout/stderr, container ID, and cleanup errors (cleanup failures cannot
+pass). `timeout_cleanup.reaped` records reaping the owned command rather than
+claiming orphaned Unix descendants were adopted; non-timeout runs log this as
+`container_cleanup`.
 
 ### Execution evidence and replay inputs
 
-Record what a command actually did: checked source, published a target, ran
-natively or ran in the Psi interpreter. A compiler exit of 0 or a target flag
-does not show that a program ran. A runtime acceptance records each required
-engine's real exit and the expected payload, output or writeback. Where useful,
-break the expected result and confirm both engines fail. A negative twin must
-be refused for its intended reason; a missing import, stale setup or unrelated
-refusal does not show the fact is enforced. Keep source refusal, unsupported
-publication and runtime failure apart, and name hosts you could not use. Read
-CLI help before combining unfamiliar modes or flags.
+State what a command actually ran: source check, target build, native run, or
+Psi run. Exit 0 from a compiler or a target flag never proves execution. Runtime
+acceptance records each engine's exit and expected output/writeback; negative
+twins must fail for their intended reason, not missing imports or stale setup.
+Keep source refusals, unsupported builds, and runtime failures distinct, name
+untested hosts, and check CLI help before combining unfamiliar flags.
 
-Accept packages before starting a frozen execution capture. Writing an
-ignored `omega.lock` can change its directory's timestamps even when tracked
-sources are unchanged, which rightly fails the capture's stability check. For
-the sample gate, run `--accepted-inputs-only` after the normal per-project
-review. It turns off package updates and stale-state cleanup and retries; the
-CLI still requires the exact accepted inputs and checks every expected result.
-Keep the locks it read as replay inputs. Do not loosen source-change checks or
-copy an accepted lock into another checkout as if it were approval there.
+Accept packages before starting a frozen capture—writing an ignored `omega.lock`
+touches directory timestamps and fails stability checks. In `sample-gate`, run
+`--accepted-inputs-only` after normal review to disable updates, cleanup, and
+retries while still checking exact inputs and results, keeping the consumed
+locks as replay inputs without weakening change checks or copying locks across
+checkouts.
 
-A fresh replay project holds the written sources, declared resources and
-expected-result files, without build directories, caches, binaries or
-package-review state. Bring a lock only when that exact approved lock is an
-input to the check; otherwise let the fresh project generate it. Leave old
-compilers, products and locks unchanged. Update generated files outside a
-running qualification capture. Keep setup failures and their fixed retries
-instead of passing them off as compiler or semantic results.
+A fresh replay project contains only sources, resources, and expectation files
+(no build dirs, caches, binaries, or review state; include a lock only when it
+is an explicit input). Leave old compilers, artifacts, and locks untouched,
+update generated files outside active captures, and log setup failures honestly
+instead of mislabeling them as compiler results.
 
-Record evidence in the existing qualification or claim records, briefly: the
-behavior claimed, the source and compiler identities, library, toolchain and
-environment, target and engine, command, exit or diagnostic, source, oracle
-and artifact hashes, and why you reused or reran it. Keep raw results with the
-revision they were observed on.
+Log evidence briefly in qualification or claim records: claimed behavior,
+source/compiler IDs, library/toolchain/environment, target/engine, command,
+exit/diagnostic, source/oracle/artifact hashes, and reuse/rerun rationale, tied
+to the observed revision.
 
 ### Main-change validation
 
-Record evidence on one fixed revision, with source and oracle hashes, the
-compiler binary and the revision it was built from, toolchain, target and
-relevant environment and resources. Do not change frozen expected results or
-refusal controls. Keep the starting base until the PR is published. A new
-`main` SHA alone is no reason to pull, rebase, rebuild, requalify or review.
-Only a real merge conflict, a concrete prerequisite or a change to affected
-source justifies targeted work and rechecking against the recorded inputs.
+Record evidence on one fixed revision with source/oracle hashes, compiler binary
+and source commit, toolchain, target, and environment without altering frozen
+expectations or controls. Keep your starting base until published: a new `main`
+SHA alone never justifies pulling, rebasing, rebuilding, or re-reviewing—only
+real conflicts, prerequisites, or edits to affected code do.
 
-When a release or trust-boundary task asks for sample qualification, run
-[`mbx xtask qualify`](#current-rust-qualification). An ordinary progress PR
-needs its scoped evidence and a passing admission. After a justified source
-change, rerun the affected checks. Reused evidence keeps its original identities.
+Use [`mbx xtask qualify`](#current-rust-qualification) when a release or
+trust-boundary task asks for sample qualification; routine PRs need scoped
+evidence and passing admission. After justified edits, rerun affected checks and
+keep original identities on reused results:
 
-- Resolve ordinary Git text conflicts while preserving both outcomes' intent.
-  Unrelated changes do not require repeating unaffected checks.
-- Changes to exercised compiler semantics, libraries, runtime, source readers,
-  fixtures or execution environment require the affected checks again. A compiler
-  repair must be validated with a compiler built from the repaired candidate;
-  an older binary cannot establish the repair's behavior.
-- An unchanged sample may reuse a verified binary and its recorded checks when
-  the governing inputs remain unchanged. This establishes the recorded producer's
-  behavior, not the behavior of an untested newer compiler.
+- Resolve text conflicts while preserving both intents; unaffected checks need
+  no rerun.
+- Changes to exercised compiler semantics, libraries, runtime, readers,
+  fixtures, or environment require rerunning affected checks with a compiler
+  built from the repaired code.
+- Unchanged samples may reuse verified binaries and results when governing
+  inputs match, proving only the recorded producer's behavior.
 
-Inspect the complete relevant old/new delta and its consumer closure before
-judging applicability. Follow true and false edges, negation and short-circuit
-paths, preserving selected operator meaning. For builtin integer equality, a
-false `x == k` edge excludes `k` even without a `!=` token. A spelling search
-alone cannot prove that a new branch is irrelevant. Schema/version/default-field,
-codec, lowering and admission changes may execute even when the advertised new
-feature is absent. Compiler checking, formatting and lint inspect source
-independently of runtime branch reachability.
+Inspect the full old/new diff and its consumer closure before judging reuse.
+Trace true/false branches, negation, and short-circuit paths with selected
+operator semantics (for builtin integer equality, a false `x == k` branch
+excludes `k` even without `!=`). Text search alone misses schema, default-field,
+codec, lowering, and admission paths that execute even without the new feature,
+and compiler checks/lints inspect source regardless of runtime reachability.
 
-For each check, say how the changes relate to what it tests and why its
-result can be reused or which focused rerun is needed. If that is uncertain or
-costs more than the check, rerun it. Reused evidence keeps its original run,
-compiler and artifact identities; a new confirming run keeps its own. Never
-relabel an old result as a new run.
+Explain how changes relate to each check and why reuse or rerun applies; if
+uncertain or slower to analyze than rerun, rerun it. Never relabel an old run as
+a new one. Share finished replay artifacts across reviewers when allowed instead
+of rebuilding manifests from scratch, without waiving needed reruns or integrity
+checks.
 
-Share a finished replay's artifacts and receipts across checks and reviewers
-when the protocol allows; do not redo the whole preparation and run just to
-fill another manifest. Keep current compiler and review bindings apart from
-old frozen products. This does not waive reruns of affected code, artifact
-integrity or review the submitted change requires.
-
-For a layer-local change, run the owning layer's fixture. If the behavior spans
-a boundary, exercise its consumer or public entry point. Use an end-to-end run
-when the assigned result depends on the whole program.
-
-Record evidence against the source you tested. The [admission check](landing.md)
-compiles nothing, so the author runs affected tests and Clippy before
-squash-merging. Review and rerun affected checks
-when the author edits source, resolves a conflict or finds a changed semantic
-assumption. These checks are part of the author's focused testing, not
-rerun each time `main` moves. New failures in affected code
-still need fixing, and the authority, custody, digest and golden-file rules
-still apply. Release qualification is separate from the deliberately small
-admission check. After landing, verification looks at the merged source,
-published commit and admission result; it does not rebuild the compiler or
-rerun local qualification.
+Match test depth to change scope: owning-layer fixture for local edits, consumer
+or public API across boundaries, end-to-end when whole-program behavior is the
+target. Because [admission](landing.md) compiles nothing, authors run affected
+tests and Clippy before merging and rerun after edits, conflict fixes, or
+changed assumptions. Post-merge verification checks the merged commit and
+admission status without rebuilding or requalifying.
 
 ### Independent semantic review
 
-When the task requires independent review, give the reviewer the exact
-submitted change and base, the relevant accepted spec passages and source
-identities, the original baseline results, the positives and controls kept,
-the evidence record, which results are current and which are old, and known
-limits. Review the
-[requirements and evidence](../../AGENTS.md#requirements-and-evidence) established
-by those consumers, including the semantic premise behind a rewrite, exact
-subjects/actuals, effects/lifetime, formation and authority. For every fact
-witness under `samples/cli/facts/`, check the runtime counterfactual alongside
-the static reject twin: if `Psi 06–08` or `Omega 00–09` inverted the branch,
-took the wildcard arm, omitted the cleanup action, or miscalculated the slot
-offset, would `main()` trap? A witness whose branches yield the same result on
-the only tested input or whose cleanup mutates only a dying temporary fails
-semantic review just as a missing `invalid/main.omg` twin does. Inspect the raw evidence;
-counts, file presence or a reviewer's name prove none of this. Choose needed
-independent replays from the affected scope.
+When required, give reviewers the exact diff and base, governing spec passages,
+source IDs, baseline results, positives/controls, current vs. reused evidence,
+and known limits. Review
+[requirements and evidence](../../AGENTS.md#requirements-and-evidence) including
+rewrite premises, subjects/actuals, effects/lifetimes, formation, and
+permissions. For every `samples/cli/facts/` test, check the runtime
+counterfactual beside the static negative twin: if `Psi 06–08` or `Omega 00–09`
+flipped the branch, hit a wildcard, skipped cleanup, or miscomputed a slot
+offset, would `main()` trap? Tests whose branches return the same value or clean
+only a dying temporary fail review just like a missing `invalid/main.omg`.
+Inspect raw evidence (counts or reviewer names prove nothing) and pick
+independent replays from affected scope.
 
-The reviewer returns an accept or reject decision for that exact change,
-blocking findings with file/line or evidence references, any focused checks
-needed, and important limits, keeping shown defects apart from open concerns
-and documented baseline failures. The reviewer does not take over the work:
-the worker fixes findings and publishes. An approval names the source
-reviewed; do not relabel it as a review of the squash commit or demand another
-review just for that SHA. Author changes, conflict resolutions or changed
-semantic assumptions need review of what they affect; routine base movement
-does not.
+Reviewers return accept/reject for that exact diff, blocking findings with
+file/line or evidence links, needed checks, and limits—separating defects from
+open concerns and baseline failures. Workers fix findings and land; approvals
+apply to the reviewed source, never requiring re-review just for a squash SHA or
+routine `main` movement.
 
 ## Running one test
 
-A crate's own tests run by package and name filter:
+Run a single crate's tests by package and filter:
 
 ```bash
 mbx nextest run -p isa-x86_64 encode
 ```
 
-Compiler behavior is tested by a Rust test on the changed code. When the test
-needs an Omega program, keep that program beside the tests under
-`tests/fixtures/<feature>/<tier>/<name>/` and name it from
-the test; see `source-rust/subsystems/compiler/tests/README.md`. Keep
-the few programs a test reads, never a matrix.
+Test compiler behavior with a Rust test on the changed code. If it needs an
+Omega program, keep it in `tests/fixtures/<feature>/<tier>/<name>/` (see
+`source-rust/subsystems/compiler/tests/README.md`)—keep only the few programs a
+test reads, never a matrix.
 
 ## Sample check gate
 
-`mbx xtask sample-gate` builds and runs applicable samples against their
-native oracles. It uses the role-aware
-[project discovery](../../samples/README.md#project-roles-and-discovery), including
-nested build roots and non-`main.omg` entries. Libraries qualify through consumers;
-external submodules use their own gates.
+`mbx xtask sample-gate` builds and runs samples against native and Psi oracles
+using role-aware [project discovery](../../samples/README.md#project-roles-and-discovery)
+(including nested roots and non-`main.omg` entries; libraries qualify via
+consumers; external submodules use their own gates).
 
-`mbx xtask sample-gate` first builds the opt-level 1 CLI from the invoking
-checkout with `mbx` and authenticates its Cargo artifacts, fingerprints and
-effective Rust flags. It rejects `--cli`: an external executable cannot supply
-the required current-source build evidence. Builds use the checkout's own Cargo
-target directory (`target/`, or `CARGO_TARGET_DIR`). By default the gate prepares
-each project's package lock with `omega packages update`, then builds and runs
-the sample. Projects that declare `"package_workflow": "staged"` in `sample.json`
-use the authored Build stages to supply and admit their dependencies. By default a sample's
-inputs are its files, assets and module subdirectories, stopping at nested
-projects with their own `build.omg` or `sample.json`, which are found
-separately. A `source_inputs` list in the sample replaces that default. The
-gate passes the same input list to preparation, checking and execution. A sample
-that needs more interpreter work can set a positive integer `psi_work_budget`
-in `sample.json`. The gate passes that limit to `omega run --psi-work-budget`.
-Package review of a sample using std takes minutes with an unoptimized binary:
-31 projects took 66 s with the optimized CLI and 436 s unoptimized, with the
-same results. The dev profile is opt-level 1, so compatible gate builds and a
-plain `mbx build -p omega` reuse existing build outputs. The gate runs the
-authenticated Cargo executable directly. Both `sample-gate` and `qualify` set
-`OMEGA_LIBRARY_ROOT` to the verified checkout’s `source/library` for each compiler
-invocation. A cached development binary can otherwise read the library from the
-worktree where Cargo first built it. Source identity must stay unchanged
-during producer preparation, and the gate rechecks recorded binary digests
-after the samples finish.
+It builds the opt-level 1 CLI from the current checkout via `mbx` (validating
+Cargo artifacts, fingerprints, and Rust flags; `--cli` is rejected) in the
+checkout's Cargo target dir (`target/` or `CARGO_TARGET_DIR`). By default it
+updates each project's lock with `omega packages update`, then builds and runs
+the sample; projects setting `"package_workflow": "staged"` in `sample.json` use
+authored Build stages instead. Default inputs include files, assets, and module
+subdirs (stopping at nested `build.omg`/`sample.json` projects), overridable via
+`source_inputs`, passed consistently to preparation, checking, and execution.
+Samples needing more interpreter steps can set `psi_work_budget` in
+`sample.json`, passed to `omega run --psi-work-budget`. Using opt-level 1
+(matching the dev profile and `mbx build -p omega`) cuts std-sample review time
+dramatically (66 s vs. 436 s across 31 projects). Both `sample-gate` and
+`qualify` set `OMEGA_LIBRARY_ROOT` to the checkout's `source/library` so cached
+binaries do not read another worktree's library, and verify source stability and
+post-run binary hashes.
 
-Each run is recorded under the invoking checkout's `build/sample-gate-runs/`,
-with producer evidence under `producer/` and per-sample command receipts and
-times under the sample's relative path. Worktrees keep separate run directories.
-For a runnable application the gate launches the compiled executable and runs
-the source through the interpreter in separate empty working directories under
-its per-sample evidence directory. Each receives the same captured stdin bytes.
-The gate compares their termination, stdout and stderr, and checks each
-against the sample's expected result. `native-outputs/` and `psi-outputs/`
-retain raw guest stdout and stderr separately from the CLI diagnostics.
-Their `termination.tsv` records the observed native wait status, trap
-presentation and whether the retained program permits process exit, or the Psi return, exact exit status, crash or incomplete result.
-A Unix wait status exposes only the low byte of the exit code. On Linux x86-64,
-when `strace` is available and the compiler reports the addresses of the
-program's process-exit instructions, the gate records the execution in
-`native-process.trace`. A single process that exits from a reported instruction
-supplies the full signed argument for comparison with Psi. On macOS a
-single-child observer reads the signed status from Darwin's child-exit signal
-and checks its low byte against the wait status. A nonzero signed status
-distinguishes process exit from a unit return even when the wait byte is zero.
-A signed zero alone leaves an explicit Psi exit unverified. On hosts with only
-a wait byte, a matching byte also leaves an explicit Psi exit unverified. For a unit return, the gate
-requires native wait status zero and a retained program whose instructions
-exclude process exit. A
-failure caused by this checkout's stale package state (an accepted lock or
-review left by an interrupted run or another compiler build) is measured once
-more from a clean review and reported as `retried`; a compiler defect
-reproduces on that retry. A sample whose `build.omg` binds no `ProgramEntry` is a check-only
-probe; the gate checks it and reports it apart from the native score.
-Its failure still makes the gate fail. Intended-invalid projects never enter
-package acceptance or native execution: they must exit 1 from checking and match
-all authored diagnostic fragments. Missing expectations, wrong reasons, crashes
-and timeouts fail; no negative coverage disappears into an unscored row. A
-program with `expected_native_error.txt` must pass `--check` and then fail its
-native build with every non-empty line of that file in the output, reported as
-`native-rejected`; an empty file, a check failure, a native build that succeeds
-or a missing line fails it. Existing
-no-oracle/freestanding reporting and positive package-review behavior are unchanged.
+Runs log under `build/sample-gate-runs/` (per worktree) with `producer/`
+evidence and per-sample receipts. Runnable apps execute compiled binaries and
+interpreted source in separate empty dirs with identical stdin, comparing
+termination, stdout, and stderr against expectations (`native-outputs/`,
+`psi-outputs/`, and `termination.tsv`). Because Unix wait status exposes only
+the low exit byte, Linux x86-64 uses `strace` when available to log
+`native-process.trace` and recover the full signed exit code at reported
+process-exit instructions, while macOS reads Darwin's child-exit signal status
+and checks its low byte. Nonzero signed status distinguishes process exit from
+unit return even when the low byte is zero; signed zero or wait-byte-only hosts
+leave explicit Psi exits unverified. Unit returns require wait status 0 and a
+program excluding process exit. Stale local package state retries once cleanly
+as `retried`; real compiler defects reproduce. Samples without `ProgramEntry`
+run as check-only probes (scored separately, still failing the gate).
+Intended-invalid projects skip acceptance/execution and must exit 1 matching all
+diagnostic fragments. Projects with `expected_native_error.txt` must pass
+`--check` and fail native build with every non-empty line present
+(`native-rejected`).
 
-`mbx xtask sample-gate --programs-only` omits probe and control trees.
-`mbx xtask sample-gate --facts` limits the run to `samples/cli/facts`.
-`--filter` selects path fragments. Add `--exact` to select projects by their full
-repository-relative paths. For example, `--exact --filter samples/cli/facts/core/float_comparison_route`
-selects that project alone. List several paths with commas or repeat `--filter`.
-The gate reports missing exact paths before it builds the compiler.
-The unfiltered gate still checks every discovered project.
-By default the gate runs one sample per CPU available to its process, up to the
-CPU budget inherited from mbx. Use `--jobs <n>` to choose a worker count.
-The gate divides the CPU budget among concurrent samples and sets each Omega
-compiler's Rayon pool to its share. A smaller caller-supplied
-`RAYON_NUM_THREADS` still applies. The gate prints both worker counts.
-Each sample has its own directory and evidence folder. `--out <file.json>`
-records the revision, target, mode and each sample's result and failure reason.
+Useful selectors: `mbx xtask sample-gate --programs-only` (skip probes/controls),
+`mbx xtask sample-gate --facts` (only `samples/cli/facts`), `--filter` (path
+fragments, comma-separated or repeated), and `--exact` (exact repo-relative
+paths such as `--exact --filter samples/cli/facts/core/float_comparison_route`,
+checking missing paths before building). Default concurrency runs one worker per
+CPU up to mbx's budget (`--jobs <n>` overrides), dividing the CPU budget across
+each compiler's Rayon pool (respecting smaller `RAYON_NUM_THREADS`).
+`--out <file.json>` writes a structured report.
 
-For a fast first pass, run `mbx xtask sample-gate --source-only --out build/source.json`.
-This checks each selected program with `omega --check` and judges intended
-rejections against their diagnostic expectations. A `checked` result covers
-source checking. Package review, native compilation and execution have their
-own results in the full gate.
+For fast triage:
+- `mbx xtask sample-gate --source-only --out build/source.json` runs
+  `omega --check` and checks intended rejections (`checked`).
+- `mbx xtask sample-gate --check-only --out build/check.json` adds package
+  review (`reviewed` for locked projects, `checked` for staged). Verify fixes
+  with the full gate.
+- `mbx xtask sample-gate --summarize build/check.json` clusters failures by
+  first diagnostic (grouping quoted names) so you can reproduce and fix the
+  largest shared root cause in one PR, verifying native behavior on each target
+  host.
 
-To include package review in triage, run `mbx xtask sample-gate --check-only --out build/check.json`.
-Locked projects report `reviewed` after package candidate checking for the
-selected target. Staged projects report `checked` after the source check.
-Intended-invalid projects must still produce their expected diagnostics. Use the
-full gate on a repaired sample to verify its native and Psi behavior.
-
-Run `mbx xtask sample-gate --summarize build/check.json` to rank the failures in
-any saved report, including older full runs. Each failed sample contributes its
-first compiler diagnostic or, when there is none, its gate failure. The summary
-groups quoted names and gives one sample path per group. Check the original
-row for the exact diagnostic. Start with the largest group and reproduce it
-at the revision being repaired before claiming the common cause. Share that
-claim across hosts and group the samples repaired by that cause in one PR.
-Use each host for the native verification its target requires.
-
-The sample gate feeds each program its `input.txt`, or an empty stream when
-that file is absent. For every program it checks `expected_stdout.txt` and
-`expected_stderr.txt` byte for byte when present. For termination it reads
-`expected_native_exit.<target>.txt` first, then `expected_native_exit.txt`.
-A signed integer specifies the expected exit status. The value `trap` requires
-the native executable to terminate with its published trap presentation and Psi
-to report a `Trap` crash. The source header supplies expectations for channels
-without a file. Non-execution commands receive empty stdin. Close stdin
-(`< /dev/null`, or `$null |` in PowerShell) on a direct `omega` command run in
-the background: `omega run` forwards stdin and otherwise waits at zero CPU.
-
-A group of failing samples names a capability the language still lacks, not
-fixtures to repair. Read the
-`provider absent on this host` cluster before treating a refusal as
-breakage: a sample declaring a provider this host does not supply is
-reporting the host.
+Programs read `input.txt` (or empty stdin) and compare `expected_stdout.txt`,
+`expected_stderr.txt`, and `expected_native_exit.<target>.txt` (fallback
+`expected_native_exit.txt`): signed integers specify exit codes, while `trap`
+requires native trap termination and a Psi `Trap` crash (source headers fill
+gaps without files). Close stdin (`< /dev/null`, or `$null |` in PowerShell)
+when running `omega` in the background so `omega run` does not block waiting on
+stdin. Check the `provider absent on this host` cluster before treating missing
+host providers as regressions.
 
 ## Bootstrap gates
 
-Run the topology check and the Alpha-to-Beta reconstruction from the repository root.
-The topology check uses the developer verifier built by `mbx build -p xtask`.
+Run topology and Alpha-to-Beta checks from the repo root (building the verifier
+first with `mbx build -p xtask`):
 
 ```sh
 sh tools/bootstrap/check-chain-hygiene.sh
 sh tests/bootstrap/interpreted/alpha-beta-edge.sh --edge
 ```
 
-The [Linux cold-build harness](../../tests/bootstrap/linux_x86_64/README.md)
-invokes the seed and compilers. Its sources and executable live with the tests.
-The [route reports](bootstrap/README.md) record experiments across languages.
-The [proof tests](../../tests/bootstrap/proofs/README.md) have their own inputs
-and checks.
+See the [Linux cold-build harness](../../tests/bootstrap/linux_x86_64/README.md),
+[route reports](bootstrap/README.md), and
+[proof tests](../../tests/bootstrap/proofs/README.md).
 
 ## Full baseline
 
-Use these gates when establishing or refreshing a full checkout baseline. The
-full baseline is a manual trigger: only the user starts it. Agents run the
-focused checks under [validation scope](#validation-scope) instead.
+Only the user triggers a full checkout baseline; agents run scoped checks under
+[validation scope](#validation-scope) instead.
 
 ```bash
 mbx xtask check-boundary
@@ -476,126 +357,97 @@ mbx check --workspace --all-targets
 mbx nextest run --workspace --lib --no-fail-fast
 ```
 
-`mbx xtask check-boundary` walks Cargo's production path dependencies,
-including optional, build and target-specific edges. It checks the direction
-of numbered-stage dependencies through shared crates, the lexer and parser
-boundaries, and the source, package and interpreter dependencies reachable
-from `native-compiler`. A numbered source stage may link the representations
-it reads but no other source stage's crate. Stages 04, 05 and 06 each build
-their product through an issuer crate, which only that stage and the
-product's representation may link, as a test dependency too. Package dependency editing uses a scoped allowance
-for the Build text reader. The same command checks restricted program access.
-Run `mbx xtask check-boundary --ownership` to isolate package and Build
-invocation routing from the full representation audit. A crate reaches another
-crate only through its `Cargo.toml`, so these dependency edges are the firewall;
-no per-item signature review is required. [Dependency rules](../../tools/xtask/src/boundary.rs)
-· [Transitive graph checks](../../tools/xtask/src/boundary/linear_pipeline.rs)
+`mbx xtask check-boundary` audits Cargo production path edges (including
+optional, build, and target dependencies): numbered-stage direction, lexer and
+parser walls, and source/package/interpreter reachability from
+`native-compiler`. Source stages may link representations they read but never
+another stage's crate; stages 04, 05, and 06 build products through issuer
+crates linkable only by that stage and its representation (even in tests).
+Package dependency editing has a scoped Build-text-reader allowance, and
+`mbx xtask check-boundary --ownership` isolates package/Build routing. Because
+crates only reach each other via `Cargo.toml`, dependency edges enforce the
+firewall without item-level audits ([dependency rules](../../tools/xtask/src/boundary.rs)
+· [transitive graph checks](../../tools/xtask/src/boundary/linear_pipeline.rs)).
 
-`mbx nextest run --workspace --lib --no-fail-fast` is the platform-portable
-subset: all library tests, no target-specific executable/runtime legs.
-`--no-fail-fast` is mandatory; retries are disabled. Platform integration tests
-are separate and must report an explicit skip when the host cannot run them.
-
-Otherwise run the checks [validation scope](#validation-scope) calls for,
-including relevant integration and bootstrap checks, and report them as
-scoped, never as a verified full baseline.
+`mbx nextest run --workspace --lib --no-fail-fast` runs all portable library
+tests without retries (`--no-fail-fast` is mandatory); platform integration tests
+run separately and explicitly skip when unsupported. Report scoped runs as
+scoped, never as a full baseline.
 
 ## Library cross-target check
 
-`mbx xtask check-portable-services` checks that `std` gives each portable call
-the same refusals and limits on every hosted target, as
-[three layers](../spec/build/platform_services.md#three-layers)
-requires. It reads `std`'s source, not a build, and takes well under a second.
-For each service that `std/build.omg` supplies on all five targets, the check
-follows each member through the raw providers selected for that target,
-including members mapped to a machine in a named file. It reports refusals,
-guard limits, constant arguments and clamps that only some targets reach.
+`mbx xtask check-portable-services` reads `std` source (under a second, no
+build) to verify every portable call enforces the same refusals and limits
+across all hosted targets
+([three layers](../spec/build/platform_services.md#three-layers)). For each
+service `std/build.omg` provides on all five targets, it traces each member
+through target raw providers (including file-mapped machines) and flags
+target-only refusals, guard limits, constants, and clamps.
 
-Most of those rows are not divergences: layout offsets, OS flag words and OS
-limits differ by nature. Each reviewed row sits in
-`tools/ratchets/portable_services.txt` with a reason (`noise`, `allowed`, or
-`known` plus the `OWNER_CODE_CONCERNS.md` heading that queues it). The check
-fails on a row the baseline lacks and on a baseline row that no longer
-appears. A review may list exact members together, as in
-`Filesystem.{read,write}`. Each member still has its own comparison row.
-When the check reports a new row, read the call in both adapter families,
-then fix the divergence or record the row with its reason. `--list` prints
-every current row.
-
-`--observe` reports what it would block and exits 0. Admission does not run
-it.
+Expected OS differences sit in `tools/ratchets/portable_services.txt` tagged
+`noise`, `allowed`, or `known` (plus the `OWNER_CODE_CONCERNS.md` heading). The
+check fails on unlisted or stale rows (reviews may group members like
+`Filesystem.{read,write}` while comparing individually). Inspect both adapters
+on new rows, then fix or record them. `--list` prints all rows; `--observe`
+reports without failing (admission does not run this check).
 
 ## Requirements and commands
 
-`mbx xtask doctor` checks all of the below in one pass: it compiles,
-links, and runs a probe binary (which is what an Xcode linker older than the
-active SDK breaks), verifies the pinned toolchain resolves, reports mbx and
-cargo-nextest versions, confirms the claims coordination ref answers, and
-checks `pull.rebase`. Exit 1 means a check failed; warnings are degradations
-with the remedy printed beside them. On Linux, `bash tools/agent_setup.sh`
-installs the tools for the checked-out revision. Use the [cloud baseline
-command](#run-a-linux-cloud-baseline-on-current-main) when a measurement needs current main.
+`mbx xtask doctor` verifies the environment in one pass: compiles/links/runs a
+probe binary (catching stale Xcode linkers), checks the pinned Rust toolchain,
+mbx and cargo-nextest versions, the claims ref, and `pull.rebase`. Exit 1 flags
+failures; warnings print remedies. On Linux, `bash tools/agent_setup.sh`
+installs tools for this checkout; use the
+[cloud baseline command](#run-a-linux-cloud-baseline-on-current-main) when a
+measurement needs current `main`.
 
-Builds need Git, the pinned Rust toolchain, `mbx` at the version in
-`tools/mbx-version`, and
-`cargo-nextest` 0.9.140 or newer (`mbx` is mandatory; direct Cargo fallback is forbidden).
-`mbx` is [Mr Boxington](https://mr-boxington.jdx.dev/), a shared build cache
-that wraps Cargo ([source](https://github.com/jdx/mr-boxington)); installation
-instructions are at <https://mr-boxington.jdx.dev/installation>.
-Check `mbx nextest --version` (or `cargo nextest --version`); nextest installation
-instructions are at <https://nexte.st/docs/installation/pre-built-binaries/>.
-Run commands from the repository checkout.
+Builds require Git, the pinned Rust toolchain, `mbx` matching
+`tools/mbx-version`, and `cargo-nextest` 0.9.140+ (`mbx` is mandatory; direct
+Cargo fallback is forbidden). `mbx` is
+[Mr Boxington](https://mr-boxington.jdx.dev/)
+([source](https://github.com/jdx/mr-boxington); install at
+<https://mr-boxington.jdx.dev/installation>). Check `mbx nextest --version` or
+`cargo nextest --version` (install at
+<https://nexte.st/docs/installation/pre-built-binaries/>).
 
-For an explicitly scoped manual library check, a nextest filter can select a
-crate and its reverse dependencies while retaining workspace features:
+For scoped reverse-dependency library runs preserving workspace features:
 
 ```sh
 mbx nextest run --workspace --lib --no-fail-fast -E 'rdeps(=x86_64-encoding)'
 ```
 
-This command does not add source-reader edges or audits.
-[Nextest configuration](../../.config/nextest.toml) disables retries, reserves the
-whole test pool for process resource-limit cases, and schedules long package
-fixtures early without a universal thread cap. Doctests remain a separate Cargo
-test mode. [Temporary Windows measurements](../drafts/measurements/test_cycle_measurements.md)
-explain why neither a thread cap nor nextest alone has an established full-suite
-speedup.
+[Nextest configuration](../../.config/nextest.toml) disables retries, isolates
+process-limit tests, and schedules slow package tests early without a global
+thread cap (doctests stay separate).
+[Temporary Windows measurements](../drafts/measurements/test_cycle_measurements.md)
+show neither thread caps nor nextest alone reliably speed up full suites.
 
 ## Slow builds
 
-Use [test-cycle measurements](../drafts/measurements/test_cycle_measurements.md) to tell
-compilation, test execution and repeated landing checks apart. They found no
-reliable thread cap or nextest speedup, so avoid running unrelated tests.
+Use [test-cycle measurements](../drafts/measurements/test_cycle_measurements.md)
+to separate compile, test, and landing costs, and avoid running unrelated tests.
 
-By default, mbx keeps an edited crate and its dependents in the editing
-worktree's private cache. A second worktree can spend hours rebuilding the
-same compiler. When several worktrees need the same revision, run
-`MBX_LEARNED_INCREMENTAL=0 mbx build --locked -p omega` in the first one.
-This lets mbx share newly compiled crates with the other worktrees when their
-sources and build options match. The setting applies to one command.
+By default mbx keeps edited crates and dependents in the editing worktree's
+private cache. When multiple worktrees need the same revision, run
+`MBX_LEARNED_INCREMENTAL=0 mbx build --locked -p omega` in the first one so mbx
+shares newly compiled crates across matching checkouts for that command.
 
-If small crates each pause for seconds before parsing, inspect `target/` before
-changing test or compiler architecture: a long-lived `target/debug/deps` with
-hundreds of thousands of stale hashed artifacts makes rustc rescan it per
-crate. `cargo clean` fixes it.
+If tiny crates stall for seconds before parsing, check `target/debug/deps`:
+hundreds of thousands of stale hashed artifacts slow rustc scans, and
+`cargo clean` fixes it.
 
 ### Run a Linux cloud baseline on current main
 
-From the Omega checkout, prefix the measurement command with the launcher.
+Prefix measurement commands with the launcher from an Omega checkout:
 
 ```sh
 bash tools/cloud_baseline.sh mbx build --locked -p omega
 ```
 
-The launcher fetches main from `origin` (or the public Omega repository when
-the snapshot has no origin), then runs the command in a separate checkout of
-that exact commit. It prints the full commit, effective mbx version, host and
-checkout path to stderr before the command starts. With no arguments, it prints
-a shell command for entering the prepared checkout with the qualified mbx on PATH.
-
-For a saved cloud image that predates the launcher, add the following to the
-environment setup script, running from the Omega checkout. It installs the
-launcher from main even when the image has an old checkout and an old mbx.
+It fetches `main` from `origin` (or GitHub if absent), runs the command in a
+separate checkout of that commit, and prints commit, mbx version, host, and path
+to stderr (with no args, prints a shell entry command). For older cloud images
+predating the launcher, add this to environment setup:
 
 ```bash
 set -e
@@ -608,228 +460,139 @@ install -Dm755 "$launcher" "$HOME/.local/bin/omega-baseline"
 rm -f "$launcher"
 ```
 
-Then run `~/.local/bin/omega-baseline mbx build --locked -p omega` from the
-snapshot. The installed launcher fetches main on every invocation.
-
-Repeated runs at the same commit reuse the checkout. The installer reuses
-its verified binary when the build inputs match. Persist
-`${XDG_CACHE_HOME:-$HOME/.cache}/omega-mbx` (or the directory named by
-`OMEGA_MBX_INSTALL_CACHE`) across cloud sessions to reuse it on a fresh image.
-A cold cache builds mbx once. A newer main gets a new sibling checkout, so an
-ongoing measurement keeps its source and tool. When finished with a revision,
-use `git worktree remove <printed-checkout-path>` to reclaim its space.
+Then run `~/.local/bin/omega-baseline mbx build --locked -p omega`. Repeated
+runs reuse the same commit's checkout and cached mbx binary if you persist
+`${XDG_CACHE_HOME:-$HOME/.cache}/omega-mbx` (or `OMEGA_MBX_INSTALL_CACHE`).
+Newer `main` commits create sibling checkouts; reclaim finished ones with
+`git worktree remove <printed-checkout-path>`.
 
 ### Warm build for cloud sessions
 
-A Claude Code cloud session starts in a fresh container with nothing built, and
-`mbx build -p omega` there takes about 11 minutes (688 s measured on a 4-CPU
-container, 2026-11-11). The omega-linux VM builds main's compiler in a
-container set up like a session and publishes the build directory, about
-270 MB compressed, to the GitHub Container Registry as
-`ghcr.io/cathedralos/omega-warm-build:<slot>` (`primary` and `worker`), not as a
-release: releases are the product that installers resolve. A session's
-environment must allow `ghcr.io` and its blob host
-`pkg-containers.githubusercontent.com`. The SessionStart hook in `.claude/settings.json` runs
-`bash tools/warm_build.sh session-start`, which unpacks it into the primary
-checkout's `target/` and into `.agents/worktree/worker-1/target` before the
-session's first command. Managed Codex environments can run the same command
-from their setup script; `CODEX_ENVIRONMENT_ID` enables restoration and preserves
-the restored worker's base during acquisition, just as `CLAUDE_CODE_REMOTE=true`
-does for Claude Code. Local Codex sessions do not opt in merely by running Codex.
-The archive includes the generated files that mbx stores outside `target/`.
-Cargo records their absolute paths, so reuse requires the same checkout path,
-mbx cache path and Rust toolchain. Restore keeps any existing generated files
-in the cache. Measured on the same container with the
-archives published for commit `fd5aef2f7`: 14 s to restore both, then
-`mbx build -p omega` took 30 s in the primary checkout, where it reran the
-`compiler` build script and recompiled 4 crates, and 5 s in the worker slot.
+Cold `mbx build -p omega` in a 4-CPU Claude Code cloud container takes ~11
+minutes (688 s, 2026-11-11). `omega-linux` builds `main` in a matching container
+and pushes ~270 MB compressed target archives to
+`ghcr.io/cathedralos/omega-warm-build:<slot>` (`primary` and `worker`, never
+GitHub releases). Sessions must allow `ghcr.io` and
+`pkg-containers.githubusercontent.com`. `.claude/settings.json` runs
+`bash tools/warm_build.sh session-start` on startup to unpack into primary
+`target/` and `.agents/worktree/worker-1/target` (managed Codex setups run the
+same command; `CODEX_ENVIRONMENT_ID` opts in just like `CLAUDE_CODE_REMOTE=true`,
+while local Codex does not). Archives include mbx external generated files
+(requiring matching checkout path, mbx cache path, and Rust toolchain while
+preserving existing cached files). On commit `fd5aef2f7`, restore took 14 s,
+cutting primary build to 30 s (4 crates + `compiler` build script) and worker
+build to 5 s.
 
-That holds only while the checkout's compiler sources match the published
-commit. A change to a foundation crate recompiles every workspace crate above
-it: the same restored build, three commits away with `language-core` changed,
-took 673 s. So the hook creates `.agents/worktree/worker-1` at the published
-commit, `cargo xtask worktree acquire` hands it out there while it is untouched
-(it prints how many commits behind `origin/main` that is), and the work keeps
-that commit as its base. Integrate newer source only for an actual conflict or
-needed prerequisite, then follow [squash-merge landing](landing.md). A slot that
-has been released or moved resets to `origin/main` as before.
+Reuse holds only while compiler sources match the published commit (a
+`language-core` edit three commits later took 673 s). The hook therefore creates
+`.agents/worktree/worker-1` at the published commit, and
+`cargo xtask worktree acquire` hands it out there untouched (printing commits
+behind `origin/main`) so work keeps that base until a conflict or prerequisite
+requires updating, then lands via [squash-merge landing](landing.md). Released
+or moved slots reset to `origin/main`.
 
-Nothing publishes the build automatically. The coordinator, or an agent the
-coordinator asks, publishes it on `omega-linux` when cloud sessions start too
-many commits behind `main`, for example after a wave of merges. From any
-checkout on that VM:
+Publication is manual from `omega-linux` when cloud sessions drift too far
+behind `main`:
 
 ```sh
 GH_TOKEN="$(gh auth token)" ~/omega-agent/bin/vm-heavy warm-build \
   bash tools/warm_build.sh publish-from-vm [commit]
 ```
 
-It builds main's tip, or the named commit, for both slots, each in a fresh
-`ubuntu:24.04` container as root at `/workspace/Omega`, then packs and pushes
-each tag. The VM's `gh` login can write packages, and the token reaches the
-container only through the command's environment. On 2026-11-23 it published
-commit `4854044f9603` in about 10 minutes, each slot's compiler build taking
-about 2 minutes. A fresh session container then restored both slots in 11 s
-and 19 s, and its first `mbx build -p omega` in each compiled nothing.
+This builds both slots in fresh `ubuntu:24.04` containers at `/workspace/Omega`
+and pushes both tags using the VM's `gh` login (token passed via env only;
+2026-11-23 commit `4854044f9603` took ~10 min to publish and 11 s / 19 s to
+restore with zero recompilation).
 
 ### Checksum-capable mbx setup
 
-Cargo content fingerprints remain enabled in `.cargo/config.toml`. Cargo passes
-`-Zchecksum-hash-algorithm=blake3` to rustc so it can detect changed bytes even
-when a file's size and modification time were restored. Official mbx 1.29.2
-and the inspected 1.30.0 adapter do not model that flag; they schedule builds
-but bypass the shared Rust cache. A newer version number alone does not prove
-support for this workflow.
+`.cargo/config.toml` passes `-Zchecksum-hash-algorithm=blake3` to rustc so Cargo
+detects byte edits even when file size and mtime match. Official mbx 1.29.2 and
+1.30.0 do not model that flag and bypass the shared cache.
 
-`tools/mbx-version` pins the currently qualified adapter build. Both
-`tools/agent_setup.sh` and the warm-build container use `tools/xtask/bootstrap-mbx.sh`: it verifies the
-official bootstrap release's SHA-256, checks out upstream commit
-`7fa83b28d239bd39d1079127ffd2f8b0f92df00a`, and applies the immutable repository
-patch `tools/xtask/mbx-checksum.patch`. That patch retains the flag in command
-replay, action keys and predictions. Cached dep-info keeps its raw checksum
-comments. Before constructing a checksum action, the driver checks the entire
-build-script watch signature and requires a reliable change token for every
-file input. Filesystems with weak identities, including the modeled Linux NFS
-case, run rustc without shared caching rather than treating an inode as proof
-that its contents are unchanged. Other compiler flags retain existing policy.
-A second patch, `tools/xtask/mbx-host-ceiling.patch`, applied after it, holds
-every process an mbx command starts under the host CPU ceiling that the mbx
-scheduler budget sets ([host build budget](build_slot.md#the-host-cpu-ceiling)).
+`tools/mbx-version` pins the qualified build. Both `tools/agent_setup.sh` and
+warm-build containers run `tools/xtask/bootstrap-mbx.sh`, verifying the bootstrap
+release SHA-256, checking out upstream `7fa83b28d239bd39d1079127ffd2f8b0f92df00a`,
+and applying `tools/xtask/mbx-checksum.patch` (preserving the flag, dep-info
+checksums, build-script watch checks, and bypassing shared caching on weak
+filesystems like Linux NFS) followed by `tools/xtask/mbx-host-ceiling.patch`
+(enforcing the host CPU ceiling in
+[host build budget](build_slot.md#the-host-cpu-ceiling)).
 
-The first install builds the tool with the selected Rust toolchain, optimized
-at level 3, without LTO, with 16 codegen units, unwind and stripped symbols.
-The installer caches a checksummed binary under
-`${XDG_CACHE_HOME:-$HOME/.cache}/omega-mbx/artifacts/`. Its key covers upstream
-source, the captured patch, installer, profile, compiler identity and Rust flags.
-Subsequent checkouts reuse that artifact. The generated source/build workspace
-is separate from Omega targets and keeps installers from mutating it
-concurrently; only a live installer uses its lock. On failure the installer removes its own lock and temporary
-files. A stale reservation after an interrupted process must be investigated
-before removing it. Source changes during installation abort publication or
-installation instead of recording mismatched inputs.
+The installer builds with opt-level 3, no LTO, 16 codegen units, unwind, and
+stripped symbols, caching the binary under
+`${XDG_CACHE_HOME:-$HOME/.cache}/omega-mbx/artifacts/` keyed on source, patch,
+installer, profile, compiler, and flags. An isolated build workspace and lock
+prevent concurrent mutation; failures clean up temporary files while stale locks
+need inspection, and mid-install source changes abort. Warm-build keeps only
+completed artifacts, bootstrapping with `build_script_execution = false` and
+collection disabled (Windows uses Git Bash and bundled LLD).
 
-The warm-build publication keeps the small completed artifacts between runs,
-not the whole tool build workspace, under the installer's recipe identity.
-The unmodified official tool bootstraps the patched tool with content
-fingerprints enabled and collection disabled for that command. The known
-`build_script_execution = false` policy also applies to the tool bootstrap;
-no global settings change. Setup uses the normal host Rust/C linker tools;
-Windows uses Git for Windows' Bash and Rust's bundled LLD. No cloud environment
-configuration or publication step is part of repository setup.
-
-To install only mbx, use `bash tools/agent_setup.sh --mbx-only`. The common
-installer also accepts `--install-dir DIRECTORY` for an isolated candidate.
-`mbx xtask doctor` recognizes the qualified patch identity and warns when an
-otherwise sufficiently recent binary has not been qualified for checksum
-caching; it does not infer support or lack of support from a newer number.
-
-The focused host check is:
+Install mbx alone with `bash tools/agent_setup.sh --mbx-only` (or
+`--install-dir DIRECTORY`). `mbx xtask doctor` checks the qualified patch
+identity and warns on unqualified newer versions. Verify checksum caching on a
+host with:
 
 ```sh
 bash tools/xtask/check-mbx-checksum.sh /absolute/path/to/mbx NEW_OUTPUT_DIRECTORY
 ```
 
-It primes an isolated store, removes only its probe's products to require a
-real mbx cache hit, then changes an included constant from 1 to 2 while retaining
-the restored products and dep-info and restoring the exact source size and
-nanosecond mtime. Cargo must invoke rustc using checksum freshness, and the
-resulting program must print 2. Its logs preserve every stage. This is a host
-check, not qualification of untested operating systems or filesystems. Do not
-disable content fingerprints or strip checksum flags to obtain cache hits.
+It primes an isolated store, deletes probe outputs to force a cache hit, changes
+an included constant from 1 to 2 while restoring exact file size and nanosecond
+mtime, and requires rustc to rebuild via checksum freshness and print 2. Never
+disable content fingerprints or strip checksum flags for cache hits.
 
-Windows MSVC host builds select Rust's bundled LLD linker through
-`.cargo/config.toml`. Microsoft's `link.exe` refused an existing 266-character
-managed dependency path with LNK1104 while opening the same file through its
-209-character checkout alias; LLD linked and ran a focused probe using that
-exact long input path. This avoids shortening crate names, relocating caches or
-installing a separate linker: the configuration names `rust-lld`, the copy every
-rustup toolchain ships, because the flavor alone makes rustc look for a program
-named `lld` on `PATH`. The MSVC ABI and SDK/runtime libraries are still
-used. The setting changes Rust host builds, not Omega's native code emission.
+Windows MSVC builds select bundled `rust-lld` via `.cargo/config.toml` (naming
+it explicitly because the flavor alone looks for `lld` on `PATH`) because
+Microsoft `link.exe` failed with LNK1104 on a 266-character managed dependency
+path that LLD linked cleanly, keeping the MSVC ABI and SDK/runtime libraries
+without affecting Omega native codegen.
 
-When build outputs exceed the disk budget, mbx collects idle worker targets
-before assigned ones. The repository's `.mbx.toml` names the Git worktree's
-`topic` file. Acquiring a worker writes its topic and releasing the worker
-removes it. Each collector reads the current assignment, including a collector
-started from another checkout after a build has finished.
-
-An assigned target can still be collected when idle targets do not free enough
-space. Explicit `target.keep` and `target.evict_first` settings take precedence.
-The existing age limit, running-command leases and Cargo locks still apply.
-Inspect a collection with `mbx gc --dry-run --json`.
-
-Older managed setups added the shared worker pool to the global `target.keep`
-list. The installer preserves those entries because the same list holds
-operator choices. To enable assignment-based ordering for a previously pinned
-pool, remove its path from `target.keep` while preserving the other entries.
-
-The hook also sets `gc.min_free_size` to 5 GiB when it is unset. The
-container's disk reports 252 GB while a session may use about 30 GB of it, so
-the default floor described below is 25 GiB and one compiler build crosses it.
+When disk usage hits budget, mbx collects idle worker targets before assigned
+ones using the worktree `topic` file configured in `.mbx.toml` (written on
+acquire, removed on release). Assigned targets can still be collected if idle
+space is insufficient; explicit `target.keep`, `target.evict_first`, age limits,
+running leases, and Cargo locks still apply (`mbx gc --dry-run --json` previews
+collection). Remove shared pool paths from legacy global `target.keep` entries
+to enable assignment ordering. The session hook also defaults `gc.min_free_size`
+to 5 GiB so containers with ~30 GB quota on a 252 GB disk do not immediately
+cross the 25 GiB default floor.
 
 ### Build cache placement
 
-`mbx` computes its garbage-collection floor per disk, not per cache:
-`gc.min_free_size` defaults to 10% of each disk clamped to [5 GiB, 50 GiB]
-(`mbx settings ls` prints the default; `mbx gc --help` describes the
-over-budget collection). With `cache_dir` left unset — the platform cache
-directory, `~/Library/Caches/mbx` on macOS — a 460 GiB system volume therefore
-holds a ~46 GiB floor, and the cache evicts whenever that volume is near it.
-Measured here on 2026-10-20: the GC line read `43.7 GiB free on the disk holding
+`mbx` enforces `gc.min_free_size` per disk (default 10% clamped to [5 GiB, 50 GiB];
+check `mbx settings ls` and `mbx gc --help`). Leaving `cache_dir` at macOS's
+default `~/Library/Caches/mbx` on a 460 GiB system disk gives a ~46 GiB floor
+that evicts live worktrees when disk free space dips: on 2026-10-20 GC logged
+`43.7 GiB free on the disk holding
 /Users/jarod/Library/Caches/mbx, under the 45.0 GiB minimum`, and it `removed 2
-target directories (1.9 GiB logical, 0 abandoned and 2 live)` — two live
-worktrees — after which `target/debug/deps` was empty and the `corpus_runner` a
-gate had just built was gone.
+target directories (1.9 GiB logical, 0 abandoned and 2 live)`—wiping
+`target/debug/deps` and deleting a freshly built `corpus_runner`.
 
-The symptom is not a slow build, it is a false success: `target/debug/omega`
-disappears, a missing binary prints nothing, and a shell reading a pipeline's
-exit status reports success — indistinguishable from a fixture that accepted.
-Never accept an empty diagnostic without `test -x target/debug/omega` first, and
-`tools/benchmark/binary_fresh.sh` immediately before a measurement run; report
-`exit 127` as a missing instrument, never as a result. A long measurement can
-also copy the binary out of the worktree, or chain the runs that must share one
-runner.
+When `target/debug/omega` vanishes, a missing binary prints nothing and a
+pipeline can appear to succeed. Always verify `test -x target/debug/omega` and
+`tools/benchmark/binary_fresh.sh` before measurements, treat `exit 127` as a
+missing binary, and copy binaries out or chain runs for long measurements.
 
-One setting fixes two problems:
-`mbx settings set cache_dir <volume holding the checkout>` (measured here:
-`/Volumes/Crucial/mbx-cache`). First, the floor then applies to that volume —
-10% of 3.6 TB exceeds the 50 GiB ceiling against 3.2 TB free — so eviction
-pressure disappears. Second, cache and target finally share a filesystem, so
-restore clones or links instead of copying: `mbx doctor` reports
-`<cache> -> <worktree>/target: cloning is supported`, and the action-store
-budget scales with the volume (`gc.max_size` defaults to 5% of the cache disk
-clamped to [5 GiB, 500 GiB] — `185.0 GiB budget` here against roughly 23 GiB
-when the cache sits on the system volume). Change the setting, then verify with
-`mbx doctor`.
+Fix both eviction pressure and slow copies with
+`mbx settings set cache_dir <volume holding the checkout>` (e.g.,
+`/Volumes/Crucial/mbx-cache`): the floor moves to the large volume, cache and
+target share a filesystem so `mbx doctor` reports
+`<cache> -> <worktree>/target: cloning is supported`, and `gc.max_size` (5%
+clamped to [5 GiB, 500 GiB]) scales up (`185.0 GiB budget` vs. ~23 GiB).
 
-A local worktree assignment reserves the checkout, while mbx manages its
-build storage under the workstation's disk budget. When mbx collects a target
-between commands, the worktree and its source are still usable. From that
-worktree root, run the build with mbx's default target placement, for example
-`CARGO_PROFILE_DEV_OPT_LEVEL=1 mbx build -p omega < /dev/null`. mbx 1.29.2
-recreates its collected view under the current target root. Setting
-`CARGO_TARGET_DIR=$PWD/target` or passing `--target-dir target` selects an
-explicit path even when it names the default location. mbx then leaves the
-dangling link in place, and Cargo reports `Not a directory (os error 20)`.
-If the shell sets an explicit target for other work, omit it just for this
-default-placement build. [Target placement in mbx 1.29.2](https://github.com/jdx/mr-boxington/blob/v1.29.2/crates/mbx/src/target.rs#L813-L838).
-
-Changing `cache_dir` also changes the default managed target root. If the old
-view and its ownership record have already been collected, mbx cannot identify
-a dangling link into the old root as its own. Inspect `ls -ld target` first.
-On Unix, `rm target` unlinks a verified dangling link to your old mbx cache.
-Do this from the owning worktree between commands, then rerun the
-default-placement build. A real, empty `target/` directory can be removed
-with `rmdir target` to opt into managed placement. Keep live links, populated
-directories and operator-selected targets in place.
-[Managed link recognition in mbx 1.29.2](https://github.com/jdx/mr-boxington/blob/v1.29.2/crates/mbx/src/target.rs#L1298-L1318).
-
-When planning a cache move, verify a build using the new root before
-reclaiming the old cache. Repeat any measurement whose executable disappeared
-before it ran.
-
-Moving a cache between volumes has its own trap. macOS ships `openrsync` as
-`/usr/bin/rsync`: it rejects GNU-only flags such as `--info=...` by printing
-usage and copying nothing, and `rsync ... | tail -1` reports exit 0 because the
-pipeline's status is the last command's. Use `ditto` or `rsync -aH`, and never
-read a pipeline's exit code as the tool's.
+If mbx collects a target between commands, the worktree stays usable: run with
+default target placement (`mbx build --release -p omega < /dev/null`) so mbx
+1.29.2 recreates its managed view. Passing `CARGO_TARGET_DIR=$PWD/target` or
+`--target-dir target` bypasses managed placement and leaves a dangling link,
+causing `Not a directory (os error 20)`
+([target placement in mbx 1.29.2](https://github.com/jdx/mr-boxington/blob/v1.29.2/crates/mbx/src/target.rs#L813-L838)).
+After changing `cache_dir`, inspect `ls -ld target`, unlink verified dangling
+links to the old cache with `rm target` (or `rmdir target` on empty dirs) from
+the owning worktree, and rebuild; never remove live links, populated dirs, or
+explicit targets
+([managed link recognition in mbx 1.29.2](https://github.com/jdx/mr-boxington/blob/v1.29.2/crates/mbx/src/target.rs#L1298-L1318)).
+Verify builds on the new root before deleting the old cache, and repeat any run
+whose binary vanished. On macOS, `/usr/bin/rsync` (`openrsync`) rejects GNU
+flags like `--info=...` and `rsync ... | tail -1` masks failure with exit 0; use
+`ditto` or `rsync -aH` and never read a pipeline's exit code as the tool's.

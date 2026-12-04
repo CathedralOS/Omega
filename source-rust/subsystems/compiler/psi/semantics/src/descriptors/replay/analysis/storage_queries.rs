@@ -429,6 +429,46 @@ impl<'a> DescriptorAnalysis<'a> {
             .checked_storage_family(machine, state, resolution)
     }
 
+    /// Resolve the storage family lent by a view descriptor held at `location`
+    /// (such as an `ElementView` or `ByteSequence` descriptor passed to a call
+    /// or written through).
+    pub fn descriptor_backing_storage_family(
+        &mut self,
+        identity: MachineId,
+        position: DescriptorPosition,
+        location: &DescriptorLocation,
+    ) -> Result<Vec<DescriptorCallOrigin>, &'static str> {
+        self.replay
+            .prepare_states_checked(identity)
+            .map_err(|error| {
+                error
+                    .detail()
+                    .unwrap_or("descriptor backing snapshots cannot be reconstructed")
+            })?;
+        let machine = self
+            .replay
+            .machine(identity)
+            .ok_or("descriptor backing machine is absent or stale")?;
+        let state = self
+            .replay
+            .snapshots
+            .get(&identity)
+            .and_then(|entry| entry.ready())
+            .and_then(|ready| ready.state_at(&position))
+            .ok_or("descriptor backing has no reachable snapshot")?;
+        let depth = DescriptorReadDepth::at(machine, state, None);
+        let values = self
+            .replay
+            .read_with_depth(machine, state, location, &depth)
+            .ok_or("descriptor backing has no captured value")?;
+        let resolution = self
+            .replay
+            .descriptor_backing_storage(machine, state, location, &values, &depth)
+            .ok_or("descriptor backing has missing or unresolved captured storage")?;
+        self.replay
+            .checked_storage_family(machine, state, resolution)
+    }
+
     // Actions at one flow position can have different genuine prestates.
     // Their queries stay outside the position-only storage query table.
     pub fn location_at(
@@ -552,6 +592,22 @@ impl<'a> DescriptorAnalysis<'a> {
         let mut published = frame.to_vec();
         normalize_write_targets(&mut published);
         Ok(Some(published))
+    }
+
+    /// Return the internal transitive write frame without coarsening
+    /// sum-case payload paths to field-only prefixes.
+    pub(crate) fn precise_write_frame(
+        &mut self,
+        identity: MachineId,
+    ) -> Result<Option<Vec<StorageWriteTarget>>, &'static str> {
+        self.replay.prepare_precise_write_frame(identity)?;
+        Ok(self
+            .replay
+            .summaries
+            .get(&identity)
+            .and_then(Option::as_ref)
+            .and_then(|summary| summary.storage_frame.writes.as_ref())
+            .and_then(|writes| writes.as_ref().clone()))
     }
 
     pub(crate) fn direct_write_frame_dependency(

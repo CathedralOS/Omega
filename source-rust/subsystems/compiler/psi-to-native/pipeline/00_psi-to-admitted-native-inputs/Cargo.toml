@@ -4,6 +4,9 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[lib]
+path = "admit_inputs.rs"
+
 [dependencies]
 admitted-native-inputs = { path = "../../representations/admitted-native-inputs" }
 admitted-native-inputs-issuer = { path = "../../representations/admitted-native-inputs/issuer" }

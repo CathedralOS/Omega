@@ -1,3 +1,5 @@
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/nat.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
@@ -32,10 +34,21 @@ use {system}/console.omg;
 //
 // Expected exit: 70.
 
-domain [u8; 32]::Ascii requires ascii_only(self);
-domain [u8]::Ascii requires ascii_only(self);
+domain [u8; 32]::Ascii requires |bytes|::ascii_only(@self[..]);
+domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]);
 data TextBuffer requires used <= 32 { storage: [u8; 32] in Ascii; used: u64; }
-machine live(buffer: @TextBuffer) -> @[u8] in Ascii { @buffer.storage[..buffer.used] }
+machine live(buffer: @TextBuffer) -> @[u8] in Ascii
+{
+    let prefix: @[u8] = @(@buffer.storage as -Ascii)[..buffer.used];
+    prefix as +Ascii
+}
+machine write_ascii(buffer: @mutable [u8; 32] in Ascii, at: u64, byte: u8)
+requires at < 32, byte <= 127
+ensures buffer in Ascii
+{
+    (buffer as -Ascii)[at] = byte;
+}
+
 machine copy(buffer: @mutable [u8; 32] in Ascii, bytes: @[u8] in Ascii, start: u64)
 requires start <= 32, bytes.length <= 32 - start
 ensures buffer in Ascii
@@ -44,6 +57,7 @@ ensures buffer in Ascii
     machine copying(buffer: @mutable [u8; 32] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 32, index <= 32
     ensures buffer in Ascii
+    terminates by index -> |nat|::Nat::IncreasingTo(32)
     {
         transition index < bytes.length && start + index < 32 {
             true -> writing(buffer, bytes, start, index),
@@ -53,8 +67,9 @@ ensures buffer in Ascii
     machine writing(buffer: @mutable [u8; 32] in Ascii, bytes: @[u8] in Ascii, start: u64, index: u64)
     requires start <= 32, index < 32, index < bytes.length, start + index < 32
     ensures buffer in Ascii
+    terminates by index -> |nat|::Nat::IncreasingTo(32)
     {
-        buffer[start + index] = bytes[index];
+        write_ascii(buffer, start + index, (bytes as -Ascii)[index]);
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
     machine done() {}
@@ -64,9 +79,14 @@ ensures buffer in Ascii
 // Bounded so `entry1.score + entry2.score` is verifiably at most 200: Exact
 // arithmetic on nested fields carries the overflow obligation, and the `where`
 // bound discharges it by proof -- no overflow domain needed.
-domain [u8; 5]::Ascii requires ascii_only(self);
+domain [u8; 5]::Ascii requires |bytes|::ascii_only(@self[..]);
 data NameBuffer requires used <= 5 { storage: [u8; 5] in Ascii; used: u64; }
-machine name_view(name: @NameBuffer) -> @[u8] in Ascii { @name.storage[..name.used] }
+machine name_view(name: @NameBuffer) -> @[u8] in Ascii
+ensures result.length == name.used
+{
+    let prefix: @[u8] = @(@name.storage as -Ascii)[..name.used];
+    prefix as +Ascii
+}
 
 data Entry requires 0 <= score, score <= 100 {
     name: NameBuffer;
@@ -87,25 +107,25 @@ data Main {
 
 machine set_entry1(main: @mutable Main)
 {
-    main.catalog.entry1.name.storage = "Alpha";
+    main.catalog.entry1.name.storage = "Alpha" as +Ascii;
     main.catalog.entry1.name.used = 5;
     main.catalog.entry1.score = 30;
 }
 
 machine set_entry2(main: @mutable Main)
 {
-    main.catalog.entry2.name.storage = [66u8, 101u8, 116u8, 97u8, 0u8];
+    main.catalog.entry2.name.storage = [66u8, 101u8, 116u8, 97u8, 0u8] as +Ascii;
     main.catalog.entry2.name.used = 4;
     main.catalog.entry2.score = 40;
 }
 
 machine build_label(main: @mutable Main)
 {
-    copy(@mutable main.catalog.label.storage, "[", 0);
-    copy(@mutable main.catalog.label.storage, @main.catalog.entry1.name.storage[..main.catalog.entry1.name.used], 1);
-    copy(@mutable main.catalog.label.storage, "+", 1 + main.catalog.entry1.name.used);
-    copy(@mutable main.catalog.label.storage, @main.catalog.entry2.name.storage[..main.catalog.entry2.name.used], 2 + main.catalog.entry1.name.used);
-    copy(@mutable main.catalog.label.storage, "]", 2 + main.catalog.entry1.name.used + main.catalog.entry2.name.used);
+    copy(@mutable main.catalog.label.storage, "[" as +Ascii, 0);
+    copy(@mutable main.catalog.label.storage, name_view(@main.catalog.entry1.name), 1);
+    copy(@mutable main.catalog.label.storage, "+" as +Ascii, 1 + main.catalog.entry1.name.used);
+    copy(@mutable main.catalog.label.storage, name_view(@main.catalog.entry2.name), 2 + main.catalog.entry1.name.used);
+    copy(@mutable main.catalog.label.storage, "]" as +Ascii, 2 + main.catalog.entry1.name.used + main.catalog.entry2.name.used);
     main.catalog.label.used = 3 + main.catalog.entry1.name.used + main.catalog.entry2.name.used;
 }
 
@@ -113,7 +133,7 @@ machine compute_total(main: @mutable Main) {
     main.catalog.total = main.catalog.entry1.score + main.catalog.entry2.score;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("string_catalog: bounded UTF-8 fields, concatenation, and equality guards");
     set_entry1(main);
     set_entry2(main);
@@ -121,61 +141,61 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     compute_total(main);
 
     // Check entry1.name.
-    transition name_view(@main.catalog.entry1.name) == "Alpha" {
+    transition (name_view(@main.catalog.entry1.name) as -Ascii) == "Alpha" {
         true -> blocks? check_name2(main),
         _ -> blocks? bad_name1(main)
     }
 
-    machine bad_name1(main: @mutable Main) blocks? {
+    machine bad_name1(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: entry1.name did not equal Alpha (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine check_name2(main: @mutable Main) blocks? {
-        transition name_view(@main.catalog.entry2.name) == "Beta" {
+    machine check_name2(main: @mutable Main) terminates? blocks? {
+        transition (name_view(@main.catalog.entry2.name) as -Ascii) == "Beta" {
             true -> blocks? check_label(main),
             _ -> blocks? bad_name2(main)
         }
     }
 
-    machine bad_name2(main: @mutable Main) blocks? {
+    machine bad_name2(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: entry2.name did not equal Beta (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine check_label(main: @mutable Main) blocks? {
-        transition live(@main.catalog.label) == "[Alpha+Beta]" {
+    machine check_label(main: @mutable Main) terminates? blocks? {
+        transition (live(@main.catalog.label) as -Ascii) == "[Alpha+Beta]" {
             true -> blocks? check_total(main),
             _ -> blocks? bad_label(main)
         }
     }
 
-    machine bad_label(main: @mutable Main) blocks? {
+    machine bad_label(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: concatenated label was not [Alpha+Beta] (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
-    machine check_total(main: @mutable Main) blocks? {
+    machine check_total(main: @mutable Main) terminates? blocks? {
         transition main.catalog.total == 70 {
             true -> blocks? good(main),
             _ -> blocks? bad_total(main)
         }
     }
 
-    machine bad_total(main: @mutable Main) blocks? {
+    machine bad_total(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: score total was not 70 (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: names, label [Alpha+Beta], and total 70 all verified (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -184,7 +204,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

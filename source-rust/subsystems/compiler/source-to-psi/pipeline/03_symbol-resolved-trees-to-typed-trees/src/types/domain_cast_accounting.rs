@@ -160,8 +160,9 @@ pub(crate) fn call_operand_destination(
         ));
     };
     let operand = first.value;
-    let (unconstrained, _) = flatten(program, destination);
-    let (carrier, view) = match program
+    let slice_element = run[0].2.slice_element;
+    let (unconstrained, outer_constraints) = flatten(program, destination);
+    let (carrier, view, slice_constraints) = match program
         .type_reference_table
         .type_reference(unconstrained)
         .clone()
@@ -170,8 +171,48 @@ pub(crate) fn call_operand_destination(
             referee,
             access,
             lifetime,
-        } => (flatten(program, referee).0, Some((access, lifetime))),
-        _ => (unconstrained, None),
+        } if slice_element => {
+            let (slice_base, slice_constraints) = flatten(program, referee);
+            let TypeReferenceNode::Slice { element_type } = program
+                .type_reference_table
+                .type_reference(slice_base)
+                .clone()
+            else {
+                let display = program.display_type_reference_with_constraints(destination);
+                return Err(refuse(
+                    program,
+                    outermost,
+                    format!(
+                        "bracketed slice element domain cast applies only to a borrowed slice, not `{display}`"
+                    ),
+                ));
+            };
+            (
+                flatten(program, element_type).0,
+                Some((access, lifetime)),
+                slice_constraints,
+            )
+        }
+        TypeReferenceNode::Reference {
+            referee,
+            access,
+            lifetime,
+        } => (
+            flatten(program, referee).0,
+            Some((access, lifetime)),
+            Vec::new(),
+        ),
+        _ if slice_element => {
+            let display = program.display_type_reference_with_constraints(destination);
+            return Err(refuse(
+                program,
+                outermost,
+                format!(
+                    "bracketed slice element domain cast applies only to a borrowed slice, not `{display}`"
+                ),
+            ));
+        }
+        _ => (unconstrained, None, Vec::new()),
     };
     let named = named_domains(source, program, &run, carrier)?;
     let input: Vec<_> = named
@@ -186,13 +227,24 @@ pub(crate) fn call_operand_destination(
         .collect();
     let before = spell(source, program, carrier, &input)?;
     let before = if let Some((access, lifetime)) = view {
-        program
+        let referee = if slice_element {
+            let slice = program
+                .type_reference_table
+                .insert(TypeReferenceNode::Slice {
+                    element_type: before,
+                });
+            rewrap_constraints(source, program, slice, &slice_constraints)?
+        } else {
+            before
+        };
+        let reference = program
             .type_reference_table
             .insert(TypeReferenceNode::Reference {
-                referee: before,
+                referee,
                 access,
                 lifetime,
-            })
+            });
+        rewrap_constraints(source, program, reference, &outer_constraints)?
     } else {
         before
     };
@@ -574,16 +626,31 @@ fn operand_type(
     // A borrow of a declared place or value carries that target's type under
     // the borrow's access mode even when no surrounding destination pre-typed
     // the borrow expression itself (domains.md, "Mutable views").
-    if let ExpressionNode::Borrow(borrow) = *program.expression_table.expression(operand)
-        && let Some(referee) = owner.and_then(|owner| declared_type(program, owner, borrow.target))
-    {
-        return Ok(program
-            .type_reference_table
-            .insert(TypeReferenceNode::Reference {
-                referee,
-                access: borrow.access,
-                lifetime: None,
-            }));
+    // A borrowed range over an array or slice (`@arr[0..2]`, `@mutable arr[0..2]`,
+    // or bare `arr[0..2]`) forms a borrowed slice of its element type.
+    if let ExpressionNode::Borrow(borrow) = *program.expression_table.expression(operand) {
+        if let Some(referee) = owner.and_then(|owner| declared_type(program, owner, borrow.target))
+        {
+            return Ok(program
+                .type_reference_table
+                .insert(TypeReferenceNode::Reference {
+                    referee,
+                    access: borrow.access,
+                    lifetime: None,
+                }));
+        }
+        if let Some(slice) = borrowed_range_slice_type(program, owner, borrow.target, borrow.access)
+        {
+            return Ok(slice);
+        }
+    }
+    if let Some(slice) = borrowed_range_slice_type(
+        program,
+        owner,
+        operand,
+        language_core::ReferenceAccess::Shared,
+    ) {
+        return Ok(slice);
     }
     // A quoted literal is a shared view of its bytes in no domain
     // (domains.md, "Byte containers and encoding domains": "Quoted literals
@@ -660,6 +727,46 @@ fn operand_type(
         ),
     )
     .into())
+}
+
+fn borrowed_range_slice_type(
+    program: &mut TypedTrees,
+    owner: Option<SymbolHandle>,
+    target: ExpressionHandle,
+    access: language_core::ReferenceAccess,
+) -> Option<TypeReferenceHandle> {
+    let ExpressionNode::Indexed(indexed) = *program.expression_table.expression(target) else {
+        return None;
+    };
+    if !matches!(
+        program.expression_table.expression(indexed.index),
+        ExpressionNode::Range(_)
+    ) {
+        return None;
+    }
+    let collection = declared_type(program, owner?, indexed.collection)?;
+    let (base, _) = flatten(program, collection);
+    let inner = match program.type_reference_table.type_reference(base) {
+        TypeReferenceNode::Reference { referee, .. } => flatten(program, *referee).0,
+        _ => base,
+    };
+    let element_type = match *program.type_reference_table.type_reference(inner) {
+        TypeReferenceNode::FixedArray { element_type, .. }
+        | TypeReferenceNode::Slice { element_type } => element_type,
+        _ => return None,
+    };
+    let slice = program
+        .type_reference_table
+        .insert(TypeReferenceNode::Slice { element_type });
+    Some(
+        program
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: slice,
+                access,
+                lifetime: None,
+            }),
+    )
 }
 
 /* What the operand's type carries: its own constraints and each one's ancestors. */
@@ -915,21 +1022,70 @@ fn account_run(
     // domains.md, "Mutable views": "A cast applies to a reference by
     // accounting for the domains displayed on its referent, with the same
     // syntax ... The cast preserves the referent, lifetime and access mode".
-    // Account for the referent's domains while retaining the complete loan.
-    // Lowering and checking still owe every removed domain at handback.
-    let view = match program.type_reference_table.type_reference(operand_type) {
+    // domains.md, "Slice element domain casts": "On a borrowed slice,
+    // brackets around the domain entries select the immediate element type."
+    // Account for the selected level's domains while retaining the complete
+    // loan and any slice-level qualifications.
+    let slice_element = run[0].2.slice_element;
+    let operand_display = program.display_type_reference_with_constraints(operand_type);
+    let (unconstrained_outer, outer_constraints) = if slice_element {
+        flatten(program, operand_type)
+    } else {
+        (operand_type, Vec::new())
+    };
+    let (view, slice_constraints, accounted) = match program
+        .type_reference_table
+        .type_reference(unconstrained_outer)
+        .clone()
+    {
         TypeReferenceNode::Reference {
             referee,
             access,
             lifetime,
-        } => Some((*referee, *access, lifetime.clone())),
-        _ => None,
+        } if slice_element => {
+            let (slice_base, slice_constraints) = flatten(program, referee);
+            let TypeReferenceNode::Slice { element_type } = program
+                .type_reference_table
+                .type_reference(slice_base)
+                .clone()
+            else {
+                return Err(refuse(
+                    program,
+                    outermost,
+                    format!(
+                        "bracketed slice element domain cast applies only to a borrowed slice, not `{operand_display}`"
+                    ),
+                )
+                .into());
+            };
+            (
+                Some((unconstrained_outer, access, lifetime)),
+                slice_constraints,
+                element_type,
+            )
+        }
+        TypeReferenceNode::Reference {
+            referee,
+            access,
+            lifetime,
+        } => (
+            Some((unconstrained_outer, access, lifetime)),
+            Vec::new(),
+            referee,
+        ),
+        _ if slice_element => {
+            return Err(refuse(
+                program,
+                outermost,
+                format!(
+                    "bracketed slice element domain cast applies only to a borrowed slice, not `{operand_display}`"
+                ),
+            )
+            .into());
+        }
+        _ => (None, Vec::new(), operand_type),
     };
-    let accounted = view
-        .as_ref()
-        .map_or(operand_type, |(referee, _, _)| *referee);
     let (carrier, constraints) = flatten(program, accounted);
-    let operand_display = program.display_type_reference_with_constraints(operand_type);
     let members = carried(program, carrier, &constraints)?;
     let named = named_domains(source, program, run, carrier)?;
 
@@ -1052,11 +1208,23 @@ fn account_run(
         let after = spell(source, program, carrier, &running)?;
         // A view's entry carries the same reference to each referent type.
         let (before, after) = match &view {
-            Some((_, access, lifetime)) => {
-                let mut lent = |referee| {
+            Some((ref_occurrence, access, lifetime)) => {
+                let mut lent = |inner| -> Result<TypeReferenceHandle, Diagnostic> {
+                    let referee = if slice_element {
+                        let slice = program
+                            .type_reference_table
+                            .insert(TypeReferenceNode::Slice {
+                                element_type: inner,
+                            });
+                        rewrap_constraints(source, program, slice, &slice_constraints)?
+                    } else {
+                        inner
+                    };
                     // Changing the displayed domains does not move a named
                     // lifetime into the caller's declaration.
-                    let occurrence = program.type_reference_table.fresh_occurrence(operand_type);
+                    let occurrence = program
+                        .type_reference_table
+                        .fresh_occurrence(*ref_occurrence);
                     program.type_reference_table.substitute_node(
                         occurrence,
                         TypeReferenceNode::Reference {
@@ -1065,9 +1233,9 @@ fn account_run(
                             lifetime: lifetime.clone(),
                         },
                     );
-                    occurrence
+                    rewrap_constraints(source, program, occurrence, &outer_constraints)
                 };
-                (lent(before), lent(after))
+                (lent(before)?, lent(after)?)
             }
             None => (before, after),
         };
@@ -1128,4 +1296,26 @@ fn spell(
         });
     normalize_domain_constraints_for_type(source, program, reference)?;
     Ok(reference)
+}
+
+fn rewrap_constraints(
+    source: &crate::source_resolved::SymbolResolvedTrees,
+    program: &mut TypedTrees,
+    base_type: TypeReferenceHandle,
+    constraints: &[TypeConstraintNode],
+) -> Result<TypeReferenceHandle, Diagnostic> {
+    if constraints.is_empty() {
+        return Ok(base_type);
+    }
+    let span = program
+        .type_reference_table
+        .insert_constraints(constraints.to_vec());
+    let constrained = program
+        .type_reference_table
+        .insert(TypeReferenceNode::Constrained {
+            base_type,
+            constraints: span,
+        });
+    normalize_domain_constraints_for_type(source, program, constrained)?;
+    Ok(constrained)
 }

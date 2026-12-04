@@ -96,25 +96,54 @@ pub(crate) fn validate_packed_float(
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<(), CodecError> {
+    use terminal_semantics::PackedFloatRole;
     let Some(result) = operation.result.structural() else {
         return malformed("packed float operation has no structural result");
     };
     let types = module.types.structural_types.iter();
+    let result_valid = match &operation.kind {
+        OperationKind::PackedFloatBinary { operation, .. } => {
+            terminal_semantics::packed_float_binary_operand_type(
+                types.clone(),
+                result.structural_type,
+                *operation,
+                PackedFloatRole::Result,
+            )
+            .is_some()
+        }
+        OperationKind::PackedFloatTernary { operation, .. } => {
+            terminal_semantics::packed_float_ternary_operand_type(
+                types.clone(),
+                result.structural_type,
+                *operation,
+                PackedFloatRole::Result,
+            )
+            .is_some()
+        }
+        _ => unreachable!("dispatched packed float operation"),
+    };
     if !result.is_unrestricted_plain()
         || !result.qualification_establishments.is_empty()
         || !result.additional_input_qualifications.is_empty()
-        || terminal_semantics::packed_float_array_type(types.clone(), result.structural_type)
-            .is_none()
+        || !result_valid
         || !super::super::is_op_result_place(machine, operation, result)
     {
-        return malformed("packed float operation requires a plain [f32; 4] result");
+        return malformed("packed float operation requires a plain f32 result array");
     }
-    let operands: Vec<&terminal_psi::StructuralArgument> = match &operation.kind {
-        OperationKind::PackedFloatBinary { left, right, .. } => vec![left, right],
-        OperationKind::PackedFloatTernary { a, b, c, .. } => vec![a, b, c],
+    let operands: Vec<(&terminal_psi::StructuralArgument, PackedFloatRole)> = match &operation.kind
+    {
+        OperationKind::PackedFloatBinary { left, right, .. } => vec![
+            (left, PackedFloatRole::FirstInput),
+            (right, PackedFloatRole::SecondInput),
+        ],
+        OperationKind::PackedFloatTernary { a, b, c, .. } => vec![
+            (a, PackedFloatRole::FirstInput),
+            (b, PackedFloatRole::SecondInput),
+            (c, PackedFloatRole::ThirdInput),
+        ],
         _ => unreachable!("dispatched packed float operation"),
     };
-    for operand in operands {
+    for (operand, role) in operands {
         let Some(root) = super::super::structural_place_type(machine, operand.place) else {
             return malformed("packed float operand references an unknown place");
         };
@@ -131,9 +160,29 @@ pub(crate) fn validate_packed_float(
                 return malformed("packed float operand has no storage authority");
             };
         let input_type = super::super::validate_structural_path(module, root, &operand.path)?;
+        let operand_valid = match &operation.kind {
+            OperationKind::PackedFloatBinary { operation, .. } => {
+                terminal_semantics::packed_float_binary_operand_type(
+                    types.clone(),
+                    input_type,
+                    *operation,
+                    role,
+                )
+                .is_some()
+            }
+            OperationKind::PackedFloatTernary { operation, .. } => {
+                terminal_semantics::packed_float_ternary_operand_type(
+                    types.clone(),
+                    input_type,
+                    *operation,
+                    role,
+                )
+                .is_some()
+            }
+            _ => unreachable!("dispatched packed float operation"),
+        };
         if operand.access != StructuralAccess::SharedBorrow
-            || input_type != result.structural_type
-            || terminal_semantics::packed_float_array_type(types.clone(), input_type).is_none()
+            || !operand_valid
             || !terminal_semantics::reference_source_projection_accessible(
                 types.clone(),
                 root,
@@ -143,7 +192,7 @@ pub(crate) fn validate_packed_float(
                 StructuralAccess::SharedBorrow,
             )
         {
-            return malformed("packed float operands must borrow readable [f32; 4] arrays");
+            return malformed("packed float operands must borrow readable arrays of the expected shape");
         }
     }
     Ok(())
@@ -281,6 +330,7 @@ pub(crate) fn validate_establish_structural_case(
     let (common, cases) = match &declaration.shape {
         StructuralTypeShape::Sum { cases } => (&[][..], cases),
         StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. }
             if fields.iter().all(|field| {
                 matches!(field.field_type, StructuralFieldType::Erased { .. })
                     || !field.relevance.is_erased()
@@ -478,6 +528,10 @@ fn validate_constructor_field(
     field_type: &StructuralFieldType,
 ) -> Result<(), CodecError> {
     match (&field.value, field_type) {
+        (RecordFieldValue::Uninitialized, _) => {}
+        (RecordFieldValue::PendingScalar { .. }, ty)
+            if ty.scalar_type().is_some() && !scalar_field_requires_initialization_evidence(ty) => {
+        }
         (
             RecordFieldValue::Scalar {
                 range_obligation, ..

@@ -63,6 +63,7 @@ ArmInspectTarget satisfies SelectedInspectTarget {
 }
 
 machine observe_player(main: @mutable Main)
+crashes? Trap
 requires
     main.player in Player::Alive
 {

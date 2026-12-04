@@ -1,7 +1,9 @@
+use cpu_topology.omg as cpu_topology;
 use thread.omg as thread;
 use wait_wake.omg as sys_wait;
 use worker_pool_state.omg as pool_state;
 use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/filesystem_authority.omg as filesystem;
 
 // Portable fixed-size lock-free WorkerPool coordinator API.
 //
@@ -30,23 +32,91 @@ crashes? Trap crashes? Abort {
     }
 }
 
+public machine physical_concurrency() -> u64
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
+crashes? Trap crashes? Abort {
+    let raw: u64 = |cpu_topology|::physical_core_count();
+    transition raw == 0u64 {
+        true -> 1u64,
+        false -> clamp_max(raw)
+    }
+
+    machine clamp_max(n: u64) -> u64 reaches none {
+        transition n > 64u64 {
+            true -> 64u64,
+            false -> n
+        }
+    }
+}
+
 public machine initialize(pool: @mutable |pool_state|::WorkerPoolState) reaches none {
     pool.next_worker_id.store(0u64, Publish);
     pool.epoch.store(0u64, Publish);
-    pool.next_ticket.store(0u64, Publish);
     pool.ticket_limit.store(0u64, Publish);
-    pool.active_workers.store(0u64, Publish);
     pool.shutdown.store(0u64, Publish);
     pool.task_kind.store(0u64, Publish);
     pool.task_arg.store(0u64, Publish);
-    pool.shared_accumulator.store(0u64, Publish);
     pool.started_workers.store(0u64, Publish);
-    pool.hdr_pad0 = 0u64;
-    pool.hdr_pad1 = 0u64;
-    pool.hdr_pad2 = 0u64;
-    pool.hdr_pad3 = 0u64;
-    pool.hdr_pad4 = 0u64;
-    pool.hdr_pad5 = 0u64;
+    pool.cfg_pad0 = 0u64;
+    pool.cfg_pad1 = 0u64;
+    pool.cfg_pad2 = 0u64;
+    pool.cfg_pad3 = 0u64;
+    pool.cfg_pad4 = 0u64;
+    pool.cfg_pad5 = 0u64;
+    pool.cfg_pad6 = 0u64;
+    pool.cfg_pad7 = 0u64;
+    pool.cfg_pad8 = 0u64;
+
+    pool.next_ticket.store(0u64, Publish);
+    pool.ticket_pad0 = 0u64;
+    pool.ticket_pad1 = 0u64;
+    pool.ticket_pad2 = 0u64;
+    pool.ticket_pad3 = 0u64;
+    pool.ticket_pad4 = 0u64;
+    pool.ticket_pad5 = 0u64;
+    pool.ticket_pad6 = 0u64;
+    pool.ticket_pad7 = 0u64;
+    pool.ticket_pad8 = 0u64;
+    pool.ticket_pad9 = 0u64;
+    pool.ticket_pad10 = 0u64;
+    pool.ticket_pad11 = 0u64;
+    pool.ticket_pad12 = 0u64;
+    pool.ticket_pad13 = 0u64;
+    pool.ticket_pad14 = 0u64;
+
+    pool.active_workers.store(0u64, Publish);
+    pool.active_pad0 = 0u64;
+    pool.active_pad1 = 0u64;
+    pool.active_pad2 = 0u64;
+    pool.active_pad3 = 0u64;
+    pool.active_pad4 = 0u64;
+    pool.active_pad5 = 0u64;
+    pool.active_pad6 = 0u64;
+    pool.active_pad7 = 0u64;
+    pool.active_pad8 = 0u64;
+    pool.active_pad9 = 0u64;
+    pool.active_pad10 = 0u64;
+    pool.active_pad11 = 0u64;
+    pool.active_pad12 = 0u64;
+    pool.active_pad13 = 0u64;
+    pool.active_pad14 = 0u64;
+
+    pool.shared_accumulator.store(0u64, Publish);
+    pool.accum_pad0 = 0u64;
+    pool.accum_pad1 = 0u64;
+    pool.accum_pad2 = 0u64;
+    pool.accum_pad3 = 0u64;
+    pool.accum_pad4 = 0u64;
+    pool.accum_pad5 = 0u64;
+    pool.accum_pad6 = 0u64;
+    pool.accum_pad7 = 0u64;
+    pool.accum_pad8 = 0u64;
+    pool.accum_pad9 = 0u64;
+    pool.accum_pad10 = 0u64;
+    pool.accum_pad11 = 0u64;
+    pool.accum_pad12 = 0u64;
+    pool.accum_pad13 = 0u64;
+    pool.accum_pad14 = 0u64;
     init_slots(pool, 0u64, 64u64);
 
     machine init_slots(pool: @mutable |pool_state|::WorkerPoolState, index: u64, remaining: u64)
@@ -72,6 +142,14 @@ public machine initialize(pool: @mutable |pool_state|::WorkerPoolState) reaches 
         slot.pad2 = 0u64;
         slot.pad3 = 0u64;
         slot.pad4 = 0u64;
+        slot.pad5 = 0u64;
+        slot.pad6 = 0u64;
+        slot.pad7 = 0u64;
+        slot.pad8 = 0u64;
+        slot.pad9 = 0u64;
+        slot.pad10 = 0u64;
+        slot.pad11 = 0u64;
+        slot.pad12 = 0u64;
         init_slots(pool, index + 1u64, remaining - 1u64)
     }
 

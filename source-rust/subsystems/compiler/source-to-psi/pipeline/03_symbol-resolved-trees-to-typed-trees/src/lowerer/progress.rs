@@ -130,35 +130,61 @@ pub(crate) fn normalize_machine_progress_premises(
     Ok(())
 }
 
-pub(crate) fn settle_machine_ranking_default(
-    program: &typed::TypedTrees,
-    symbols: &crate::source_symbols::SymbolTable,
-    machine: &mut typed::machine::Machine,
+/// A computed subject has the selected expression's result carrier. Settle
+/// omitted views after calls, casts and projections have their typed results.
+pub(crate) fn settle_machine_ranking_defaults(
+    program: &mut typed::TypedTrees,
+    cohort: &super::TypingCohort<'_>,
 ) {
-    if let Some(view) = pending_ranking_default(program, symbols, machine)
-        && let Some(witness) = &mut machine.termination_plan.implementation_witness
-    {
+    use source_declarations::RankingViewSelection;
+    let appended = cohort.typed_machines..program.machines().len();
+    let completed = cohort.completed_machines.iter().filter_map(|symbol| {
+        program
+            .machine_position_by_symbol(*symbol)
+            .filter(|ordinal| *ordinal < cohort.typed_machines)
+    });
+    let defaults = appended
+        .chain(completed)
+        .filter_map(|ordinal| {
+            let machine = program.machines().at(ordinal);
+            let witness = machine.termination_plan.implementation_witness.as_ref()?;
+            if witness.ranking_view != semantic_vocabulary::RankingViewId::NULL
+                || !witness.view_path.is_empty()
+                || !witness.view_arguments.is_empty()
+            {
+                return None;
+            }
+            let position = program
+                .ranking_expression_custody
+                .positions_owned_by(machine.symbol)
+                .next()?;
+            let custody = &program.ranking_expression_custody[position];
+            if custody.view != RankingViewSelection::Unresolved {
+                return None;
+            }
+            Some((ordinal, position, canonical_subject_view(program, custody)?))
+        })
+        .collect::<Vec<_>>();
+    for (ordinal, position, view) in defaults {
+        let witness = program
+            .machine_mut(ordinal)
+            .termination_plan
+            .implementation_witness
+            .as_mut()
+            .expect("the authored ranking witness was present");
         witness.ranking_view = view;
         witness.view_path = view.canonical_path().unwrap_or_default().to_string();
+        program.ranking_expression_custody[position].view =
+            RankingViewSelection::CanonicalDefault(view);
     }
 }
 
-fn pending_ranking_default(
+fn canonical_subject_view(
     program: &typed::TypedTrees,
-    symbols: &crate::source_symbols::SymbolTable,
-    machine: &typed::machine::Machine,
+    custody: &typed::ranking::RankingExpressionCustody,
 ) -> Option<semantic_vocabulary::RankingViewId> {
     use semantic_vocabulary::RankingViewId;
     use typed::types::TypeReferenceNode;
-
-    let witness = machine.termination_plan.implementation_witness.as_ref()?;
-    if witness.ranking_view != RankingViewId::NULL
-        || !witness.view_path.is_empty()
-        || !witness.view_arguments.is_empty()
-    {
-        return None;
-    }
-    let custody = program.ranking_expression_custody_for(machine.symbol)?;
     // A tuple of subjects is not a carrier, so it declares no default
     // (termination.md, "Ranking"). Bounded distance and a lexicographic
     // product both rank a pair; the author names the one they mean.
@@ -179,9 +205,9 @@ fn pending_ranking_default(
     {
         return Some(RankingViewId::NAT_DESCENDING);
     }
-    let entry = program.machine_states(machine).first()?;
     let mut reference =
-        ranking_subject_type(program, machine, program.state_parameters(entry), subject)?;
+        crate::types::typing_queries::declared_expression_type(program, custody.machine, subject)?;
+    let symbols = &program.symbols;
     let types = &program.type_reference_table;
     // The table bounds malformed cycles without imposing an arbitrary
     // nesting limit on valid reference/qualification shells.
@@ -214,62 +240,6 @@ fn pending_ranking_default(
         }
     }
     None
-}
-
-fn ranking_subject_type(
-    program: &typed::TypedTrees,
-    machine: &typed::machine::Machine,
-    parameters: arena::RootRows<'_, typed::signature::StateParameter>,
-    expression: typed::expression::ExpressionHandle,
-) -> Option<typed::types::TypeReferenceHandle> {
-    match program.expression_table.expression(expression) {
-        typed::expression::ExpressionNode::Name(path) => {
-            if !path.symbol.is_valid() || path.head_symbol != path.symbol {
-                return None;
-            }
-            parameters
-                .iter()
-                .find(|parameter| parameter.symbol == path.symbol)
-                .map(|parameter| parameter.type_reference)
-                .or_else(|| {
-                    let parameter = program
-                        .machine_type_parameters(machine)
-                        .iter()
-                        .find(|parameter| parameter.symbol == path.symbol)?;
-                    match parameter.kind {
-                        typed::data::TypeParameterKind::Value { type_reference }
-                        | typed::data::TypeParameterKind::Const { type_reference } => {
-                            Some(type_reference)
-                        }
-                        _ => None,
-                    }
-                })
-        }
-        typed::expression::ExpressionNode::Member(member) if member.case_variant.is_none() => {
-            let receiver_type =
-                ranking_subject_type(program, machine, parameters, member.receiver)?;
-            let (data, substitution) = replay_subject_position(program, receiver_type, &[])?;
-            let field = if member.selection.field_symbol().is_valid() {
-                declared_field_with_symbol(program, data, member.selection.field_symbol())?
-            } else {
-                program.data_members(data).iter().find_map(|item| {
-                    let field = item.as_field()?;
-                    (field.name.as_str() == member.member.as_str()).then_some(field)
-                })?
-            };
-            let mut field_type = field.type_reference;
-            if let typed::types::TypeReferenceNode::Named { symbol, .. } =
-                program.type_reference_table.type_reference(field_type)
-                && let Some((_, argument)) = substitution
-                    .iter()
-                    .find(|(parameter, _)| parameter == symbol)
-            {
-                field_type = *argument;
-            }
-            Some(field_type)
-        }
-        _ => None,
-    }
 }
 
 fn inherited_guarantee(

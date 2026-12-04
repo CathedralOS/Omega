@@ -146,11 +146,19 @@ pub(crate) fn produce(
                             "a Build selection changed its exact protocol requirement",
                         ));
                     }
-                    if matches!(
-                        selection.operation,
-                        SelectionProtocolOperation::DescribeParameter
-                            | SelectionProtocolOperation::DescribeField
-                    ) {
+                    let query = match selection.operation {
+                        SelectionProtocolOperation::DescribeParameter => {
+                            Some(TerminalBuildQueryOperation::Parameter)
+                        }
+                        SelectionProtocolOperation::DescribeField => {
+                            Some(TerminalBuildQueryOperation::Field)
+                        }
+                        SelectionProtocolOperation::DescribeCase => {
+                            Some(TerminalBuildQueryOperation::Case)
+                        }
+                        _ => None,
+                    };
+                    if let Some(action) = query {
                         let BuildSelectionRequest::Declaration(request) = &selection.request else {
                             return Err(refused("a declaration query lost its selected operand"));
                         };
@@ -179,21 +187,23 @@ pub(crate) fn produce(
                         };
                         let result_shape =
                             collect_shape(module, result.structural_type, &mut shapes)?;
+                        let selecting = *elaboration
+                            .machines
+                            .get(designated.selecting)
+                            .ok_or_else(|| {
+                                refused("a declaration query lost its selecting machine")
+                            })?;
                         companions.queries.push(TerminalBuildQueryCall {
                             site,
-                            action: if operation == SelectionProtocolOperation::DescribeParameter {
-                                TerminalBuildQueryOperation::Parameter
-                            } else {
-                                TerminalBuildQueryOperation::Field
-                            },
+                            action,
                             occurrence: request.source_span,
                             request: Some(Arc::clone(request)),
-                            selecting_machine: Some(authored_span(
+                            selecting_machine: Some(authored_span(source, selecting)?),
+                            static_environment: applied_environment(
                                 source,
-                                *elaboration.machines.get(designated.selecting).ok_or_else(
-                                    || refused("a declaration query lost its selecting machine"),
-                                )?,
-                            )?),
+                                selecting,
+                                &request.operands,
+                            )?,
                             result_shape: Some(result_shape),
                         });
                         continue;
@@ -266,6 +276,7 @@ pub(crate) fn produce(
                         occurrence,
                         request: None,
                         selecting_machine: None,
+                        static_environment: None,
                         result_shape: None,
                     };
                     companions.queries.push(row);
@@ -474,16 +485,7 @@ fn binding(
     } else {
         None
     };
-    let static_environment = if request
-        .designated_operands()
-        .iter()
-        .any(|operand| operand.application.is_some())
-    {
-        crate::source_state::product_operand::capture_static_environment(source, selecting)
-            .map_err(refused)?
-    } else {
-        None
-    };
+    let static_environment = applied_environment(source, selecting, request.designated_operands())?;
     let operand = match action {
         TerminalBuildBindingOperation::BindNative => {
             Some(TerminalBuildBindingOperand::NativeLocator(native_locator(
@@ -517,6 +519,24 @@ fn binding(
     })
 }
 
+/// An applied operand in a generic Build helper needs the arguments of the
+/// call that executed it. Both a description and a binding use those arguments.
+fn applied_environment(
+    source: &TypedTrees,
+    selecting: SymbolHandle,
+    operands: &[crate::declaration_selection::ProductDeclarationOperand],
+) -> Result<
+    Option<Arc<crate::declaration_selection::product_operands::ProductStaticEnvironment>>,
+    Diagnostic,
+> {
+    if operands.iter().any(|operand| operand.application.is_some()) {
+        crate::source_state::product_operand::capture_static_environment(source, selecting)
+            .map_err(refused)
+    } else {
+        Ok(None)
+    }
+}
+
 fn authored_span(
     source: &TypedTrees,
     machine: SymbolHandle,
@@ -536,7 +556,7 @@ fn protocol_action(
     use SelectionProtocolOperation as Protocol;
     use TerminalBuildBindingOperation as Action;
     Ok(match operation {
-        Protocol::DescribeParameter | Protocol::DescribeField => {
+        Protocol::DescribeParameter | Protocol::DescribeField | Protocol::DescribeCase => {
             return Err(refused("a description query cannot mutate Build bindings"));
         }
         Protocol::AwaitProvider => Action::AwaitProvider,

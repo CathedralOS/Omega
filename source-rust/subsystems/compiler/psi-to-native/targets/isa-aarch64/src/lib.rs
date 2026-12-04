@@ -114,6 +114,7 @@ pub use register_model::{
 pub use register_model::{
     aarch64_aapcs64_mixed_unit_call_keys, aarch64_darwin_mixed_unit_call_keys,
 };
+#[path = "selected_form_encoding/selected_form_encoding.rs"]
 mod selected_form_encoding;
 pub use floating_control::{
     encode_restore_fpcr_from_sp_displacement, encode_save_fpcr_to_sp_displacement,

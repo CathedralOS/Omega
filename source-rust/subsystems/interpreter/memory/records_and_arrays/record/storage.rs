@@ -243,6 +243,7 @@ pub(crate) struct ConstructorStorage {
         crate::storage::byte_sequences::binding::ByteSequenceBinding,
     >,
     references: RuntimeRows<StructuralRuntimePlace, crate::storage::reference::ReferenceReferent>,
+    required_resident_references: RuntimeRows<StructuralRuntimePlace, ()>,
     primitives: crate::storage::scalar_storage::ScalarStorageRows<StructuralRuntimePlace>,
     byte_arrays: RuntimeRows<
         StructuralRuntimePlace,
@@ -375,6 +376,17 @@ macro_rules! for_constructor_tables {
             (package_owner_storage, package_owner_storage),
         )
     };
+    (@replace $storage:expr, $incoming:expr, $root:expr; $(($($l:ident).+, $($r:ident).+),)*) => {{
+        $( $storage.$($l).+.validate_append(&$incoming.$($l).+)?; )*
+        $(
+            let replaced: Vec<_> = crate::storage::structural_storage::cells(&$storage.$($l).+, $root)
+                .map(|(key, _)| key.clone()).collect();
+            for key in replaced {
+                $storage.$($l).+.remove(&key);
+            }
+            $storage.$($l).+.append(&mut $incoming.$($l).+)?;
+        )*
+    }};
     (@measure $self:expr, $custody:expr; $(($($l:ident).+, $($r:ident).+),)*) => {{
         $( $custody.add_cells($self.$($l).+.len())?; )*
     }};
@@ -387,8 +399,16 @@ macro_rules! for_constructor_tables {
 }
 
 impl ConstructorStorage {
+    pub(crate) fn bind_overlay_subtree(
+        &mut self,
+        execution: &TerminalExecution,
+        root: &TerminalStructuralValue,
+    ) -> Result<(), TerminalInterpretError> {
+        self.scalars.bind_overlay_subtree(execution, root)
+    }
+
     pub(crate) fn publish_construction(
-        self,
+        mut self,
         execution: &mut TerminalExecution<'_>,
         result: &terminal_psi::StructuralOperationResult,
         value: TerminalStructuralValue,
@@ -399,6 +419,7 @@ impl ConstructorStorage {
         mut frontier: std::collections::BTreeSet<terminal_psi::StructuralAffineDiscard>,
         consumed: &[terminal_psi::StructuralArgument],
     ) -> Result<(), TerminalInterpretError> {
+        self.bind_overlay_subtree(execution, &value)?;
         let claims = execution.stage_constructor_claims(
             super::ResultClaimOrigin::Construction,
             result,
@@ -406,6 +427,28 @@ impl ConstructorStorage {
             &mut frontier,
             &|current| self.case_at_projection(execution, &value, &current.path),
         )?;
+        if result.multiplicity == terminal_psi::StructuralMultiplicity::Affine
+            && let Some(constructor) = execution
+                .program
+                .machine(execution.current_machine)?
+                .producing_operation(result.place)
+                .ok_or(malformed())?
+                .0
+                .kind
+                .constructor_fields()
+        {
+            crate::engine::custody::exclude_uninitialized_fields(
+                &execution.structural_types(),
+                &mut frontier,
+                &terminal_psi::StructuralAffineDiscard {
+                    place: result.place,
+                    path: vec![],
+                    structural_type: result.structural_type,
+                },
+                constructor,
+                &|current| self.case_at_projection(execution, &value, &current.path),
+            )?;
+        }
         let retirement = execution.prepare_constructor_operands(frontier, consumed, claims)?;
         self.publish(execution)?;
         execution.structural_values.insert(result.place, value)?;
@@ -478,6 +521,7 @@ impl ConstructorStorage {
             views: RuntimeRows::new(account),
             byte_descriptors: RuntimeRows::new(account),
             references: RuntimeRows::new(account),
+            required_resident_references: RuntimeRows::new(account),
             primitives: crate::storage::scalar_storage::ScalarStorageRows::new(account),
             byte_arrays: RuntimeRows::new(account),
             array_initialization:
@@ -493,9 +537,46 @@ impl ConstructorStorage {
         execution: &TerminalExecution<'_>,
         retained: &super::owned_value::StagedOwnedValue,
         destination: &StructuralRuntimePlace,
-        mut decoded: ConstructorStorage,
+        decoded: ConstructorStorage,
     ) -> Result<(), TerminalInterpretError> {
-        let original = &retained.storage;
+        self.stage_resident_part(
+            execution,
+            &retained.storage,
+            &retained.value,
+            destination,
+            decoded,
+            true,
+        )
+    }
+
+    /// A decoded pointer slot has a location but cannot establish its own referent.
+    pub(crate) fn require_resident_reference(
+        &mut self,
+        home: StructuralRuntimePlace,
+    ) -> Result<(), TerminalInterpretError> {
+        self.required_resident_references.insert_vacant(home, ())?;
+        Ok(())
+    }
+
+    pub(crate) fn replace_resident_part(
+        &mut self,
+        root: &StructuralRuntimePlace,
+        mut incoming: ConstructorStorage,
+    ) -> Result<(), TerminalInterpretError> {
+        for_constructor_tables!(@fields @replace self, incoming, root);
+        Ok(())
+    }
+
+    pub(crate) fn stage_resident_part(
+        &mut self,
+        execution: &TerminalExecution<'_>,
+        original: &ConstructorStorage,
+        selected: &TerminalStructuralValue,
+        destination: &StructuralRuntimePlace,
+        mut decoded: ConstructorStorage,
+        transfers_custody: bool,
+    ) -> Result<(), TerminalInterpretError> {
+        use crate::storage::structural_storage::cells;
         if !original.owner_writes.is_empty() {
             return Err(
                 crate::boundary::errors::TerminalInterpretError::UnsupportedSemanticVariant(
@@ -503,21 +584,48 @@ impl ConstructorStorage {
                 ),
             );
         }
-        let source = StructuralRuntimePlace::from(&retained.value);
+        let source = StructuralRuntimePlace::from(selected);
         let relocate = |home: &StructuralRuntimePlace| {
             relocate_place(&source, destination, home).ok_or_else(malformed)
         };
-        for (home, referent) in &original.references {
+        for (home, referent) in cells(&original.references, &source) {
+            if !transfers_custody {
+                let ty = crate::engine::custody::resolve_structural_path_type(
+                    &execution.structural_types(),
+                    selected.structural_type,
+                    &home.path[source.path.len()..],
+                )?;
+                if !matches!(
+                    execution.structural_declaration(ty)?.shape,
+                    StructuralTypeShape::Reference {
+                        access: terminal_psi::StructuralAccess::SharedBorrow,
+                        ..
+                    }
+                ) {
+                    return Err(TerminalInterpretError::ClaimTransferMismatch);
+                }
+            }
             self.references.insert(relocate(home)?, referent.clone())?;
         }
-        for (home, ty) in &original.package_owner_storage {
+        if decoded
+            .required_resident_references
+            .keys()
+            .any(|home| !self.references.contains_key(home))
+        {
+            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                "resident pointer slot has no retained reference",
+            ));
+        }
+        for (home, ty) in cells(&original.package_owner_storage, &source) {
             self.package_owner_storage.insert(relocate(home)?, *ty)?;
         }
-        for (home, root) in &original.original_roots {
-            self.original_roots.insert(relocate(home)?, *root)?;
+        if transfers_custody {
+            for (home, root) in cells(&original.original_roots, &source) {
+                self.original_roots.insert(relocate(home)?, *root)?;
+            }
         }
-        for (home, binding) in &original.provider_descriptors {
-            if !execution.provider_storage.binding_is_live(*binding) {
+        for (home, binding) in cells(&original.provider_descriptors, &source) {
+            if !transfers_custody || !execution.provider_storage.binding_is_live(*binding) {
                 return Err(
                     crate::boundary::errors::TerminalInterpretError::ContentTransformationMismatch(
                         "retained value lost its provider allocation",
@@ -527,26 +635,45 @@ impl ConstructorStorage {
             self.provider_descriptors
                 .insert(relocate(home)?, *binding)?;
         }
-        for (home, binding) in &original.activation_descriptors {
+        for (home, binding) in cells(&original.activation_descriptors, &source) {
+            if !transfers_custody {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
             let target = relocate(home)?;
             let descriptor =
                 relocate_descriptor_home(binding.descriptor_home().ok_or(malformed())?, &target);
             self.activation_descriptors
                 .insert(target, binding.clone().with_descriptor_home(descriptor))?;
         }
-        for (home, profile) in &original.completed_profiles {
+        for (home, profile) in cells(&original.completed_profiles, &source) {
             self.completed_profiles
                 .insert(relocate(home)?, profile.clone())?;
         }
-        for (home, payload) in &original.host_atoms {
+        for (home, payload) in cells(&original.host_atoms, &source) {
+            if !transfers_custody
+                && matches!(
+                    payload,
+                    crate::storage::structural_storage::HostStructuralPayload::Activation(_)
+                )
+            {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
             self.host_atoms.insert(relocate(home)?, *payload)?;
         }
-        for (home, view) in &original.views {
+        for (home, binding) in cells(&original.byte_descriptors, &source) {
+            if !transfers_custody && !is_immutable_byte_binding(binding) {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+            let target = relocate(home)?;
+            self.byte_descriptors
+                .insert(target.clone(), binding.relocated_descriptor(home, &target)?)?;
+        }
+        for (home, view) in cells(&original.views, &source) {
             let target = relocate(home)?;
             self.views
                 .insert(target.clone(), view.relocated_descriptor(home, &target)?)?;
         }
-        for (home, case) in &original.cases {
+        for (home, case) in cells(&original.cases, &source) {
             let destination = relocate(home)?;
             if decoded.cases.get(&destination).is_some_and(|decoded| {
                 decoded.structural_type != case.structural_type || decoded.case != case.case
@@ -571,10 +698,10 @@ impl ConstructorStorage {
     pub(crate) fn resident_field_has_bindings(
         &self,
         root: &StructuralRuntimePlace,
-        field: terminal_psi::TerminalIdentityIndex,
+        field_path: &[StructuralPathSegment],
     ) -> bool {
         let mut path = root.path.clone();
-        path.push(terminal_psi::StructuralPathSegment::Field(field));
+        path.extend_from_slice(field_path);
         let overlaps = |home: &StructuralRuntimePlace| {
             home.opaque_identity == root.opaque_identity
                 && terminal_semantics::structural_paths_may_overlap(&home.path, &path)
@@ -584,6 +711,7 @@ impl ConstructorStorage {
             || self.completed_profiles.keys().any(overlaps)
             || self.host_atoms.keys().any(overlaps)
             || self.views.keys().any(overlaps)
+            || self.byte_descriptors.keys().any(overlaps)
             || self.references.keys().any(overlaps)
             || !self.owner_writes.is_empty()
     }
@@ -621,11 +749,11 @@ impl ConstructorStorage {
         self.provider_descriptors.remove(home);
         Ok(())
     }
-    pub(crate) fn validate_projected_memberships(
+    pub(crate) fn validate_projected_memberships<'r>(
         &self,
         execution: &TerminalExecution,
         root: &TerminalStructuralValue,
-        required: &[terminal_psi::StructuralPathQualification],
+        required: impl IntoIterator<Item = &'r terminal_psi::StructuralPathQualification>,
     ) -> Result<(), TerminalInterpretError> {
         for row in required {
             let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
@@ -1178,12 +1306,20 @@ impl ConstructorStorage {
             }
             self.references.insert(target, referent.clone())?;
         });
+        let mut copied_groups = Vec::new();
         relocate_cells!(@field execution.structural_scalar_fields, |field, scalar, parent| {
-            self.scalars.insert_cell(
-                field.relocated(parent),
-                scalar.relocated(transfers_custody)?,
-            )?;
+            let cell = field.relocated(parent);
+            if !transfers_custody && let Some(member) = scalar.overlay_field() {
+                let group = execution.program.target_layouts.as_ref().and_then(|layout| layout.overlay_fields.group(member.record,member.field)).ok_or(malformed())?;
+                if group.first().is_some_and(|first| first.field==member.field) {
+                    copied_groups.push((cell.clone(),group));
+                }
+            }
+            self.scalars.insert_cell(cell,scalar.relocated(transfers_custody)?)?;
         });
+        for (cell, group) in copied_groups {
+            self.scalars.bind_overlay_group(&cell, group)?;
+        }
         relocate_cells!(@field execution.structural_byte_sequence_fields, |field, bytes, parent| {
             if !transfers_custody && !is_immutable_byte_binding(bytes) {
                 return Err(malformed());

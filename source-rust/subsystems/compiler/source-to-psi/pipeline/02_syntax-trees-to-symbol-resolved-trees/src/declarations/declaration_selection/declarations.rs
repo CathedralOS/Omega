@@ -90,7 +90,7 @@ impl<'base> ConstantSelection<'base> {
         let data = self.data_declaration(syntax, name, selected)?;
         return if data.type_parameters.is_empty() && data.lifetime_parameters.is_empty() {
             Ok(())
-        } else { Err("computed nominal constant requires a closed selected declaration".to_owned()) };
+        } else { Err("computed named constant requires a closed target declaration".to_owned()) };
     }
         let data = self
             .retained_data_header(selected)
@@ -103,12 +103,10 @@ impl<'base> ConstantSelection<'base> {
                 .symbols
                 .same_source_package(name.source_span(), reference)
         {
-            return Err("computed nominal carrier is private in another package".to_owned());
+            return Err("named type is private to another package".to_owned());
         }
         if !data.type_parameters.is_empty() || !data.lifetime_parameters.is_empty() {
-            return Err(
-                "computed nominal constant requires a closed selected declaration".to_owned(),
-            );
+            return Err("computed named constant requires a closed target declaration".to_owned());
         }
         Ok(())
     }
@@ -459,18 +457,77 @@ impl<'base> ConstantSelection<'base> {
         syntax: &'syntax SyntaxTrees,
         name: &Identifier,
     ) -> Result<(&'syntax DataDefinition, Option<Identifier>), String> {
-        let (selected, case) =
-            constructor_type(&self.symbols, name.as_str(syntax), name.source_span())?.ok_or_else(
-                || {
-                    format!(
-                        "`{name}` does not select one declared constructor carrier",
-                        name = name.as_str(syntax)
-                    )
-                },
-            )?;
+        let text = name.as_str(syntax);
+        let (selected, case) = match constructor_type(&self.symbols, text, name.source_span())? {
+            Some(found) => found,
+            None => text
+                .rsplit_once("::")
+                .and_then(|(owner, case)| {
+                    self.alias_carrier(owner, name.source_span())
+                        .filter(|carrier| {
+                            crate::names::data_declares_case(&self.symbols, *carrier, case)
+                        })
+                        .map(|carrier| (carrier, Some(case)))
+                })
+                .ok_or_else(|| {
+                    format!("`{text}` does not select one declared constructor carrier")
+                })?,
+        };
         let definition = self.data_declaration(syntax, name, selected)?;
         let case = case.map(|case| Identifier::new(case, name.trailing_span(case.len())));
         Ok((definition, case))
+    }
+
+    /*
+        A transparent alias names its normalized carrier
+        (generics.md#transparent-type-aliases): `Alias::Case` is that
+        carrier's case, and an alias-spelled constant value is that carrier's
+        value.
+    */
+    pub(crate) fn data_through_aliases<'syntax>(
+        &self,
+        syntax: &'syntax SyntaxTrees,
+        name: &Identifier,
+    ) -> Result<&'syntax DataDefinition, String> {
+        let selected = self
+            .alias_carrier(name.as_str(syntax), name.source_span())
+            .ok_or_else(|| {
+                format!(
+                    "`{name}` does not select one declared canonical data type",
+                    name = name.as_str(syntax)
+                )
+            })?;
+        self.data_declaration(syntax, name, selected)
+    }
+
+    // Follow each alias's authored right-hand side to the data declaration.
+    fn alias_carrier(
+        &self,
+        owner: &str,
+        mut reference: source_text::SourceSpan,
+    ) -> Option<symbols::SymbolHandle> {
+        use syntax_trees::types::TypeReferenceNode;
+        let mut owner = owner.to_owned();
+        for _ in 0..64 {
+            let selected = self.symbols.find_top_level_by_name_and_kinds_from_source(
+                &owner,
+                &[SymbolKind::Data, SymbolKind::TypeAlias],
+                reference,
+            )?;
+            if self.symbols.get(selected).kind == SymbolKind::Data {
+                return Some(selected);
+            }
+            let span = self.symbols.symbol_source_span(selected)?;
+            let (declarations, alias) = self.alias_body(span)?.declaration(span)?;
+            let base = match declarations.type_references.type_reference(alias.expansion) {
+                TypeReferenceNode::Named(base) => base,
+                TypeReferenceNode::Generic { base_name, .. } => base_name,
+                _ => return None,
+            };
+            owner = base.as_str(declarations).to_owned();
+            reference = base.source_span();
+        }
+        None
     }
 
     pub(crate) fn builtin_type(

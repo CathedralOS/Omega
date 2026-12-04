@@ -28,7 +28,18 @@ pub fn packed_integer_array_type<'types>(
         (ConcatU8x8, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Unsigned, 8, 8)
         }
-        (WrappingAddU32x4 | BitAndU32x4 | BitAndNotU32x4 | BitXorU32x4 | BitOrU32x4, _)
+        (
+            WrappingAddU32x4
+            | BitAndU32x4
+            | BitAndNotU32x4
+            | BitXorU32x4
+            | BitOrU32x4
+            | UnpackLowDoublewordsU32x4
+            | UnpackHighDoublewordsU32x4
+            | UnpackLowQuadwordsU32x4
+            | UnpackHighQuadwordsU32x4,
+            _,
+        )
         | (UdotU8x16ToU32x4, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 4),
         (WrappingAddI32x4 | WrappingMulI32x4 | WrappingSubI32x4, _)
         | (PackI32x4PairToI16x8Saturating, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
@@ -99,8 +110,9 @@ pub fn packed_integer_unary_array_type<'types>(
         (Interleave4U8x8, PackedArrayRole::Input | PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 8, 32)
         }
-        (MovemaskU8x16, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 16),
+        (MovemaskU8x16 | LoadLeU32x4, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 16),
         (MovemaskU8x16, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 1),
+        (LoadLeU32x4, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 4),
         (
             ShiftLeftU32x4 { count: 0..=31 } | ShiftRightLogicalU32x4 { count: 0..=31 },
             PackedArrayRole::Input | PackedArrayRole::Result,
@@ -152,18 +164,30 @@ fn packed_array_lane_type<'types>(
     (plain && integer.sign() == sign && integer.bits() == Some(bits)).then_some(integer)
 }
 
-pub fn packed_float_array_type<'types>(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PackedFloatRole {
+    FirstInput,
+    SecondInput,
+    ThirdInput,
+    Result,
+}
+
+fn plain_f32_array_type<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
+    expected_lanes: u64,
 ) -> Option<semantic_vocabulary::IeeeFloatFormat> {
     let array = crate::structural_declaration(types.clone(), root)?;
     let StructuralTypeShape::FixedArray {
         element,
-        length: terminal_psi::ArrayExtent::Literal(4),
+        length: terminal_psi::ArrayExtent::Literal(length),
     } = array.shape
     else {
         return None;
     };
+    if length != expected_lanes {
+        return None;
+    }
     let leaf = crate::structural_declaration(types, element)?;
     let StructuralTypeShape::PrimitiveScalar(ScalarType::IeeeFloat(format)) = leaf.shape else {
         return None;
@@ -177,6 +201,67 @@ pub fn packed_float_array_type<'types>(
             && ty.nominal_cleanup.is_none()
     });
     (plain && format == semantic_vocabulary::IeeeFloatFormat::Binary32).then_some(format)
+}
+
+pub fn packed_float_array_type<'types>(
+    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+) -> Option<semantic_vocabulary::IeeeFloatFormat> {
+    plain_f32_array_type(types, root, 4)
+}
+
+pub fn packed_float_binary_operand_type<'types>(
+    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+    operation: semantic_vocabulary::PackedFloatBinaryOperation,
+    role: PackedFloatRole,
+) -> Option<ScalarType> {
+    use semantic_vocabulary::PackedFloatBinaryOperation::*;
+    let expected_lanes = match (operation, role) {
+        (AddF32x4 | SubF32x4 | MulF32x4, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result) => 4,
+        (Dot1F32x8, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput) => 8,
+        (Dot1F32x8, PackedFloatRole::Result) => 1,
+        (_, PackedFloatRole::ThirdInput) => return None,
+    };
+    plain_f32_array_type(types, root, expected_lanes).map(ScalarType::IeeeFloat)
+}
+
+pub fn packed_float_ternary_operand_type<'types>(
+    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+    operation: semantic_vocabulary::PackedFloatTernaryOperation,
+    role: PackedFloatRole,
+) -> Option<ScalarType> {
+    use semantic_vocabulary::{IntegerSign, PackedFloatTernaryOperation::*};
+    match (operation, role) {
+        (FmaF32x4, _) => plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat),
+        (Dot1F32x64, PackedFloatRole::FirstInput) => {
+            plain_f32_array_type(types, root, 64).map(ScalarType::IeeeFloat)
+        }
+        (Dot1F32x64, PackedFloatRole::SecondInput) => {
+            plain_f32_array_type(types, root, 128).map(ScalarType::IeeeFloat)
+        }
+        (Dot1F32x64, PackedFloatRole::ThirdInput) => {
+            packed_array_lane_type(types, root, IntegerSign::Unsigned, 64, 1)
+                .map(ScalarType::Integer)
+        }
+        (Dot1F32x64, PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 1).map(ScalarType::IeeeFloat)
+        }
+        (Dot4F32x1024x2048, PackedFloatRole::FirstInput) => {
+            plain_f32_array_type(types, root, 1024).map(ScalarType::IeeeFloat)
+        }
+        (Dot4F32x1024x2048, PackedFloatRole::SecondInput) => {
+            plain_f32_array_type(types, root, 2048).map(ScalarType::IeeeFloat)
+        }
+        (Dot4F32x1024x2048, PackedFloatRole::ThirdInput) => {
+            packed_array_lane_type(types, root, IntegerSign::Unsigned, 64, 2)
+                .map(ScalarType::Integer)
+        }
+        (Dot4F32x1024x2048, PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
+        }
+    }
 }
 
 pub fn scalar_array_leaf_path<'types>(

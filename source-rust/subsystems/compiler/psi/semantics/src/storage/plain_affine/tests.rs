@@ -238,6 +238,165 @@ fn declared_multiplicity_does_not_infer_an_intrinsic_root_claim() {
 }
 
 #[test]
+fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
+    use terminal_psi::{
+        Operation, OperationKind as Op, OperationResult, StructuralCaseDeclaration,
+        StructuralOperationResult, StructuralPlaceDeclaration,
+        StructuralResultClaimBinding as Binding, TerminalAccessorKind as Kind,
+        TerminalIdentityIndex as Identity,
+    };
+    let mut types = transfer_only_types(false);
+    types[2].owns_linear_claim = true;
+    types[2].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+    let with_token = types[1].shape.direct_fields().unwrap()[0].clone();
+    let guarded = vec![
+        StructuralPathSegment::Case(id(1)),
+        StructuralPathSegment::Field(with_token.identity),
+    ];
+    types[1].shape = StructuralTypeShape::Sum {
+        cases: vec![
+            StructuralCaseDeclaration {
+                id: id(1),
+                identity: Identity(8),
+                fields: vec![with_token],
+                declaration_identity: Default::default(),
+            },
+            StructuralCaseDeclaration {
+                id: id(2),
+                identity: Identity(9),
+                fields: vec![],
+                declaration_identity: Default::default(),
+            },
+        ],
+    };
+    let empty = Operation::unsuspended(
+        id(2),
+        OperationResult::Structural(StructuralOperationResult {
+            place: id(3),
+            structural_type: types[1].id,
+            multiplicity: types[1].multiplicity,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+            qualification_establishments: vec![],
+            claims: vec![],
+        }),
+        Op::EstablishStructuralCase {
+            result_case: id(2),
+            fields: vec![],
+        },
+    );
+    let result = |place, claims| {
+        let mut result = empty.result.structural().unwrap().clone();
+        result.place = place;
+        result.claims = claims;
+        OperationResult::Structural(result)
+    };
+    let call = |ordinal, result, replacement: bool| {
+        let mut structural_arguments = vec![StructuralArgument::whole(
+            id(1),
+            StructuralAccess::MutableBorrow,
+        )];
+        if replacement {
+            structural_arguments.push(StructuralArgument::whole(id(3), StructuralAccess::Owned));
+        }
+        Operation::unsuspended(
+            id(ordinal),
+            result,
+            Op::BoundaryCall {
+                boundary: id(if replacement { 2 } else { 1 }),
+                arguments: vec![],
+                structural_arguments,
+                completion_receipts: vec![],
+                requirement_obligations: vec![],
+            },
+        )
+    };
+    let original = call(
+        1,
+        result(
+            id(2),
+            vec![Binding {
+                claim: id(11),
+                path: guarded.clone(),
+            }],
+        ),
+        false,
+    );
+    let refill = call(3, OperationResult::Unit, true);
+    let verify = |reported| {
+        let recovered = call(4, result(id(4), reported), false);
+        let mut machine = transferring(&[types[0].id], &[], vec![]);
+        machine.contract.structural_parameters[0].access = StructuralAccess::MutableBorrow;
+        machine.blocks[0].operations = vec![
+            original.clone(),
+            empty.clone(),
+            refill.clone(),
+            recovered.clone(),
+        ];
+        for (place, producer) in [(2, 1), (3, 2), (4, 4)] {
+            machine.structural_places.push(StructuralPlaceDeclaration {
+                id: id(place),
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: id(producer),
+                    structural_type: types[1].id,
+                },
+            });
+        }
+        let (mut flow, mut state) = claims::Flow::new(
+            &machine,
+            &types,
+            claims::Mode::Verify,
+            |op| matches!(op, Op::BoundaryCall { boundary, .. } if *boundary == id(1)),
+        )?;
+        let mut installed = None;
+        fn custody(
+            installed: &mut Option<Vec<Binding>>,
+            ty: StructuralTypeId,
+        ) -> claims::FieldCustody<'_> {
+            claims::FieldCustody::Resident {
+                installed,
+                value_type: Some(ty),
+            }
+        }
+        flow.placed(
+            &mut state,
+            &original,
+            Kind::Take,
+            custody(&mut installed, types[1].id),
+            true,
+        )?;
+        flow.operation(&mut state, &empty, &types, &[], true)?;
+        flow.placed(
+            &mut state,
+            &refill,
+            Kind::Write,
+            custody(&mut installed, types[1].id),
+            true,
+        )?;
+        assert_eq!(installed.as_deref(), Some(&[][..]));
+        flow.placed(
+            &mut state,
+            &recovered,
+            Kind::Take,
+            custody(&mut installed, types[1].id),
+            true,
+        )
+    };
+    verify(vec![]).unwrap();
+    assert!(matches!(
+        verify(vec![Binding {
+            claim: id(12),
+            path: guarded
+        }]),
+        Err(Error::Malformed {
+            detail: "operation result claims do not match transported custody",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
     let mut types = transfer_only_types(false);
     types[2].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
@@ -556,7 +715,8 @@ fn a_returned_value_settles_its_claim_only_when_the_return_transfers_it() {
 
     // Storage can return the value. Follow its claim to the returning block
     // and check what the return owes before and after it hands that claim back.
-    let (mut flow, mut claims) = claims::Flow::new(&machine, &types, claims::Mode::Verify).unwrap();
+    let (mut flow, mut claims) =
+        claims::Flow::new(&machine, &types, claims::Mode::Verify, |_| false).unwrap();
     let terminal_psi::Terminator::Jump {
         target,
         structural_arguments,
@@ -690,6 +850,138 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
             ..
         })
     ));
+}
+
+/// Moving an unfinished constructor into its destination must preserve the
+/// vacant member. The store that fills it can then install an owned value
+/// without disposing a previous one. A normal exit before that store owes
+/// initialization at the destination.
+#[test]
+fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination() {
+    use terminal_psi::{
+        Operation, OperationKind, OperationResult, RecordFieldInitializer, RecordFieldValue,
+        StructuralAffineDiscard, StructuralMultiplicity, StructuralOperationResult,
+        StructuralPlaceDeclaration, Terminator,
+    };
+
+    let types = reconvergence_types();
+    let mut machine = transferring(&[id(1), id(2), id(2)], &[], vec![]);
+    machine.blocks.truncate(1);
+    machine.blocks[0].terminator = Terminator::ReturnUnit {
+        edge: id(1),
+        cleanup_actions: vec![],
+    };
+    machine.structural_places.push(StructuralPlaceDeclaration {
+        id: id(4),
+        kind: StructuralPlaceKind::OperationResult {
+            producer: id(1),
+            structural_type: id(1),
+        },
+    });
+    let aggregate = Operation::unsuspended(
+        id(1),
+        OperationResult::Structural(StructuralOperationResult {
+            place: id(4),
+            structural_type: id(1),
+            multiplicity: StructuralMultiplicity::Affine,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+            qualification_establishments: vec![],
+            claims: vec![],
+        }),
+        OperationKind::EstablishRecord {
+            fields: vec![
+                RecordFieldInitializer {
+                    field: id(1),
+                    value: RecordFieldValue::Uninitialized,
+                },
+                RecordFieldInitializer {
+                    field: id(2),
+                    value: RecordFieldValue::Structural(StructuralArgument::whole(
+                        id(2),
+                        StructuralAccess::Owned,
+                    )),
+                },
+            ],
+        },
+    );
+    let store = |ordinal, disposition, field, source| {
+        Operation::unsuspended(
+            id(ordinal),
+            OperationResult::Unit,
+            OperationKind::StoreStructuralField {
+                disposition,
+                destination: id(1),
+                path: vec![],
+                field,
+                value: StructuralArgument::whole(id(source), StructuralAccess::Owned),
+            },
+        )
+    };
+    machine.blocks[0].operations = vec![
+        aggregate,
+        store(2, StructuralStoreDisposition::ReplaceDiscardable, None, 4),
+    ];
+    let unfilled = plan(&machine, &types).unwrap();
+    assert!(unfilled.unavailable.iter().any(|u| u.place == id(1)
+        && u.site == Site::Edge(id(1))
+        && u.reason == UnavailableReason::Uninitialized));
+    let actions = unfilled
+        .cleanup
+        .iter()
+        .find(|(edge, _)| *edge == id(1))
+        .unwrap()
+        .1
+        .iter()
+        .filter(|action| action.place() == id(1))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actions,
+        vec![
+            TerminalAffineCleanupAction::DiscardResidual(StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(2)
+                )],
+                structural_type: id(2),
+            }),
+            TerminalAffineCleanupAction::RetireHome(id(1)),
+        ]
+    );
+
+    machine.blocks[0]
+        .operations
+        .push(store(3, StructuralStoreDisposition::Vacant, Some(id(1)), 3));
+    let filled = plan(&machine, &types).unwrap();
+    assert!(filled.unavailable.is_empty(), "{:?}", filled.unavailable);
+    assert!(
+        filled
+            .stores
+            .contains(&(id(3), StructuralStoreDisposition::Vacant))
+    );
+
+    // A copyable aggregate still has to close its initialization holes.
+    let mut copyable = types;
+    for declaration in &mut copyable {
+        declaration.multiplicity = StructuralMultiplicity::Unrestricted;
+    }
+    for parameter in &mut machine.contract.structural_parameters {
+        parameter.multiplicity = StructuralMultiplicity::Unrestricted;
+    }
+    if let OperationResult::Structural(result) = &mut machine.blocks[0].operations[0].result {
+        result.multiplicity = StructuralMultiplicity::Unrestricted;
+    }
+    assert!(plan(&machine, &copyable).unwrap().unavailable.is_empty());
+    machine.blocks[0].operations.pop();
+    assert!(
+        plan(&machine, &copyable)
+            .unwrap()
+            .unavailable
+            .iter()
+            .any(|u| u.place == id(1) && u.reason == UnavailableReason::Uninitialized)
+    );
 }
 
 #[test]
@@ -924,7 +1216,8 @@ fn a_borrowed_successor_preserves_the_sources_exact_logical_claim() {
     machine.blocks[1].structural_parameters[0].access = StructuralAccess::SharedBorrow;
     machine.blocks[1].structural_parameters[0].multiplicity =
         terminal_psi::StructuralMultiplicity::Unrestricted;
-    let (mut flow, mut state) = claims::Flow::new(&machine, &types, claims::Mode::Publish).unwrap();
+    let (mut flow, mut state) =
+        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| false).unwrap();
     let original = state.clone();
     flow.successor(&mut state, &machine, id(2), std::slice::from_ref(&argument))
         .unwrap();
@@ -935,7 +1228,8 @@ fn a_borrowed_successor_preserves_the_sources_exact_logical_claim() {
     assert!(flow.plan.block_entry_claims.is_empty());
 
     machine.blocks[1].structural_parameters[0].access = StructuralAccess::Owned;
-    let (mut flow, mut state) = claims::Flow::new(&machine, &types, claims::Mode::Publish).unwrap();
+    let (mut flow, mut state) =
+        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| false).unwrap();
     flow.successor(&mut state, &machine, id(2), &[argument])
         .unwrap();
     assert_eq!(state.live().count(), 1);
@@ -1568,11 +1862,13 @@ fn a_component_partition_keeps_fields_live_without_recreating_the_wrapper() {
             regions: vec![Some(region)],
             active: active.clone(),
             claims: Default::default(),
+            residents: Default::default(),
         }
         .meet(&State {
             regions: vec![Some(Region::new(true))],
             active,
             claims: Default::default(),
+            residents: Default::default(),
         })
         .is_err()
     );
@@ -1622,7 +1918,7 @@ fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
     );
 }
 
-fn reconvergence_types() -> [StructuralTypeDeclaration; 3] {
+pub(super) fn reconvergence_types() -> [StructuralTypeDeclaration; 3] {
     use terminal_psi::{
         BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
         StructuralTypeShape, TerminalIdentityIndex,
@@ -1662,12 +1958,14 @@ fn reconvergence_types() -> [StructuralTypeDeclaration; 3] {
     ]
 }
 
-fn owned_analysis(types: &[StructuralTypeDeclaration]) -> Analysis<'_> {
+pub(super) fn owned_analysis(types: &[StructuralTypeDeclaration]) -> Analysis<'_> {
     Analysis {
         module: None,
         fences: None,
         types,
         dispositions: vec![Some(true); types.len()],
+        placed_transfers: false,
+        resolving_formations: Vec::new(),
         borrowed_headers: Vec::new(),
         roots: vec![Some(Root {
             structural_type: StructuralTypeId::new(1).unwrap(),
@@ -1732,6 +2030,7 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
+        residents: Default::default(),
     };
     let result = analysis.walk(
         &machine,
@@ -1764,6 +2063,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
+        residents: Default::default(),
     };
     let release = Operation::unsuspended(
         OperationId::new(1).unwrap(),
@@ -1801,6 +2101,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
         regions: vec![Some(Region::new(true))],
         active: Vec::new(),
         claims: Default::default(),
+        residents: Default::default(),
     };
     let before = borrowed_state.clone();
     assert!(matches!(
@@ -1935,6 +2236,7 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
+        residents: Default::default(),
     };
     let before = state.clone();
     analysis
@@ -1990,6 +2292,7 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
         regions: vec![Some(Region::new(true))],
         active: vec![place],
         claims: Default::default(),
+        residents: Default::default(),
     };
     let mut argument = StructuralArgument {
         place,
@@ -2978,4 +3281,240 @@ fn copyable_root_reconciles_one_sided_reference_release_at_join_and_rejects_post
         "post-join use of the released reference field must be flagged unavailable, got {:?}",
         negative.unavailable
     );
+}
+
+#[test]
+fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
+    use terminal_psi::{
+        Block, BoundaryParameterKind, Operation, OperationKind, OperationResult,
+        StructuralMultiplicity, StructuralOperationResult, StructuralPlaceDeclaration,
+        SuccessorEdge, Terminator, ValueDeclaration,
+    };
+
+    let mut types = reconvergence_types();
+    let ty = types[2].id;
+    types[2].multiplicity = StructuralMultiplicity::Unrestricted;
+    let mut machine = transferring(&[], &[], vec![]);
+    machine.contract.parameters.push(ValueDeclaration {
+        id: id(1),
+        scalar_type: semantic_vocabulary::ScalarType::Boolean,
+        qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+    });
+    machine
+        .contract
+        .parameter_order
+        .push(BoundaryParameterKind::Scalar);
+    let place = id(1);
+    machine.structural_places.push(StructuralPlaceDeclaration {
+        id: place,
+        kind: StructuralPlaceKind::OperationResult {
+            producer: id(1),
+            structural_type: ty,
+        },
+    });
+    let edge = |number, target| SuccessorEdge {
+        edge: id(number),
+        target: id(target),
+        arguments: vec![],
+        erased_arguments: vec![],
+        erased_proof_arguments: vec![],
+        structural_arguments: vec![],
+        cleanup_actions: vec![],
+    };
+    let retire = TerminalAffineCleanupAction::RetireHome(place);
+    let finish = |number| Terminator::ReturnUnit {
+        edge: id(number),
+        cleanup_actions: vec![retire.clone()],
+    };
+    machine.blocks = vec![
+        Block::plain(
+            id(1),
+            vec![],
+            Terminator::Conditional {
+                condition: id(1),
+                when_true: edge(1, 2),
+                when_false: edge(2, 3),
+            },
+        ),
+        Block::plain(id(2), vec![], finish(3)),
+        Block::plain(id(3), vec![], finish(4)),
+    ];
+    machine.blocks[1].operations.push(Operation::unsuspended(
+        id(1),
+        OperationResult::Structural(StructuralOperationResult {
+            place,
+            structural_type: ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+            qualification_establishments: vec![],
+            claims: vec![],
+        }),
+        OperationKind::EstablishRecord { fields: vec![] },
+    ));
+
+    let planned = plan(&machine, &types).unwrap();
+    assert!(planned.scheduled_roots.contains(place));
+    let actions = |edge| {
+        planned
+            .cleanup
+            .iter()
+            .find(|(at, _)| *at == id(edge))
+            .map_or(&[][..], |(_, actions)| actions.as_slice())
+    };
+    assert_eq!(actions(3), &[retire]);
+    assert!(actions(4).is_empty());
+    assert!(verify(&machine, &types).is_err());
+    let (_, skipped_cleanup) = machine.blocks[2]
+        .terminator
+        .cleanup_rosters_mut()
+        .next()
+        .unwrap();
+    skipped_cleanup.clear();
+    verify(&machine, &types).unwrap();
+}
+
+#[test]
+fn qualified_root_allows_whole_nominal_cleanup_but_refuses_component_cleanup() {
+    let mut types = reconvergence_types();
+    types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
+        declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
+        cleanup_machine: id(9),
+    });
+    types[0].no_code_affine_cleanup = false;
+    types[0].descriptor_cleanup = false;
+
+    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
+    module.types.structural_types = types.to_vec();
+    let mut cleanup = transferring(&[id(1)], &[], vec![]);
+    cleanup.id = id(9);
+    module.machines.push(cleanup);
+
+    let mut analysis = owned_analysis(&types);
+    analysis.module = Some(&module);
+    analysis.roots[0].as_mut().unwrap().decomposition = Decomposition::QualifiedRoot;
+
+    // Positive: whole-value nominal cleanup invokes the declared cleanup machine.
+    let actions = analysis.dispose(id(1), &Region::new(true), 2).unwrap();
+    assert!(
+        matches!(
+            actions.as_slice(),
+            [TerminalAffineCleanupAction::InvokeOwned(inv)]
+                if inv.cleanup_machine == id(9) && inv.subject.path.is_empty()
+        ),
+        "expected whole-value InvokeOwned cleanup, got {actions:?}"
+    );
+
+    // Negative: partial/component cleanup on a QualifiedRoot is still refused.
+    let mut partial = Region::new(true);
+    partial.set(&[Segment::Field(id(1))], false);
+    let err = analysis.dispose(id(1), &partial, 2).unwrap_err();
+    assert!(
+        format!("{err:?}").contains("component cleanup cannot settle qualifications"),
+        "expected qualified-root component cleanup refusal, got {err:?}"
+    );
+}
+
+#[test]
+fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_refuses() {
+    let mut types = reconvergence_types();
+    types[0].shape = StructuralTypeShape::TypeParameter;
+    types[0].multiplicity = terminal_psi::StructuralMultiplicity::Affine;
+    types[0].no_code_affine_cleanup = false;
+    types[0].descriptor_cleanup = false;
+
+    let mut analysis = owned_analysis(&types);
+    analysis.dispositions = vec![Some(
+        prepare_disposition(
+            &types,
+            None,
+            id(1),
+            &mut vec![None; types.len()],
+            &mut vec![false; types.len()],
+        )
+        .unwrap(),
+    )];
+    assert_eq!(
+        analysis.dispose(id(1), &Region::new(true), 2).unwrap(),
+        vec![TerminalAffineCleanupAction::DiscardRoot(id(1))]
+    );
+
+    types[0].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+    let mut linear = owned_analysis(&types);
+    linear.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+    linear.dispositions = vec![Some(
+        prepare_disposition(
+            &types,
+            None,
+            id(1),
+            &mut vec![None; types.len()],
+            &mut vec![false; types.len()],
+        )
+        .unwrap(),
+    )];
+    assert!(matches!(
+        linear.dispose(id(1), &Region::new(true), 2),
+        Err(Error::Unconsumed { .. })
+    ));
+}
+
+#[test]
+fn affine_type_parameter_component_allows_residual_discard_while_linear_component_refuses() {
+    let mut types = reconvergence_types();
+    types[0].no_code_affine_cleanup = false;
+    types[0].descriptor_cleanup = false;
+    types[1].shape = StructuralTypeShape::TypeParameter;
+    types[1].multiplicity = terminal_psi::StructuralMultiplicity::Affine;
+    types[1].no_code_affine_cleanup = false;
+    types[1].descriptor_cleanup = false;
+
+    let mut analysis = owned_analysis(&types);
+    analysis.dispositions = vec![Some(
+        prepare_disposition(
+            &types,
+            None,
+            id(1),
+            &mut vec![None; types.len()],
+            &mut vec![false; types.len()],
+        )
+        .unwrap(),
+    )];
+    assert_eq!(
+        analysis.dispose(id(1), &Region::new(true), 4).unwrap(),
+        vec![
+            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(2),
+                )],
+                structural_type: StructuralTypeId::new(2).unwrap(),
+            }),
+            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(1),
+                )],
+                structural_type: StructuralTypeId::new(2).unwrap(),
+            }),
+            TerminalAffineCleanupAction::RetireHome(id(1)),
+        ]
+    );
+
+    types[1].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+    let mut linear = owned_analysis(&types);
+    linear.dispositions = vec![Some(
+        prepare_disposition(
+            &types,
+            None,
+            id(1),
+            &mut vec![None; types.len()],
+            &mut vec![false; types.len()],
+        )
+        .unwrap(),
+    )];
+    assert!(matches!(
+        linear.dispose(id(1), &Region::new(true), 4),
+        Err(Error::Unconsumed { .. })
+    ));
 }

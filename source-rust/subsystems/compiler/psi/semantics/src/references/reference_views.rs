@@ -43,8 +43,8 @@ pub fn descriptor_value_transfer_matches<'types>(
             == Some(crate::BorrowedReferentPresentation::Unchanged)
 }
 
-/// A successor's canonical view parameter receives the descriptor value.
-/// A borrow of descriptor storage still requires its exact carrier.
+/// Checks whether a successor argument matches its target parameter, allowing
+/// canonical view descriptor transfers while keeping borrowed storage exact.
 pub fn successor_argument_carrier_matches(
     types: &[StructuralTypeDeclaration],
     tail: Option<(
@@ -65,6 +65,15 @@ pub fn successor_argument_carrier_matches(
         actual == parameter.structural_type
             || tail
                 .is_some_and(|(calls, at)| calls.argument_matches(at, actual, argument, parameter))
+            || (argument.path.is_empty()
+                && argument.access == StructuralAccess::Owned
+                && parameter.access == StructuralAccess::Owned
+                && descriptor_value_transfer_matches(
+                    types.iter(),
+                    actual,
+                    parameter.structural_type,
+                    parameter.multiplicity,
+                ))
             || crate::structural_declaration(types.iter(), parameter.structural_type)
                 .is_some_and(|row| row.shape.is_canonical_view_descriptor())
                 && structural_actual_matches(
@@ -96,9 +105,8 @@ pub(crate) fn structural_actual_matches(
     else {
         return false;
     };
-    // A checked transport may put borrowed access on the descriptor or on its
-    // formal. Match that presentation without changing its declared facts
-    // or deriving referent permission from ownership of the descriptor.
+    // Allow borrow access to sit on either the descriptor or parameter without
+    // altering declared facts or widening referent permissions.
     actual_type.declaration_identity == formal_type.declaration_identity
         && actual_type.quotient_carrier == formal_type.quotient_carrier
         && actual_type.owns_linear_claim == formal_type.owns_linear_claim
@@ -157,9 +165,8 @@ pub fn descriptor_reborrow_shapes_match(
         && destination_ceiling.is_none_or(|access| requested_access.admits_referent(access))
 }
 
-/// Select the existing shared descriptor that supplies a mutability upgrade.
-/// For a canonical input view, the incoming formal or producing operation
-/// must supply its shared permission.
+/// Finds the shared descriptor backing a mutability upgrade, checking that
+/// canonical input views carry shared permission from their parameter or producer.
 pub fn mutability_upgrade_source<'a>(
     machine: &terminal_psi::TerminalMachine,
     types: &'a [StructuralTypeDeclaration],
@@ -179,9 +186,8 @@ pub fn mutability_upgrade_source<'a>(
     mutability_upgrade_shapes_match(&input.shape, permission, destination).then_some(input)
 }
 
-/// An unsafe upgrade changes only the permission of an existing descriptor.
-/// A canonical input view takes its source permission from its occurrence.
-/// The result must explicitly carry the borrowed mutable descriptor ABI.
+/// Checks that a mutability upgrade changes only access permission (shared to
+/// mutable) while preserving descriptor geometry and explicit mutable ABI.
 pub fn mutability_upgrade_shapes_match(
     source: &StructuralTypeShape,
     source_occurrence_access: Option<StructuralAccess>,
@@ -671,15 +677,12 @@ pub(super) fn storage_scalars_satisfy<'types>(
 }
 use terminal_psi::{StructuralAccess, StructuralTypeDeclaration, StructuralTypeShape};
 
-/// Whether a reference with `access` may present `stored` scalar storage as
-/// `presented` (wiki/spec/layouts/recasts.md#shared-and-mutable-views).
+/// Returns true if a reference with `access` may view `stored` scalar storage
+/// as `presented` (wiki/spec/layouts/recasts.md#shared-and-mutable-views).
 ///
-/// A recast keeps the same backing, so the judgment follows the operations
-/// the view enables: a shared reader needs every stored value to read as a
-/// valid presented value, a write-only view needs every presented value to
-/// leave valid stored bits, and a mutable view needs both. Owned values are
-/// never reinterpreted in place. Domain handback obligations on the lender
-/// stay with the checker; this judges only representation validity.
+/// Shared views require every stored bit pattern to be valid in `presented`;
+/// write-only views require the reverse; mutable views require both. Owned
+/// values are never recast in place. Checks representation validity only.
 pub fn scalar_reference_view_admits(
     access: StructuralAccess,
     stored: ScalarType,
@@ -695,10 +698,9 @@ pub fn scalar_reference_view_admits(
     }
 }
 
-/// The leaf contract an inline field presents to a borrow with `access`
-/// that expects `expected`. Every Terminal consumer (native target lowering
-/// and the Psi interpreter) resolves borrowed field leaves here, so a
-/// cross-carrier scalar view of a field has one admission rule.
+/// Resolves the field type exposed to a borrow with `access` expecting
+/// `expected`. Shared by native lowering and the Psi interpreter so scalar
+/// field recasts use one rule.
 pub fn borrowed_field_presentation(
     field: &terminal_psi::StructuralFieldType,
     access: StructuralAccess,
@@ -741,8 +743,8 @@ fn shared_byte_descriptor_reference_shapes(
                 if shared_byte_descriptor_storage_matches(*source, *referent))
 }
 
-/// Match a shared borrow of an incoming mutable view's descriptor slot.
-/// The original formal supplies the backing permission.
+/// Checks a shared borrow of an incoming mutable view's descriptor slot,
+/// verifying the backing parameter carries mutable access.
 pub fn shared_direct_byte_descriptor_source(
     module: &terminal_psi::TerminalModule,
     machine: &terminal_psi::TerminalMachine,
@@ -793,7 +795,7 @@ pub fn reference_source_compatible<'types>(
     reference_referent_compatible(types, source, *referent, *access)
 }
 
-/// Check the selected referent, including the access-dependent scalar view.
+/// Checks whether `source` can be referenced as `referent` under `access`.
 pub fn reference_referent_compatible<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     source: StructuralTypeId,

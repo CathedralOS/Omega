@@ -4,13 +4,13 @@
 // Expected exit: 0.
 use {omega}/language/core/option.omg;
 
-machine starts_with(bytes: @[u8], pattern: @[u8]) -> bool {
+machine starts_with(bytes: @[u8], pattern: @[u8]) -> bool  terminates? crashes? Trap{
     transition pattern.length == 0 {
         true -> (true),
         false -> nonempty(bytes, pattern)
     }
     machine nonempty(bytes: @[u8], pattern: @[u8]) -> bool
-    requires pattern.length > 0
+    requires pattern.length > 0 terminates? crashes? Trap
     {
         transition bytes.length > 0 {
             true -> compare(bytes, pattern),
@@ -18,7 +18,7 @@ machine starts_with(bytes: @[u8], pattern: @[u8]) -> bool {
         }
     }
     machine compare(bytes: @[u8], pattern: @[u8]) -> bool
-    requires bytes.length > 0 && pattern.length > 0
+    requires bytes.length > 0 && pattern.length > 0 terminates? crashes? Trap
     {
         transition bytes[0] == pattern[0] {
             true -> starts_with(bytes[1..], pattern[1..]),
@@ -27,10 +27,10 @@ machine starts_with(bytes: @[u8], pattern: @[u8]) -> bool {
     }
 }
 
-machine find(bytes: @[u8], pattern: @[u8]) -> |option|::Optional<u64> {
+machine find(bytes: @[u8], pattern: @[u8]) -> |option|::Optional<u64>  terminates? crashes? Trap{
     transition { _ -> search(bytes, pattern, 0) }
     machine search(bytes: @[u8], pattern: @[u8], position: u64) -> |option|::Optional<u64>
-    requires position <= bytes.length
+    requires position <= bytes.length terminates? crashes? Trap
     {
         let remaining: @[u8] = bytes[position..];
         let matches: bool = starts_with(remaining, pattern);
@@ -40,7 +40,7 @@ machine find(bytes: @[u8], pattern: @[u8]) -> |option|::Optional<u64> {
         }
     }
     machine advance(bytes: @[u8], pattern: @[u8], position: u64) -> |option|::Optional<u64>
-    requires position <= bytes.length
+    requires position <= bytes.length terminates? crashes? Trap
     {
         transition position < bytes.length {
             true -> search(bytes, pattern, position + 1),
@@ -49,14 +49,14 @@ machine find(bytes: @[u8], pattern: @[u8]) -> |option|::Optional<u64> {
     }
 }
 
-machine found_at(result: @|option|::Optional<u64>, expected: u64) -> bool {
+machine found_at(result: @|option|::Optional<u64>, expected: u64) -> bool  terminates? crashes? Trap{
     transition result {
         |option|::Optional::Some { value } -> (value == expected),
         |option|::Optional::None -> (false)
     }
 }
 
-machine absent(result: @|option|::Optional<u64>) -> bool {
+machine absent(result: @|option|::Optional<u64>) -> bool  terminates? crashes? Trap{
     transition result {
         |option|::Optional::Some { value } -> (false),
         |option|::Optional::None -> (true)
@@ -64,11 +64,11 @@ machine absent(result: @|option|::Optional<u64>) -> bool {
 }
 
 machine collect_matches(bytes: @[u8], pattern: @[u8], output: @mutable [u64]) -> u64
-requires pattern.length > 0
+requires pattern.length > 0 terminates? crashes? Trap
 {
     transition { _ -> scan(bytes, pattern, output, 0, 0) }
     machine scan(bytes: @[u8], pattern: @[u8], output: @mutable [u64], position: u64, count: u64) -> u64
-    requires position <= bytes.length && count <= output.length
+    requires position <= bytes.length && count <= output.length terminates? crashes? Trap
     {
         transition position < bytes.length && count < output.length {
             true -> examine(bytes, pattern, output, position, count),
@@ -76,7 +76,7 @@ requires pattern.length > 0
         }
     }
     machine examine(bytes: @[u8], pattern: @[u8], output: @mutable [u64], position: u64, count: u64) -> u64
-    requires position < bytes.length && count < output.length
+    requires position < bytes.length && count < output.length terminates? crashes? Trap
     {
         let matches: bool = starts_with(bytes[position..], pattern);
         transition matches {
@@ -85,14 +85,14 @@ requires pattern.length > 0
         }
     }
     machine record(bytes: @[u8], pattern: @[u8], output: @mutable [u64], position: u64, count: u64) -> u64
-    requires position < bytes.length && count < output.length
+    requires position < bytes.length && count < output.length terminates? crashes? Trap
     {
         output[count] = position;
         transition { _ -> scan(bytes, pattern, output, position + 1, count + 1) }
     }
 }
 
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     let offset: |option|::Optional<u64> = find("abracadabra", "cad");
     let overlapping: |option|::Optional<u64> = find("aaaab", "aab");
     let zero: |option|::Optional<u64> = find("a\0bc", "\0b");
@@ -115,6 +115,6 @@ machine main() crashes? Trap {
         true -> done(),
         false -> wrong()
     }
-    machine done() {}
-    machine wrong() { crash Trap; }
+    machine done() terminates? crashes? Trap {}
+    machine wrong() terminates? crashes Trap { crash Trap; }
 }

@@ -229,6 +229,46 @@ pub(crate) fn emit(
                         .packed_bit_or_u32x4
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [0, 1, 8, 9, 2, 3, 10, 11],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [4, 5, 12, 13, 6, 7, 14, 15],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [0, 1, 2, 3, 8, 9, 10, 11],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [4, 5, 6, 7, 12, 13, 14, 15],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::WrappingAddI32x4 => (
                     SelectedInstructionKind::PackedAddU32x4,
                     builder
@@ -502,8 +542,22 @@ pub(crate) fn emit(
                         .packed_movemask_u8x16
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerUnaryOperation::LoadLeU32x4 => (
+                    16,
+                    SelectedInstructionKind::PackedBitOrU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_or_u32x4
+                        .ok_or_else(invalid)?,
+                ),
             };
-            (result, vec![(arg, input_bytes)], kind, key)
+            let inputs = if matches!(operation, PackedIntegerUnaryOperation::LoadLeU32x4) {
+                vec![(arg, input_bytes), (arg, input_bytes)]
+            } else {
+                vec![(arg, input_bytes)]
+            };
+            (result, inputs, kind, key)
         }
         LegalizedScalarInstructionKind::PackedFloatBinary {
             result,
@@ -511,9 +565,14 @@ pub(crate) fn emit(
             left,
             right,
         } => {
-            terminal_semantics::packed_float_array_type(geometry.iter(), result.structural_type)
-                .ok_or_else(invalid)?;
-            let (kind, key) = match operation {
+            terminal_semantics::packed_float_binary_operand_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                terminal_semantics::PackedFloatRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            let (kind, key, input_bytes) = match operation {
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4 => (
                     SelectedInstructionKind::PackedAddF32x4,
                     builder
@@ -521,6 +580,7 @@ pub(crate) fn emit(
                         .keys
                         .packed_add_f32x4
                         .ok_or_else(invalid)?,
+                    16,
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::SubF32x4 => (
                     SelectedInstructionKind::PackedSubF32x4,
@@ -529,6 +589,7 @@ pub(crate) fn emit(
                         .keys
                         .packed_sub_f32x4
                         .ok_or_else(invalid)?,
+                    16,
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::MulF32x4 => (
                     SelectedInstructionKind::PackedMulF32x4,
@@ -537,9 +598,19 @@ pub(crate) fn emit(
                         .keys
                         .packed_mul_f32x4
                         .ok_or_else(invalid)?,
+                    16,
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8 => (
+                    SelectedInstructionKind::PackedDot1F32x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_dot1_f32x8
+                        .ok_or_else(invalid)?,
+                    32,
                 ),
             };
-            (result, vec![(left, 16), (right, 16)], kind, key)
+            (result, vec![(left, input_bytes), (right, input_bytes)], kind, key)
         }
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,
@@ -548,9 +619,14 @@ pub(crate) fn emit(
             b,
             c,
         } => {
-            terminal_semantics::packed_float_array_type(geometry.iter(), result.structural_type)
-                .ok_or_else(invalid)?;
-            let (kind, key) = match operation {
+            terminal_semantics::packed_float_ternary_operand_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                terminal_semantics::PackedFloatRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            let (kind, key, inputs) = match operation {
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => (
                     SelectedInstructionKind::PackedFmaF32x4,
                     builder
@@ -558,9 +634,28 @@ pub(crate) fn emit(
                         .keys
                         .packed_fma_f32x4
                         .ok_or_else(invalid)?,
+                    vec![(a, 16), (b, 16), (c, 16)],
+                ),
+                semantic_vocabulary::PackedFloatTernaryOperation::Dot1F32x64 => (
+                    SelectedInstructionKind::PackedDot1F32x64,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_dot1_f32x64
+                        .ok_or_else(invalid)?,
+                    vec![(a, 256), (b, 512), (c, 8)],
+                ),
+                semantic_vocabulary::PackedFloatTernaryOperation::Dot4F32x1024x2048 => (
+                    SelectedInstructionKind::PackedDot4F32x1024x2048,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_dot4_f32x1024x2048
+                        .ok_or_else(invalid)?,
+                    vec![(a, 4096), (b, 8192), (c, 16)],
                 ),
             };
-            (result, vec![(a, 16), (b, 16), (c, 16)], kind, key)
+            (result, inputs, kind, key)
         }
         _ => return Err(invalid()),
     };
@@ -605,10 +700,36 @@ pub(crate) fn emit(
                     return Err(invalid());
                 }
             }
-            LegalizedScalarInstructionKind::PackedFloatBinary { .. }
-            | LegalizedScalarInstructionKind::PackedFloatTernary { .. } => {
-                if terminal_semantics::packed_float_array_type(geometry.iter(), selected.id)
-                    .is_none()
+            LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
+                let role = if index == 0 {
+                    terminal_semantics::PackedFloatRole::FirstInput
+                } else {
+                    terminal_semantics::PackedFloatRole::SecondInput
+                };
+                if terminal_semantics::packed_float_binary_operand_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    role,
+                )
+                .is_none()
+                {
+                    return Err(invalid());
+                }
+            }
+            LegalizedScalarInstructionKind::PackedFloatTernary { operation, .. } => {
+                let role = match index {
+                    0 => terminal_semantics::PackedFloatRole::FirstInput,
+                    1 => terminal_semantics::PackedFloatRole::SecondInput,
+                    _ => terminal_semantics::PackedFloatRole::ThirdInput,
+                };
+                if terminal_semantics::packed_float_ternary_operand_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    role,
+                )
+                .is_none()
                 {
                     return Err(invalid());
                 }
@@ -648,11 +769,14 @@ pub(crate) fn emit(
     );
     let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
     operands.push(destination);
-    if matches!(
-        kind,
+    let scratch_count = match kind {
         SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
-            | SelectedInstructionKind::PackedMovemaskU8x16
-    ) {
+        | SelectedInstructionKind::PackedMovemaskU8x16
+        | SelectedInstructionKind::PackedDot1F32x64 => 1,
+        SelectedInstructionKind::PackedDot4F32x1024x2048 => 3,
+        _ => 0,
+    };
+    for _ in 0..scratch_count {
         let scratch_operand = operands.len();
         let instruction = SelectedInstructionId(
             builder

@@ -1,9 +1,9 @@
 # Parsing
 
-Start at [src/lib.rs](src/lib.rs). `parse_into` reads one token stream into a
+Start at [src/parser.rs](src/parser.rs). `parse_into` reads one token stream into a
 syntax page and returns its declaration roots. It dispatches declarations
 through [declarations/items.rs](src/declarations/items.rs). The
-[streaming caller](../../driver/parse_source_batch.rs) calls this operation as it lexes each
+[streaming caller](../../driver/parse_source_batch/parse_source_batch.rs) calls this operation as it lexes each
 file, recycling each token buffer after parsing.
 
 The binary expression in a compound assignment carries the span of its operator
@@ -23,7 +23,7 @@ The [source-files input](../../representations/source-files/source_files.rs) def
 | [transitions/blocks.rs](src/transitions/blocks.rs) | One dispatch per transition block, with subjects and ordered arm patterns, guards and targets |
 | [statements/sequence.rs](src/statements/sequence.rs), [parse.rs](src/statements/parse.rs) | Statement sequence and dispatch, then binding, destructuring and expression statements |
 | [patterns/fields.rs](src/patterns/fields.rs) | Destructure field entry and result; `bindings.rs` rewrites captured binding references; [positional.rs](src/patterns/positional.rs) reads `(first, _, ..)`, recording each component's place and a final `..` as a row of its own |
-| [assembly/parse.rs](src/assembly/parse.rs) | Authored mnemonics, operands, labels and contracts. [Instruction preparation](../02_syntax-trees-to-symbol-resolved-trees/src/declarations/assembly/mod.rs) resolves their target behavior |
+| [assembly/parse.rs](src/assembly/parse.rs) | Authored mnemonics, operands, labels and contracts. [Instruction preparation](../02_syntax-trees-to-symbol-resolved-trees/src/declarations/assembly/assembly.rs) resolves their target behavior |
 | [token_input/cursor.rs](src/token_input/cursor.rs) | Source spans and lookahead across grammar tokens. The cursor retains trivia for newline-sensitive clauses. [delimiters.rs](src/token_input/delimiters.rs) handles balanced token ranges. |
 | [literals/numbers.rs](src/literals/numbers.rs) | Numeric value validation after lexical recognition |
 | [errors/parse_error.rs](src/errors/parse_error.rs) | The public parse error; `expected.rs` builds expected-token diagnostics |
@@ -37,7 +37,7 @@ takes the authored arms and arranges to evaluate the subjects once.
 
 The output belongs to [syntax-trees](../../representations/syntax-trees/syntax_trees.rs).
 Converting `ParseError` to a diagnostic retains the existing path, line, column and message format.
-Generic spans come from [foundation/arena](../../../../../foundation/arena/src/arena.rs);
+Generic spans come from [foundation/arena](../../../../../foundation/arena/src/arena/arena.rs);
 [tree copying](../../representations/syntax-trees/copying/statement_paths.rs) belongs
 to the representation. The parser accesses its public tables directly.
 This stage preserves authored syntax and source spans. Symbol resolution, typing

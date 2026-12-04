@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "driver/driver.rs"]
 mod driver;
 
 pub use compile_product::ProductDeclarations;

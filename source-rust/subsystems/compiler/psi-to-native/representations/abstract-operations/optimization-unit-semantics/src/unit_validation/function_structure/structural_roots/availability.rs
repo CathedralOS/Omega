@@ -27,7 +27,9 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
             .iter()
             .filter_map(|initializer| match &initializer.value {
                 terminal_psi::RecordFieldValue::Structural(argument) => Some(argument.place),
-                terminal_psi::RecordFieldValue::Scalar { .. } => None,
+                terminal_psi::RecordFieldValue::Uninitialized
+                | terminal_psi::RecordFieldValue::Scalar { .. }
+                | terminal_psi::RecordFieldValue::PendingScalar { .. } => None,
             })
             .collect(),
         O::Jump {
@@ -102,6 +104,7 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         | O::EstablishAccessReference { source, .. }
         | O::ByteSequenceSubslice { source, .. }
         | O::ByteSequenceLength { source, .. }
+        | O::ByteSequenceRead { source, .. }
         | O::EstablishElementView { source, .. }
         | O::ElementViewLength { source, .. }
         | O::ElementViewRead { source, .. }
@@ -109,14 +112,11 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         | O::ElementViewFixedArray { source, .. } => {
             vec![source.place]
         }
-        O::ElementViewWrite { destination, .. } => vec![destination.place],
+        O::ElementViewWrite { destination, .. } | O::ByteSequenceWrite { destination, .. } => {
+            vec![destination.place]
+        }
         O::ReleaseReference { source, .. } => vec![*source],
         abstract_operations::primitive_storage_observation_pattern!(source, ..)
-        | O::ByteSequenceRead { source, .. }
-        | O::ByteSequenceWrite {
-            destination: source,
-            ..
-        }
         | O::StructuralByteSequenceFieldByteStore {
             destination: source,
             ..

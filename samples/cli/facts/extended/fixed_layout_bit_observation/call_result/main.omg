@@ -1,9 +1,9 @@
-// Fact: An ordinary FixedLayout<PackedFlags> application preserves Delivered on mode, so reading mode and subtracting 5u64 remains justified through every transport, and a shared byte observation sees the complete authored fragmented encoding 171u8.
+// Fact: An ordinary FixedLayout<PackedFlags> application preserves Delivered on mode, so reading mode and subtracting 5u3 remains justified through every transport, and a shared byte observation sees the complete authored fragmented encoding 171u8.
 // Expected exit: 0
 use {omega}/language/core/layout.omg;
-public domain u64::Delivered requires self >= 5u64 && self <= 7u64;
-public domain u64::Nibble requires self <= 15u64;
-public data PackedFlags [copy] { present: bool; mode: u64 in Delivered; code: u64 in Nibble; }
+public domain u3::Delivered requires self >= 5u3 && self <= 7u3;
+public domain u4::Nibble requires self <= 15u4;
+public data PackedFlags [copy] { present: bool; mode: u3 in Delivered; code: u4 in Nibble; }
 CompactBits satisfies |layout|::FixedLayout<PackedFlags> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
     let mutable entries: [|layout|::FieldEntry; 64];
@@ -60,16 +60,16 @@ CompactBits satisfies |layout|::FixedLayout<PackedFlags> {
 machine make() -> |layout|::LayoutStorage<PackedFlags, CompactBits> {
     let mutable value: |layout|::LayoutStorage<PackedFlags, CompactBits>;
     value.present = true;
-    value.mode = 5u64 as +Delivered;
-    value.code = 10u64 as +Nibble;
+    value.mode = 5u3 as +Delivered;
+    value.code = 10u4 as +Nibble;
     value
 }
 machine produce() -> |layout|::LayoutStorage<PackedFlags, CompactBits> { make() }
 machine main() crashes? Trap {
     let value: |layout|::LayoutStorage<PackedFlags, CompactBits> = produce();
-    let difference: u64 = (value.mode as -Delivered) - 5u64;
+    let difference: u3 = (value.mode as -Delivered) - 5u3;
     let bytes: @[u8; 1] = @value as @[u8; 1];
-    transition difference == 0u64 && (value.code as -Nibble) == 10u64 && bytes[0] == 171u8 {
+    transition difference == 0u3 && (value.code as -Nibble) == 10u4 && bytes[0] == 171u8 {
         true -> done(),
         _ -> bad()
     }

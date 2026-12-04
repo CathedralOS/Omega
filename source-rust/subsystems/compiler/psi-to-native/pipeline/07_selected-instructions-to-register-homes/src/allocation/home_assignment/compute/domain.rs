@@ -403,7 +403,14 @@ fn common_candidates_repr(
     register: &VirtualRegisterAllocationLegality,
 ) -> Result<DomainCandidates, RegisterHomeError> {
     let first = first_span(function, register)?;
-    if register.spans.len() == 1 && register.early_clobber_points.is_empty() {
+    let all_same_candidates = register.spans[1..]
+        .iter()
+        .all(|point| std::sync::Arc::ptr_eq(&point.candidates, &first.candidates))
+        && register
+            .early_clobber_points
+            .iter()
+            .all(|point| std::sync::Arc::ptr_eq(&point.candidates, &first.candidates));
+    if all_same_candidates {
         if first.candidates.is_empty() {
             return Err(RegisterHomeError::NoCommonCandidate {
                 function,
@@ -412,7 +419,7 @@ fn common_candidates_repr(
         }
         let mut mask = 0u128;
         let mut all_under_128 = true;
-        for &v in &first.candidates {
+        for &v in first.candidates.iter() {
             if (v.0 as usize) < 128 {
                 mask |= 1u128 << v.0;
             } else {
@@ -431,12 +438,14 @@ fn common_candidates_repr(
         &first.candidates,
         register.spans[1..]
             .iter()
-            .map(|point| point.candidates.as_slice())
+            .filter(|point| !std::sync::Arc::ptr_eq(&point.candidates, &first.candidates))
+            .map(|point| point.candidates.as_ref())
             .chain(
                 register
                     .early_clobber_points
                     .iter()
-                    .map(|point| point.candidates.as_slice()),
+                    .filter(|point| !std::sync::Arc::ptr_eq(&point.candidates, &first.candidates))
+                    .map(|point| point.candidates.as_ref()),
             ),
     );
     if common.is_empty() {

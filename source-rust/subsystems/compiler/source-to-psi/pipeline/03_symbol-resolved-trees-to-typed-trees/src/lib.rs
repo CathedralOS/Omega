@@ -6,13 +6,13 @@ generated-source continuations (`lower_seeded_extension` and
 */
 
 /*
-Our typing route runs through two shared cohort operations in `lowerer.rs`
+Our typing route runs through two shared cohort operations in `lowerer/lowerer.rs`
 (`type_resolved_cohort` and `close_typed_cohort`). Before erasing resolved
 membership nodes, `patterns/equality_and_exhaustiveness.rs` validates bare case
 equality and match exhaustiveness. After typed data applications acquire their
 substituted fields, `expressions/equality_preparation.rs` selects exact core
 comparisons. `declarations/items.rs` then lowers every declaration family through
-`declarations/contracts_and_signatures.rs`, `types/type_reference.rs`,
+`declarations/contracts_and_signatures.rs`, `types/type_reference/type_reference.rs`,
 `expressions/expression_lowering.rs`, `statements/statement_lowering.rs`, and
 `expressions/call_and_product_selections.rs`.
 */
@@ -73,6 +73,7 @@ fn unavailable_judgment(construct: &str) -> diagnostics::Diagnostic {
 mod declarations {
     pub(crate) mod applied_callable_signatures;
     pub(crate) mod constant_initializers;
+    #[path = "constructor_applications/constructor_applications.rs"]
     pub(crate) mod constructor_applications;
     pub(crate) mod contracts_and_signatures;
     pub(crate) mod items;
@@ -91,11 +92,13 @@ mod statements {
 mod types {
     pub(crate) mod access_borrow_factory;
     pub(crate) mod domain_cast_accounting;
+    #[path = "type_reference/type_reference.rs"]
     pub(crate) mod type_reference;
     pub(crate) mod typing_queries;
     pub(crate) mod undeclared_type_names;
 }
 
+#[path = "lowerer/lowerer.rs"]
 mod lowerer;
 
 #[cfg(test)]
@@ -114,6 +117,7 @@ pub(crate) mod expressions {
     pub(crate) mod operand_owners;
     pub(crate) mod operator_calls;
     pub(crate) mod package_escapes;
+    #[path = "package_openings/package_openings.rs"]
     pub(crate) mod package_openings;
     pub(crate) mod result_types;
     pub(crate) mod runtime_callables;

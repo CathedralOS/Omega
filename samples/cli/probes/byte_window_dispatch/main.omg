@@ -23,7 +23,7 @@ crashes? Trap {
     requires bytes.length == 2 {
         bytes[0]
     }
-    machine bad() -> u8 { crash Trap; }
+    machine bad() -> u8 crashes Trap { crash Trap; }
 }
 
 data Main { packet: [u8; 4]; }
@@ -39,7 +39,7 @@ machine run(main: @mutable Main) crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

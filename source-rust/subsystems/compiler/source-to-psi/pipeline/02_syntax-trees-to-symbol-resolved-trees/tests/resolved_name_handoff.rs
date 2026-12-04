@@ -285,6 +285,32 @@ fn a_file_alias_selects_the_declaration_of_the_file_it_imports() {
 }
 
 #[test]
+fn a_file_alias_may_use_a_builtin_type_spelling_without_competing_with_the_type() {
+    let value = ("u8.omg", "public const LIMIT: u8 = 7;\n");
+    let read = "machine read() -> u8 { |u8|::LIMIT }\n";
+    for (import, files) in [
+        ("use u8.omg;\n", vec![value]),
+        (
+            "use limits.omg as u8;\n",
+            vec![("limits.omg", "public const LIMIT: u8 = 7;\n")],
+        ),
+    ] {
+        let main = format!("{import}{read}");
+        let mut sources = vec![("main.omg", main.as_str())];
+        sources.extend(files);
+        let trees = resolved(&sources);
+        assert_eq!(
+            uses(&trees, "|u8|::LIMIT"),
+            [(
+                (0, main.rfind("|u8|").unwrap()),
+                declared("Const", "LIMIT", 1, 13)
+            )],
+            "{import}"
+        );
+    }
+}
+
+#[test]
 fn evidence_binder_children_belong_to_the_imported_trait() {
     let east = (
         "east/schema.omg",

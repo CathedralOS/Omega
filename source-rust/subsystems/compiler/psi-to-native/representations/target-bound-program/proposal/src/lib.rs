@@ -7,7 +7,9 @@
 #![forbid(unsafe_code)]
 
 pub mod callback_settlement;
+#[path = "component_inputs/component_inputs.rs"]
 pub mod component_inputs;
+#[path = "native_proposal/native_proposal.rs"]
 pub mod native_proposal;
 pub mod settlement;
 

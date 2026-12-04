@@ -13,8 +13,8 @@ provides optional buffer reuse for stream builders.
 | `spelling` and `literal_bytes` | [token_stream.rs](token_stream.rs) returns the original UTF-8 spelling for every token. Quoted literals also expose their decoded bytes. |
 | `LexedSource` | [files/lexed.rs](files/lexed.rs): file identity, path, scope and retained token stream |
 
-The [lexer](../../pipeline/00_source-files-to-tokens/src/lib.rs) produces these
-streams; the [parser](../../pipeline/01_tokens-to-syntax-trees/src/lib.rs) consumes
+The [lexer](../../pipeline/00_source-files-to-tokens/src/lexer.rs) produces these
+streams; the [parser](../../pipeline/01_tokens-to-syntax-trees/src/parser.rs) consumes
 them. Each file gets its text from its token stream. Decoded strings use stream-owned
 byte ranges. Buffer recycling, retained-source identity and logical equality
 stay with the stream whose storage they describe.

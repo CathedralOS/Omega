@@ -93,6 +93,7 @@ fn lower_generic_for<'source>(
         std::iter::empty(),
         publication,
         entry,
+        &|_| None,
     )?;
     let signatures = body::Signatures {
         machines: &machine_signatures,
@@ -125,6 +126,7 @@ pub(crate) fn prepare_call_components<'a>(
     const_scopes: impl Iterator<Item = (MachineId, &'a [read::ConstBinding])>,
     publication: terminal_codec::TerminalPublication,
     runtime_entry: Option<MachineId>,
+    describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<components::Components> {
     for (machine, body) in bodies.iter() {
         lower::operational::positions(machine, body)?;
@@ -136,6 +138,7 @@ pub(crate) fn prepare_call_components<'a>(
         const_scopes,
         publication != terminal_codec::TerminalPublication::Portable,
         runtime_entry,
+        describe,
     )
 }
 
@@ -469,7 +472,19 @@ pub(super) fn lower_program_with_parallel<'source>(
             .iter()
             .chain(record.cases().iter().flat_map(|case| &case.fields))
         {
-            if let ValueType::Scalar(scalar_type, qualifier) = field.value_type {
+            // An atomic field is stored inline; its resident's domains are
+            // the field's, as a scalar field's are.
+            let resident = match field.value_type {
+                ValueType::Record(cell, _, _) => match records.get(cell).map(|row| &row.shape) {
+                    Some(crate::StorageShape::AtomicCell(cell, qualifier)) => {
+                        Some((cell.scalar_type(), *qualifier))
+                    }
+                    _ => None,
+                },
+                ValueType::Scalar(scalar_type, qualifier) => Some((scalar_type, qualifier)),
+                ValueType::Rigid(_) => None,
+            };
+            if let Some((scalar_type, qualifier)) = resident {
                 let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
                 if !set.is_empty() {
                     qualifications
@@ -493,6 +508,55 @@ pub(super) fn lower_program_with_parallel<'source>(
     for (value_type, structural_type) in declared.records.primitive_types() {
         if let ValueType::Scalar(scalar_type, qualifier) = value_type {
             let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
+            if !set.is_empty() {
+                qualifications.catalog.primitives.push(
+                    terminal_psi::ScalarPrimitiveQualification {
+                        structural_type,
+                        value_type: semantic_vocabulary::QualifiedScalarType {
+                            scalar_type,
+                            qualifications: set,
+                        },
+                    },
+                );
+            }
+        }
+    }
+    // A standalone atomic cell is a primitive home of its resident. Every
+    // atomic cell starts at zero, so each resident domain must hold of zero
+    // (concurrency.md, "Atomic operations").
+    for (structural_type, record) in records.iter() {
+        if let crate::StorageShape::AtomicCell(cell, qualifier) = record.shape {
+            let scalar_type = cell.scalar_type();
+            let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
+            let domains = &qualifications.catalog.domains;
+            let admits_zero = qualifications
+                .catalog
+                .sets
+                .iter()
+                .filter(|row| row.id == set)
+                .flat_map(|row| row.domains.iter())
+                .all(|id| {
+                    domains
+                        .iter()
+                        .find(|domain| domain.id == *id)
+                        .and_then(|domain| domain.required_domain_closure(domains))
+                        .is_some_and(|closure| {
+                            closure
+                                .iter()
+                                .all(|domain| terminal_semantics::scalar_domain_admits_zero(domain))
+                        })
+                });
+            if !admits_zero {
+                return Err(crate::reject(
+                    diagnostic,
+                    crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    format!(
+                        "an atomic cell starts at zero, but zero is not in every domain of the \
+                         resident of `{}`; an atomic resident's domains must admit zero",
+                        record.identity
+                    ),
+                ));
+            }
             if !set.is_empty() {
                 qualifications.catalog.primitives.push(
                     terminal_psi::ScalarPrimitiveQualification {
@@ -586,6 +650,36 @@ pub(super) fn lower_program_with_parallel<'source>(
                     Unserved::Machine("contract identity overflow"),
                 )
             })?;
+        let mut realized_guarantees = Vec::new();
+        if let (Some(source), Some(typed)) = (declarations, typed_source)
+            && let Some(own) = source.symbols.get(id)
+            && let Some((implementation, _)) = typed.owned_conformance_realization(*own)
+        {
+            for (member, ensures) in &source.realized_ensures {
+                if member == own
+                    || typed
+                        .owned_conformance_realization(*member)
+                        .is_none_or(|(other, _)| other.symbol != implementation.symbol)
+                {
+                    continue;
+                }
+                // Every reading of the member: a call names one of them.
+                for (callee, _) in source
+                    .symbols
+                    .iter()
+                    .filter(|(_, symbol)| *symbol == member)
+                {
+                    for (clause, statement) in ensures.iter().enumerate() {
+                        realized_guarantees.push(terminal_check_tables::RealizedGuarantee {
+                            callee,
+                            clause: u32::try_from(clause)
+                                .map_err(|_| crate::read::unavailable(id, "clause position"))?,
+                            statement: statement.clone(),
+                        });
+                    }
+                }
+            }
+        }
         let lower_members = |component: &[MachineId]| {
             lower::machine_with_read_only_qualifications(
                 id,
@@ -603,6 +697,7 @@ pub(super) fn lower_program_with_parallel<'source>(
                 callables,
                 boundaries,
                 requirements.contains(&id),
+                &realized_guarantees,
                 &qualifications,
             )
         };
@@ -780,38 +875,6 @@ pub(super) fn lower_program_with_parallel<'source>(
                             },
                         ),
                 );
-        }
-        if let (Some(source), Some(typed)) = (declarations, typed_source)
-            && let Some(own) = source.symbols.get(lowered_id)
-            && let Some((implementation, _)) = typed.owned_conformance_realization(*own)
-        {
-            for (member, ensures) in &source.realized_ensures {
-                if member == own
-                    || typed
-                        .owned_conformance_realization(*member)
-                        .is_none_or(|(other, _)| other.symbol != implementation.symbol)
-                {
-                    continue;
-                }
-                // Every reading of the member: a call names one of them.
-                for (callee, _) in source
-                    .symbols
-                    .iter()
-                    .filter(|(_, symbol)| *symbol == member)
-                {
-                    for (clause, statement) in ensures.iter().enumerate() {
-                        lowered.tables.realized_guarantees.push(
-                            terminal_check_tables::RealizedGuarantee {
-                                callee,
-                                clause: u32::try_from(clause).map_err(|_| {
-                                    crate::read::unavailable(lowered_id, "clause position")
-                                })?,
-                                statement: statement.clone(),
-                            },
-                        );
-                    }
-                }
-            }
         }
         tables.machines.push(lowered.tables);
         sources.push(lowered.sources);
@@ -1126,6 +1189,7 @@ mod publication_scope_tests {
                 std::iter::empty(),
                 publication,
                 Some(entry),
+                &|_| None,
             )
             .unwrap();
             lower_program(

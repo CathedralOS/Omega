@@ -1,14 +1,14 @@
 // Fact: Generic callback operands retain exact declaration identities through explicit requirements and selected implementations; a call with 42 satisfies the common <=64 contract and preserves Item callback behavior.
 // Expected exit: 0
 
-data ChoiceCallback512<Value> = machine(argument: @Value, count: u64) -> bool requires count <= 512;
-data ChoiceCallback256<Value> = machine(argument: @Value, count: u64) -> bool requires count <= 256;
-data ChoiceCallback128<Value> = machine(argument: @Value, count: u64) -> bool requires count <= 128;
-data ChoiceCallback64<Value> = machine(argument: @Value, count: u64) -> bool requires count <= 64;
-data ChoiceCallbackOpen<Value> = machine(argument: @Value, count: u64) -> bool;
+data ChoiceCallback512<Value> = machine(argument: @Value, count: u64) -> bool reaches none requires count <= 512;
+data ChoiceCallback256<Value> = machine(argument: @Value, count: u64) -> bool reaches none requires count <= 256;
+data ChoiceCallback128<Value> = machine(argument: @Value, count: u64) -> bool reaches none requires count <= 128;
+data ChoiceCallback64<Value> = machine(argument: @Value, count: u64) -> bool reaches none requires count <= 64;
+data ChoiceCallbackOpen<Value> = machine(argument: @Value, count: u64) -> bool reaches none;
 boundary trait Choosing {
     machine choose<Value, const Callback: ChoiceCallback512<Value>>(value: @Value, number: u64) -> bool reaches none
-    requires number <= 64 crashes none;
+    requires number <= 64;
 }
 
 ArmChoice satisfies Choosing {

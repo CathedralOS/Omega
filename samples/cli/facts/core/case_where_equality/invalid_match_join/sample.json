@@ -2,7 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "exact arithmetic",
-    "may overflow `u64`"
+    "exact arithmetic in machine `take` state `entry` may overflow `u64`"
   ]
 }

@@ -1,4 +1,4 @@
-//! Single-closure examination (affine check + discharge) and final verdict assembly.
+//! Single-closure checking (affine check, proof checking, and verdict assembly).
 
 use semantic_vocabulary::{MachineId, ObligationId};
 use terminal_check_tables::RootPurpose;
@@ -18,25 +18,22 @@ use super::witnesses::Unsupported;
 use super::{AcceptedClosure, AppliedContracts, RouteVerdict};
 use crate::{Discharge, describe, refusal};
 
-/// A closure lowered and discharged, before its verdict is drawn.
+/// A lowered and proof-checked closure before building its verdict.
 pub(super) struct Examined {
     pub(super) elaboration: Elaboration,
     opaque_storage: terminal_psi::OpaqueStorageShapes,
     pub(super) discharged: Discharge,
-    /// Uses of owned storage after its value was transferred or consumed,
-    /// found by the affine check before anything is discharged.
+    /// Uses of owned storage after move or consumption, found by the affine
+    /// check before proof checking.
     affine_unestablished: Vec<UnestablishedUse>,
 }
 
-/// Runs the affine check and the discharge on one closure. `Err` holds the
-/// verdict when one is reached before every obligation has a verdict: an
-/// elaboration refused, a closure that still lists generic machines, or a
-/// discharge refused whole. `carried` are the machines of the closure stage
-/// 04 generated from a generic machine whose check form is already
-/// discharged (`discharge_carrying`).
+/// Runs the affine check and proof checker on one closure. Returns `Err`
+/// with an early verdict when elaboration failed, generic machines remain,
+/// or proof checking fails outright. `carried` lists specialized machines
+/// whose generic check form is already proved (`discharge_carrying`).
 ///
-/// `further` receives every machine refused as not supported after the one
-/// the verdict names, in machine order.
+/// Appends any additional unsupported machines to `further` in machine order.
 pub(super) fn examine(
     elaborated: Checked<Elaboration>,
     carried: &[crate::Carried<'_>],
@@ -60,9 +57,55 @@ pub(super) fn examine(
                 reason,
             ))
         })?;
-    // A compilation's generic machines are judged as their own check forms
-    // (`judge_compilation`). A closure that still lists them was judged
-    // without them, so it decides nothing.
+    // Diagnose a bad reference recast before descriptor replay reports a downstream use.
+    for machine in &elaboration.module.machines {
+        for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
+            let terminal_psi::OperationKind::EstablishReference {
+                storage: Some(storage),
+                ..
+            } = &operation.kind
+            else {
+                continue;
+            };
+            let Some(result) = operation.result.as_structural() else {
+                continue;
+            };
+            let reference = result.structural_type;
+            let Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) = elaboration
+                .module
+                .structural_type(reference)
+                .map(|row| &row.shape)
+            else {
+                continue;
+            };
+            if elaboration
+                .module
+                .structural_type(*referent)
+                .is_some_and(|row| {
+                    matches!(
+                        row.shape,
+                        terminal_psi::StructuralTypeShape::TargetSum { .. }
+                    )
+                })
+            {
+                terminal_semantics::validate_reference_view_target(
+                    &elaboration.module,
+                    reference,
+                    storage.stored_scalar,
+                )
+                .map_err(|detail| {
+                    fall_back_or_defect(Roster::of(&elaboration).locate(refusal(
+                        RefusalReason::Unsupported,
+                        machine.id,
+                        Construct::Operation(operation.id),
+                        detail,
+                    )))
+                })?;
+            }
+        }
+    }
+    // Generic machines are checked as their own check forms
+    // (`judge_compilation`). Refuse a closure that still lists them.
     if !elaboration.generic_templates.is_empty() {
         let first = MachineId::new(1).expect("1 is nonzero");
         return Err(Ok(RouteVerdict::FallBack(refusal(
@@ -72,8 +115,7 @@ pub(super) fn examine(
             "machine generic machines not judged as their own check forms",
         ))));
     }
-    // Likewise the rows of the subject's implementations, each judged as
-    // its own refinement witness.
+    // Implementation rows must likewise be checked as separate refinement proofs.
     if !elaboration.conformance_witnesses.is_empty() {
         let first = MachineId::new(1).expect("1 is nonzero");
         return Err(Ok(RouteVerdict::FallBack(refusal(
@@ -100,10 +142,9 @@ pub(super) fn examine(
             ));
         }
     };
-    // `prepare_discharge` made the last edit to the module before rankings are
-    // published. Rebind the reusable analyses carried through inference so the
-    // affine check and machine checks keep unaffected descriptor rows, call
-    // fences, and callee summaries.
+    // `prepare_discharge` made the last module edit before publishing rankings.
+    // Rebind the cached analyses from inference so affine and machine checks
+    // reuse unchanged descriptor rows, call fences, and callee summaries.
     let analyses = prepared
         .take_analyses(&elaboration.module, &elaboration.nominal_calls)
         .map_err(|error| no_shared_analyses(&elaboration, error))?;
@@ -147,9 +188,8 @@ pub(super) enum JudgmentSubject {
     GenericFormOrWitness,
 }
 
-/// The verdict on an examined closure. A machine with an obligation the
-/// checker cannot judge yet falls back; each later such machine is put in
-/// `further` (`Unsupported`).
+/// Builds the verdict for an examined closure. Returns `FallBack` on the
+/// first unsupported proof check and records later ones in `further`.
 pub(super) fn conclude(
     examined: Examined,
     applied: AppliedContracts,
@@ -197,7 +237,7 @@ pub(super) fn conclude(
             let Err(refused) = verdict else {
                 continue;
             };
-            // A loan's conflict is listed with what it conflicts with, below.
+            // Borrow conflicts are listed with their conflicting sites below.
             if refused.reason == RefusalReason::Conflict
                 && result
                     .conflicts
@@ -254,7 +294,14 @@ pub(super) fn conclude(
                 {
                     format!(
                         "does not follow from the premises in scope (counterexample: {})",
-                        describe::counterexample(&elaboration, machine, tables, counterexample)
+                        describe::counterexample(
+                            &elaboration,
+                            machine,
+                            tables,
+                            row.kind,
+                            site,
+                            counterexample
+                        )
                     )
                 }
                 _ => refused.detail.clone(),
@@ -277,12 +324,10 @@ pub(super) fn conclude(
                 consumed: None,
             });
         }
-        // An open window that a consumption point does not close, reported
-        // once, at the first consumption point in program order where the
-        // clause is not proved again: the specification's "the failing
-        // consumption point". Every later one has its own verdict in
-        // `MachineDischarge::windows` all the same. One a zero
-        // establishment opened is reported with its use, below.
+        // Report each unclosed invariant window once, at the first consumption
+        // point in program order where the clause is not re-proved ("the
+        // failing consumption point"). Later points still have verdicts in
+        // `MachineDischarge::windows`. Zero-init windows report with their use below.
         let mut reported: Vec<ObligationId> = Vec::new();
         for consumed in &result.windows {
             let Err(refused) = &consumed.verdict else {
@@ -463,9 +508,9 @@ pub(super) fn conclude(
         }
     }
     if !unproved.is_empty() {
-        // Classified after restated clauses are dropped: a published clause
-        // fails as `ReturnDoesNotEstablish` even when its return's goal had
-        // no rule, and must not turn an `Incomplete` program into `Reject`.
+        // Classify after dropping restated clauses: a published clause fails as
+        // `ReturnDoesNotEstablish` even when its return goal lacked a rule, so
+        // keeping it would wrongly turn `Incomplete` into `Reject`.
         let unproved = without_restated_clauses(unproved);
         return Ok(
             if unproved.iter().all(|entry| entry.cause.is_incomplete()) {
@@ -526,10 +571,9 @@ pub(super) fn conclude(
         }
     }
     let mut array_extent_conditions = Vec::new();
-    // The publications above edited the module, so the machine checks'
-    // analyses no longer describe it. One bundle over the edited module
-    // serves every machine here. Without one (a machine declared twice),
-    // each machine asks alone, as before.
+    // Rebuild module analyses after the edits above so all machines share one
+    // snapshot. If rebuilding fails (e.g. duplicate machine), fall back to
+    // per-machine queries.
     let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
         .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
         .ok();
@@ -582,9 +626,9 @@ pub(super) fn conclude(
     if let Err(refused) = accept_proof_callables(&mut elaboration, &discharged) {
         return fall_back_or_defect(Roster::of(&elaboration).locate(refused));
     }
-    // Only a published closure carries operation evidence seals. Generic check
-    // forms and conformance witnesses are never published (`publication.rs`
-    // retains only their elaboration and discharge for advisories).
+    // Only published closures carry operation proof seals. Generic check forms
+    // and conformance proofs are never published (`publication/publication.rs`
+    // keeps only their elaboration and proof results for advisories).
     let seals = if matches!(subject, JudgmentSubject::SelectedClosure(_))
         && elaboration.generic_binders.is_empty()
     {

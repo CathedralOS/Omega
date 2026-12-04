@@ -1,0 +1,1 @@
+public boundary data Handle; machine take(t:Handle)->u8{42} machine main()->u8{42}

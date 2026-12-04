@@ -1,4 +1,4 @@
-use {omega}/language/core/matrix_layout.omg;
+use {matrix_layout}/main.omg as matrix_layout;
 use {omega}/language/core/process_exit.omg;
 // Expected exit: 73
 data Main { }
@@ -13,9 +13,9 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {
     let overlap_readable: bool = |matrix_layout|::valid_readonly(@overlap, 9);
     let overlap_rejected: bool = !|matrix_layout|::valid_mutable(@overlap, 9);
     let bounds_rejected: bool = !|matrix_layout|::valid_readonly(@outside, 9);
-    let wrote: bool = |matrix_layout|::try_write(@mutable backing, @padded, 1, 2, 60);
-    let refused: bool = !|matrix_layout|::try_write(@mutable backing, @overlap, 0, 0, 88);
-    let refused_bounds: bool = !|matrix_layout|::try_write(@mutable backing, @outside, 0, 0, 88);
+    let wrote: bool = |matrix_layout|::try_write(@mutable backing[..], @padded, 1, 2, 60);
+    let refused: bool = !|matrix_layout|::try_write(@mutable backing[..], @overlap, 0, 0, 88);
+    let refused_bounds: bool = !|matrix_layout|::try_write(@mutable backing[..], @outside, 0, 0, 88);
     transition padded_valid && unusual_valid && overlap_readable && overlap_rejected && bounds_rejected && wrote && refused && refused_bounds
         && backing[0] == 1 && backing[1] == 4 && backing[2] == 99 && backing[3] == 2
         && backing[4] == 5 && backing[5] == 99 && backing[6] == 3 && backing[7] == 60 && backing[8] == 99 {

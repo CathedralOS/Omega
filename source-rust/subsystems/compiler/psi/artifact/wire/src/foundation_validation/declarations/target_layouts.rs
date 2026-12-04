@@ -1,10 +1,11 @@
 use super::super::super::wire::strictly_increasing;
-use super::super::structural_type_foundations::validate_type_shape;
+use super::super::structural_type_foundations::{StructuralCatalog, validate_catalog_type_shape};
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::StructuralTypeId;
 use std::collections::BTreeSet;
 use terminal_psi::{
-    StructuralRecordStorage, StructuralTypeShape, TargetLayoutFieldLayoutSource,
+    StructuralFieldDeclaration, StructuralRecordStorage, StructuralTypeShape,
+    TargetLayoutFieldLayoutSource, TargetLayoutRealization, TargetLayoutSchemaField,
     TargetLayoutSchemaFieldKind, TerminalIdentityIndex, TerminalModule,
 };
 
@@ -38,12 +39,17 @@ pub(crate) fn validate(
         let Some(record) = module.structural_type(application.record) else {
             return malformed("layout application has no record");
         };
-        let StructuralTypeShape::Record {
-            fields,
-            storage: StructuralRecordStorage::TargetLayout(id),
-        } = &record.shape
-        else {
-            return malformed("layout application has no exact pending record marker");
+        let (fields, id, selected_cases) = match &record.shape {
+            StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::TargetLayout(id),
+            } => (fields.as_slice(), id, None),
+            StructuralTypeShape::TargetSum {
+                fields,
+                cases,
+                storage: terminal_psi::StructuralSumStorage::Target(application),
+            } if !cases.is_empty() => (fields.as_slice(), application, Some(cases.as_slice())),
+            _ => return malformed("layout application has no exact pending record marker"),
         };
         if *id != application.id {
             return malformed("layout application record marker differs");
@@ -51,14 +57,19 @@ pub(crate) fn validate(
         let Some(schema) = module.structural_type(application.schema) else {
             return malformed("layout application has no semantic schema");
         };
-        let StructuralTypeShape::Record {
-            fields: schema_fields,
-            storage,
-        } = &schema.shape
-        else {
-            return malformed("layout schema ABI supports records only");
+        let (schema_fields, schema_cases) = match (&schema.shape, selected_cases) {
+            (StructuralTypeShape::Record { fields, storage }, None)
+                if !matches!(storage, StructuralRecordStorage::TargetLayout(_)) =>
+            {
+                (fields.as_slice(), None)
+            }
+            (StructuralTypeShape::Sum { cases }, Some(_)) => (&[][..], Some(cases.as_slice())),
+            (StructuralTypeShape::Mixed { fields, cases }, Some(_)) => {
+                (fields.as_slice(), Some(cases.as_slice()))
+            }
+            _ => return malformed("layout schema and represented storage have different shapes"),
         };
-        if matches!(storage, StructuralRecordStorage::TargetLayout(_))
+        if record.id == schema.id
             || record.owns_linear_claim != schema.owns_linear_claim
             || record.multiplicity != schema.multiplicity
         {
@@ -114,105 +125,19 @@ pub(crate) fn validate(
             {
                 return malformed("layout realization changed its independent issuer target input");
             }
-            if realization.schema_argument.abi_version != 4
-                || realization.schema_argument.fields.len() > 32
-                || live_fields.len() != realization.schema_argument.fields.len()
-            {
-                return malformed("layout schema argument does not cover exact live fields");
-            }
-            let retired = &realization.schema_argument.retired_field_identities;
-            if retired.len() > 32
-                || retired.iter().enumerate().any(|(index, identity)| {
-                    retired[..index].contains(identity)
-                        || realization
-                            .schema_argument
-                            .fields
-                            .iter()
-                            .any(|field| field.identity == Some(*identity))
-                })
-            {
-                return malformed(
-                    "layout schema argument has conflicting retired field identities",
-                );
-            }
-            let inputs = &realization.schema_argument.fields;
-            let carriers = schema_target_carriers(realization)?;
-            let numbered = inputs.iter().any(|field| field.identity.is_some());
-            if (numbered
-                && (inputs.iter().any(|field| field.identity.is_none())
-                    || !strictly_increasing(inputs.iter().filter_map(|field| field.identity))))
-                || !strictly_increasing(retired.iter().copied())
-            {
-                return malformed("layout schema argument is not in canonical identity order");
-            }
             let mut keys = BTreeSet::new();
-            let mut stable = BTreeSet::new();
-            let mut captured = BTreeSet::new();
-            for (ordinal, input) in inputs.iter().enumerate() {
-                let Some(position) = live_fields
-                    .iter()
-                    .position(|field| field.id == input.record_field)
-                else {
-                    return malformed("layout schema argument names an absent record field");
-                };
-                let source = live_schema[position];
-                if !captured.insert(input.record_field)
-                    || (!numbered && position != ordinal)
-                    || input.schema_field != source.id
-                    || input.key == 0
-                    || !keys.insert(input.key)
-                    || input
-                        .identity
-                        .is_some_and(|identity| !stable.insert(identity))
-                {
-                    return malformed("layout schema argument has stale field correspondence");
-                }
-                let geometry = if let Some(scalar) = source.field_type.scalar_type() {
-                    terminal_semantics::scalar_field_storage_geometry(scalar, Some(carriers))
-                        .ok()
-                        .map(|(size, align)| (size, align, TargetLayoutSchemaFieldKind::Scalar))
-                } else if let Some(terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity }) =
-                    source.field_type.byte_sequence_carrier()
-                {
-                    Some((capacity, 1, TargetLayoutSchemaFieldKind::Repeated))
-                } else {
-                    source
-                        .field_type
-                        .as_structural()
-                        .map(|child| schema_storage_layout(module, child, realization))
-                        .transpose()?
-                        .map(|(size, align)| {
-                            (
-                                size,
-                                align,
-                                if source
-                                    .field_type
-                                    .as_structural()
-                                    .and_then(|id| module.structural_type(id))
-                                    .is_some_and(|ty| {
-                                        matches!(ty.shape, StructuralTypeShape::FixedArray { .. })
-                                    })
-                                {
-                                    TargetLayoutSchemaFieldKind::Repeated
-                                } else {
-                                    TargetLayoutSchemaFieldKind::Nested
-                                },
-                            )
-                        })
-                };
-                if geometry != Some((input.byte_size, input.byte_alignment, input.kind))
-                    || input.byte_size == 0
-                {
-                    return malformed(
-                        "layout schema argument differs from invariant field geometry",
-                    );
-                }
-                if schema_layout_source(module, &source.field_type, realization)?
-                    != input.layout_source
-                {
-                    return malformed("layout schema argument changed its field geometry source");
-                }
-            }
+            let retired = &realization.schema_argument.retired_field_identities;
+            validate_scope(
+                module,
+                realization,
+                &mut keys,
+                LayoutScope {
+                    represented: &live_fields,
+                    semantic: &live_schema,
+                    inputs: &realization.schema_argument.fields,
+                    retired,
+                },
+            )?;
             if realization.target.is_empty()
                 || !targets.insert(&realization.target)
                 || realization.pointer_size == 0
@@ -221,16 +146,113 @@ pub(crate) fn validate(
                 || realization.case_tag_size == 0
                 || !realization.case_tag_alignment.is_power_of_two()
                 || realization.case_tag_size % realization.case_tag_alignment != 0
-                || realization.fields.len() != live_fields.len()
-                || realization
-                    .fields
-                    .iter()
-                    .zip(&live_fields)
-                    .any(|(stored, field)| stored.field != field.id)
+                || selected_cases.is_none()
+                    && (realization.fields.len() != live_fields.len()
+                        || realization
+                            .fields
+                            .iter()
+                            .zip(&live_fields)
+                            .any(|(stored, field)| stored.field != field.id))
             {
                 return malformed(
                     "fixed representation changed its target input or exact semantic fields",
                 );
+            }
+            match (
+                selected_cases,
+                schema_cases,
+                &realization.tagged,
+                realization.schema_argument.abi_version,
+            ) {
+                (Some(represented), Some(semantic), Some(tagged), 5)
+                    if realization.overlay_members.is_empty() =>
+                {
+                    if !strictly_increasing(realization.fields.iter().map(|field| field.field))
+                        || represented.len() != semantic.len()
+                        || represented.len() != tagged.cases.len()
+                        || tagged.cases.len() > 32
+                    {
+                        return malformed("tagged layout does not cover its semantic cases");
+                    }
+                    let numbered = tagged.cases.iter().any(|row| row.identity.is_some());
+                    if numbered
+                        && (tagged.cases.iter().any(|row| row.identity.is_none())
+                            || !strictly_increasing(
+                                tagged.cases.iter().filter_map(|row| row.identity),
+                            ))
+                    {
+                        return malformed("layout cases are not in stable number order");
+                    }
+                    for (position, row) in tagged.cases.iter().enumerate() {
+                        let ordinal = row.ordinal as usize;
+                        let Some((case, source)) =
+                            represented.get(ordinal).zip(semantic.get(ordinal))
+                        else {
+                            return malformed("layout case ordinal is outside its schema");
+                        };
+                        if row.key == 0
+                            || !keys.insert(row.key)
+                            || (!numbered && ordinal != position)
+                            || row
+                                .identity
+                                .is_some_and(|identity| retired.contains(&identity))
+                            || case.id != row.record_case
+                            || source.id != row.schema_case
+                            || case.declaration_identity != source.declaration_identity
+                            || case.fields.len() != source.fields.len()
+                            || case.fields.iter().zip(&source.fields).any(|(left, right)| {
+                                left.declaration_identity != right.declaration_identity
+                                    || left.relevance != right.relevance
+                                    || left.field_type != right.field_type
+                                    || left.inline_carrier != right.inline_carrier
+                            })
+                        {
+                            return malformed(
+                                "tagged layout case differs from its semantic declaration",
+                            );
+                        }
+                        validate_scope(
+                            module,
+                            realization,
+                            &mut keys,
+                            LayoutScope {
+                                represented: &live_fields_of(&case.fields),
+                                semantic: &live_fields_of(&source.fields),
+                                inputs: &row.fields,
+                                retired: &row.retired_payload_identities,
+                            },
+                        )?;
+                    }
+                    realization
+                        .sum_geometry(fields, represented)
+                        .map_err(CodecError::MalformedStructuralFoundation)?;
+                    continue;
+                }
+                (None, None, None, 4) if realization.overlay_members.is_empty() => {}
+                (None, None, None, 6) => {
+                    terminal_psi::layouts::overlay::OverlayFields::default()
+                        .add(record, realization)
+                        .map_err(CodecError::MalformedStructuralFoundation)?;
+                    if realization.overlay_members.is_empty()
+                        || !strictly_increasing(
+                            realization
+                                .overlay_members
+                                .iter()
+                                .map(|member| member.field),
+                        )
+                        || realization.overlay_members.iter().any(|member| {
+                            realization
+                                .fields
+                                .binary_search_by_key(&member.field, |field| field.field)
+                                .is_err()
+                        })
+                    {
+                        return malformed(
+                            "overlay membership must name distinct live fields in field order",
+                        );
+                    }
+                }
+                _ => return malformed("layout schema ABI differs from its structural shape"),
             }
             let mut resolved = record.clone();
             let StructuralTypeShape::Record { fields, storage } = &mut resolved.shape else {
@@ -247,12 +269,22 @@ pub(crate) fn validate(
                     .find(|stored| stored.field == field.id)
                     .map(|stored| stored.storage.clone());
             }
-            validate_type_shape(module, &resolved, attachments)?;
+            validate_catalog_type_shape(
+                &StructuralCatalog::from(module),
+                &resolved,
+                attachments,
+                realization.little_endian,
+                Some(realization),
+            )?;
         }
     }
     for declaration in &module.types.structural_types {
         if let StructuralTypeShape::Record {
             storage: StructuralRecordStorage::TargetLayout(application),
+            ..
+        }
+        | StructuralTypeShape::TargetSum {
+            storage: terminal_psi::StructuralSumStorage::Target(application),
             ..
         } = declaration.shape
             && !module
@@ -262,6 +294,120 @@ pub(crate) fn validate(
                 .any(|row| row.id == application && row.record == declaration.id)
         {
             return malformed("pending record has no exact layout application");
+        }
+    }
+    Ok(())
+}
+
+fn live_fields_of(fields: &[StructuralFieldDeclaration]) -> Vec<&StructuralFieldDeclaration> {
+    fields
+        .iter()
+        .filter(|field| !field.relevance.is_erased())
+        .collect()
+}
+
+struct LayoutScope<'a> {
+    represented: &'a [&'a StructuralFieldDeclaration],
+    semantic: &'a [&'a StructuralFieldDeclaration],
+    inputs: &'a [TargetLayoutSchemaField],
+    retired: &'a [u64],
+}
+
+fn validate_scope(
+    module: &TerminalModule,
+    realization: &TargetLayoutRealization,
+    keys: &mut BTreeSet<u64>,
+    scope: LayoutScope<'_>,
+) -> Result<(), CodecError> {
+    let LayoutScope {
+        represented: live_fields,
+        semantic: live_schema,
+        inputs,
+        retired,
+    } = scope;
+    if inputs.len() > 32
+        || retired.len() > 32
+        || inputs.len() != live_fields.len()
+        || live_fields.len() != live_schema.len()
+    {
+        return malformed("layout schema argument does not cover exact live fields");
+    }
+    if retired
+        .iter()
+        .any(|number| inputs.iter().any(|field| field.identity == Some(*number)))
+    {
+        return malformed("layout schema argument has conflicting retired field identities");
+    }
+    let carriers = schema_target_carriers(realization)?;
+    let numbered = inputs.iter().any(|field| field.identity.is_some());
+    if (numbered
+        && (inputs.iter().any(|field| field.identity.is_none())
+            || !strictly_increasing(inputs.iter().filter_map(|field| field.identity))))
+        || !strictly_increasing(retired.iter().copied())
+    {
+        return malformed("layout schema argument is not in canonical identity order");
+    }
+    let mut stable = BTreeSet::new();
+    let mut captured = BTreeSet::new();
+    for (ordinal, input) in inputs.iter().enumerate() {
+        let Some(position) = live_fields
+            .iter()
+            .position(|field| field.id == input.record_field)
+        else {
+            return malformed("layout schema argument names an absent record field");
+        };
+        let source = live_schema[position];
+        if !captured.insert(input.record_field)
+            || (!numbered && position != ordinal)
+            || input.schema_field != source.id
+            || input.key == 0
+            || !keys.insert(input.key)
+            || input
+                .identity
+                .is_some_and(|identity| !stable.insert(identity))
+        {
+            return malformed("layout schema argument has stale field correspondence");
+        }
+        let geometry = if let Some(scalar) = source.field_type.scalar_type() {
+            terminal_semantics::scalar_field_storage_geometry(scalar, Some(carriers))
+                .ok()
+                .map(|(size, align)| (size, align, TargetLayoutSchemaFieldKind::Scalar))
+        } else if let Some(terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity }) =
+            source.field_type.byte_sequence_carrier()
+        {
+            Some((capacity, 1, TargetLayoutSchemaFieldKind::Repeated))
+        } else {
+            source
+                .field_type
+                .as_structural()
+                .map(|child| schema_storage_layout(module, child, realization))
+                .transpose()?
+                .map(|(size, align)| {
+                    (
+                        size,
+                        align,
+                        if source
+                            .field_type
+                            .as_structural()
+                            .and_then(|id| module.structural_type(id))
+                            .is_some_and(|ty| {
+                                matches!(ty.shape, StructuralTypeShape::FixedArray { .. })
+                            })
+                        {
+                            TargetLayoutSchemaFieldKind::Repeated
+                        } else {
+                            TargetLayoutSchemaFieldKind::Nested
+                        },
+                    )
+                })
+        };
+        if geometry != Some((input.byte_size, input.byte_alignment, input.kind))
+            || input.byte_size == 0
+        {
+            return malformed("layout schema argument differs from invariant field geometry");
+        }
+        if schema_layout_source(module, &source.field_type, realization)? != input.layout_source {
+            return malformed("layout schema argument changed its field geometry source");
         }
     }
     Ok(())
@@ -372,3 +518,6 @@ fn selected_layout_realization<'module>(
                 && row.little_endian == target.little_endian
         })
 }
+
+#[cfg(test)]
+mod tests;

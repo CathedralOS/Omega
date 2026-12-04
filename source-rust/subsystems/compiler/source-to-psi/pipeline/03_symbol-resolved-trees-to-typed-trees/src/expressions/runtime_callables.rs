@@ -64,14 +64,9 @@ pub(crate) fn lower_contracts(lowerer: &mut crate::lowerer::Lowerer<'_>) -> Resu
         pending.push((handle, &row.signature, row.lexical_owner));
     }
     for (handle, signature, lexical_owner) in pending {
-        let first = lowerer
-            .typed_trees
-            .type_reference_table
-            .type_reference_count();
         let signature = lowerer.with_source_owner(lexical_owner, |lowerer| {
             crate::signatures::callable_signature::lower_state_signature(lowerer, signature)
         })?;
-        bind_invocation_lifetimes(&mut lowerer.typed_trees, &signature, first)?;
         lowerer
             .typed_trees
             .runtime_callable_contracts
@@ -184,70 +179,6 @@ pub(crate) fn finish_requirement_types(program: &mut typed::TypedTrees) -> Resul
                 })?
         };
         program.runtime_callable_contracts.get_mut(handle).signature = signature;
-    }
-    Ok(())
-}
-
-/// A structural callable has its own invocation binders and a separately
-/// recorded enclosing declaration. Capture names resolve in that declaration;
-/// an invocation binder shadows it only in the slots where it was written.
-fn bind_invocation_lifetimes(
-    program: &mut typed::TypedTrees,
-    signature: &typed::signature::StateSignature,
-    first_reference: usize,
-) -> Result<(), Diagnostic> {
-    use typed::type_identity::LifetimeParameterIdentity;
-    use typed::types::TypeReferenceNode;
-
-    if signature.lifetime_parameters.is_empty() {
-        return Ok(());
-    }
-    let table = &mut program.type_reference_table;
-    let bound = table
-        .type_reference_rows_from(first_reference)
-        .filter_map(|(reference, node)| {
-            let tags = match node {
-                TypeReferenceNode::Reference {
-                    lifetime: Some(tag),
-                    ..
-                } => std::slice::from_ref(tag),
-                TypeReferenceNode::Generic {
-                    lifetime_arguments, ..
-                } => lifetime_arguments.as_slice(),
-                _ => return None,
-            };
-            let retained = table.operand_lifetimes(reference);
-            let mut changed = false;
-            let regions = tags
-                .iter()
-                .enumerate()
-                .map(|(slot, tag)| {
-                    let original = retained.get(slot).copied().unwrap_or_default();
-                    if !original.declaration.is_valid()
-                        && let Some(ordinal) = signature
-                            .lifetime_parameters
-                            .iter()
-                            .position(|own| own == tag)
-                    {
-                        changed = true;
-                        LifetimeParameterIdentity {
-                            declaration: signature.symbol,
-                            ordinal,
-                        }
-                    } else {
-                        original
-                    }
-                })
-                .collect::<Vec<_>>();
-            changed.then_some((reference, regions))
-        })
-        .collect::<Vec<_>>();
-    for (reference, regions) in bound {
-        table
-            .retain_operand_lifetimes(reference, regions)
-            .map_err(|reason| {
-                Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
-            })?;
     }
     Ok(())
 }
@@ -505,7 +436,7 @@ pub(crate) fn reject_runtime_boundary_slot_view(
     };
     if let Some(slot) = slot {
         return Err(Diagnostic::error(format!(
-            "cannot materialize boundary-slot view `{}` at run time; write an authored local proxy machine that calls the boundary operation instead",
+            "cannot use boundary-slot view `{}` as a runtime value; write a local proxy machine that calls it instead",
             program.symbols.name(slot),
         ))
         .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
@@ -794,7 +725,7 @@ pub(crate) fn prepare_named_value(
             }
             if program.finite_family_carrier(machine_ty) != Some(family_param.carrier) {
                 return Err(Diagnostic::error(
-                    "finite-family machine value parameter carrier disagrees with the callable contract",
+                    "machine value parameter type does not match the callable signature",
                 )
                 .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                 .with_source_span(program.expression_table.source_span(value)));
@@ -899,7 +830,7 @@ pub(crate) fn prepare_named_value(
             )
             .map_err(|reason| {
                 Diagnostic::error(format!(
-                    "named machine value cannot retain its static path selection: {reason:?}"
+                    "internal compiler error: failed to record static path selection for named machine value: {reason:?}"
                 ))
                 .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                 .with_source_span(program.expression_table.source_span(value))
@@ -1149,7 +1080,7 @@ impl CallScopes {
                 // coordinate as a semantic substitute for that application.
                 if self.owners[scope] != owner {
                     return Err(Diagnostic::error(
-                        "runtime callable scope changed its retained supplying application",
+                        "internal compiler error: runtime callable scope changed its recorded application",
                     )
                     .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
                 }

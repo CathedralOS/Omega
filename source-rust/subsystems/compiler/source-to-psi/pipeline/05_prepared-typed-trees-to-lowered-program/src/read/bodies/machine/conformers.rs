@@ -161,7 +161,18 @@ impl<'t> Program<'t> {
                 typed, machine, edge,
             )
             .ok_or_else(|| unserved("declared edge lost its trait application"))?;
-        let header = if scope.keeps_declared_signatures(typed) {
+        // The trait application fixes enclosing binders. The selected call
+        // additionally fixes the generic parameters on the requirement itself.
+        let header = if let Some(method) =
+            self.provider_method_requirement(id, machine.symbol, requirement.symbol)?
+        {
+            if !typed.requirement_application_matches_contract_scope(method.symbol, &scope) {
+                return Err(unserved(
+                    "the selected method belongs to another trait application",
+                ));
+            }
+            method
+        } else if scope.keeps_declared_signatures(typed) {
             requirement
         } else {
             typed
@@ -229,31 +240,36 @@ impl<'t> Program<'t> {
         }
         let (inherited, inherited_names) =
             self.with_boundary_provider_requirement(requirement.symbol, |program| {
-                if program.rigid && program.is_generic_template(machine) {
-                    // The requirement is applied by this machine's implementation and
-                    // names its binders; its view is read for this machine.
-                    let owner = program
-                        .unapplied_map_body(machine.symbol)
-                        .then_some(machine.symbol)
-                        .or(program.signature_view_owner);
-                    let outer = std::mem::replace(&mut program.signature_view_owner, owner);
-                    let read =
-                        program.with_method_parameters(id, machine, requirement, |program| {
-                            program.applied_requirement_signature(
-                                id,
-                                requirement,
-                                RequirementValues::Rigid,
-                            )
-                        });
-                    program.signature_view_owner = outer;
-                    read
+                // The requirement is applied by this machine's implementation and
+                // names its binders; its view is read for this machine.
+                let owner = program
+                    .unapplied_map_body(machine.symbol)
+                    .then_some(machine.symbol)
+                    .or(program.signature_view_owner);
+                let outer = std::mem::replace(&mut program.signature_view_owner, owner);
+                let read = if program.rigid && program.is_generic_template(machine) {
+                    program.with_method_parameters(id, machine, requirement, |program| {
+                        let enclosing = program.value_binders(id, machine)?;
+                        let own = program.requirement_value_sources(id, requirement)?;
+                        let values = if own.is_empty() && !enclosing.is_empty() {
+                            RequirementValues::BoundWithEnclosing {
+                                arguments: &[],
+                                enclosing: &enclosing,
+                            }
+                        } else {
+                            RequirementValues::Rigid
+                        };
+                        program.applied_requirement_signature(id, requirement, values)
+                    })
                 } else {
                     let (arguments, sources) =
                         program.conformer_value_bindings(id, machine, requirement)?;
                     program.with_conformer_source_scope(sources, |program| {
                         program.requirement_signature(id, requirement, &arguments)
                     })
-                }
+                };
+                program.signature_view_owner = outer;
+                read
             })?;
         self.same_conformer_shape(id, signature, &inherited, machine.symbol)?;
         if requires {

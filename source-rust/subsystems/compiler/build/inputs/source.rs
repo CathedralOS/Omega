@@ -11,20 +11,24 @@ Both standalone and package-aware compilations must prove which exact source byt
 Provenance:
 - Anonymous source owner derivation (`AnonymousSourceCapture`): `source/anonymous_owner.rs`.
 - Canonical host filesystem mode and symlink target helpers: `source/canonical_fs.rs`.
-- Source forest assembly (`ImmutableSourceParseCheckpoint`, `DeferredProductSources`, `AssembledSyntax`): `source/assembly/mod.rs`.
-- Source consumption commitments and custody (`PackageCompilationSubject`, `BuildSourceCustody`, `CheckedSourceCustody`): `source/source_consumption.rs`.
-- Import discovery, frontier storage, and module bindings: `source/source_imports.rs`.
-- Canonical `Build` source snapshots and physical capture: `source/source_snapshot.rs`.
+- Source forest assembly (`ImmutableSourceParseCheckpoint`, `DeferredProductSources`, `AssembledSyntax`): `source/assembly/assembly.rs`.
+- Source consumption commitments and custody (`PackageCompilationSubject`, `BuildSourceCustody`, `CheckedSourceCustody`): `source/source_consumption/source_consumption.rs`.
+- Import discovery, frontier storage, and module bindings: `source/source_imports/source_imports.rs`.
+- Canonical `Build` source snapshots and physical capture: `source/source_snapshot/source_snapshot.rs`.
 - Toolchain library discovery and release digest verification: `source/toolchain_library.rs`.
 */
 
 pub(crate) mod anonymous_owner;
+#[path = "source/assembly/assembly.rs"]
 pub mod assembly;
 pub(crate) mod canonical_fs;
 pub(crate) mod diagnostic_locations;
 mod entry;
+#[path = "source/source_consumption/source_consumption.rs"]
 pub(crate) mod source_consumption;
+#[path = "source/source_imports/source_imports.rs"]
 pub mod source_imports;
+#[path = "source/source_snapshot/source_snapshot.rs"]
 pub(crate) mod source_snapshot;
 pub mod toolchain_library;
 

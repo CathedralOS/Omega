@@ -9,7 +9,6 @@ valid catalog identities while refusing native realization.
 */
 
 use diagnostics::Diagnostic;
-use sha2::{Digest, Sha256};
 
 pub const CASE_TAG_BYTE_SIZE: u64 = 4;
 pub const CASE_TAG_BYTE_ALIGNMENT: u64 = 4;
@@ -580,13 +579,61 @@ impl TargetProfile {
         }
     }
 
+    pub const fn physical_entry_slot(self) -> Option<ProgramEntrySlotDeclaration> {
+        const UEFI_PHYSICAL_ARGUMENTS: &[ProgramEntryArgument] = &[
+            ProgramEntryArgument {
+                requirement_parameter: 0,
+                role: ProgramStorageEntryRootRole::EfiBootSession,
+            },
+            ProgramEntryArgument {
+                requirement_parameter: 1,
+                role: ProgramStorageEntryRootRole::EfiSystemTable,
+            },
+        ];
+        match self {
+            Self::UefiX64 => Some(ProgramEntrySlotDeclaration {
+                owner: Self::UefiX64,
+                slot_name: "PhysicalEntry",
+                schema: ProgramEntrySchema::UefiPhysicalImage,
+                semantic_arrival_requirement: "UefiDirectPhysicalEntry::enter",
+                physical_arrival_requirement: Some("UefiDirectPhysicalEntry::enter"),
+                physical_contract_package: Some(ProgramEntryPhysicalContractPackage::UefiX64),
+                boundary_schema: Some("UefiPhysicalImage"),
+                physical_calling_convention: Some(ProgramEntryCallingConvention::MicrosoftX64),
+                semantic_calling_convention: Some(ProgramEntryCallingConvention::MicrosoftX64),
+                visible_parameters: UEFI_PHYSICAL_ARGUMENTS,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn entry_slots(self) -> Vec<ProgramEntrySlotDeclaration> {
+        let mut slots = vec![self.program_entry_slot()];
+        if let Some(physical) = self.physical_entry_slot() {
+            slots.push(physical);
+        }
+        slots
+    }
+
+    pub fn recognizes_entry_slot(self, slot: ProgramEntrySlotDeclaration) -> bool {
+        slot == self.program_entry_slot() || self.physical_entry_slot() == Some(slot)
+    }
+
+    pub fn entry_slot_for_boundary_schema(
+        self,
+        boundary_schema: &str,
+    ) -> Option<ProgramEntrySlotDeclaration> {
+        self.entry_slots()
+            .into_iter()
+            .find(|slot| slot.boundary_schema == Some(boundary_schema))
+    }
+
     pub fn required_root_slots(
         self,
     ) -> impl ExactSizeIterator<Item = TargetRequiredRootSlotDeclaration> {
-        [TargetRequiredRootSlotDeclaration::ProgramEntry(
-            self.program_entry_slot(),
-        )]
-        .into_iter()
+        self.entry_slots()
+            .into_iter()
+            .map(TargetRequiredRootSlotDeclaration::ProgramEntry)
     }
 
     pub fn required_root_slot(self, slot_name: &str) -> Option<TargetRequiredRootSlotDeclaration> {
@@ -706,8 +753,8 @@ impl NativeTarget {
         })
     }
 
-    pub fn encode_identity(&self, hasher: &mut Sha256) {
-        hasher.update(self.identity_bytes());
+    pub fn encode_identity(&self, hasher: &mut blake3::Hasher) {
+        hasher.update(&self.identity_bytes());
     }
 
     pub fn host() -> Self {
@@ -1023,11 +1070,24 @@ mod tests {
     fn required_root_catalog_is_complete_ordered_and_target_owned() {
         for profile in TargetProfile::ALL {
             let slots = profile.required_root_slots().collect::<Vec<_>>();
-            assert_eq!(slots.len(), 1);
+            let expected_len = if profile == TargetProfile::UefiX64 {
+                2
+            } else {
+                1
+            };
+            assert_eq!(slots.len(), expected_len);
             let TargetRequiredRootSlotDeclaration::ProgramEntry(slot) = slots[0];
             assert_eq!(slot, profile.program_entry_slot());
             assert_eq!(slot.owner, profile);
             eq!(profile.required_root_slot("ProgramEntry") => Some(slot.into()));
+            if let Some(physical) = profile.physical_entry_slot() {
+                let TargetRequiredRootSlotDeclaration::ProgramEntry(second) = slots[1];
+                assert_eq!(second, physical);
+                eq!(profile.required_root_slot("PhysicalEntry") => Some(physical.into()));
+                eq!(crate::ProgramEntrySlots::resolve("uefi_x86_64::PhysicalEntry").unwrap() => physical);
+            } else {
+                assert_eq!(profile.required_root_slot("PhysicalEntry"), None);
+            }
             assert_eq!(profile.required_root_slot("NotDeclared"), None);
         }
     }

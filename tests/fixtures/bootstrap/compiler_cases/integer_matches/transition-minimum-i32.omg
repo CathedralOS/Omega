@@ -1,0 +1,1 @@
+machine choose(code:i32)->u8 {transition code {-2_147_483_648->42,_->7}} machine main()->u8 {choose(-2147483648)}

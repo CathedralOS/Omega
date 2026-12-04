@@ -10,6 +10,38 @@ use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{ConstDefinition, DataDefinition, Item};
 
 impl<'base> ConstantSelection<'base> {
+    /// Keep an uninvoked applied declaration available when its receiver is a
+    /// bundled reflection query. An ordinary machine with that spelling still
+    /// receives the value its argument constructs.
+    pub(in crate::declarations) fn describes_declaration(
+        &self,
+        syntax: &SyntaxTrees,
+        callee: syntax_trees::expression::ExpressionHandle,
+    ) -> bool {
+        use language_core::core_vocabulary::CoreVocabulary;
+        use syntax_trees::expression::ExpressionNode;
+        use syntax_trees::identifier::JoinedSyntaxPath;
+
+        if !callee.is_valid() {
+            return false;
+        }
+        let ExpressionNode::Name {
+            members,
+            application: None,
+        } = syntax.expressions.expression(callee)
+        else {
+            return false;
+        };
+        let path = syntax.expressions.identifier_path_members(*members);
+        let selected = self.symbols.find_top_level_by_name_and_kinds_from_source(
+            &path.joined_path_in(syntax),
+            &[SymbolKind::Machine],
+            syntax.expressions.source_span(callee),
+        );
+        matches!(selected.and_then(|symbol| self.symbols.core_vocabulary(symbol)),
+            Some(CoreVocabulary::Reflection(query)) if query.is_declaration_query())
+    }
+
     pub(crate) fn qualified_payload_free_case<'syntax>(
         &self,
         syntax: &'syntax SyntaxTrees,
@@ -50,7 +82,7 @@ impl<'base> ConstantSelection<'base> {
         syntax
             .root_item(declaration)
             .as_data()
-            .ok_or_else(|| "selected nominal carrier is not a data declaration".to_owned())
+            .ok_or_else(|| "selected named type is not a data declaration".to_owned())
     }
 
     /*
@@ -95,10 +127,9 @@ impl<'base> ConstantSelection<'base> {
         name: &Identifier,
         selected: symbols::SymbolHandle,
     ) -> Result<syntax_trees::item::ItemHandle, String> {
-        let span = self
-            .symbols
-            .symbol_source_span(selected)
-            .ok_or_else(|| "selected canonical declaration has no source".to_owned())?;
+        let span = self.symbols.symbol_source_span(selected).ok_or_else(|| {
+            "internal compiler error: resolved declaration has no source".to_owned()
+        })?;
         let kind = self.symbols.get(selected).kind;
         let candidates: Box<dyn Iterator<Item = syntax_trees::item::ItemHandle> + '_> = match roots
         {
@@ -128,7 +159,7 @@ impl<'base> ConstantSelection<'base> {
         }
         if !is_public && !self.symbols.same_source_package(name.source_span(), span) {
             return Err(format!(
-                "canonical declaration `{}` is private in another package",
+                "declaration `{}` is private to another package",
                 name.as_str(syntax)
             ));
         }
@@ -422,9 +453,7 @@ pub(crate) fn resolved_generic_argument(
         return Ok(*resolved);
     }
     if type_mentions_parameters(syntax, argument, substitution) {
-        return Err(
-            "computed constant carrier member is not yet a closed structural type".to_owned(),
-        );
+        return Err("member access on a computed constant requires a concrete type".to_owned());
     }
     Ok(argument)
 }

@@ -241,11 +241,13 @@ pub(crate) fn marshal_call_argument(
         return Err(invalid());
     }
     let n = limbs(integer);
-    let prov = SelectedInstructionProvenance {
-        operations: invocation_site.operation().into_iter().collect(),
-        values: vec![value],
-        ..Default::default()
-    };
+    let prov = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: invocation_site.operation().into_iter().collect(),
+            values: vec![value],
+            ..Default::default()
+        },
+    );
     let src_ptr = scratch_u64_reg(builder, 0)?;
     builder.emit_frame_address(FrameStorageSlotId::Local(src_slot), src_ptr, prov.clone())?;
 
@@ -501,19 +503,21 @@ pub(crate) fn emit_wide_call(
         },
         key,
         &operands,
-        SelectedInstructionProvenance {
-            operations: vec![operation.operation],
-            values: call
-                .arguments
-                .iter()
-                .filter_map(|argument| argument.scalar_source())
-                .chain(call.target.selector())
-                .chain(std::iter::once(result.value))
-                .collect(),
-            obligations: call.requirement_obligations.clone(),
-            work: operation.work.clone(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![operation.operation],
+                values: call
+                    .arguments
+                    .iter()
+                    .filter_map(|argument| argument.scalar_source())
+                    .chain(call.target.selector())
+                    .chain(std::iter::once(result.value))
+                    .collect(),
+                obligations: call.requirement_obligations.clone(),
+                work: operation.work.clone(),
+                ..Default::default()
+            },
+        ),
     )?;
 
     if !result_registers.is_empty() {
@@ -571,12 +575,14 @@ pub(crate) fn emit_wide_return(
         )?;
     }
 
-    let prov = SelectedInstructionProvenance {
-        edges: vec![returned.edge],
-        values: vec![value],
-        work: returned.work.clone(),
-        ..Default::default()
-    };
+    let prov = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            edges: vec![returned.edge],
+            values: vec![value],
+            work: returned.work.clone(),
+            ..Default::default()
+        },
+    );
     let src_ptr = scratch_u64_reg(builder, 0)?;
     builder.emit_frame_address(FrameStorageSlotId::Local(src_slot), src_ptr, prov.clone())?;
 
@@ -653,11 +659,13 @@ pub(crate) fn emit_edge_copy(
     if src_int != dst_int {
         return Err(invalid());
     }
-    let prov = SelectedInstructionProvenance {
-        edges: vec![edge],
-        values: vec![argument, parameter],
-        ..Default::default()
-    };
+    let prov = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            edges: vec![edge],
+            values: vec![argument, parameter],
+            ..Default::default()
+        },
+    );
     let src_ptr = scratch_u64_reg(builder, 0)?;
     let dst_ptr = scratch_u64_reg(builder, 1)?;
     builder.emit_frame_address(FrameStorageSlotId::Local(src_slot), src_ptr, prov.clone())?;

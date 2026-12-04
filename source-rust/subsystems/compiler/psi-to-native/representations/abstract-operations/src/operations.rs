@@ -235,7 +235,7 @@ define_abstract_operations! {
     ByteSequenceRead {
         psi_operation: OperationId,
         result: AbstractResult,
-        source: PlaceId,
+        source: terminal_psi::StructuralArgument,
         index: ValueId,
         length: ValueId,
         obligation: semantic_vocabulary::ObligationId,
@@ -254,7 +254,7 @@ define_abstract_operations! {
     },
     ByteSequenceWrite {
         psi_operation: OperationId,
-        destination: PlaceId,
+        destination: terminal_psi::StructuralArgument,
         index: ValueId,
         value: ValueId,
         length: ValueId,
@@ -890,7 +890,7 @@ macro_rules! structural_paths_of {
                     terminal_psi::RecordFieldValue::Structural(argument) => {
                         Some(argument.path.$as())
                     }
-                    terminal_psi::RecordFieldValue::Scalar { .. } => None,
+                    terminal_psi::RecordFieldValue::Uninitialized | terminal_psi::RecordFieldValue::Scalar { .. } | terminal_psi::RecordFieldValue::PendingScalar { .. } => None,
                 })
                 .collect(),
             AbstractOperation::EstablishByteSequenceConcatenation { left, right, .. }

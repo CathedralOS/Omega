@@ -3,8 +3,8 @@
 //! Each native optimization phase runs under an `OptimizationWorkBudget`,
 //! reports its `OptimizationWorkUsage`, and names its inputs and results by the
 //! digests in `identities`. The rule contracts, decision logs and pass
-//! manifests of the abstract-operations optimizer are archived with native
-//! stage 03 under `_recycling/`.
+//! manifests of the abstract-operations optimizer are available with native
+//! stage 03 in Git history.
 #![forbid(unsafe_code)]
 
 mod budget;

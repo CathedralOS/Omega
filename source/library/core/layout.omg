@@ -3,32 +3,33 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 use {omega}/language/core/extent.omg;
 use {omega}/language/core/option.omg;
 
-// LAYOUT POLICIES (wiki/spec/layouts/plans.md):
-// Layout is a library, not a language axiom. A policy is an ordinary named
-// implementation of `FixedLayout<T>`. Its exact `plan(schema, target)` call
-// runs through semantic-evaluation admission with no effects and a termination
-// guarantee. The compiler supplies the exact `Schema` and immutable target,
-// validates the returned `LayoutPlan` (a bad plan is a compile error, never
-// unsafety), and derives codecs / projections / value types from it.
+// Layout policies (wiki/spec/layouts/plans.md).
 //
-// v1 SHAPES: plan entries carry compiler-issued field keys rather than using
-// array position as identity. Repeating a key permits fragmented placement of
-// one logical source. Keys are opaque handles copied from SchemaField; the
-// compiler normalizes them back to field names before identity/reporting.
+// Memory layout is defined in libraries, not hard-coded in the compiler. A
+// layout policy is a named implementation of `FixedLayout<T>` whose
+// `plan(schema, target)` machine is pure and guaranteed to terminate, so the
+// compiler can run it at compile time. The compiler supplies the `Schema` and
+// target facts, checks the returned `LayoutPlan` (rejecting invalid plans as
+// compile errors rather than allowing unsafe layouts), and derives memory
+// layouts, projections, and codecs from it.
 //
-// COUNT CARRIERS: nonnegative byte sizes, alignments, offsets, widths, counts,
-// indices, tags, and opaque compiler keys use u64, distinct from address. Signed
-// carriers remain only where a value is genuinely signed or an explicitly
-// retained sentinel requires one.
+// Plan entries identify fields by compiler-issued keys copied from
+// `SchemaField` rather than by array position, so repeating a key lets a policy
+// split one field across bit fragments. The compiler maps keys back to field
+// names for diagnostics and identity checks.
+//
+// Byte sizes, alignments, offsets, bit widths, counts, indices, tags, and
+// compiler keys use `u64` (distinct from memory addresses). Signed integers
+// appear only where negative values or an explicit sentinel are needed.
 
 
-// One field of a schema, target-resolved by the compiler: byte size,
-// alignment, shape, and declared identity (-1 in the numeric mirror when
-// unnumbered). Fixed arrays are one Repeated field; their layout source
-// follows the exact element, including explicitly selected representations. Byte sizes retain their full u64 range;
-// allocation and placement consumers check their own geometry. The compiler
-// supplies established fields by value, including valid inactive-tail placeholders; zeroed storage
-// alone does not establish a SchemaField.
+// One schema field resolved for the target: byte size, alignment, shape, and
+// optional numeric identity (`-1` in `number` when unnumbered). Fixed arrays
+// appear as one `Repeated` field whose `layout_source` comes from its element
+// type. Byte sizes keep the full `u64` range; allocation and placement code
+// checks its own bounds. The compiler populates all `SchemaField` values,
+// including unused tail slots; zeroed memory alone does not form a valid
+// `SchemaField`.
 public data SchemaField requires align >= 1, align <= 16 {
     key: u64;
     size: u64;
@@ -41,22 +42,21 @@ public data SchemaField requires align >= 1, align <= 16 {
     layout_source: FieldLayoutSource;
 }
 
-// Describes where the field's target geometry comes from, not permission to
-// access it. Fixed arrays inherit their element's source. An explicitly
-// selected representation owns its interior; default records and references
-// never inherit a selection merely from one of their descendants.
+// Describes where a field's target layout comes from, not permission to
+// access it. Fixed arrays inherit their element's layout source. An explicitly
+// chosen layout applies only inside that type; default records and references
+// do not inherit an explicit layout from one of their fields.
 public data FieldLayoutSource {
     case Default;
     case Scalar;
     case Explicit;
 }
 
-// A schema: numbered fields follow stable identity order; unnumbered fields
-// follow declaration order. At most
-// 32 fields in the pilot slice (plan validation rejects more).
-// A schema field's SHAPE fact -- what a grammar policy needs to choose a
-// placement (a scalar varint-encodes; text/nested/repeated payloads are
-// length-prefixed). ZII: the zero case is Scalar.
+// Schema fields are ordered by numeric identity when numbered, and by
+// declaration order otherwise (at most 64 record fields in this plan format).
+// `FieldKind` gives wire policies the shape needed to pick an encoding
+// (`Scalar` uses varints; `Text`, `Nested`, and `Repeated` are length-prefixed).
+// `Scalar` is the first (zero) case.
 public data FieldKind {
     case Scalar;
     case Text;
@@ -64,9 +64,9 @@ public data FieldKind {
     case Repeated;
 }
 
-// One reflected sum case. Stable identity is schema metadata; declaration
-// position remains the independent home-layout discriminant. Payload fields
-// have their own numbered scope and tombstones.
+// One reflected sum case. Its optional numeric identity is schema metadata;
+// declaration position remains its in-memory discriminant. Payload fields have
+// their own numbering scope and retired-identity list.
 public data SchemaCase requires payload_field_count <= 32, retired_payload_identity_count <= 32 {
     key: u64;
     identity: |option|::Optional<u64>;
@@ -76,11 +76,11 @@ public data SchemaCase requires payload_field_count <= 32, retired_payload_ident
     retired_payload_identity_count: u64;
 }
 
-public data Schema requires field_count <= 32, retired_field_identity_count <= 32,
+public data Schema requires field_count <= 64, retired_field_identity_count <= 64,
     case_count <= 32, retired_case_identity_count <= 32 {
-    fields: [SchemaField; 32];
+    fields: [SchemaField; 64];
     field_count: u64;
-    retired_field_identities: [u64; 32];
+    retired_field_identities: [u64; 64];
     retired_field_identity_count: u64;
     cases: [SchemaCase; 32];
     case_count: u64;
@@ -88,32 +88,10 @@ public data Schema requires field_count <= 32, retired_field_identity_count <= 3
     retired_case_identity_count: u64;
 }
 
-// One field's REPRESENTATION -- the closed vocabulary the compiler knows how to
-// read and lower (wiki/spec/layouts/plans.md). Policies CHOOSE representations from
-// this sum; a new representation KIND is a compiler release, never user-invented.
-// The validator walks `At`, `Bits`, and `IntegerAt`. `stored_width` is a bit
-// width; `offset` remains byte-denominated. `At` or a complete repeated `Bits`
-// tiling has live direct plan-laid projection. A fixed primitive array admits
-// one whole-extent `At`, not scalar `Bits` or `IntegerAt`. `IntegerAt` is normalized for
-// consumers and is the only fixed-layout spelling for a foreign integer whose
-// stored width differs from its semantic carrier. Direct owned/reference-backed
-// and runtime-indexed projection widen according to `interpretation`. Direct
-// stable-owned mutation is live when the compiler derives total-write evidence;
-// read-only interpreter record views use the same decode. Concrete proved-fit
-// mutation remains fail-closed. Tagged/wire placements remain consumers of the
-// wire-plan path today.
-public data IntegerInterpretation {
-    case Signed;
-    case Unsigned;
-}
-
+// Fixed plans place the declared field type. At uses a byte offset, and Bits
+// places fragments of that same type. Wire plans use the tagged placements.
 public data FieldPlan {
     case At(offset: u64);
-    case IntegerAt(
-        offset: u64,
-        stored_width: u64,
-        interpretation: IntegerInterpretation
-    );
     case Bits(
         container: u64,
         container_width: u64,
@@ -123,6 +101,12 @@ public data FieldPlan {
     );
     case Varint(tag: u64);
     case LengthPrefixed(tag: u64);
+    // A case key maps to an unsigned tag stored at this byte offset.
+    // Every case in the same sum names the same tag location and width.
+    case CaseTag(offset: u64, width: u64, value: u64);
+    // An additional entry for a field. Fields in this group may share the
+    // physical bits placed by their At or Bits entries in this record.
+    case Overlay(group: u64);
 }
 
 public data FieldEntry {
@@ -130,15 +114,14 @@ public data FieldEntry {
     representation: FieldPlan;
 }
 
-// A validated layout plan. Entries may appear in any order; `key` names
-// the schema field and may repeat only for `Bits` fragments. Positions past
-// `entry_count` are meaningless. The compiler checks field coverage, exact
-// source tiling for fragments, destination bounds/overlap, and fixed-plan
-// size/alignment before anything trusts the plan. Native layout evaluation
-// retains a compiler-private demand catalog beside this semantic value; each
-// entry comes from an executed `layout_plan_place_private` call citing one exact
-// named `PrivateCallbackSlot<T, Layout, Requirement>` implementation. Neither raw
-// slot identities nor callback addresses enter this record.
+// A validated layout plan. Entries can appear in any order; `key` identifies
+// the schema field and can repeat for bit fragments or overlay groups. Slots
+// past `entry_count` are unused. Before trusting a plan, the compiler checks
+// field coverage, exact bit-fragment tiling, bounds and overlap, and fixed
+// size and alignment. During native layout evaluation, the compiler records
+// any `layout_plan_place_private` calls separately alongside this value, tied
+// to named `PrivateCallbackSlot<T, Layout, Requirement>` implementations;
+// neither private slot IDs nor callback addresses appear in this record.
 public data LayoutPlan {
     entries: [FieldEntry; 64];
     entry_count: u64;
@@ -147,43 +130,39 @@ public data LayoutPlan {
     align: u64;
 }
 
-// Compiler-known relationship for one semantic-field-free native slot.
-// `Layout` is the selected fixed-layout implementation whose plan may place the slot;
-// the machine argument is an exact signature-free callback requirement. A
-// named implementation such as
-// `CallbackSlot satisfies PrivateCallbackSlot<Record, Spread, |reflect|::callable(Callback::call)> { }` is
-// inert until that layout policy explicitly cites it through
-// `layout_plan_place_private<Implementation>`; another policy cannot place it. A
-// callback occupying a whole foreign ABI parameter is instead declared once in
-// its registrar requirement's native telescope; it is not a layout slot and
-// does not use this relationship.
+// Marks a native-only callback slot that does not correspond to a source field.
+// `Layout` is the `FixedLayout<T>` implementation allowed to place the slot,
+// and `Requirement` names the callback machine. A named implementation such as
+// `CallbackSlot satisfies PrivateCallbackSlot<Record, Spread, |reflect|::callable(Callback::call)> { }`
+// does nothing until that layout policy places it with
+// `layout_plan_place_private<Implementation>`; other policies cannot place it.
+// A callback passed as a standalone foreign ABI parameter is declared on its
+// foreign registration signature instead of using a layout slot.
 public trait PrivateCallbackSlot<T, const Layout: FixedLayout<T>, const Requirement: |reflect|::CallableInfo> {
 }
 
-// The ordinary value signature is an identity operation so helpers can compose
-// plans without exposing a private field in `LayoutPlan`. The one authored static
-// argument is sealed compiler metadata, not a generic parameter of this
-// machine: typed lowering records the exact conformance separately and build-
-// time evaluation emits a private-placement receipt while returning `plan`
-// unchanged. Runtime code receives no slot identity or callback address.
+// Returns `plan` unchanged at the value level so layout helpers can compose
+// plans without exposing private fields in `LayoutPlan`. The static
+// `PrivateCallbackSlot` implementation argument is handled by the compiler:
+// compile-time evaluation records the private slot placement while returning
+// `plan` as-is. Runtime code never sees a slot ID or callback address.
 public machine layout_plan_place_private(plan: LayoutPlan, offset: u64) -> LayoutPlan reaches none {
     plan
 }
 
-// The field-plan form, so several Bits placements may fill one private slot.
-// The complete set must cover its source exactly and preserve every other
-// field in the layout. It has its own name because a free machine name selects
-// one declaration; the offset form above keeps `layout_plan_place_private`.
+// `FieldPlan` form of `layout_plan_place_private`, allowing multiple `Bits`
+// entries to place one private slot. The fragments must cover the slot
+// completely without disturbing other fields.
 public machine layout_plan_place_private_field(plan: LayoutPlan, representation: FieldPlan) -> LayoutPlan reaches none {
     plan
 }
 
-// Access-policy vocabulary (wiki/spec/resources/access.md). LayoutPlan owns
-// geometry; AccessPlan retains a semantic schema, explicit issuance choice,
-// caller restrictions, observation demands and required boundary reach.
-// These records are ordinary library data: the compiler evaluates policy
-// machines and independently validates their returned values, but source code
-// cannot construct lowering authority from the records alone.
+// Access policy types (wiki/spec/resources/access.md). `LayoutPlan` describes
+// memory geometry; `AccessPlan` describes the schema, who can issue views,
+// caller restrictions, access modes, and required boundary reaches. These are
+// ordinary library records: the compiler evaluates policy machines and checks
+// the returned values independently, so constructing a plan value alone grants
+// no access permissions.
 
 public data Exposure {
     case Exported;
@@ -202,13 +181,11 @@ public data ExternalRead {
     case Take;
 }
 
-// Closed runtime results for the atomic compare/exchange permission family.
-// These are ordinary flat core data, not requirements: T alone determines
-// their runtime shape.  Comparison keys and selected encoding laws remain
-// checked call evidence and therefore never parameterize these carriers.
-// Declaration order is the canonical wire/runtime tag order: expected
-// failure first, committed success second, and an uncommitted single attempt
-// third only where that state exists.
+// Result types for atomic compare-exchange operations. Their runtime layout
+// depends only on `T`; comparison keys and encoding laws are checked at the
+// call site and do not parameterize these types. Declaration order matches
+// wire and runtime tags: mismatch first, success second, and spurious failure
+// (`Uncommitted`) third where applicable.
 public data AtomicCompareExchangeOutcome<T [copy]> [copy] {
     case Mismatched(observed: T);
     case Exchanged;
@@ -246,15 +223,16 @@ public data AtomicOperations [copy] {
     try_exchange_once: bool;
 }
 
-// Transfer width and alignment are byte-count facts. Access authors do not
-// choose offsets; validated layout geometry supplies those.
+// Required access width (in bits) and alignment (in bytes). Field offsets come
+// from the validated `LayoutPlan`, not from access policies.
 public data TransferRule [copy] {
     width_bits: u64;
     alignment_bytes: u64;
 }
 
-// Invalid observation/operation cross-products are unrepresentable. The
-// effective transfer rule comes from the validated layout/resource join.
+// Valid per-field access modes and operations; invalid combinations cannot be
+// represented. Effective transfer widths come from joining the layout and
+// resource profile.
 public data FieldAccess {
     case Inaccessible;
     case Stable(
@@ -280,22 +258,22 @@ public data AccessFieldEntry<'text> {
     access: FieldAccess;
 }
 
-// A normalized static set of boundary-service keys. Suspension and blocking
-// are independent contract axes and never enter this record.
+// Static set of required boundary-service keys. Suspension and blocking are
+// tracked separately and do not appear in this record.
 public data BoundaryReach requires service_count <= 32 {
     services: [u64; 32];
     service_count: u64;
 }
 
-// A policy states its issuer choice explicitly. The first case is the
-// ordinary zero value, so omitted or zeroed issuance permits nobody.
+// Declares which machines may issue access views. `Only` is the zero case, so
+// a zero-initialized `Issuance` with an empty route list permits nobody.
 public data Issuance<'text> {
     case Only(routes: [|reflect|::CallableInfo<'text>]);
     case Unrestricted;
 }
 
-// A region describes a semantic subject or member, independently of layout.
-// The receiving validator authenticates its schema and member correspondence.
+// Names a type or one or more of its fields independently of memory layout.
+// The compiler verifies that the referenced schema and fields match.
 public data AccessRegion<'text> {
     case Subject(schema: |reflect|::TypeSchema<'text>);
     case Field(field: |reflect|::FieldInfo<'text>);
@@ -308,10 +286,10 @@ public data AccessCallerRule<'text> {
     callers: [|reflect|::CallableInfo<'text>];
 }
 
-// Access policies describe restrictions and observation demands. Geometry is
-// selected separately through FixedLayout; neither result supplies backing.
-// Counts bound private construction storage, not semantic identities. Active
-// rows must be validated in full; overflow is rejected, never truncated.
+// Complete access policy for a type. Memory layout is chosen separately
+// through `FixedLayout`, and neither plan supplies backing memory. The array
+// capacities bound plan construction size; overflow is rejected rather than
+// truncated.
 public data AccessPlan<'text>
 requires field_count <= 32, reader_count <= 32, writer_count <= 32
 {
@@ -385,10 +363,11 @@ public data AtomicCapability {
     case Access(transfers: AtomicTransferRules);
 }
 
-// This is an admitted backing property, not a claim that borrowing a value
-// excludes a device or another process. A hostile writable peer forbids Stable
-// supply even when the caller holds an exclusive Omega borrow. Revocation and
-// cross-core invalidation belong to the provider before it offers Exclusive.
+// Backing-memory property reported by a provider, independent of Omega
+// borrows. A `HostileShared` peer (such as a device or another process that
+// can write concurrently) prevents `Stable` access even under an exclusive
+// Omega borrow. The provider must finish any revocation or cross-core
+// invalidation before reporting `Exclusive`.
 public data PeerWritability {
     case Exclusive;
     case HostileShared;
@@ -408,14 +387,13 @@ public data ResourceProfile requires region_count <= 32 {
     region_count: u64;
 }
 
-// A selected provider describes supply for this existing grant through an
-// ordinary boundary call. The returned data alone is not placement authority:
-// an establishing consumer must bind the successful invocation and its complete
-// normalized result to the original qualified range. Copying or changing a
-// profile, or calling an implementation directly, establishes nothing. This
-// requirement supplies neither vacancy nor already initialized content. Role
-// distinguishes independently selected backing policies in one artifact. It is
-// a static selector, not evidence of that backing or permission to access it.
+// Provider trait that reports what access modes a granted `Extent` supports.
+// Returning a `ResourceProfile` does not by itself authorize placement: the
+// compiler ties the completed call and its full result to the exact granted
+// range. Copying or modifying a profile, or calling a provider directly, adds
+// no authority, and this trait guarantees neither vacancy nor initialized
+// data. `Role` is a static type tag that selects between multiple backing
+// policies in the same build; naming it grants no access.
 public boundary trait ResourceProfileSupply<Role> {
     machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> ResourceProfile reaches none;
 }
@@ -430,31 +408,28 @@ public data AccessReturn<Source, Custody> {
     custody: Custody;
 }
 
-// A borrowed view moves no storage into the operation. Rejection releases its
-// loan; this ordinary empty record carries no grant or content qualification.
+// Empty return payload used when a borrowed-view operation is rejected and
+// releases its borrow without moving storage.
 public data AccessBorrowReturn {}
 
-// Dynamic incompatibility is ordinary data. Malformed admitted assertions,
-// physical faults and missing static custody are not recoverable cases here.
+// Recoverable runtime mismatch when initializing storage. Invalid static
+// annotations, hardware faults, and missing ownership are not reported here.
 public data AccessInitializationFailure {
     case RangeTooSmall(required: u64, available: u64);
     case Misaligned(modulus: u64, residue: u64);
     case IncompatibleSupply;
 }
 
-// A successful extraction has a selected owned case, so the boundary's exact
-// storage payload is the vacancy issuance subject. The public wrapper below
-// forwards that evidence into AccessReturn; it is not another issuer.
+// Result of moving a value out of resident storage, pairing the now-vacant
+// storage with the extracted value.
 public data AccessExtraction<Storage, Value> {
     case Moved(storage: Storage, value: Value);
 }
 
-// These requirements describe actual execution, not a source-level cast or
-// permission granted by a result annotation. The selected implementation must
-// retain the original backing/profile occurrence and complete every write or
-// move before publishing the corresponding case. An ordinary call to a provider
-// implementation is not the admitted requirement occurrence named by Extent's
-// protected establishment routes.
+// Runtime initialization and extraction for typed storage in an `Extent`. The
+// implementation must bind the operation to the storage's backing profile and
+// finish all writes or moves before returning the result. Calling a concrete
+// implementation directly does not bypass `Extent`'s protected issuance rules.
 public boundary trait AccessLifecycle<P, T> {
     machine initialize(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
@@ -473,16 +448,12 @@ public boundary trait AccessLifecycle<P, T> {
 ;
 }
 
-// Storage is the independent LayoutStorage<T, Layout> application, not an
-// owned T wrapper. Realization must authenticate its denoted T and exact
-// placement, preserving the semantic value and Resident<P, T> lineage.
-// Ordinary provider orchestration keeps profile selection, call ordering and
-// ownership transport in the language. The private primitives are the memory
-// operations, not substitutes for the selected profile invocation. Their
-// realization must join the completed call to this exact storage and complete
-// result before treating the profile as admitted supply. The private operation
-// borrows that result: passing plain profile data by value would make an
-// independent copy, which carries no selected-call origin.
+// Default `AccessLifecycle` implementation backed by `LayoutStorage<T, Layout>`
+// and a `ResourceProfileSupply<Role>` provider. It queries the provider for
+// the storage's profile and passes that result by borrow to the internal
+// initialization and extraction helpers, which verify that the profile came
+// from the completed `ResourceProfileSupply::profile` call on this exact
+// extent (passing by value would copy the data and drop that link).
 public NativeAccess<P, T, Storage, Role> satisfies AccessLifecycle<P, T> {
     machine initialize(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
@@ -502,8 +473,8 @@ public NativeAccess<P, T, Storage, Role> satisfies AccessLifecycle<P, T> {
     machine move_out(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>)
         -> AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
     {
-        // Resident preserves the value and backing, not permission to read
-        // every byte. Reobserve the same grant's admitted supply before decode.
+        // `Resident` tracks the value and backing, not full byte-read
+        // permission, so re-query the backing profile before decoding.
         let profile: ResourceProfile = ResourceProfileSupply::<Role>::profile(
             @storage as @|extent|::Extent in |extent|::Extent::Granted
         );
@@ -511,17 +482,15 @@ public NativeAccess<P, T, Storage, Role> satisfies AccessLifecycle<P, T> {
     }
 }
 
-// `C` is the authored custody record for the non-runtime fields of `T` under
-// access policy `P`; a named implementation of this exact application is the
-// agreement the compiler checks. The custody record is an ordinary argument,
-// never a subject that owns the implementation.
+// Associates a caller-defined custody record `C` with the non-runtime fields
+// of `T` under access policy `P`. A named implementation records the agreement
+// checked by the compiler; `C` is passed as an ordinary argument.
 public trait AccessCustody<C, P, T> {
 }
 
-// Granular accessor requirements. These are ordinary generic contracts so
-// helpers can accept one accessor without receiving the whole access view.
-// The compiler derives conforming accessor types from a normalized access plan;
-// source cannot construct the opaque template or use it as access evidence.
+// Per-field accessor traits so helper machines can operate on a single field
+// without taking the whole access view. The compiler generates conforming
+// accessor types from a validated `AccessPlan`; user code cannot forge them.
 public trait Readable<Field, T> {
     machine read(accessor: @Field) -> T;
 }
@@ -534,15 +503,22 @@ public trait Writable<Field, T> {
     machine write(accessor: @mutable Field, value: T);
 }
 
-// Exact compiler-supplied primitives, not blanket conformance evidence. The
-// compiler closes these applications only for a field accessor issued by the
-// selected access plan, with its exact value type and operation permission.
-// Ordinary generic helpers must declare an explicit operation requirement;
-// an unconstrained type parameter cannot acquire field access by forwarding.
+public trait Swappable<Field, T> {
+    machine swap(accessor: @mutable Field, value: T) -> T;
+}
+
+// Compiler-provided field accessor operations. The compiler permits these only
+// for accessors produced by a validated `AccessPlan` with matching value type
+// and permissions; generic helpers must declare the matching trait bound.
 public boundary machine read<Accessor, Value>(field: @Accessor) -> Value
 satisfies Readable<Accessor, Value>::read;
 public boundary machine write<Accessor, Value>(field: @mutable Accessor, value: Value)
 satisfies Writable<Accessor, Value>::write;
+
+public boundary machine take<Accessor, Value>(field: @mutable Accessor) -> Value
+satisfies DestructiveRead<Accessor, Value>::take;
+public boundary machine swap<Accessor, Value>(field: @mutable Accessor, value: Value) -> Value
+satisfies Swappable<Accessor, Value>::swap;
 
 public boundary data Accessor<T>;
 
@@ -555,15 +531,15 @@ satisfies DestructiveRead<Accessor<T>, T>::take;
 boundary machine Accessor::write<T>(accessor: @mutable Accessor<T>, value: T)
 satisfies Writable<Accessor<T>, T>::write;
 
-// The policy interface. plan() declares no effects, so implementations HAVE
-// none -- that absence is what makes them build-time-evaluable.
-// Compiler-issued immutable representation facts for this exact target.
-// Authored code cannot construct this opaque compile-time input or gain
-// host services, private source access, storage backing or execution authority.
+boundary machine Accessor::swap<T>(accessor: @mutable Accessor<T>, value: T) -> T
+satisfies Swappable<Accessor<T>, T>::swap;
+
+// Opaque compile-time target description passed to `FixedLayout::plan`. User
+// code cannot construct it, and `plan` declares `reaches none` so the compiler
+// can safely evaluate it at compile time.
 public boundary data LayoutTarget;
 
-// An immutable borrowed snapshot of the compiler-issued policy context.
-// The context has no authored constructor or executable storage representation.
+// Read-only snapshot of target properties read from a `LayoutTarget`.
 public data LayoutTargetFacts<'target> [copy] {
     profile: @'target [u8];
     pointer_size: u64;
@@ -571,16 +547,15 @@ public data LayoutTargetFacts<'target> [copy] {
     little_endian: bool;
 }
 
-// Semantic evaluation supplies the exact issuer's snapshot. This ordinary
-// primitive declaration exposes its checked result shape; it grants no target,
-// storage or Build authority to an authored value.
+// Reads `LayoutTargetFacts` from the compiler-supplied `LayoutTarget` during
+// compile-time layout evaluation.
 public boundary machine layout_target_facts<'target>(target: @'target LayoutTarget)
     -> LayoutTargetFacts<'target>
 reaches none
 ;
 
-// The compiler retains and validates the exact semantic type, policy,
-// target and returned geometry; this adds no wrapper or independent T header.
+// Storage type pairing a value type `T` with a validated `FixedLayout<T>`
+// policy, adding no wrapper fields or extra header.
 public boundary data LayoutStorage<T, const Policy: FixedLayout<T>>;
 
 public trait FixedLayout<T> {
@@ -589,11 +564,10 @@ public trait FixedLayout<T> {
 ;
 }
 
-// An access policy evaluates one complete `AccessPlan` from the reflected
-// schema. It may call ordinary layout policies and helpers; such a call returns
-// plan data, not a validation certificate. The compiler independently validates
-// semantic regions, issuance, operations and reach of the returned plan,
-// then joins the independently validated layout and backing supply.
+// Computes an `AccessPlan` from a reflected `TypeSchema`. A policy may call
+// layout policies and helper machines, but the compiler independently checks
+// the returned regions, issuance rules, operations, and reaches before joining
+// the plan with the layout and resource profile.
 public trait AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> AccessPlan;
 }

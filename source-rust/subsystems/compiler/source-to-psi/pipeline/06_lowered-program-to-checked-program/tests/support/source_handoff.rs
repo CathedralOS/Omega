@@ -140,7 +140,7 @@ impl Program {
                 }
             }
         }
-        if files
+        if seeded
             .iter()
             .any(|(_, text)| text.contains("use {omega}/language/core/numeric_policy/"))
         {

@@ -249,20 +249,18 @@ impl StagedPreAllocationOptimizationRun {
         let source = self.source.record();
         selected_instruction_analyses::SelectedOptimizationRecord {
             selected_lowering_output: source.selected_lowering_output.clone(),
-            pre_allocation_output: Some(
-                crate::selected_rewrites::SelectedProgramView::shared_selected_plan(
+            pre_allocation_output: Some(selected_instructions::SelectedInstructionPlanHandle::of(
+                &crate::selected_rewrites::SelectedProgramView::shared_selected_plan(
                     &self.current(),
                 ),
-            ),
+            )),
             transformations: source.followed_by(&applied),
         }
     }
 
     /// The program the run ended with and the analyses it validated for it.
-    pub(crate) fn rewritten(
-        &self,
-    ) -> crate::selected_rewrites::selected_optimization::RewrittenProgram<'_> {
-        crate::selected_rewrites::selected_optimization::RewrittenProgram {
+    pub(crate) fn rewritten(&self) -> crate::RewrittenProgram<'_> {
+        crate::RewrittenProgram {
             selected: self.current(),
             liveness: self.liveness(),
             ranges: self.ranges(),

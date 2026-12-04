@@ -19,7 +19,7 @@ pub(in crate::execution::host_imports) fn native_word_envelope(
     let initial = signature
         .shapes
         .get(usize::from(root))
-        .ok_or("native word envelope references an absent root shape")?;
+        .ok_or("internal compiler error: native word wrapper references a missing root type")?;
     let mut result = NativeWordEnvelope {
         byte_size: initial.byte_size,
         alignment: initial.alignment,
@@ -29,9 +29,11 @@ pub(in crate::execution::host_imports) fn native_word_envelope(
         let shape = signature
             .shapes
             .get(usize::from(root))
-            .ok_or("native word envelope references an absent shape")?;
+            .ok_or("internal compiler error: native word wrapper references a missing type")?;
         if shape.byte_size != result.byte_size || shape.alignment != result.alignment {
-            return Err("native word envelope nodes disagree on extent or alignment");
+            return Err(
+                "internal compiler error: native word wrapper types disagree on size or alignment",
+            );
         }
         match shape.class {
             BoundaryValueClass::Integer => return Ok(result),
@@ -39,24 +41,23 @@ pub(in crate::execution::host_imports) fn native_word_envelope(
                 first_field,
                 field_count: 1,
             } => {
-                let field = signature
-                    .fields
-                    .get(usize::from(first_field))
-                    .ok_or("native word envelope references an absent field")?;
+                let field = signature.fields.get(usize::from(first_field)).ok_or(
+                    "internal compiler error: native word wrapper references a missing field",
+                )?;
                 if field.byte_offset != 0 {
-                    return Err("native word envelope field must start at byte zero");
+                    return Err("native word wrapper field must start at byte offset 0");
                 }
                 root = field.shape;
                 result.contains_record = true;
             }
             _ => {
                 return Err(
-                    "native word envelope must end in an integer through single-field records",
+                    "native word wrapper must unwrap through single-field records to an integer",
                 );
             }
         }
     }
-    Err("native word envelope graph is cyclic")
+    Err("native word wrapper type is cyclic")
 }
 
 pub(in crate::execution::host_imports) fn scalar_payload_path(

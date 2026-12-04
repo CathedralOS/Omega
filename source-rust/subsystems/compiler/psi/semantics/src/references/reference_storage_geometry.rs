@@ -150,24 +150,12 @@ impl RecordStorageResolver for UnselectedRecordStorage {
     }
 }
 
-/// The checked representation width used by both source plan validation
-/// and foreign storage recipes. Bounded nonnegative integers retain every
-/// representable bit, independently of their byte-sized home carrier.
+/// Source bits an explicit fragment recipe must cover. A refinement limits
+/// the admissible values of its declared scalar carrier and preserves its width.
 pub(crate) fn reference_field_representation_width<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     field: &StructuralFieldType,
 ) -> Option<u64> {
-    if let StructuralFieldType::BoundedInteger(integer) = field {
-        use semantic_vocabulary::IntegerValue;
-        let maximum = match (integer.minimum(), integer.maximum()) {
-            (IntegerValue::Signed(minimum), IntegerValue::Signed(maximum)) if minimum >= 0 => {
-                u128::try_from(maximum).ok()?
-            }
-            (IntegerValue::Unsigned(_), IntegerValue::Unsigned(maximum)) => maximum,
-            _ => return Some(u64::from(integer.integer_type().bits()?)),
-        };
-        return Some(u64::from((u128::BITS - maximum.leading_zeros()).max(1)));
-    }
     let scalar = field.scalar_type().or_else(|| {
         let identity = field.as_structural()?;
         let StructuralTypeShape::PrimitiveScalar(scalar) =
@@ -221,8 +209,23 @@ pub fn authored_field_storage_extent<'types>(
             byte_offset,
             stored_scalar: Some(stored),
         } => {
+            let logical = scalar
+                .or_else(|| {
+                    let id = field.field_type.as_structural()?;
+                    match crate::structural_declaration(types.clone(), id)?.shape {
+                        StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
+                        _ => None,
+                    }
+                })
+                .ok_or("encoded field requires a scalar referent")?;
             let width = crate::reference_storage_byte_width(*stored)
                 .ok_or("encoded field has no contiguous scalar footprint")?;
+            if matches!(logical, ScalarType::Integer(_)) && logical != *stored {
+                return Err("whole integer field storage must match its declared type");
+            }
+            if !crate::reference_storage_view_is_compatible(*stored, logical) {
+                return Err("encoded field footprint or interpretation is incompatible");
+            }
             (byte_offset, Some(u64::from(width)))
         }
         AuthoredFieldStorage::Scalar {
@@ -280,58 +283,7 @@ fn validate_storage_fragments<'types>(
 ) -> Result<(), &'static str> {
     let source_width = reference_field_representation_width(types, &field.field_type)
         .ok_or("fragmented field requires a known scalar representation width")?;
-    if recipe.fragments().is_empty() {
-        return Err("fragmented field requires a complete recipe");
-    }
-    let mut source_intervals = Vec::with_capacity(recipe.fragments().len());
-    for fragment in recipe.fragments() {
-        if fragment.container_width_bits == 0
-            || !fragment.container_width_bits.is_multiple_of(8)
-            || fragment.width == 0
-            || fragment
-                .container_byte_offset
-                .checked_add(fragment.container_width_bits / 8)
-                .is_none_or(|end| end > record_size)
-            || fragment
-                .destination_lsb
-                .checked_add(fragment.width)
-                .is_none_or(|end| end > fragment.container_width_bits)
-        {
-            return Err("fragmented field has an invalid transfer container or destination");
-        }
-        let end = fragment
-            .source_lsb
-            .checked_add(fragment.width)
-            .ok_or("fragment source range overflows")?;
-        if end > source_width {
-            return Err("fragment source range exceeds its declaration representation");
-        }
-        source_intervals.push((fragment.source_lsb, end));
-    }
-    source_intervals.sort_unstable();
-    let mut cursor = 0;
-    for (start, end) in source_intervals {
-        if start != cursor {
-            return Err("fragment source ranges have a gap or overlap");
-        }
-        cursor = end;
-    }
-    if cursor != source_width {
-        return Err("fragment source ranges do not tile the declaration representation");
-    }
-    Ok(())
-}
-
-/// Check occupied destination bits after all recipes are computed. Scratch
-/// is proportional to those recipes, never to the declared byte extent.
-pub fn validate_storage_destination_intervals(
-    mut destinations: Vec<(u128, u128)>,
-) -> Result<(), &'static str> {
-    destinations.sort_unstable();
-    if destinations.windows(2).any(|pair| pair[1].0 < pair[0].1) {
-        return Err("authored field destination bits overlap");
-    }
-    Ok(())
+    recipe.validate(source_width, record_size)
 }
 
 /// Classify the representation source of one field. This describes
@@ -375,6 +327,10 @@ pub fn schema_field_layout_source(
             }
             StructuralTypeShape::Record {
                 storage: StructuralRecordStorage::TargetLayout(application),
+                ..
+            }
+            | StructuralTypeShape::TargetSum {
+                storage: terminal_psi::StructuralSumStorage::Target(application),
                 ..
             } => {
                 records.realization(identity, *application)?;
@@ -487,7 +443,8 @@ where
             .ok_or(StorageGeometryError::MissingType(root))?;
         let (fields, cases) = match &declaration.shape {
             StructuralTypeShape::Sum { cases } => (&[][..], cases),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => (fields.as_slice(), cases),
             _ => return Err(StorageGeometryError::UnsupportedType(root)),
         };
         sum_layout(
@@ -593,7 +550,7 @@ where
         stored: Option<ScalarType>,
         captured_geometry_matches: bool,
     ) -> bool {
-        let Some(StructuralTypeShape::Reference { referent, .. }) =
+        let Some(StructuralTypeShape::Reference { referent, access }) =
             crate::structural_shape(self.types.clone(), reference)
         else {
             return false;
@@ -626,7 +583,30 @@ where
                 if byte_endpoint {
                     return true;
                 }
-                if !plain_storage(self.types.clone(), source, &mut Vec::new()) {
+                let readable_bytes = source != *referent
+                    && matches!(access, terminal_psi::reading_borrow_pair_pattern!())
+                    && storage_scalars_satisfy(
+                        self.types.clone(),
+                        *referent,
+                        &mut Vec::new(),
+                        &is_byte_scalar,
+                    );
+                let coverage = if readable_bytes {
+                    self.fragmented_record_bytes_are_initialized(source)
+                } else {
+                    None
+                };
+                if coverage == Some(false) {
+                    return false;
+                }
+                let shared_fragments = *access == terminal_psi::StructuralAccess::SharedBorrow
+                    && coverage == Some(true);
+                let readable_sum = *access == terminal_psi::StructuralAccess::SharedBorrow
+                    && self.sum_bytes_are_initialized(source) == Some(true);
+                if !shared_fragments
+                    && !readable_sum
+                    && !plain_storage(self.types.clone(), source, &mut Vec::new())
+                {
                     return false;
                 }
                 if let (Ok(source_layout), Ok(target_layout)) =
@@ -652,6 +632,162 @@ where
             }
             _ => false,
         }
+    }
+
+    /// Every possible case must initialize the complete region before a reader
+    /// may observe it as plain bytes. Padding or an inactive payload cannot
+    /// supply missing bytes in a different case.
+    pub(super) fn sum_bytes_are_initialized(&mut self, owner: StructuralTypeId) -> Option<bool> {
+        let ty = crate::structural_declaration(self.types.clone(), owner)?;
+        let StructuralTypeShape::TargetSum { fields, cases, .. } = &ty.shape else {
+            return None;
+        };
+        let layout = self.sum_layout(owner).ok()?;
+        let size_of = |field: &StructuralFieldDeclaration| {
+            // Ordinary shared reads cannot observe an atomic cell through its bytes.
+            if matches!(
+                field.field_type,
+                StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_)
+            ) {
+                return None;
+            }
+            if let Some(scalar) = field.field_type.scalar_type() {
+                return crate::reference_storage_byte_width(scalar).map(u64::from);
+            }
+            let child = field.field_type.as_structural()?;
+            let layout = crate::representation_element_layout(self.types.clone(), child)?;
+            layout.is_tightly_tiled().then_some(layout.size)
+        };
+        let spans = |fields: &[StructuralFieldDeclaration], offsets: &[u64]| {
+            let mut live = fields.iter().filter(|field| !field.relevance.is_erased());
+            let mut regions = Vec::with_capacity(offsets.len());
+            for offset in offsets {
+                regions.push((*offset, offset.checked_add(size_of(live.next()?)?)?));
+            }
+            live.next().is_none().then_some(regions)
+        };
+        let mut shared = spans(fields, &layout.common_field_offsets)?;
+        shared.push((
+            layout.tag_byte_offset,
+            layout.tag_byte_offset.checked_add(layout.tag.byte_size)?,
+        ));
+        for (ordinal, case) in cases.iter().enumerate() {
+            let mut regions = shared.clone();
+            regions.extend(spans(
+                &case.fields,
+                layout.case_field_offsets.get(ordinal)?,
+            )?);
+            regions.sort_unstable();
+            let mut end = 0;
+            for (offset, next) in regions {
+                if end != offset {
+                    return Some(false);
+                }
+                end = next;
+            }
+            if end != layout.storage.byte_size {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    /// A shared byte view can read a packed scalar even when its width is less
+    /// than one byte. Every bit in the selected record must have a readable owner.
+    pub(super) fn fragmented_record_bytes_are_initialized(
+        &mut self,
+        source: StructuralTypeId,
+    ) -> Option<bool> {
+        let ty = crate::structural_declaration(self.types.clone(), source)?;
+        let StructuralTypeShape::Record { fields, storage } = &ty.shape else {
+            return None;
+        };
+        let (size, selected, little_endian) = match storage {
+            StructuralRecordStorage::TargetLayout(id) => {
+                let realization = self.records.realization(source, *id).ok()?;
+                (
+                    realization.storage.byte_size,
+                    Some(&realization.fields),
+                    realization.little_endian,
+                )
+            }
+            StructuralRecordStorage::Authored(record) => (record.byte_size, None, true),
+            _ => return None,
+        };
+        let recipe = |field: &'types StructuralFieldDeclaration| match selected {
+            Some(rows) => rows
+                .iter()
+                .find(|row| row.field == field.id)
+                .map(|row| &row.storage),
+            None => field.storage.as_ref(),
+        };
+        if !fields
+            .iter()
+            .any(|field| matches!(recipe(field), Some(AuthoredFieldStorage::Fragmented(_))))
+        {
+            return None;
+        }
+        // A fragment changes numeric placement, never the observation rules
+        // for its siblings, including atomic cells nested inside whole fields.
+        if !crate::references::reference_views::storage_scalars_satisfy(
+            self.types.clone(),
+            source,
+            &mut Vec::new(),
+            &|scalar| match scalar {
+                ScalarType::Boolean | ScalarType::IeeeFloat(_) => true,
+                ScalarType::Integer(integer) => !integer.is_address(),
+                ScalarType::Callable(_) => false,
+            },
+        ) {
+            return Some(false);
+        }
+        let mut occupied = Vec::new();
+        for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+            let Some(storage) = recipe(field) else {
+                return Some(false);
+            };
+            if let AuthoredFieldStorage::Fragmented(fragments) = storage {
+                for fragment in fragments.fragments() {
+                    let Some(ranges) = fragment.destination_intervals(little_endian) else {
+                        return Some(false);
+                    };
+                    occupied.extend(ranges);
+                }
+                continue;
+            }
+            if matches!(storage, AuthoredFieldStorage::Repeated { .. }) {
+                return Some(false);
+            }
+            let extent = if let Some(scalar) = field.field_type.scalar_type() {
+                crate::reference_storage_byte_width(storage.stored_scalar().unwrap_or(scalar))
+                    .map(u64::from)
+            } else {
+                field
+                    .field_type
+                    .as_structural()
+                    .and_then(|child| {
+                        crate::representation_element_layout(self.types.clone(), child)
+                    })
+                    .filter(|layout| layout.is_tightly_tiled())
+                    .map(|layout| layout.size)
+            };
+            let (Some(offset), Some(extent)) = (storage.byte_offset(), extent) else {
+                return Some(false);
+            };
+            if extent != 0 {
+                let start = u128::from(offset) * 8;
+                occupied.push((start, start + u128::from(extent) * 8));
+            }
+        }
+        occupied.sort_unstable();
+        let mut end = 0;
+        for (start, next) in occupied {
+            if start != end {
+                return Some(false);
+            }
+            end = next;
+        }
+        Some(end == u128::from(size) * 8)
     }
 
     fn scalar_source_representation_compatible(
@@ -1031,7 +1167,8 @@ fn geometry<'types>(
         StructuralTypeShape::Sum { cases } => {
             sum_geometry(types, root, &[], cases, active, carriers, records, extents)
         }
-        StructuralTypeShape::Mixed { fields, cases } => sum_geometry(
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => sum_geometry(
             types, root, fields, cases, active, carriers, records, extents,
         ),
         _ => Err(StorageGeometryError::UnsupportedType(root)),
@@ -1090,6 +1227,20 @@ fn sum_layout<'types>(
     records: &impl RecordStorageResolver,
     extents: &mut impl FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
 ) -> Result<Option<layout_plans::ConventionalSumGeometry>, StorageGeometryError> {
+    if let Some(declaration) = crate::structural_declaration(types.clone(), owner)
+        && let StructuralTypeShape::TargetSum { storage, .. } = &declaration.shape
+    {
+        return match storage {
+            terminal_psi::StructuralSumStorage::Target(application) => records
+                .realization(owner, *application)?
+                .sum_geometry(common_fields, cases)
+                .map(Some)
+                .map_err(|_| StorageGeometryError::InvalidRecordStorage(owner)),
+            terminal_psi::StructuralSumStorage::Resolved(geometry) => {
+                Ok(Some((**geometry).clone()))
+            }
+        };
+    }
     let mut fields = |fields: &[StructuralFieldDeclaration]| {
         fields
             .iter()
@@ -1399,12 +1550,17 @@ where
         let shape = &crate::structural_shape(types.clone(), carrier)?;
         match (shape, segment) {
             (
-                StructuralTypeShape::Sum { .. } | StructuralTypeShape::Mixed { .. },
+                StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. },
                 StructuralPathSegment::Field(_) | StructuralPathSegment::Case(_),
             ) => {
                 let (common, cases) = match shape {
                     StructuralTypeShape::Sum { cases } => (&[][..], cases),
-                    StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
+                    StructuralTypeShape::Mixed { fields, cases }
+                    | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                        (fields.as_slice(), cases)
+                    }
                     _ => return None,
                 };
                 let layout = sum_layout(
@@ -1635,7 +1791,8 @@ pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralT
                         _ => false,
                     })
             }),
-            StructuralTypeShape::Mixed { fields, cases } => {
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                 fields
                     .iter()
                     .filter(|field| !field.relevance.is_erased())

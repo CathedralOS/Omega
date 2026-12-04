@@ -1,0 +1,760 @@
+use super::engine::{DescriptorReadDepth, Replay, State};
+use super::*;
+use crate::descriptor_lifetimes::DescriptorFlowSource;
+use semantic_vocabulary::StructuralCaseId;
+use std::sync::Arc;
+
+pub(crate) mod values;
+pub(crate) use values::{Storage, Transfer, contains_case};
+pub(crate) mod result;
+pub(crate) use result::ResultCases;
+
+/// Compact set of active sum cases for one subject. Most case facts name a
+/// single variant, so storing singletons inline and sharing multi-variant sets
+/// as a sorted, deduplicated `Arc<[StructuralCaseId]>` avoids heap-cloning a
+/// `BTreeSet` for every neighbor on a page whenever `LocationMap` copies a page
+/// on write.
+#[derive(Clone, Debug, Eq)]
+pub(super) enum CaseSet {
+    Single(StructuralCaseId),
+    Many(Arc<[StructuralCaseId]>),
+}
+
+impl PartialEq for CaseSet {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Single(left), Self::Single(right)) => left == right,
+            (Self::Many(left), Self::Many(right)) => Arc::ptr_eq(left, right) || *left == *right,
+            (Self::Single(id), Self::Many(slice)) | (Self::Many(slice), Self::Single(id)) => {
+                slice.as_ref() == [*id]
+            }
+        }
+    }
+}
+
+impl CaseSet {
+    pub(super) fn singleton(case: StructuralCaseId) -> Self {
+        Self::Single(case)
+    }
+
+    pub(super) fn from_sorted_unique(cases: Vec<StructuralCaseId>) -> Self {
+        if cases.len() == 1 {
+            Self::Single(cases[0])
+        } else {
+            Self::Many(Arc::from(cases))
+        }
+    }
+
+    pub(super) fn from_unsorted(mut cases: Vec<StructuralCaseId>) -> Self {
+        cases.sort_unstable();
+        cases.dedup();
+        Self::from_sorted_unique(cases)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        match self {
+            Self::Single(_) => false,
+            Self::Many(slice) => slice.is_empty(),
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Single(_) => 1,
+            Self::Many(slice) => slice.len(),
+        }
+    }
+
+    pub(super) fn contains(&self, case: &StructuralCaseId) -> bool {
+        match self {
+            Self::Single(id) => id == case,
+            Self::Many(slice) => slice.binary_search(case).is_ok(),
+        }
+    }
+
+    pub(super) fn unique(&self) -> Option<StructuralCaseId> {
+        match self {
+            Self::Single(id) => Some(*id),
+            Self::Many(slice) => (slice.len() == 1).then(|| slice[0]),
+        }
+    }
+
+    fn as_slice(&self) -> &[StructuralCaseId] {
+        match self {
+            Self::Single(id) => std::slice::from_ref(id),
+            Self::Many(slice) => slice,
+        }
+    }
+
+    pub(super) fn union(&self, other: &Self) -> Self {
+        if self == other {
+            return self.clone();
+        }
+        let left = self.as_slice();
+        let right = other.as_slice();
+        let mut merged = Vec::with_capacity(left.len() + right.len());
+        let (mut i, mut j) = (0, 0);
+        while i < left.len() && j < right.len() {
+            match left[i].cmp(&right[j]) {
+                std::cmp::Ordering::Less => {
+                    merged.push(left[i]);
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    merged.push(right[j]);
+                    j += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    merged.push(left[i]);
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+        merged.extend_from_slice(&left[i..]);
+        merged.extend_from_slice(&right[j..]);
+        if merged.len() == left.len() {
+            return self.clone();
+        }
+        if merged.len() == right.len() {
+            return other.clone();
+        }
+        Self::from_sorted_unique(merged)
+    }
+
+    pub(super) fn extend_into(&self, target: &mut Vec<StructuralCaseId>) {
+        target.extend_from_slice(self.as_slice());
+    }
+
+    pub(super) fn for_each_try<E>(
+        &self,
+        mut f: impl FnMut(StructuralCaseId) -> Option<E>,
+    ) -> Option<()> {
+        for &id in self.as_slice() {
+            f(id)?;
+        }
+        Some(())
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct CurrentCases {
+    facts: LocationMap<CaseSet>,
+    copies: values::Copies,
+}
+
+impl CurrentCases {
+    pub(super) fn excludes_payload(&self, location: &DescriptorLocation) -> bool {
+        let mut prefix = DescriptorLocation::whole(location.root);
+        for segment in &location.path {
+            if let DescriptorPathSegment::Case(case) = segment
+                && self
+                    .facts
+                    .get(&prefix)
+                    .is_some_and(|active| !active.is_empty() && !active.contains(case))
+            {
+                return true;
+            }
+            prefix.path.push(*segment);
+        }
+        false
+    }
+}
+
+pub(crate) fn validate_graph(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+) -> Option<Vec<DescriptorPosition>> {
+    machine.validate_invocation_owners()?;
+    let entry_node = machine.flow.get(&machine.entry)?;
+    let mut entered = std::collections::HashSet::with_capacity_and_hasher(
+        machine.flow.len(),
+        arena::BuildIndexHasher,
+    );
+    entered.insert(machine.entry);
+    let mut order = Vec::with_capacity(machine.flow.len());
+    let mut pending = vec![(machine.entry, entry_node.successors.as_slice(), 0usize)];
+    while let Some((position, successors, index)) = pending.last_mut() {
+        let Some(edge) = successors.get(*index) else {
+            order.push(*position);
+            pending.pop();
+            continue;
+        };
+        *index += 1;
+        let target = edge.target;
+        if entered.insert(target) {
+            let node = machine.flow.get(&target)?;
+            pending.push((target, node.successors.as_slice(), 0));
+        }
+    }
+    if order.len() != machine.flow.len() {
+        return None;
+    }
+    for (position, predicates) in &machine.case_constructors {
+        machine.flow.get(position)?;
+        for predicate in predicates {
+            valid_subject(replay, machine, predicate)?;
+            predicate.subject.exact_location()?;
+        }
+    }
+    for (position, predicates) in &machine.case_successors {
+        if predicates.len() != machine.flow.get(position)?.successors.len() {
+            return None;
+        }
+        for (predicate, _) in predicates {
+            valid_subject(replay, machine, predicate)?;
+        }
+    }
+    Some(order)
+}
+
+fn valid_subject(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    predicate: &DescriptorCasePredicate,
+) -> Option<StructuralTypeId> {
+    let ty = match &predicate.subject {
+        DescriptorFlowSource::Location(location) => {
+            machine.location_type_indexed(&replay.type_index, location, None)?
+        }
+        DescriptorFlowSource::Contents(query) => {
+            let root = *machine.place_types.get(&query.root)?;
+            query.selected_type_using(replay.types, root, |carrier, path, original| {
+                if original {
+                    Some(machine.location_type_indexed(
+                        &replay.type_index,
+                        &DescriptorLocation {
+                            root: query.root,
+                            path: path.to_vec(),
+                        },
+                        None,
+                    ))
+                } else {
+                    replay
+                        .type_index
+                        .resolved_tip(carrier, path, |_, _, _| None)
+                }
+            })??
+        }
+        DescriptorFlowSource::Unavailable(_) => return None,
+    };
+    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &replay.type_index.find(ty)?.shape
+    else {
+        return None;
+    };
+    terminal_psi::find_structural_case(cases, predicate.case).map(|_| ty)
+}
+
+pub(crate) fn establish(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &mut State,
+    predicate: &DescriptorCasePredicate,
+) -> Option<()> {
+    valid_subject(replay, machine, predicate)?;
+    let storage =
+        replay.canonical_storage(machine, state, predicate.subject.exact_location()?, None)?;
+    let subjects = state
+        .cases
+        .copies
+        .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
+    let cases = Arc::make_mut(&mut state.cases);
+    for subject in subjects {
+        cases
+            .facts
+            .insert(subject, CaseSet::singleton(predicate.case));
+    }
+    Some(())
+}
+
+enum Selection {
+    Unknown,
+    Exact {
+        subjects: BTreeSet<DescriptorLocation>,
+        possible: Vec<StructuralCaseId>,
+    },
+}
+
+fn selection(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &State,
+    predicate: &DescriptorCasePredicate,
+    truth: bool,
+) -> Option<Selection> {
+    let ty = valid_subject(replay, machine, predicate)?;
+    // A nonsingular query validates the selected carrier but cannot name
+    // one cell whose case can be narrowed. Keep every branch feasible.
+    let Some(subject) = predicate.subject.exact_location() else {
+        return Some(Selection::Unknown);
+    };
+    let Some(storage) = replay.canonical_storage(machine, state, subject, None) else {
+        return Some(Selection::Unknown);
+    };
+    let subjects = state
+        .cases
+        .copies
+        .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
+    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &replay.type_index.find(ty)?.shape
+    else {
+        return None;
+    };
+    let mut possible = cases
+        .iter()
+        .map(|case| case.id)
+        .filter(|case| (*case == predicate.case) == truth)
+        .collect::<Vec<_>>();
+    possible.sort_unstable();
+    possible.dedup();
+    for subject in &subjects {
+        if let Some(known) = state.cases.facts.get(subject) {
+            possible.retain(|case| known.contains(case));
+        }
+    }
+    Some(Selection::Exact { subjects, possible })
+}
+
+pub(crate) fn select(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &mut State,
+    predicate: &DescriptorCasePredicate,
+    truth: bool,
+) -> Option<bool> {
+    let Selection::Exact { subjects, possible } =
+        selection(replay, machine, state, predicate, truth)?
+    else {
+        return Some(true);
+    };
+    if possible.is_empty() {
+        return Some(false);
+    }
+    let possible = CaseSet::from_sorted_unique(possible);
+    let cases = Arc::make_mut(&mut state.cases);
+    for subject in subjects {
+        cases.facts.insert(subject, possible.clone());
+    }
+    Some(true)
+}
+
+/// Apply the arm's syntactic case guard without intersecting against prior
+/// `cases.facts`, used only after the reachable fixpoint to populate snapshots
+/// for case-pruned exhaustive arms so borrow checks still see live outer loans.
+pub(crate) fn assume(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &mut State,
+    predicate: &DescriptorCasePredicate,
+    truth: bool,
+) -> Option<()> {
+    let ty = valid_subject(replay, machine, predicate)?;
+    let Some(subject) = predicate.subject.exact_location() else {
+        return Some(());
+    };
+    let Some(storage) = replay.canonical_storage(machine, state, subject, None) else {
+        return Some(());
+    };
+    let subjects = state
+        .cases
+        .copies
+        .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
+    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &replay.type_index.find(ty)?.shape
+    else {
+        return None;
+    };
+    let mut possible = cases
+        .iter()
+        .map(|case| case.id)
+        .filter(|case| (*case == predicate.case) == truth)
+        .collect::<Vec<_>>();
+    possible.sort_unstable();
+    possible.dedup();
+    let facts = &mut Arc::make_mut(&mut state.cases).facts;
+    if possible.is_empty() {
+        for subject in subjects {
+            facts.remove(&subject);
+        }
+    } else {
+        let possible = CaseSet::from_sorted_unique(possible);
+        for subject in subjects {
+            facts.insert(subject, possible.clone());
+        }
+    }
+    Some(())
+}
+
+pub(crate) fn established_case(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &State,
+    position: DescriptorPosition,
+    successor: Option<(usize, semantic_vocabulary::EdgeId)>,
+    subject: &DescriptorLocation,
+) -> Option<StructuralCaseId> {
+    let storage = replay.canonical_storage(machine, state, subject, None)?;
+    fn unique(mut cases: impl Iterator<Item = StructuralCaseId>) -> Option<StructuralCaseId> {
+        let first = cases.next()?;
+        cases.next().is_none().then_some(first)
+    }
+    if let Some((ordinal, edge)) = successor {
+        if machine.flow.get(&position)?.successors.get(ordinal)?.edge != Some(edge) {
+            return None;
+        }
+        if let Some((predicate, truth)) = machine
+            .case_successors
+            .get(&position)
+            .and_then(|rows| rows.get(ordinal))
+        {
+            let Selection::Exact { subjects, possible } =
+                selection(replay, machine, state, predicate, *truth)?
+            else {
+                return None;
+            };
+            if subjects.contains(&storage) {
+                return unique(possible.into_iter());
+            }
+        }
+    }
+    state.cases.facts.get(&storage)?.unique()
+}
+
+pub(crate) fn membership(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &State,
+    predicate: &DescriptorCasePredicate,
+) -> FlowFeasibility {
+    if valid_subject(replay, machine, predicate).is_none() {
+        return FlowFeasibility::Unknown;
+    }
+    let Some(subject) = predicate.subject.exact_location() else {
+        return FlowFeasibility::Unknown;
+    };
+    let Some(storage) = replay.canonical_storage(machine, state, subject, None) else {
+        return FlowFeasibility::Unknown;
+    };
+    match state.cases.facts.get(&storage) {
+        Some(cases) if !cases.contains(&predicate.case) => FlowFeasibility::ProvedImpossible,
+        Some(_) => FlowFeasibility::Possible,
+        None => FlowFeasibility::Unknown,
+    }
+}
+
+pub(crate) fn established(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &State,
+    predicate: &DescriptorCasePredicate,
+) -> bool {
+    if valid_subject(replay, machine, predicate).is_none() {
+        return false;
+    }
+    let Some(subject) = predicate.subject.exact_location() else {
+        return false;
+    };
+    let Some(storage) = replay.canonical_storage(machine, state, subject, None) else {
+        return false;
+    };
+    state
+        .cases
+        .facts
+        .get(&storage)
+        .is_some_and(|cases| cases.len() == 1 && cases.contains(&predicate.case))
+}
+
+pub(crate) fn written_queries(
+    machine: &DescriptorMachine,
+    position: DescriptorPosition,
+) -> Option<Vec<&DescriptorContentsQuery>> {
+    let mut queries = Vec::new();
+    for query in machine
+        .payload_invalidations
+        .get(&position)
+        .into_iter()
+        .flatten()
+    {
+        queries.push(query.as_ref()?);
+    }
+    for transfer in machine
+        .contents_transfers
+        .get(&position)
+        .into_iter()
+        .flatten()
+    {
+        queries.push(&transfer.destination);
+        if transfer.removes_source {
+            queries.push(&transfer.source);
+        }
+    }
+    Some(queries)
+}
+
+fn written_locations(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    before: &State,
+    definitions: &[DescriptorLocation],
+    position: Option<DescriptorPosition>,
+    reads: &DescriptorReadDepth<'_>,
+) -> Option<Vec<DescriptorLocation>> {
+    let mut writes = definitions.to_vec();
+    let Some(position) = position else {
+        return Some(writes);
+    };
+    for query in written_queries(machine, position)? {
+        let targets = replay.contents_targets_with_depth(machine, before, query, reads)?;
+        if targets.is_empty() {
+            return None;
+        }
+        for target in targets {
+            let DescriptorPayloadTarget::Storage {
+                location,
+                completed: None,
+            } = target
+            else {
+                return None;
+            };
+            writes.push(location);
+        }
+    }
+    Some(writes)
+}
+
+/// Which remembered case facts outlive one step's writes. Whether every write
+/// stays inside owned storage does not depend on the subject, so the step
+/// decides it once instead of once per remembered subject.
+enum Survival<'writes> {
+    /// The step writes nothing, so every fact survives.
+    All,
+    /// The writes are unknown or reach outside owned storage.
+    Nothing,
+    /// An owned subject survives unless a write overlaps it.
+    Disjoint(&'writes [DescriptorLocation]),
+}
+
+impl<'writes> Survival<'writes> {
+    fn new(storage: &Storage, writes: Option<&'writes [DescriptorLocation]>) -> Self {
+        match writes {
+            None => Self::Nothing,
+            Some([]) => Self::All,
+            Some(writes) if writes.iter().all(|write| storage.owns_location(write)) => {
+                Self::Disjoint(writes)
+            }
+            Some(_) => Self::Nothing,
+        }
+    }
+
+    fn keeps(
+        &self,
+        storage: &Storage,
+        subject: &DescriptorLocation,
+        invalidates: impl Fn(&DescriptorLocation, &DescriptorLocation) -> bool,
+    ) -> bool {
+        match self {
+            Self::All => true,
+            Self::Nothing => false,
+            Self::Disjoint(writes) => {
+                storage.owns_location(subject)
+                    && writes.iter().all(|write| !invalidates(write, subject))
+            }
+        }
+    }
+}
+
+pub(crate) fn transport<'locations>(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    states: (&State, &State),
+    definitions: Option<&[DescriptorLocation]>,
+    derivations: impl Iterator<
+        Item = (
+            &'locations DescriptorLocation,
+            &'locations DescriptorLocation,
+        ),
+    >,
+    transfer: Transfer<'_>,
+    storage: &Storage,
+) -> Option<Arc<CurrentCases>> {
+    let (before, base) = states;
+    let reads = transfer.reads();
+    let position = transfer.position();
+    let writes = definitions
+        .and_then(|known| written_locations(replay, machine, before, known, position, reads));
+    let mut derivations = derivations.peekable();
+    if derivations.peek().is_none() && writes.as_ref().is_some_and(Vec::is_empty) {
+        return Some(base.cases.clone());
+    }
+    let survival = Survival::new(storage, writes.as_deref());
+    let keep_copy =
+        |subject: &DescriptorLocation| survival.keeps(storage, subject, values::overlaps);
+    // Calls carry a conservative mutation ceiling for their arguments. It can
+    // leave a privately held tag intact even when their referents are unknown.
+    // The result and every consumed or replaced place still retire their facts,
+    // and the callee's checked effects are applied after this transfer.
+    let private_writes = position
+        .and_then(|at| machine.direct_call(at))
+        .filter(|call| storage.keeps_private_tags_through(call))
+        .filter(|_| writes.is_none() && !machine.private_storage.case_tags.is_empty())
+        .and(definitions);
+    let mut cases = if writes.is_none() && private_writes.is_none() {
+        CurrentCases::default()
+    } else {
+        let mut cases = (*base.cases).clone();
+        cases.facts.retain(|subject, _| {
+            survival.keeps(storage, subject, values::overwrites_tag)
+                || private_writes.is_some_and(|writes| {
+                    storage.owns_location(subject)
+                        && machine
+                            .private_storage
+                            .case_tags
+                            .binary_search(subject)
+                            .is_ok()
+                        && writes
+                            .iter()
+                            .all(|write| !values::overwrites_tag(write, subject))
+                })
+        });
+        cases.copies.retain(keep_copy);
+        cases
+    };
+    let derivations = derivations.collect::<Vec<_>>();
+    let mut assigned = BTreeMap::<DescriptorLocation, Vec<StructuralCaseId>>::new();
+    let mut copies = Vec::new();
+    for (source, destination) in &derivations {
+        if !transfer.transports_value(machine, source, destination) {
+            continue;
+        }
+        let Some(actual_source) = replay.canonical_storage(machine, before, source, None) else {
+            continue;
+        };
+        let actual_destination = match position {
+            Some(_) => replay.canonical_storage(machine, before, destination, None),
+            None => Some((*destination).clone()),
+        };
+        let Some(actual_destination) = actual_destination else {
+            continue;
+        };
+        for (subject, active) in &before.cases.facts {
+            if let Some(target) = values::transported_subject(
+                replay,
+                machine,
+                subject,
+                &actual_source,
+                &actual_destination,
+            ) {
+                active.extend_into(assigned.entry(target).or_default());
+            }
+        }
+        let distinct_assignment = derivations.iter().all(|(other_source, other_destination)| {
+            (*other_source == *source && *other_destination == *destination)
+                || !values::overlaps(other_destination, destination)
+        });
+        let source_home = DescriptorLocation::whole(actual_source.root);
+        let established_source = before.slots.get(&source_home).is_some_and(|value| {
+            value.as_ref().is_some_and(|origins| {
+                !origins.is_empty()
+                    && origins.iter().all(|origin| {
+                        matches!(origin,
+                    super::engine::Origin::Storage(home) if home == &source_home)
+                    })
+            })
+        });
+        if distinct_assignment
+            && established_source
+            && transfer.copies_value(machine, source, destination)
+            && storage.copy_type(replay, machine, &actual_source, &actual_destination)
+        {
+            copies.push((
+                before
+                    .cases
+                    .copies
+                    .equivalents(&actual_source, storage.limit)?,
+                actual_destination,
+            ));
+        }
+    }
+    cases.facts.extend(
+        assigned
+            .into_iter()
+            .map(|(target, set)| (target, CaseSet::from_unsorted(set))),
+    );
+    let mut captured = BTreeMap::<
+        DescriptorLocation,
+        (BTreeSet<DescriptorLocation>, BTreeSet<DescriptorLocation>),
+    >::new();
+    for (sources, destination) in copies {
+        let representative = sources.first()?.clone();
+        let (old_members, receivers) = captured.entry(representative).or_default();
+        old_members.extend(sources);
+        receivers.insert(destination);
+    }
+    for (_, (old_members, receivers)) in captured {
+        let members = old_members
+            .into_iter()
+            .filter(|source| Arc::ptr_eq(&before.cases, &base.cases) && keep_copy(source))
+            .chain(receivers)
+            .collect();
+        cases.copies.insert_class(members, storage.limit)?;
+    }
+    Some(if cases == *base.cases {
+        base.cases.clone()
+    } else {
+        Arc::new(cases)
+    })
+}
+
+pub(crate) fn retire_location(state: &mut State, written: &DescriptorLocation) {
+    let cases = Arc::make_mut(&mut state.cases);
+    cases.facts.retain(|subject, _| !written.contains(subject));
+    cases.copies.retain(|subject| !written.contains(subject));
+}
+
+pub(crate) fn retire_query(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    before: &State,
+    after: &mut State,
+    query: &DescriptorContentsQuery,
+    storage: &Storage,
+    reads: &DescriptorReadDepth<'_>,
+) {
+    let writes = replay
+        .contents_targets_with_depth(machine, before, query, reads)
+        .and_then(|targets| {
+            if targets.is_empty() {
+                return None;
+            }
+            targets
+                .into_iter()
+                .map(|target| match target {
+                    DescriptorPayloadTarget::Storage {
+                        location,
+                        completed: None,
+                    } => Some(location),
+                    DescriptorPayloadTarget::Storage {
+                        completed: Some(_), ..
+                    } => None,
+                    DescriptorPayloadTarget::Incoming(_) => None,
+                })
+                .collect::<Option<Vec<_>>>()
+        });
+    let survival = Survival::new(storage, writes.as_deref());
+    let cases = Arc::make_mut(&mut after.cases);
+    cases
+        .facts
+        .retain(|subject, _| survival.keeps(storage, subject, values::overwrites_tag));
+    cases
+        .copies
+        .retain(|subject| survival.keeps(storage, subject, values::overlaps));
+}
+
+pub(crate) fn join(left: &CurrentCases, right: &CurrentCases) -> CurrentCases {
+    CurrentCases {
+        facts: left
+            .facts
+            .intersect_with(&right.facts, |left_cases, right_cases| {
+                left_cases.union(right_cases)
+            }),
+        copies: left.copies.meet(&right.copies),
+    }
+}

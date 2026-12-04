@@ -690,17 +690,30 @@ fn a_local_build_selection_owns_every_exact_boundary_operator_coordinate() {
     use retained_product_selections::{RetainedOperatorFamily, RetainedProviderSubject};
 
     let build = "machine build(builder: @mutable Build) {
-        Build::select_provider::<|app|::Buffer::index, |app|::First>(builder, linux_x86_64);
+        Build::select_provider::<|app|::BufferAccess::index, |app|::First>(builder, linux_x86_64);
     }";
-    let first = "public boundary operator [] Buffer::index(items: @Buffer, index: u32) -> u8;";
-    let second =
-        "public boundary operator [] Buffer::index<'view>(items: @'view Buffer, index: u64) -> u8;";
+    let first = "machine [] index(items: @Buffer, index: u32) -> u8 reaches none;";
+    let second = "machine [] index<'view>(items: @'view Buffer, index: u64) -> u8 reaches none;";
     let dependency = "public data Buffer {}
-        public boundary operator [] Buffer::index(items: @Buffer, index: u16) -> u8;";
+        public boundary trait BufferAccess { machine [] index(items: @Buffer, index: u16) -> u8 reaches none; }";
     let mut orders = Vec::new();
     for (left, right) in [(first, second), (second, first)] {
-        let product = format!("{PRODUCT}\npublic data Buffer {{}}\n{left}\n{right}");
+        let product = format!(
+            "{PRODUCT}\npublic data Buffer {{}}\npublic boundary trait BufferAccess {{ {left}\n{right} }}"
+        );
         let fixture = Fixture::new(build, &product, Some(dependency));
+        let operand = &fixture.declared[0].operands[0];
+        let root_grant = crate::declaration_selection::ProductOperandRole::RootGrantSubject;
+        let grants = typed_trees::product_operand::ProductDeclarationLookup::new(
+            &fixture.typed,
+            &[root_grant],
+        );
+        assert!(
+            grants
+                .resolve(&operand.path, operand.source_span, root_grant)
+                .is_none(),
+            "a trust grant must select one declaration"
+        );
         let events = fixture.events(&[(ProductTarget::LinuxX86_64, CompositionMode::Fused)]);
         let selected = fixture.collect(&events).unwrap();
         let super::ProviderSelectionSubject::BoundaryOperatorFamily(family) = &selected[0].subject
@@ -761,19 +774,21 @@ fn a_local_build_selection_owns_every_exact_boundary_operator_coordinate() {
 #[test]
 fn a_provider_for_an_operator_must_include_the_exact_overload_in_its_record() {
     let build = "machine build(builder: @mutable Build) {
-        Build::select_provider::<|app|::Buffer::index, |app|::Narrow>(builder, linux_x86_64);
-        Build::select_provider::<|app|::Buffer::index, |app|::Both>(builder, macos_arm64);
+        Build::select_provider::<|app|::BufferAccess::index, |app|::Narrow>(builder, linux_x86_64);
+        Build::select_provider::<|app|::BufferAccess::index, |app|::Both>(builder, macos_arm64);
     }";
     let product = "public data Buffer {}
-        public boundary operator [] Buffer::index(items: @Buffer, index: u32) -> u8;
-        public boundary operator [] Buffer::index(items: @Buffer, index: u64) -> u8;
+        public boundary trait BufferAccess {
+            machine [] index(items: @Buffer, index: u32) -> u8 reaches none;
+            machine [] index(items: @Buffer, index: u64) -> u8 reaches none;
+        }
         public trait One { machine narrow(items: @Buffer, index: u32) -> u8; }
         public trait Two {
             machine narrow(items: @Buffer, index: u32) -> u8;
             machine wide(items: @Buffer, index: u64) -> u8;
         }
-        machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies Buffer::index { 1u8 }
-        machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies Buffer::index { 2u8 }
+        machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies BufferAccess::index { 1u8 }
+        machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies BufferAccess::index { 2u8 }
         public Narrow satisfies One { One::narrow = narrow_impl; }
         public Both satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl; }";
     let fixture = Fixture::new(build, product, None);

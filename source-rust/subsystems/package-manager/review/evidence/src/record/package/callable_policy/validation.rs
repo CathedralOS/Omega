@@ -64,7 +64,9 @@ impl PackagePolicyCallables {
                 || callable.declared_may_suspend.is_none()
                 || callable.declared_may_block.is_none())
             {
-                return Err("published callable policy lacks a published authority ceiling");
+                return Err(
+                    "internal compiler error: exported callable policy is missing an authority limit",
+                );
             }
             if matches!(
                 callable.role,
@@ -83,7 +85,7 @@ impl PackagePolicyCallables {
             if (callable.declared_may_suspend == Some(false) && callable.checked_may_suspend)
                 || (callable.declared_may_block == Some(false) && callable.checked_may_block)
             {
-                return Err("checked callable behavior exceeds its declared ceiling");
+                return Err("callable behavior exceeds its declared limit");
             }
             match (&callable.checked_service_reach, callable.supply) {
                 (
@@ -145,9 +147,7 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
                 PackagePolicyMachineParameterContract::Nominal { .. }
             ))
         ) {
-            return Err(
-                "callable service-reach dependency does not select a nominal machine binder",
-            );
+            return Err("callable service dependency does not select a named machine binder");
         }
     }
     if let Some(ceiling) = &callable.declared_service_reach
@@ -167,7 +167,7 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
             .iter()
             .any(|service| realized.binary_search(service).is_err())
         {
-            return Err("concrete callable reach lies outside its realized bound");
+            return Err("callable service reach exceeds its allowed bound");
         }
     }
     ordered(&callable.unresolved_installation_reaches)?;
@@ -213,7 +213,9 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
             || callable.supply != PackageReviewCallableSupply::CheckedBody
             || callable.role != PackagePolicyCallableRole::Build)
     {
-        return Err("internal crash interface has a published or bodyless callable owner");
+        return Err(
+            "internal compiler error: internal crash interface has an exported or bodyless owner",
+        );
     }
     if let PackagePolicyInferredCrash::Complete { causes } = &crash.inferred {
         ordered(causes)?;

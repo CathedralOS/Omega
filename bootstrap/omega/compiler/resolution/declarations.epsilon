@@ -3,6 +3,7 @@
 // The admitted profile still has free machines and copy records: attached declarations and overload families remain unsupported.
 machine OmegaScalarCompiler::declaration_count(@mutable self, kind: OmegaDeclarationKind) -> i32 {
     transition kind {
+        OmegaDeclarationKind::Alias -> return self.parser.type_alias_count
         OmegaDeclarationKind::Data -> return self.parser.data_count
         OmegaDeclarationKind::Machine -> return self.parser.machine_count
         OmegaDeclarationKind::Service -> return self.parser.boundary_trait_count
@@ -16,12 +17,19 @@ machine OmegaScalarCompiler::declaration_name(
     @mutable self, kind: OmegaDeclarationKind, index: i32
 ) -> OmegaRelativeSpan {
     transition kind {
+        OmegaDeclarationKind::Alias -> alias_name()
         OmegaDeclarationKind::Data -> record_name()
         OmegaDeclarationKind::Service -> service_name()
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.members[self.parser.owned_machines[self.parser.boundary_machines[index]].first_path_member]
         OmegaDeclarationKind::Implementation -> return self.parser.implementations[index].name
         OmegaDeclarationKind::Machine -> machine_name()
         OmegaDeclarationKind::Const -> const_name()
+    }
+    machine alias_name() {
+        transition self.construction.active {
+            1 -> return self.construction.aliases[index].name
+            _ -> return self.parser.type_aliases[index].name
+        }
     }
     machine record_name() {
         transition self.construction.active {
@@ -53,12 +61,19 @@ machine OmegaScalarCompiler::declaration_public(
     @mutable self, kind: OmegaDeclarationKind, index: i32
 ) -> i32 {
     transition kind {
+        OmegaDeclarationKind::Alias -> alias_visibility()
         OmegaDeclarationKind::Data -> record_visibility()
         OmegaDeclarationKind::Service -> service_visibility()
         OmegaDeclarationKind::BoundaryMachine -> return self.parser.owned_machines[self.parser.boundary_machines[index]].is_public
         OmegaDeclarationKind::Implementation -> return self.parser.implementations[index].is_public
         OmegaDeclarationKind::Machine -> machine_visibility()
         OmegaDeclarationKind::Const -> const_visibility()
+    }
+    machine alias_visibility() {
+        transition self.construction.active {
+            1 -> return self.construction.aliases[index].is_public
+            _ -> return self.parser.type_aliases[index].is_public
+        }
     }
     machine record_visibility() {
         transition self.construction.active {
@@ -151,34 +166,41 @@ machine OmegaScalarCompiler::resolve_declaration(
 }
 
 machine OmegaScalarCompiler::validate_imports(@mutable self, source: @[u8], build_unit: i32) -> i32 {
-    transition true { true -> import(0) }
-    machine import(index: i32) {
+    transition true { true -> import(0, -1, 0) }
+    // Each parsed file contributes one contiguous run of imports, in both
+    // pooled and per-unit construction. A new owner starts a fresh alias scope.
+    machine import(index: i32, previous_owner: i32, first: i32) {
         transition index < self.parser.use_count {
-            true -> address(index, self.parser.uses[index])
+            true -> address(index, previous_owner, first, self.parser.uses[index])
             _ -> return 1
         }
     }
-    machine address(index: i32, row: OmegaUseSyntax) {
+    machine address(index: i32, previous_owner: i32, first: i32, row: OmegaUseSyntax) {
         let owner: i32 = self.parser.sources.unit_at(row.start);
         transition (owner >= 0) && ((self.imported_file(source, row, owner) >= 0) ||
             ((owner == build_unit) && (self.build_dependency_import(source, row) == 1))) {
-            true -> prior(index, row, 0)
+            true -> scope(index, row, previous_owner, owner, first)
             _ -> fail(row.start)
         }
     }
-    machine prior(index: i32, row: OmegaUseSyntax, previous: i32) {
-        transition previous < index {
-            true -> prior_name(index, row, previous, self.parser.uses[previous])
-            _ -> import(index + 1)
+    machine scope(index: i32, row: OmegaUseSyntax, previous_owner: i32, owner: i32, first: i32) {
+        transition owner == previous_owner {
+            true -> prior(index, row, owner, first, first)
+            _ -> import(index + 1, owner, index)
         }
     }
-    machine prior_name(index: i32, row: OmegaUseSyntax, previous: i32, other: OmegaUseSyntax) {
-        transition (self.parser.sources.unit_at(row.start) == self.parser.sources.unit_at(other.start)) &&
-            (self.parser.sources.equal_name(source,
-                self.parser.members[row.first_member + row.member_count - 1],
-                self.parser.members[other.first_member + other.member_count - 1]) == 1) {
-            true -> fail(row.start)
-            _ -> prior(index, row, previous + 1)
+    machine prior(index: i32, row: OmegaUseSyntax, owner: i32, first: i32, previous: i32) {
+        transition previous < index {
+            true -> prior_name(index, row, owner, first, previous, self.parser.uses[previous])
+            _ -> import(index + 1, owner, first)
+        }
+    }
+    machine prior_name(index: i32, row: OmegaUseSyntax, owner: i32, first: i32, previous: i32, other: OmegaUseSyntax) {
+        transition self.parser.sources.equal_name(source,
+            self.parser.members[row.first_member + row.member_count - 1],
+            self.parser.members[other.first_member + other.member_count - 1]) {
+            1 -> fail(row.start)
+            _ -> prior(index, row, owner, first, previous + 1)
         }
     }
     machine fail(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
@@ -190,6 +212,9 @@ machine OmegaScalarCompiler::call_has_static_target(@mutable self, call: OmegaCa
         _ -> receiver(self.parser.expressions[call.receiver])
     }
     machine receiver(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> path_receiver(row) _ -> return 0 }
+    }
+    machine path_receiver(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> return call.name_member_count == row.payload1 + 1
             _ -> return 0
@@ -205,6 +230,9 @@ machine OmegaScalarCompiler::resolve_call_machine(
         _ -> receiver(self.parser.expressions[call.receiver])
     }
     machine receiver(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> path_receiver(row) _ -> return -1 }
+    }
+    machine path_receiver(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> named(row)
             _ -> return -1
@@ -219,30 +247,60 @@ machine OmegaScalarCompiler::resolve_call_machine(
     }
 }
 
+data OmegaTypeVisibility {
+    case Public;
+    case Private;
+    case UnresolvedDomain;
+}
+
 // Exported signatures cannot make private nominal declarations into a public
 // naming surface. Qualifier/body proof machinery is still checked in its owner;
 // this additional boundary concerns structural field and call-interface types.
-machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i32) -> i32 {
+machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i32) -> OmegaTypeVisibility {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
     transition row.kind {
         OmegaTypeReferenceKind::Named -> named(row)
-        OmegaTypeReferenceKind::Unit -> return 1
+        OmegaTypeReferenceKind::Unit -> return OmegaTypeVisibility::Public
         OmegaTypeReferenceKind::Reference -> return self.public_type(source, row.payload0)
         OmegaTypeReferenceKind::FixedArray -> return self.public_type(source, row.payload0)
         OmegaTypeReferenceKind::Slice -> return self.public_type(source, row.payload0)
-        OmegaTypeReferenceKind::Constrained -> return self.public_type(source, row.payload0)
-        _ -> return 0
+        OmegaTypeReferenceKind::Constrained -> qualifier(row)
+        _ -> return OmegaTypeVisibility::Private
+    }
+    machine qualifier(row: OmegaTypeReferenceSyntax) {
+        transition self.simple_type_domain(row) >= 0 {
+            true -> return self.public_type(source, row.payload0)
+            _ -> return OmegaTypeVisibility::UnresolvedDomain
+        }
     }
     machine named(row: OmegaTypeReferenceSyntax) {
+        transition self.parser.type_alias_count > 0 {
+            true -> exposure(row, self.resolve_declaration(source, row.payload0, row.payload1, OmegaDeclarationKind::Alias))
+            _ -> ordinary(row)
+        }
+    }
+    machine exposure(row: OmegaTypeReferenceSyntax, alias: i32) {
+        transition alias >= 0 {
+            true -> visibility(self.declaration_public(OmegaDeclarationKind::Alias, alias))
+            _ -> ordinary(row)
+        }
+    }
+    machine ordinary(row: OmegaTypeReferenceSyntax) {
         transition self.primitive_type(source, index) > 0 {
-            true -> return 1
+            true -> return OmegaTypeVisibility::Public
             _ -> record(self.resolve_data(source, row.payload0, row.payload1))
         }
     }
     machine record(data_index: i32) {
         transition data_index >= 0 {
-            true -> return self.parser.data_items[data_index].is_public
-            _ -> return 0
+            true -> visibility(self.parser.data_items[data_index].is_public)
+            _ -> return OmegaTypeVisibility::Private
+        }
+    }
+    machine visibility(is_public: i32) {
+        transition is_public {
+            1 -> return OmegaTypeVisibility::Public
+            _ -> return OmegaTypeVisibility::Private
         }
     }
 }
@@ -275,7 +333,8 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     }
     machine field_type(index: i32, offset: i32, row: OmegaDataFieldSyntax) {
         transition self.public_type(source, row.type_reference) {
-            1 -> field(index, offset + 1)
+            OmegaTypeVisibility::Public -> field(index, offset + 1)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)
             _ -> fail(row.start)
         }
     }
@@ -296,7 +355,8 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     }
     machine payload_type(index: i32, offset: i32, slot: i32, limit: i32, row: OmegaDataFieldSyntax) {
         transition self.public_type(source, row.type_reference) {
-            1 -> payloads(index, offset, slot + 1, limit)
+            OmegaTypeVisibility::Public -> payloads(index, offset, slot + 1, limit)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)
             _ -> fail(row.start)
         }
     }
@@ -326,7 +386,8 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     }
     machine result(index: i32, state_index: i32) {
         transition self.public_type(source, self.parser.machine_states[self.local_state_row(state_index)].return_type) {
-            1 -> parameter(index, state_index, 0)
+            OmegaTypeVisibility::Public -> parameter(index, state_index, 0)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(self.parser.machine_items[index].start)
             _ -> fail(self.parser.machine_items[index].start)
         }
     }
@@ -339,10 +400,12 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     }
     machine parameter_type(index: i32, state_index: i32, offset: i32, row: OmegaMachineParameterSyntax) {
         transition self.public_type(source, row.type_reference) {
-            1 -> parameter(index, state_index, offset + 1)
+            OmegaTypeVisibility::Public -> parameter(index, state_index, offset + 1)
+            OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.name.start)
             _ -> fail(row.name.start)
         }
     }
+    machine unsupported(offset: i32) { self.record_incomplete(4, offset); return 0; }
     machine fail(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
 }
 
@@ -363,7 +426,7 @@ machine OmegaScalarCompiler::check_data_lifetimes(@mutable self, source: @[u8]) 
         }
     }
     machine direct_type(index: i32, owner: OmegaDataSyntax, offset: i32) {
-        transition self.check_field_lifetimes(source, owner, self.parser.data_fields[owner.first_field + offset].type_reference) {
+        transition self.check_type_lifetimes(source, owner.first_static_parameter, owner.static_parameter_count, self.parser.data_fields[owner.first_field + offset].type_reference) {
             1 -> direct(index, owner, offset + 1)
             _ -> return 0
         }
@@ -381,26 +444,52 @@ machine OmegaScalarCompiler::check_data_lifetimes(@mutable self, source: @[u8]) 
         }
     }
     machine payload_type(index: i32, owner: OmegaDataSyntax, offset: i32, row: OmegaDataCaseSyntax, field: i32) {
-        transition self.check_field_lifetimes(source, owner, self.parser.data_payload_fields[row.first_payload_field + field].type_reference) {
+        transition self.check_type_lifetimes(source, owner.first_static_parameter, owner.static_parameter_count, self.parser.data_payload_fields[row.first_payload_field + field].type_reference) {
             1 -> payload(index, owner, offset, row, field + 1)
             _ -> return 0
         }
     }
 }
 
-machine OmegaScalarCompiler::check_field_lifetimes(
-    @mutable self, source: @[u8], owner: OmegaDataSyntax, type_index: i32
+machine OmegaScalarCompiler::check_type_lifetimes(
+    @mutable self, source: @[u8], first: i32, count: i32, type_index: i32
 ) -> i32 {
     transition true { true -> visit(self.parser.type_references[type_index]) }
     machine visit(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
+            OmegaTypeReferenceKind::Applied -> constructor(row)
+            OmegaTypeReferenceKind::AppliedValue -> inner(row)
             OmegaTypeReferenceKind::NamedWithLifetimes -> arguments(row, 0)
             OmegaTypeReferenceKind::Named -> named(row, 0)
-            OmegaTypeReferenceKind::Constrained -> inner(row)
+            OmegaTypeReferenceKind::Constrained -> domains(row, row.payload1)
             OmegaTypeReferenceKind::FixedArray -> inner(row)
             OmegaTypeReferenceKind::Slice -> inner(row)
             OmegaTypeReferenceKind::Reference -> reference(row)
             _ -> return 1
+        }
+    }
+    machine domains(row: OmegaTypeReferenceSyntax, index: i32) {
+        transition index >= 0 {
+            true -> domain_term(row, self.parser.type_domains[index])
+            _ -> inner(row)
+        }
+    }
+    machine domain_term(row: OmegaTypeReferenceSyntax, domain: OmegaTypeDomainSyntax) {
+        transition domain.application >= 0 {
+            true -> applied_domain(row, domain)
+            _ -> domains(row, domain.previous)
+        }
+    }
+    machine applied_domain(row: OmegaTypeReferenceSyntax, domain: OmegaTypeDomainSyntax) {
+        transition self.check_type_lifetimes(source, first, count, domain.application) {
+            1 -> domains(row, domain.previous)
+            _ -> return 0
+        }
+    }
+    machine constructor(row: OmegaTypeReferenceSyntax) {
+        transition self.check_type_lifetimes(source, first, count, row.payload0) {
+            1 -> visit(self.parser.type_references[row.payload1])
+            _ -> return 0
         }
     }
     machine inner(row: OmegaTypeReferenceSyntax) {
@@ -413,7 +502,7 @@ machine OmegaScalarCompiler::check_field_lifetimes(
         }
     }
     machine reference_name(row: OmegaTypeReferenceSyntax) {
-        transition self.field_lifetime_bound(source, owner, row.payload3, row.payload4) {
+        transition self.lifetime_in_scope(source, first, count, row.payload3, row.payload4) {
             1 -> inner(row)
             _ -> return 0
         }
@@ -425,12 +514,22 @@ machine OmegaScalarCompiler::check_field_lifetimes(
         }
     }
     machine argument(row: OmegaTypeReferenceSyntax, offset: i32, name: OmegaRelativeSpan) {
-        transition self.field_lifetime_bound(source, owner, name.start, name.end) {
+        transition self.lifetime_in_scope(source, first, count, name.start, name.end) {
             1 -> arguments(row, offset + 1)
             _ -> return 0
         }
     }
     machine named(row: OmegaTypeReferenceSyntax, arity: i32) {
+        let slot: i32 = self.find_static_binder(source, first, count, row.payload0, row.payload1);
+        transition slot >= 0 { true -> binder_kind(row, arity, slot) _ -> declared_name(row, arity) }
+    }
+    machine binder_kind(row: OmegaTypeReferenceSyntax, arity: i32, slot: i32) {
+        transition self.parser.static_parameters[slot].kind {
+            OmegaStaticParameterKind::Type -> unknown(row, arity)
+            _ -> declared_name(row, arity)
+        }
+    }
+    machine declared_name(row: OmegaTypeReferenceSyntax, arity: i32) {
         transition self.scalar_name(source, row.payload0, row.payload1) > 0 {
             true -> declared_arity(row, arity, 0)
             _ -> target(row, arity, self.resolve_data(source, row.payload0, row.payload1))
@@ -458,21 +557,74 @@ machine OmegaScalarCompiler::check_field_lifetimes(
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
 }
 
-machine OmegaScalarCompiler::field_lifetime_bound(
-    @mutable self, source: @[u8], owner: OmegaDataSyntax, start: i32, end: i32
+machine OmegaScalarCompiler::find_static_binder(
+    @mutable self, source: @[u8], first: i32, count: i32, start: i32, end: i32
 ) -> i32 {
-    transition true { true -> binder(0) }
-    machine binder(offset: i32) {
-        transition offset < owner.lifetime_count {
-            true -> compare(offset, self.parser.members[owner.first_lifetime + offset])
+    transition true { true -> binder(first) }
+    machine binder(slot: i32) {
+        transition slot < first + count {
+            true -> compare(slot, self.parser.static_parameters[slot].name)
+            _ -> return -1
+        }
+    }
+    machine compare(slot: i32, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, start, end, source[name.start..name.end]) {
+            1 -> return slot
+            _ -> binder(slot + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::lifetime_in_scope(
+    @mutable self, source: @[u8], first: i32, count: i32, start: i32, end: i32
+) -> i32 {
+    let slot: i32 = self.find_static_binder(source, first, count, start, end);
+    transition slot >= 0 { true -> kind(slot) _ -> invalid() }
+    machine kind(slot: i32) {
+        transition self.parser.static_parameters[slot].kind {
+            OmegaStaticParameterKind::Lifetime -> return 1
             _ -> invalid()
         }
     }
-    machine compare(offset: i32, name: OmegaRelativeSpan) {
-        transition self.span_equals(source, start, end, source[name.start..name.end]) {
-            1 -> return 1
+    machine invalid() { self.record_reject(-1, 4, start); return 0; }
+}
+
+machine OmegaScalarCompiler::check_requirement_lifetimes(@mutable self, source: @[u8], req: OmegaCallableSignatureSyntax) -> i32 {
+    transition true { true -> binder(0) }
+    machine binder(offset: i32) {
+        transition offset < req.static_parameter_count {
+            true -> binder_type(offset, self.parser.static_parameters[req.first_static_parameter + offset])
+            _ -> parameter(0)
+        }
+    }
+    machine binder_type(offset: i32, row: OmegaStaticParameterSyntax) {
+        transition row.kind {
+            OmegaStaticParameterKind::Const -> check_binder_type(offset, row.type_reference)
             _ -> binder(offset + 1)
         }
     }
-    machine invalid() { self.record_reject(-1, 4, start); return 0; }
+    machine check_binder_type(offset: i32, type_index: i32) {
+        transition self.check_type_lifetimes(source, req.first_static_parameter, offset, type_index) {
+            1 -> binder(offset + 1)
+            _ -> return 0
+        }
+    }
+    machine parameter(offset: i32) {
+        transition offset < req.parameter_count {
+            true -> check(offset, self.parser.machine_parameters[req.first_parameter + offset])
+            _ -> result()
+        }
+    }
+    machine check(offset: i32, row: OmegaMachineParameterSyntax) {
+        transition self.check_type_lifetimes(source, req.first_static_parameter, req.static_parameter_count, row.type_reference) {
+            1 -> parameter(offset + 1)
+            _ -> return 0
+        }
+    }
+    machine result() {
+        transition req.has_return_type {
+            1 -> return self.check_type_lifetimes(source, req.first_static_parameter, req.static_parameter_count, req.return_type)
+            _ -> return 1
+        }
+    }
 }

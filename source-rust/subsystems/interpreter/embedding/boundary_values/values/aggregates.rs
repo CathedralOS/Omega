@@ -6,6 +6,17 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape,
 };
 
+/// The case result carrier represents a selected case and its payload fields.
+pub(crate) fn result_cases(
+    shape: &StructuralTypeShape,
+) -> Option<&[terminal_psi::StructuralCaseDeclaration]> {
+    match shape {
+        StructuralTypeShape::Sum { cases } => Some(cases),
+        StructuralTypeShape::TargetSum { fields, cases, .. } if fields.is_empty() => Some(cases),
+        _ => None,
+    }
+}
+
 enum Element {
     Scalar,
     Structural(usize),
@@ -125,7 +136,9 @@ impl<'declaration> AggregatePlan<'declaration> {
                         }
                         add_fields(fields)?;
                     }
-                    StructuralTypeShape::Sum { cases } if allow_cases => {
+                    StructuralTypeShape::FixedArray { element, .. } => child(*element)?,
+                    shape if allow_cases => {
+                        let cases = result_cases(shape).ok_or(malformed())?;
                         for case in cases {
                             if case.fields.iter().any(|field| field.relevance.is_erased()) {
                                 return Err(malformed());
@@ -133,7 +146,6 @@ impl<'declaration> AggregatePlan<'declaration> {
                             add_fields(&case.fields)?;
                         }
                     }
-                    StructuralTypeShape::FixedArray { element, .. } => child(*element)?,
                     _ => return Err(malformed()),
                 }
                 continue;
@@ -193,28 +205,6 @@ impl<'declaration> AggregatePlan<'declaration> {
                         || members.iter().any(|(_, element)| matches!(element, Element::Structural(index) if nodes[*index].requires_erased_establishment));
                     (Shape::Record(members), count, requires_erased)
                 }
-                StructuralTypeShape::Sum { cases } if allow_cases => {
-                    // A concrete result carries one tag and the fields of its active case.
-                    // Bound every case here; materialization checks its exact active leaves.
-                    let mut maximum = 1u64;
-                    let mut requires_erased = false;
-                    for case in cases {
-                        let mut count = 1u64;
-                        for field in &case.fields {
-                            let leaves = match field.field_type {
-                                StructuralFieldType::Structural(id) => {
-                                    let node = &nodes[child(id)?];
-                                    requires_erased |= node.requires_erased_establishment;
-                                    node.count.ok_or(malformed())?
-                                }
-                                _ => 1,
-                            };
-                            count = count.checked_add(leaves).ok_or(malformed())?;
-                        }
-                        maximum = maximum.max(count);
-                    }
-                    (Shape::Sum, Some(maximum), requires_erased)
-                }
                 StructuralTypeShape::FixedArray {
                     element,
                     length: terminal_psi::ArrayExtent::Literal(length),
@@ -235,6 +225,29 @@ impl<'declaration> AggregatePlan<'declaration> {
                         count,
                         *length != 0 && nodes[element].requires_erased_establishment,
                     )
+                }
+                shape if allow_cases => {
+                    let cases = result_cases(shape).ok_or(malformed())?;
+                    // A concrete result carries one tag and the fields of its active case.
+                    // Bound every case here; materialization checks its exact active leaves.
+                    let mut maximum = 1u64;
+                    let mut requires_erased = false;
+                    for case in cases {
+                        let mut count = 1u64;
+                        for field in &case.fields {
+                            let leaves = match field.field_type {
+                                StructuralFieldType::Structural(id) => {
+                                    let node = &nodes[child(id)?];
+                                    requires_erased |= node.requires_erased_establishment;
+                                    node.count.ok_or(malformed())?
+                                }
+                                _ => 1,
+                            };
+                            count = count.checked_add(leaves).ok_or(malformed())?;
+                        }
+                        maximum = maximum.max(count);
+                    }
+                    (Shape::Sum, Some(maximum), requires_erased)
                 }
                 _ => return Err(malformed()),
             };
@@ -374,7 +387,8 @@ fn declared_scalar_fields<'declaration>(
             }
             plan.scalar_fields(visit)
         }
-        (StructuralTypeShape::Sum { cases }, Some(selected)) => {
+        (shape, Some(selected)) => {
+            let cases = result_cases(shape).ok_or(malformed())?;
             let case = terminal_psi::find_structural_case(cases, selected).ok_or(malformed())?;
             if case.fields.len() != count {
                 return Err(malformed());
@@ -710,6 +724,34 @@ pub(crate) mod tests {
                 == unsupported.id)
                 .then_some(&unsupported)));
         }
+    }
+
+    #[test]
+    fn authored_case_results_carry_the_selected_payload_only() {
+        let case = terminal_psi::StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+            identity: TerminalIdentityIndex(0),
+            fields: vec![field(1, StructuralFieldType::Scalar(byte()))],
+        };
+        let sum = |common| {
+            declaration(
+                1,
+                StructuralTypeShape::TargetSum {
+                    fields: common,
+                    cases: vec![case.clone()],
+                    storage: terminal_psi::StructuralSumStorage::Target(
+                        terminal_psi::LayoutApplicationId(0),
+                    ),
+                },
+            )
+        };
+        assert!(AggregatePlan::supports_host_result(&sum(vec![]), |_| None));
+        let shared_field = field(2, StructuralFieldType::Scalar(byte()));
+        assert!(!AggregatePlan::supports_host_result(
+            &sum(vec![shared_field]),
+            |_| None
+        ));
     }
 
     #[test]

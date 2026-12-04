@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use super::dispatched_rule;
-use super::integer_math_normalization::lower_integer_math_relation;
+use super::integer_math_normalization::{lower_integer_math_literal, lower_integer_math_relation};
 use super::{AcceptanceBuilder, AcceptedProofRule, ProofError, RuleScope};
 use crate::{
     CheckedIntegerCastChain, CheckedIntegerCorrelatedForbiddenRoots,
@@ -29,6 +29,8 @@ pub(crate) fn affine_bound_relation(
         AcceptedProofRule::IntegerRemainderWithinDividend
     } else if form.is_quotient_at_most_dividend() {
         AcceptedProofRule::IntegerQuotientAtMostDividend
+    } else if form.is_bitwise_within_prefix(root_bound) {
+        AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix
     } else if form.is_multiple_remainder() {
         AcceptedProofRule::IntegerMultipleRemainder
     } else {
@@ -186,21 +188,14 @@ pub(crate) fn exact_definition_bound_relation(
         return Err(ProofError::RulePremiseMismatch(operation.mapped_label()));
     };
     let (literal, lower) = match (mapped_left, mapped_right) {
-        (IntegerMathTerm::IntegerLiteral(literal), term) if operation.is_mapped_term(term) => {
-            (literal, true)
-        }
-        (term, IntegerMathTerm::IntegerLiteral(literal)) if operation.is_mapped_term(term) => {
-            (literal, false)
-        }
+        (literal, term) if operation.is_mapped_term(term) => (literal, true),
+        (term, literal) if operation.is_mapped_term(term) => (literal, false),
         _ => {
             return Err(ProofError::RulePremiseMismatch(operation.mapped_label()));
         }
     };
-    let value = literal
-        .as_integer_value(scalar_type)
+    let literal = lower_integer_math_literal(literal, scalar_type)
         .ok_or(ProofError::RulePremiseMismatch(operation.literal_label()))?;
-    let literal = ScalarTerm::integer(scalar_type, value)
-        .map_err(|_| ProofError::RulePremiseMismatch(operation.literal_label()))?;
     let expected = if lower {
         Proposition::LessOrEqual(literal, output.clone())
     } else {

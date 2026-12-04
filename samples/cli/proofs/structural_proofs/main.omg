@@ -7,6 +7,7 @@
 //
 //   omega --check samples/cli/proofs/structural_proofs/main.omg
 //
+use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg;
 use {omega}/language/core/seq.omg;
 
@@ -15,7 +16,7 @@ use {omega}/language/core/seq.omg;
 // Reflexivity. Lean analog: `rfl`.
 machine nat_reflexive(a: |nat|::Nat)
 ensures
-    a == a
+    |proof|::Identity::<|nat|::Nat>(a, a)
 {
 }
 
@@ -23,9 +24,9 @@ ensures
 // Lean analog: `Nat.succ.injEq` / `Nat.succ_injective`.
 machine succ_injective(a: |nat|::Nat, b: |nat|::Nat)
 requires
-    (|nat|::Nat::Succ { prev: a }) == (|nat|::Nat::Succ { prev: b })
+    |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Succ { prev: a }, |nat|::Nat::Succ { prev: b })
 ensures
-    a == b
+    |proof|::Identity::<|nat|::Nat>(a, b)
 {
 }
 
@@ -34,9 +35,9 @@ ensures
 // contradictory hypothesis discharges any conclusion -- ex falso.)
 machine zero_ne_succ(a: |nat|::Nat)
 requires
-    |nat|::Nat::Zero == (|nat|::Nat::Succ { prev: a })
+    |proof|::Identity::<|nat|::Nat>(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: a })
 ensures
-    a == (|nat|::Nat::Succ { prev: a })
+    |proof|::Identity::<|nat|::Nat>(a, |nat|::Nat::Succ { prev: a })
 {
 }
 
@@ -46,8 +47,10 @@ ensures
 // Lean analog: `by decide` / `rfl` on `1 + 1 = 2`.
 machine one_plus_one_is_two()
 ensures
-    (|nat|::add(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))
-        == (|nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } })
+    |proof|::Identity::<|nat|::Nat>(
+        |nat|::add(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }),
+        |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }
+    )
 {
 }
 
@@ -55,7 +58,7 @@ ensures
 // Lean analog: `List.length_nil`.
 machine length_nil_is_zero()
 ensures
-    (|seq|::length(|seq|::Seq::Empty)) == |nat|::Nat::Zero
+    |proof|::Identity::<|nat|::Nat>(|seq|::length(|seq|::Seq::Empty), |nat|::Nat::Zero)
 {
 }
 
@@ -73,11 +76,11 @@ ensures
 // citation is the only route. Lean analog: `have h := List.length_append s t`.
 machine cite_append_length(s: |seq|::Seq<u64>, t: |seq|::Seq<u64>) -> |nat|::Nat
 requires
-    |seq|::length(s) == |nat|::Nat::Zero
+    |proof|::Identity::<|nat|::Nat>(|seq|::length(s), |nat|::Nat::Zero)
 ensures
-    result == |nat|::Nat::Zero
+    |proof|::Identity::<|nat|::Nat>(result, |nat|::Nat::Zero)
 {
-    |seq|::length_append(s, t);
+    _ = |seq|::length_append(s, t);
     transition { _ -> |nat|::Nat::Zero }
 }
 

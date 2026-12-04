@@ -7,6 +7,9 @@ publish = false
 autotests = false
 autobenches = false
 
+[lib]
+path = "src/lexer.rs"
+
 [dependencies]
 source-files = { path = "../../representations/source-files" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }

@@ -389,11 +389,24 @@ pub(crate) mod build_queries {
         ProviderPath,
         Parameter,
         Field,
+        Case,
     }
 
     impl TerminalBuildQueryOperation {
         pub const fn requires_named_source(self) -> bool {
-            matches!(self, Self::Parameter | Self::Field)
+            self.declaration_operation().is_some()
+        }
+
+        pub const fn declaration_operation(
+            self,
+        ) -> Option<crate::declaration_selection::BuildOperation> {
+            use crate::declaration_selection::BuildOperation;
+            match self {
+                Self::Parameter => Some(BuildOperation::ParameterDescription),
+                Self::Field => Some(BuildOperation::FieldDescription),
+                Self::Case => Some(BuildOperation::CaseDescription),
+                _ => None,
+            }
         }
     }
 
@@ -405,6 +418,11 @@ pub(crate) mod build_queries {
         pub request:
             Option<std::sync::Arc<crate::declaration_selection::ProductDeclarationRequest>>,
         pub selecting_machine: Option<source_text::SourceSpan>,
+        pub static_environment: Option<
+            std::sync::Arc<
+                crate::declaration_selection::product_operands::ProductStaticEnvironment,
+            >,
+        >,
         pub result_shape: Option<std::sync::Arc<super::TerminalBuildValueShape>>,
     }
 }

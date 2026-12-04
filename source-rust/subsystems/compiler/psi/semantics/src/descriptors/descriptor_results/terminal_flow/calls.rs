@@ -236,16 +236,16 @@ impl FlowAdapter<'_> {
                     && self.slot_kind.tracks_references()
                     && let Some(result) = result
                 {
-                    let inventory = self.slot_kind.owned_inventory(
-                        &self.module.types.structural_types,
+                    let inventory = self.slot_kind.owned_inventory_indexed(
+                        self.zeroed_cases.types(),
                         result.place,
                         result.structural_type,
                     )?;
                     let all_lifetime_dependencies = if inventory.unknown_contents.is_empty() {
                         Vec::new()
                     } else {
-                        replay::retained_input_debts(
-                            &self.module.types.structural_types,
+                        replay::retained_input_debts_indexed(
+                            self.zeroed_cases.types(),
                             &public.contract().structural_parameters,
                         )?
                     };
@@ -455,14 +455,10 @@ impl FlowAdapter<'_> {
                     )
                     .is_ok()
                     && plan.fields.iter().any(|field| {
-                        field.operations.iter().any(|accessor| {
-                            accessor.boundary == boundary
-                                && matches!(
-                                    accessor.kind,
-                                    terminal_psi::TerminalAccessorKind::Read
-                                        | terminal_psi::TerminalAccessorKind::Write
-                                )
-                        })
+                        field
+                            .operations
+                            .iter()
+                            .any(|accessor| accessor.boundary == boundary)
                     })
             });
         let declaration = self.module.boundary_machine(boundary)?;
@@ -493,7 +489,12 @@ impl FlowAdapter<'_> {
             operation,
             declaration,
         );
-        let write_effect = boundary_call_write_effect(self.module, self.machine, operation);
+        let write_effect = super::super::boundary_calls::boundary_call_write_effect_for_row(
+            self.module,
+            self.machine,
+            operation,
+            self.scalar_premises,
+        );
         let preserves_descriptor_liveness =
             boundary_call_preserves_descriptor_storage(self.module, self.machine, operation)
                 || super::super::boundary_calls::boundary_completion_preserves_descriptor_storage(
@@ -541,7 +542,7 @@ impl FlowAdapter<'_> {
                     DescriptorSlotKind::BorrowedStorage | DescriptorSlotKind::AccessOrigins
                 )
                 && result.is_none_or(|r| {
-                    plain_owned_shape(self.module.types.structural_types.iter(), r.structural_type)
+                    plain_owned_shape_indexed(self.zeroed_cases.types(), r.structural_type)
                 })
             {
                 // The sealed park reads the stored reference, not the
@@ -736,11 +737,29 @@ impl FlowAdapter<'_> {
             .iter()
             .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
         {
-            step.definitions.extend(self.slot_kind.slots(
+            let slots = self.slot_kind.slots(
                 types,
                 actual.place,
                 *self.graph.place_types.get(&actual.place)?,
-            )?);
+            )?;
+            // A borrowed argument reaches only storage at or below its own
+            // path. When that path has no exact location, such as an
+            // element at a runtime index, its longest located prefix still
+            // bounds what the callee can write: descriptors above that
+            // prefix, like the reference the path is reached through, keep
+            // their accounts.
+            let reach = (actual.access != StructuralAccess::Owned)
+                .then(|| {
+                    (0..=actual.path.len()).rev().find_map(|length| {
+                        self.location(actual.place, &actual.path[..length], None)
+                    })
+                })
+                .flatten();
+            step.definitions.extend(
+                slots
+                    .into_iter()
+                    .filter(|slot| reach.as_ref().is_none_or(|reach| reach.contains(slot))),
+            );
         }
         Some(())
     }

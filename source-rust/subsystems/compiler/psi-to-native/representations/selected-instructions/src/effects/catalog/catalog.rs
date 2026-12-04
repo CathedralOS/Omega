@@ -1,0 +1,1625 @@
+/*
+  Target machine-effect catalog declarations (`MachineEffectCatalog`,
+  `PreparedMachineEffectCatalog`), semantic kind inventory
+  (`MachineSemanticKind`), alternative families (`MachineAlternativeFamily`),
+  and constraint-key ordering.
+*/
+
+mod constraint_keys;
+mod identity;
+#[path = "validation/validation.rs"]
+mod validation;
+
+use std::collections::BTreeSet;
+
+use register_model::PreparedRegisterConstraintCatalog;
+
+use validation::validate_declaration;
+
+use crate::{
+    AccessorScalarForm, AtomicForm, FloatResultPolicyForm, IeeeFloatArithmeticForm,
+    SaturatingCarrier, SelectedConstraintKeys, TrappingForm,
+};
+pub use identity::{
+    MachineIdentityBytes, alternative_family_tag, encode_machine_alternative_identity,
+    encode_machine_alternative_key_identity, encode_machine_encoded_effects_identity,
+    machine_effect_catalog_identity, saturating_family_tag, trapping_family_tag,
+};
+use register_model::RegisterConstraintFamily::SystemCall;
+use register_model::find_register_constraint;
+use register_model::{RegisterConstraintCatalogIdentity, RegisterConstraintKey, RegisterViewId};
+use target::NativeTarget;
+
+pub fn validate_machine_effect_catalog(
+    constraints: &PreparedRegisterConstraintCatalog,
+    catalog: MachineEffectCatalog,
+) -> Result<PreparedMachineEffectCatalog, MachineEffectCatalogValidationError> {
+    if catalog.target.architecture != constraints.architecture() {
+        return Err(MachineEffectCatalogValidationError::TargetArchitectureMismatch);
+    }
+    if catalog.register_constraints != constraints.identity() {
+        return Err(MachineEffectCatalogValidationError::RegisterConstraintRootMismatch);
+    }
+    let selected = catalog.selected_keys.in_identity_order();
+    if catalog.selected_keys.invoke_no_normal != catalog.selected_keys.ordinary_call_constraints() {
+        return Err(MachineEffectCatalogValidationError::DeclarationRosterMismatch);
+    }
+    if selected.iter().copied().collect::<BTreeSet<_>>().len() != selected.len() {
+        return Err(MachineEffectCatalogValidationError::DuplicateSelectedConstraintKey);
+    }
+    if catalog
+        .declarations
+        .windows(2)
+        .any(|pair| pair[0].semantic > pair[1].semantic)
+    {
+        return Err(MachineEffectCatalogValidationError::NonCanonicalDeclarations);
+    }
+    let expected = catalog.selected_keys.declaration_keys();
+    if catalog.declarations.len() != expected.len()
+        || catalog
+            .declarations
+            .iter()
+            .zip(&expected)
+            .any(|(actual, (semantic, constraint))| {
+                actual.semantic != *semantic || actual.constraint != *constraint
+            })
+    {
+        return Err(MachineEffectCatalogValidationError::DeclarationRosterMismatch);
+    }
+    for declaration in &catalog.declarations {
+        let row =
+            find_register_constraint(&constraints.catalog().constraints, declaration.constraint)
+                .ok_or(MachineEffectCatalogValidationError::UnknownConstraint(
+                    declaration.semantic,
+                ))?;
+        validate_declaration(catalog.target.architecture, row, declaration)?;
+    }
+    let identity = machine_effect_catalog_identity(&catalog);
+    Ok(PreparedMachineEffectCatalog { catalog, identity })
+}
+
+crate::identity::sha256_identity!(MachineEffectCatalogIdentity);
+
+macro_rules! machine_semantic_kinds {
+    (@count fixed $variant:ident) => { 1usize };
+    (@count family $variant:ident($carrier:ident)) => { $carrier::ALL.len() };
+    (@count dynamic $variant:ident($form:ident)) => { 0usize };
+    (@entry ($fixed:ident, $index:ident) fixed $variant:ident) => {{
+        $fixed[$index] = Self::$variant;
+        $index += 1;
+    }};
+    (@entry ($fixed:ident, $index:ident) family $variant:ident($carrier:ident)) => {{
+        let mut carrier = 0usize;
+        while carrier < $carrier::ALL.len() {
+            $fixed[$index] = Self::$variant($carrier::ALL[carrier]);
+            $index += 1;
+            carrier += 1;
+        }
+    }};
+    (@entry ($fixed:ident, $index:ident) dynamic $variant:ident($form:ident)) => {};
+    ($( { $(#[$doc:meta])* $kind:ident $variant:ident $(($payload:ident))? } ),* $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum MachineSemanticKind {
+            $( $(#[$doc])* $variant $(($payload))?, )*
+        }
+
+        impl MachineSemanticKind {
+            pub const fn indexed_load_bytes(self) -> Option<u16> {
+                match self { Self::Load8Indexed => Some(1), Self::Load16Indexed => Some(2), Self::Load32Indexed => Some(4), Self::Load64Indexed => Some(8), _ => None }
+            }
+            #[allow(unused_assignments)]
+            const FIXED: [Self; 0 $(+ machine_semantic_kinds!(@count $kind $variant $(($payload))?))*] = {
+                let mut fixed = [Self::Crash; 0 $(+ machine_semantic_kinds!(@count $kind $variant $(($payload))?))*];
+                let mut index = 0usize;
+                $( machine_semantic_kinds!(@entry (fixed, index) $kind $variant $(($payload))?); )*
+                fixed
+            };
+        }
+    };
+}
+
+machine_semantic_kinds! {
+    { fixed Crash },
+    { fixed PrivilegedCrash },
+    { fixed PackedAddI16x8 },
+    { fixed PackedSubI16x8 },
+    { fixed PackedShuffleI16x8 },
+    { fixed PackedShuffleGeneralI16x8 },
+    { fixed PackedShiftRightArithmeticI16x8 },
+    { fixed PackedWidenU8x8ToI16x8 },
+    { fixed PackedNarrowI16x8ToU8x8Saturating },
+    { fixed PackedLoadI16x4ZeroExtend },
+    { fixed PackedWidenU8x4ToI16x8 },
+    { fixed PackedNarrowI16x8ToU8x4Saturating },
+    { fixed PackedAddU8x16 },
+    { fixed PackedMinI16x8 },
+    { fixed PackedCmpGtI16x8 },
+    { fixed PackedBitAndI16x8 },
+    { fixed PackedBitAndNotI16x8 },
+    { fixed PackedAbsI16x8 },
+    { fixed PackedLoad128 },
+    { fixed PackedStore128 },
+    { fixed PackedLoad64ZeroExtend },
+    { fixed PackedStore64 },
+    { fixed PackedLoad32ZeroExtend },
+    { fixed PackedStore32 },
+    { fixed PackedMaterializeZero },
+    { fixed PackedFromGpr64ZeroExtend },
+    { fixed PackedFromGpr64Pair },
+    { fixed PackedAddI16x8Reg },
+    { fixed PackedSubI16x8Reg },
+    { fixed PackedShiftRightArithmeticI16x8Reg },
+    { fixed PackedShuffleI16x8Reg },
+    { fixed PackedWidenU8x8ToI16x8Reg },
+    { fixed PackedNarrowI16x8ToU8x8SaturatingReg },
+    { fixed PackedAddU8x16Reg },
+    { fixed PackedMinI16x8Reg },
+    { fixed PackedCmpGtI16x8Reg },
+    { fixed PackedBitAndI16x8Reg },
+    { fixed PackedBitAndNotI16x8Reg },
+    { fixed PackedAbsI16x8Reg },
+    { fixed PackedAddU32x4 },
+    { fixed PackedUdotU8x16ToU32x4 },
+    { fixed PackedBitXorU64x2 },
+    { fixed PackedClmulStepU64x2 },
+    { fixed PackedAddF32x4 },
+    { fixed PackedSubF32x4 },
+    { fixed PackedMulF32x4 },
+    { fixed PackedFmaF32x4 },
+    { fixed PackedDot1F32x8 },
+    { fixed PackedDot1F32x64 },
+    { fixed PackedDot4F32x1024x2048 },
+    { fixed PackedAbsDiffI16x8 },
+    { fixed PackedMulI16x8 },
+    { fixed PackedTblU8x16 },
+    { fixed PackedBitOrU8x16 },
+    { fixed PackedMulI32x4 },
+    { fixed PackedShiftRightArithmeticI32x4 },
+    { fixed PackedWidenI16x4ToI32x4 },
+    { fixed PackedNarrowI32x4ToI16x4Saturating },
+    { fixed PackedSubI32x4 },
+    { fixed PackedPackI32x4PairToI16x8Saturating },
+    { fixed PackedDeinterleave3U8x16 },
+    { fixed PackedInterleave3U8x16 },
+    { fixed PackedDeinterleave4U8x16 },
+    { fixed PackedInterleave4U8x16 },
+    { fixed PackedInterleave4U8x8 },
+    { fixed PackedConcatU8x8 },
+    { fixed PackedNarrowPairI16x8ToU8x16Saturating },
+    { fixed PackedWidenDupU8x4ToI16x8 },
+    { fixed PackedRoundingShiftRightArithmeticI32x4 },
+    { fixed PackedWidenLowI16x8ToI32x4 },
+    { fixed PackedWidenHighI16x8ToI32x4 },
+    { fixed PackedCmpEqU8x16 },
+    { fixed PackedCmpGtI8x16 },
+    { fixed PackedBitAndU8x16 },
+    { fixed PackedMovemaskU8x16 },
+    { fixed PackedShiftLeftU32x4 },
+    { fixed PackedShiftRightLogicalU32x4 },
+    { fixed PackedBitAndU32x4 },
+    { fixed PackedBitAndNotU32x4 },
+    { fixed PackedBitXorU32x4 },
+    { fixed PackedBitOrU32x4 },
+    { fixed PackedAddU32x4Reg },
+    { fixed PackedUdotU8x16ToU32x4Reg },
+    { fixed PackedBitXorU64x2Reg },
+    { fixed PackedClmulStepU64x2Reg },
+    { fixed PackedClmulXorU64x2Reg },
+    { fixed PackedAddF32x4Reg },
+    { fixed ScalarFloatBinaryReg },
+    { fixed ScalarFloatUnaryReg },
+    { fixed ScalarFloatCompareReg },
+    { fixed PackedSubF32x4Reg },
+    { fixed PackedMulF32x4Reg },
+    { fixed PackedFmaF32x4Reg },
+    { fixed PackedAbsDiffI16x8Reg },
+    { fixed PackedBitSelectI16x8Reg },
+    { fixed PackedMulI16x8Reg },
+    { fixed PackedTblU8x16Reg },
+    { fixed PackedBitOrU8x16Reg },
+    { fixed PackedMulI32x4Reg },
+    { fixed PackedShiftRightArithmeticI32x4Reg },
+    { fixed PackedWidenI16x4ToI32x4Reg },
+    { fixed PackedNarrowI32x4ToI16x4SaturatingReg },
+    { fixed PackedSubI32x4Reg },
+    { fixed PackedPackI32x4PairToI16x8SaturatingReg },
+    { fixed PackedNarrowPairI16x8ToU8x16SaturatingReg },
+    { fixed PackedWidenDupU8x4ToI16x8Reg },
+    { fixed PackedRoundingShiftRightArithmeticI32x4Reg },
+    { fixed PackedWidenLowI16x8ToI32x4Reg },
+    { fixed PackedWidenHighI16x8ToI32x4Reg },
+    { fixed PackedCmpEqU8x16Reg },
+    { fixed PackedCmpGtI8x16Reg },
+    { fixed PackedBitAndU8x16Reg },
+    { fixed PackedShiftLeftU32x4Reg },
+    { fixed PackedShiftRightLogicalU32x4Reg },
+    { fixed PackedBitAndU32x4Reg },
+    { fixed PackedBitAndNotU32x4Reg },
+    { fixed PackedBitXorU32x4Reg },
+    { fixed PackedBitOrU32x4Reg },
+    { fixed PackedMulAddI32x4Reg },
+    { fixed PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg },
+    { fixed PackedCopy128Reg },
+    { fixed PackedConcatU8x8Reg },
+    { fixed PackedShuffleGeneralI16x8Reg },
+    { fixed PackedDeinterleave3U8x16MemToRegs },
+    { fixed PackedInterleave3U8x16RegsToMem },
+    { fixed PackedDeinterleave4U8x16MemToRegs },
+    { fixed PackedInterleave4U8x16RegsToMem },
+    { fixed PackedInterleave4U8x8RegsToMem },
+    { fixed CopyBytes },
+    { fixed BitwiseAndI64 },
+    { fixed BitwiseXorI64 },
+    { fixed CallAggregate },
+    { fixed ReturnAggregate },
+    { fixed HostedExitProcessI32 },
+    { fixed LoadPacked3 },
+    { fixed LoadPacked5 },
+    { fixed LoadPacked6 },
+    { fixed LoadPacked7 },
+    { fixed StorePacked },
+    { fixed Load8 },
+    { fixed Load16 },
+    { fixed Load32 },
+    { fixed Float32ToBits },
+    { fixed Float64ToBits },
+    { fixed BitsToFloat32 },
+    { fixed BitsToFloat64 },
+    { fixed Load8Indexed },
+    { fixed Load16Indexed },
+    { fixed Load32Indexed },
+    { fixed Load64Indexed },
+    { fixed CompareI64Zero },
+    { fixed MaterializeI64 },
+    { fixed CopyI64 },
+    { fixed ExactAddI64 },
+    { fixed ExactAddI64Immediate },
+    { fixed ExactSubtractI64 },
+    { fixed ExactDivideU64 },
+    { fixed ExactSubtractI64Immediate },
+    { fixed ShiftLeftI64Immediate },
+    { fixed ShiftRightU64Immediate },
+    { fixed ShiftRightI64Immediate },
+    { fixed BitwiseAndI64Mask },
+    { fixed ConditionalBranchNonZero },
+    { fixed ReturnScalar },
+    { fixed ReturnUnit },
+    { fixed CompareI64 },
+    { fixed CompareI64Immediate },
+    { fixed ConditionalBranchU64LessThan },
+    { fixed ConditionalBranchI64LessThan },
+    { fixed CallScalar },
+    { fixed Jump },
+    { fixed ZeroExtendU8 },
+    { fixed ZeroExtendU32 },
+    { fixed ZeroExtendU16 },
+    { fixed ExtendIntegerWord },
+    { fixed SignExtendI8 },
+    { fixed SignExtendI16 },
+    { fixed SignExtendI32 },
+    { fixed Load64 },
+    { fixed Store64 },
+    { fixed FrameAddress },
+    { fixed CallUnit },
+    { fixed ByteViewAddress },
+    { fixed HostedReadByte },
+    { fixed HostedWriteByteI32 },
+    { fixed Store },
+    { fixed AddressOffset },
+    { fixed MaterializeBooleanEqual },
+    { fixed MaterializeBooleanU64LessThan },
+    { fixed MaterializeBooleanI64LessThan },
+    { fixed MaterializeBooleanU64LessOrEqual },
+    { fixed MaterializeBooleanI64LessOrEqual },
+    { fixed WrappingRemainderI64 },
+    { fixed WrappingAddI64 },
+    { family SaturatingAdd(SaturatingCarrier) },
+    { family SaturatingSubtract(SaturatingCarrier) },
+    { family SaturatingDivide(SaturatingCarrier) },
+    { family SaturatingRemainder(SaturatingCarrier) },
+    { fixed NormalizedForeignCall },
+    { fixed ExactMultiplyI64 },
+    { fixed ExactRemainderU64 },
+    { fixed WrappingSubtractI64 },
+    { fixed WrappingMultiplyI64 },
+    { fixed WrappingDivideI64 },
+    { fixed BitwiseOrI64 },
+    { fixed BitwiseNotI64 },
+    { fixed SaveFloatingControl },
+    { fixed RestoreFloatingControl },
+    { fixed WrappingShiftLeftI64 },
+    { fixed WrappingShiftRightI64 },
+    { fixed WrappingShiftRightU64 },
+    { fixed ExactShiftLeftI64 },
+    { fixed ExactShiftRightI64 },
+    { fixed ExactShiftRightU64 },
+    { fixed ExactDivideI64 },
+    { fixed ExactRemainderI64 },
+    { family SaturatingMultiply(SaturatingCarrier) },
+    {
+        fixed ImageAddress
+    },
+    {
+        fixed ScanByteSequence
+    },
+    { fixed LoadEncodedScalar },
+    { fixed StoreEncodedScalar },
+    {
+        fixed CompareByteSequences
+    },
+    {
+        fixed ZeroBytes
+    },
+    { fixed PortWrite },
+    { fixed SystemRegisterRead },
+    { fixed SystemRegisterWrite },
+    { fixed PortRegisterRead },
+    { fixed PortRegisterWrite },
+    { fixed ModelSpecificRead },
+    { fixed ModelSpecificWrite },
+    { fixed ProcessorHalt },
+    { fixed InterruptControl },
+    { fixed MemoryFence },
+    { fixed ControlRegisterRead },
+    { fixed ControlRegisterWrite },
+    { fixed GlobalDescriptorTableLoad },
+    { fixed GlobalDescriptorTableStore },
+
+    { fixed AtomicFence },
+    { fixed InvokeNoNormal },
+    { fixed TaskRegisterActivate },
+    { fixed TaskRegisterRead },
+    { fixed InstalledInterruptCpuCheck },
+    { fixed InstalledInterruptTaskCommit },
+    { fixed InstalledInterruptTablePublication },
+
+    { fixed CodeSegmentReload },
+    { fixed DataSegmentReload },
+    { fixed SegmentSelectorRead },
+    {
+        dynamic TrappingInteger(TrappingForm)
+    },
+    { dynamic AtomicAccess(AtomicForm) },
+    { dynamic NearestIeeeFloatArithmetic(IeeeFloatArithmeticForm) },
+    { dynamic FloatResultPolicy(FloatResultPolicyForm) },
+    { dynamic AccessorScalarAccess(AccessorScalarForm) },
+}
+
+impl MachineSemanticKind {
+    pub const ALL: [Self;
+        Self::FIXED.len()
+            + TrappingForm::COUNT
+            + AtomicForm::COUNT
+            + IeeeFloatArithmeticForm::COUNT
+            + FloatResultPolicyForm::COUNT
+            + AccessorScalarForm::COUNT] = {
+        let mut all = [Self::Crash;
+            Self::FIXED.len()
+                + TrappingForm::COUNT
+                + AtomicForm::COUNT
+                + IeeeFloatArithmeticForm::COUNT
+                + FloatResultPolicyForm::COUNT
+                + AccessorScalarForm::COUNT];
+        let mut index = 0;
+        while index < Self::FIXED.len() {
+            all[index] = Self::FIXED[index];
+            index += 1;
+        }
+        let mut form = 0;
+        while form < TrappingForm::COUNT {
+            all[Self::FIXED.len() + form] = Self::TrappingInteger(TrappingForm::ALL[form]);
+            form += 1;
+        }
+        let mut atomic = 0;
+        while atomic < AtomicForm::COUNT {
+            all[Self::FIXED.len() + TrappingForm::COUNT + atomic] =
+                Self::AtomicAccess(AtomicForm::ALL[atomic]);
+            atomic += 1;
+        }
+        let mut float = 0;
+        while float < IeeeFloatArithmeticForm::COUNT {
+            all[Self::FIXED.len() + TrappingForm::COUNT + AtomicForm::COUNT + float] =
+                Self::NearestIeeeFloatArithmetic(IeeeFloatArithmeticForm::ALL[float]);
+            float += 1;
+        }
+        let mut policy = 0;
+        while policy < FloatResultPolicyForm::COUNT {
+            all[Self::FIXED.len()
+                + TrappingForm::COUNT
+                + AtomicForm::COUNT
+                + IeeeFloatArithmeticForm::COUNT
+                + policy] = Self::FloatResultPolicy(FloatResultPolicyForm::ALL[policy]);
+            policy += 1;
+        }
+        let mut placed = 0;
+        while placed < AccessorScalarForm::COUNT {
+            all[Self::FIXED.len()
+                + TrappingForm::COUNT
+                + AtomicForm::COUNT
+                + IeeeFloatArithmeticForm::COUNT
+                + FloatResultPolicyForm::COUNT
+                + placed] = Self::AccessorScalarAccess(AccessorScalarForm::ALL[placed]);
+            placed += 1;
+        }
+        all
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[rustfmt::skip]
+pub enum MachineAlternativeFamily {
+    GlobalDescriptorTableLoad,
+    GlobalDescriptorTableStore,
+    TaskRegisterActivate,
+    TaskRegisterRead,
+    InstalledInterruptCpuCheck,
+    InstalledInterruptTaskCommit,
+    InstalledInterruptTablePublication,
+
+    CodeSegmentReload,
+    DataSegmentReload,
+    SegmentSelectorRead,
+    ControlRegisterRead,
+    ControlRegisterWrite,
+    PortWrite,
+    SystemRegisterRead,
+    SystemRegisterWrite,
+    PortRegisterRead,
+    PortRegisterWrite,
+    ModelSpecificRead,
+    ModelSpecificWrite,
+    ProcessorHalt,
+    InterruptControl,
+    MemoryFence,
+
+    AtomicFence,
+    AtomicAccess(AtomicForm),
+    AccessorScalarAccess(AccessorScalarForm),
+    Crash,
+    PrivilegedCrash,
+    PackedAddI16x8,
+    PackedSubI16x8,
+    PackedShuffleI16x8,
+    PackedShuffleGeneralI16x8,
+    PackedShiftRightArithmeticI16x8,
+    PackedWidenU8x8ToI16x8,
+    PackedNarrowI16x8ToU8x8Saturating,
+    PackedLoadI16x4ZeroExtend,
+    PackedWidenU8x4ToI16x8,
+    PackedNarrowI16x8ToU8x4Saturating,
+    PackedAddU8x16,
+    PackedMinI16x8,
+    PackedCmpGtI16x8,
+    PackedBitAndI16x8,
+    PackedBitAndNotI16x8,
+    PackedAbsI16x8,
+    PackedLoad128,
+    PackedStore128,
+    PackedLoad64ZeroExtend,
+    PackedStore64,
+    PackedLoad32ZeroExtend,
+    PackedStore32,
+    PackedMaterializeZero,
+    PackedFromGpr64ZeroExtend,
+    PackedFromGpr64Pair,
+    PackedAddI16x8Reg,
+    PackedSubI16x8Reg,
+    PackedShiftRightArithmeticI16x8Reg,
+    PackedShuffleI16x8Reg,
+    PackedWidenU8x8ToI16x8Reg,
+    PackedNarrowI16x8ToU8x8SaturatingReg,
+    PackedAddU8x16Reg,
+    PackedMinI16x8Reg,
+    PackedCmpGtI16x8Reg,
+    PackedBitAndI16x8Reg,
+    PackedBitAndNotI16x8Reg,
+    PackedAbsI16x8Reg,
+    PackedAddU32x4,
+    PackedUdotU8x16ToU32x4,
+    PackedBitXorU64x2,
+    PackedClmulStepU64x2,
+    PackedAddF32x4,
+    PackedSubF32x4,
+    PackedMulF32x4,
+    PackedFmaF32x4,
+    PackedDot1F32x8,
+    PackedDot1F32x64,
+    PackedDot4F32x1024x2048,
+    PackedAbsDiffI16x8,
+    PackedMulI16x8,
+    PackedTblU8x16,
+    PackedBitOrU8x16,
+    PackedCmpEqU8x16,
+    PackedCmpGtI8x16,
+    PackedBitAndU8x16,
+    PackedMovemaskU8x16,
+    PackedShiftLeftU32x4,
+    PackedShiftRightLogicalU32x4,
+    PackedBitAndU32x4,
+    PackedBitAndNotU32x4,
+    PackedBitXorU32x4,
+    PackedBitOrU32x4,
+    PackedMulI32x4,
+    PackedShiftRightArithmeticI32x4,
+    PackedWidenI16x4ToI32x4,
+    PackedNarrowI32x4ToI16x4Saturating,
+    PackedSubI32x4,
+    PackedPackI32x4PairToI16x8Saturating,
+    PackedDeinterleave3U8x16,
+    PackedInterleave3U8x16,
+    PackedDeinterleave4U8x16,
+    PackedInterleave4U8x16,
+    PackedInterleave4U8x8,
+    PackedConcatU8x8,
+    PackedNarrowPairI16x8ToU8x16Saturating,
+    PackedWidenDupU8x4ToI16x8,
+    PackedRoundingShiftRightArithmeticI32x4,
+    PackedWidenLowI16x8ToI32x4,
+    PackedWidenHighI16x8ToI32x4,
+    PackedAddU32x4Reg,
+    PackedUdotU8x16ToU32x4Reg,
+    PackedBitXorU64x2Reg,
+    PackedClmulStepU64x2Reg,
+    PackedClmulXorU64x2Reg,
+    PackedAddF32x4Reg,
+    ScalarFloatBinaryReg,
+    ScalarFloatUnaryReg,
+    ScalarFloatCompareReg,
+    PackedSubF32x4Reg,
+    PackedMulF32x4Reg,
+    PackedFmaF32x4Reg,
+    PackedAbsDiffI16x8Reg,
+    PackedBitSelectI16x8Reg,
+    PackedMulI16x8Reg,
+    PackedTblU8x16Reg,
+    PackedBitOrU8x16Reg,
+    PackedCmpEqU8x16Reg,
+    PackedCmpGtI8x16Reg,
+    PackedBitAndU8x16Reg,
+    PackedShiftLeftU32x4Reg,
+    PackedShiftRightLogicalU32x4Reg,
+    PackedBitAndU32x4Reg,
+    PackedBitAndNotU32x4Reg,
+    PackedBitXorU32x4Reg,
+    PackedBitOrU32x4Reg,
+    PackedMulI32x4Reg,
+    PackedShiftRightArithmeticI32x4Reg,
+    PackedWidenI16x4ToI32x4Reg,
+    PackedNarrowI32x4ToI16x4SaturatingReg,
+    PackedSubI32x4Reg,
+    PackedPackI32x4PairToI16x8SaturatingReg,
+    PackedNarrowPairI16x8ToU8x16SaturatingReg,
+    PackedWidenDupU8x4ToI16x8Reg,
+    PackedRoundingShiftRightArithmeticI32x4Reg,
+    PackedWidenLowI16x8ToI32x4Reg,
+    PackedWidenHighI16x8ToI32x4Reg,
+    PackedMulAddI32x4Reg,
+    PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
+    PackedCopy128Reg,
+    PackedConcatU8x8Reg,
+    PackedShuffleGeneralI16x8Reg,
+    PackedDeinterleave3U8x16MemToRegs,
+    PackedInterleave3U8x16RegsToMem,
+    PackedDeinterleave4U8x16MemToRegs,
+    PackedInterleave4U8x16RegsToMem,
+    PackedInterleave4U8x8RegsToMem,
+    CopyBytes,
+    BitwiseAndI64,
+    BitwiseXorI64,
+    CallAggregate,
+    ReturnAggregate,
+    HostedExitProcessI32,
+    LoadPacked3,
+    LoadPacked5,
+    LoadPacked6,
+    LoadPacked7,
+    StorePacked,
+    Load8,
+    Load16,
+    Load32,
+    Float32ToBits,
+    Float64ToBits,
+    BitsToFloat32,
+    BitsToFloat64,
+    Load8Indexed,
+    Load16Indexed,
+    Load32Indexed,
+    Load64Indexed,
+    CompareI64Zero,
+    MaterializeI64,
+    CopyI64,
+    ExactAddI64,
+    ExactAddI64Immediate,
+    ExactSubtractI64,
+    ExactDivideU64,
+    ExactSubtractI64Immediate,
+    ShiftLeftI64Immediate,
+    ShiftRightU64Immediate,
+    ShiftRightI64Immediate,
+    BitwiseAndI64Mask,
+    ConditionalBranchNonZero,
+    ReturnScalar,
+    ReturnUnit,
+    CompareI64,
+    CompareI64Immediate,
+    ConditionalBranchU64LessThan,
+    ConditionalBranchI64LessThan,
+    CallScalar,
+    Jump,
+    ZeroExtendU8,
+    ZeroExtendU32,
+    ZeroExtendU16,
+    ExtendIntegerWord,
+    SignExtendI8,
+    SignExtendI16,
+    SignExtendI32,
+    Load64,
+    Store64,
+    FrameAddress,
+    CallUnit,
+    ByteViewAddress,
+    HostedReadByte,
+    HostedWriteByteI32,
+    Store,
+    AddressOffset,
+    MaterializeBooleanEqual,
+    MaterializeBooleanU64LessThan,
+    MaterializeBooleanI64LessThan,
+    MaterializeBooleanU64LessOrEqual,
+    MaterializeBooleanI64LessOrEqual,
+    WrappingRemainderI64,
+    WrappingAddI64,
+    SaturatingAdd(SaturatingCarrier),
+    SaturatingSubtract(SaturatingCarrier),
+    SaturatingDivide(SaturatingCarrier),
+    SaturatingRemainder(SaturatingCarrier),
+    NormalizedForeignCall,
+    ExactMultiplyI64,
+    ExactRemainderU64,
+    WrappingSubtractI64,
+    WrappingMultiplyI64,
+    WrappingDivideI64,
+    BitwiseOrI64,
+    BitwiseNotI64,
+    SaveFloatingControl,
+    RestoreFloatingControl,
+    WrappingShiftLeftI64,
+    WrappingShiftRightI64,
+    WrappingShiftRightU64,
+    ExactShiftLeftI64,
+    ExactShiftRightI64,
+    ExactShiftRightU64,
+    ExactDivideI64,
+    ExactRemainderI64,
+    SaturatingMultiply(SaturatingCarrier),
+    ImageAddress,
+    ScanByteSequence,
+    LoadEncodedScalar,
+    StoreEncodedScalar,
+    CompareByteSequences,
+    ZeroBytes,
+    TrappingInteger(TrappingForm),
+    NearestIeeeFloatArithmetic(IeeeFloatArithmeticForm),
+    FloatResultPolicy(FloatResultPolicyForm),
+    InvokeNoNormal,
+}
+
+impl From<MachineSemanticKind> for MachineAlternativeFamily {
+    fn from(value: MachineSemanticKind) -> Self {
+        match value {
+            MachineSemanticKind::InvokeNoNormal => Self::InvokeNoNormal,
+            MachineSemanticKind::SystemRegisterRead => Self::SystemRegisterRead,
+            MachineSemanticKind::SystemRegisterWrite => Self::SystemRegisterWrite,
+            MachineSemanticKind::GlobalDescriptorTableLoad => Self::GlobalDescriptorTableLoad,
+            MachineSemanticKind::GlobalDescriptorTableStore => Self::GlobalDescriptorTableStore,
+            MachineSemanticKind::TaskRegisterActivate => Self::TaskRegisterActivate,
+            MachineSemanticKind::TaskRegisterRead => Self::TaskRegisterRead,
+            MachineSemanticKind::InstalledInterruptCpuCheck => Self::InstalledInterruptCpuCheck,
+            MachineSemanticKind::InstalledInterruptTaskCommit => Self::InstalledInterruptTaskCommit,
+            MachineSemanticKind::InstalledInterruptTablePublication => {
+                Self::InstalledInterruptTablePublication
+            }
+
+            MachineSemanticKind::CodeSegmentReload => Self::CodeSegmentReload,
+            MachineSemanticKind::DataSegmentReload => Self::DataSegmentReload,
+            MachineSemanticKind::SegmentSelectorRead => Self::SegmentSelectorRead,
+            MachineSemanticKind::ControlRegisterRead => Self::ControlRegisterRead,
+            MachineSemanticKind::ControlRegisterWrite => Self::ControlRegisterWrite,
+            MachineSemanticKind::PortRegisterRead => Self::PortRegisterRead,
+            MachineSemanticKind::PortRegisterWrite => Self::PortRegisterWrite,
+            MachineSemanticKind::ModelSpecificRead => Self::ModelSpecificRead,
+            MachineSemanticKind::ModelSpecificWrite => Self::ModelSpecificWrite,
+            MachineSemanticKind::ProcessorHalt => Self::ProcessorHalt,
+            MachineSemanticKind::InterruptControl => Self::InterruptControl,
+            MachineSemanticKind::MemoryFence => Self::MemoryFence,
+
+            MachineSemanticKind::PackedAddI16x8 => Self::PackedAddI16x8,
+            MachineSemanticKind::PackedSubI16x8 => Self::PackedSubI16x8,
+            MachineSemanticKind::PackedShuffleI16x8 => Self::PackedShuffleI16x8,
+            MachineSemanticKind::PackedShuffleGeneralI16x8 => Self::PackedShuffleGeneralI16x8,
+            MachineSemanticKind::PackedShiftRightArithmeticI16x8 => {
+                Self::PackedShiftRightArithmeticI16x8
+            }
+            MachineSemanticKind::PackedWidenU8x8ToI16x8 => Self::PackedWidenU8x8ToI16x8,
+            MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating => {
+                Self::PackedNarrowI16x8ToU8x8Saturating
+            }
+            MachineSemanticKind::PackedLoadI16x4ZeroExtend => Self::PackedLoadI16x4ZeroExtend,
+            MachineSemanticKind::PackedWidenU8x4ToI16x8 => Self::PackedWidenU8x4ToI16x8,
+            MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating => {
+                Self::PackedNarrowI16x8ToU8x4Saturating
+            }
+            MachineSemanticKind::PackedAddU8x16 => Self::PackedAddU8x16,
+            MachineSemanticKind::PackedMinI16x8 => Self::PackedMinI16x8,
+            MachineSemanticKind::PackedCmpGtI16x8 => Self::PackedCmpGtI16x8,
+            MachineSemanticKind::PackedBitAndI16x8 => Self::PackedBitAndI16x8,
+            MachineSemanticKind::PackedBitAndNotI16x8 => Self::PackedBitAndNotI16x8,
+            MachineSemanticKind::PackedAbsI16x8 => Self::PackedAbsI16x8,
+            MachineSemanticKind::PackedLoad128 => Self::PackedLoad128,
+            MachineSemanticKind::PackedStore128 => Self::PackedStore128,
+            MachineSemanticKind::PackedLoad64ZeroExtend => Self::PackedLoad64ZeroExtend,
+            MachineSemanticKind::PackedStore64 => Self::PackedStore64,
+            MachineSemanticKind::PackedLoad32ZeroExtend => Self::PackedLoad32ZeroExtend,
+            MachineSemanticKind::PackedStore32 => Self::PackedStore32,
+            MachineSemanticKind::PackedMaterializeZero => Self::PackedMaterializeZero,
+            MachineSemanticKind::PackedFromGpr64ZeroExtend => Self::PackedFromGpr64ZeroExtend,
+            MachineSemanticKind::PackedFromGpr64Pair => Self::PackedFromGpr64Pair,
+            MachineSemanticKind::PackedAddI16x8Reg => Self::PackedAddI16x8Reg,
+            MachineSemanticKind::PackedSubI16x8Reg => Self::PackedSubI16x8Reg,
+            MachineSemanticKind::PackedShiftRightArithmeticI16x8Reg => {
+                Self::PackedShiftRightArithmeticI16x8Reg
+            }
+            MachineSemanticKind::PackedShuffleI16x8Reg => Self::PackedShuffleI16x8Reg,
+            MachineSemanticKind::PackedWidenU8x8ToI16x8Reg => Self::PackedWidenU8x8ToI16x8Reg,
+            MachineSemanticKind::PackedNarrowI16x8ToU8x8SaturatingReg => {
+                Self::PackedNarrowI16x8ToU8x8SaturatingReg
+            }
+            MachineSemanticKind::PackedAddU8x16Reg => Self::PackedAddU8x16Reg,
+            MachineSemanticKind::PackedMinI16x8Reg => Self::PackedMinI16x8Reg,
+            MachineSemanticKind::PackedCmpGtI16x8Reg => Self::PackedCmpGtI16x8Reg,
+            MachineSemanticKind::PackedBitAndI16x8Reg => Self::PackedBitAndI16x8Reg,
+            MachineSemanticKind::PackedBitAndNotI16x8Reg => Self::PackedBitAndNotI16x8Reg,
+            MachineSemanticKind::PackedAbsI16x8Reg => Self::PackedAbsI16x8Reg,
+            MachineSemanticKind::PackedAddU32x4 => Self::PackedAddU32x4,
+            MachineSemanticKind::PackedUdotU8x16ToU32x4 => Self::PackedUdotU8x16ToU32x4,
+            MachineSemanticKind::PackedBitXorU64x2 => Self::PackedBitXorU64x2,
+            MachineSemanticKind::PackedClmulStepU64x2 => Self::PackedClmulStepU64x2,
+            MachineSemanticKind::PackedAddF32x4 => Self::PackedAddF32x4,
+            MachineSemanticKind::PackedSubF32x4 => Self::PackedSubF32x4,
+            MachineSemanticKind::PackedMulF32x4 => Self::PackedMulF32x4,
+            MachineSemanticKind::PackedFmaF32x4 => Self::PackedFmaF32x4,
+            MachineSemanticKind::PackedDot1F32x8 => Self::PackedDot1F32x8,
+            MachineSemanticKind::PackedDot1F32x64 => Self::PackedDot1F32x64,
+            MachineSemanticKind::PackedDot4F32x1024x2048 => Self::PackedDot4F32x1024x2048,
+            MachineSemanticKind::PackedAbsDiffI16x8 => Self::PackedAbsDiffI16x8,
+            MachineSemanticKind::PackedMulI16x8 => Self::PackedMulI16x8,
+            MachineSemanticKind::PackedTblU8x16 => Self::PackedTblU8x16,
+            MachineSemanticKind::PackedBitOrU8x16 => Self::PackedBitOrU8x16,
+            MachineSemanticKind::PackedCmpEqU8x16 => Self::PackedCmpEqU8x16,
+            MachineSemanticKind::PackedCmpGtI8x16 => Self::PackedCmpGtI8x16,
+            MachineSemanticKind::PackedBitAndU8x16 => Self::PackedBitAndU8x16,
+            MachineSemanticKind::PackedMovemaskU8x16 => Self::PackedMovemaskU8x16,
+            MachineSemanticKind::PackedShiftLeftU32x4 => Self::PackedShiftLeftU32x4,
+            MachineSemanticKind::PackedShiftRightLogicalU32x4 => Self::PackedShiftRightLogicalU32x4,
+            MachineSemanticKind::PackedBitAndU32x4 => Self::PackedBitAndU32x4,
+            MachineSemanticKind::PackedBitAndNotU32x4 => Self::PackedBitAndNotU32x4,
+            MachineSemanticKind::PackedBitXorU32x4 => Self::PackedBitXorU32x4,
+            MachineSemanticKind::PackedBitOrU32x4 => Self::PackedBitOrU32x4,
+            MachineSemanticKind::PackedMulI32x4 => Self::PackedMulI32x4,
+            MachineSemanticKind::PackedShiftRightArithmeticI32x4 => {
+                Self::PackedShiftRightArithmeticI32x4
+            }
+            MachineSemanticKind::PackedWidenI16x4ToI32x4 => Self::PackedWidenI16x4ToI32x4,
+            MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating => {
+                Self::PackedNarrowI32x4ToI16x4Saturating
+            }
+            MachineSemanticKind::PackedSubI32x4 => Self::PackedSubI32x4,
+            MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating => {
+                Self::PackedPackI32x4PairToI16x8Saturating
+            }
+            MachineSemanticKind::PackedDeinterleave3U8x16 => Self::PackedDeinterleave3U8x16,
+            MachineSemanticKind::PackedInterleave3U8x16 => Self::PackedInterleave3U8x16,
+            MachineSemanticKind::PackedDeinterleave4U8x16 => Self::PackedDeinterleave4U8x16,
+            MachineSemanticKind::PackedInterleave4U8x16 => Self::PackedInterleave4U8x16,
+            MachineSemanticKind::PackedInterleave4U8x8 => Self::PackedInterleave4U8x8,
+            MachineSemanticKind::PackedConcatU8x8 => Self::PackedConcatU8x8,
+            MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
+                Self::PackedNarrowPairI16x8ToU8x16Saturating
+            }
+            MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => Self::PackedWidenDupU8x4ToI16x8,
+            MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4 => {
+                Self::PackedRoundingShiftRightArithmeticI32x4
+            }
+            MachineSemanticKind::PackedWidenLowI16x8ToI32x4 => Self::PackedWidenLowI16x8ToI32x4,
+            MachineSemanticKind::PackedWidenHighI16x8ToI32x4 => Self::PackedWidenHighI16x8ToI32x4,
+            MachineSemanticKind::PackedAddU32x4Reg => Self::PackedAddU32x4Reg,
+            MachineSemanticKind::PackedUdotU8x16ToU32x4Reg => Self::PackedUdotU8x16ToU32x4Reg,
+            MachineSemanticKind::PackedBitXorU64x2Reg => Self::PackedBitXorU64x2Reg,
+            MachineSemanticKind::PackedClmulStepU64x2Reg => Self::PackedClmulStepU64x2Reg,
+            MachineSemanticKind::PackedClmulXorU64x2Reg => Self::PackedClmulXorU64x2Reg,
+            MachineSemanticKind::PackedAddF32x4Reg => Self::PackedAddF32x4Reg,
+            MachineSemanticKind::ScalarFloatBinaryReg => Self::ScalarFloatBinaryReg,
+            MachineSemanticKind::ScalarFloatUnaryReg => Self::ScalarFloatUnaryReg,
+            MachineSemanticKind::ScalarFloatCompareReg => Self::ScalarFloatCompareReg,
+            MachineSemanticKind::PackedSubF32x4Reg => Self::PackedSubF32x4Reg,
+            MachineSemanticKind::PackedMulF32x4Reg => Self::PackedMulF32x4Reg,
+            MachineSemanticKind::PackedFmaF32x4Reg => Self::PackedFmaF32x4Reg,
+            MachineSemanticKind::PackedAbsDiffI16x8Reg => Self::PackedAbsDiffI16x8Reg,
+            MachineSemanticKind::PackedBitSelectI16x8Reg => Self::PackedBitSelectI16x8Reg,
+            MachineSemanticKind::PackedMulI16x8Reg => Self::PackedMulI16x8Reg,
+            MachineSemanticKind::PackedTblU8x16Reg => Self::PackedTblU8x16Reg,
+            MachineSemanticKind::PackedBitOrU8x16Reg => Self::PackedBitOrU8x16Reg,
+            MachineSemanticKind::PackedCmpEqU8x16Reg => Self::PackedCmpEqU8x16Reg,
+            MachineSemanticKind::PackedCmpGtI8x16Reg => Self::PackedCmpGtI8x16Reg,
+            MachineSemanticKind::PackedBitAndU8x16Reg => Self::PackedBitAndU8x16Reg,
+            MachineSemanticKind::PackedShiftLeftU32x4Reg => Self::PackedShiftLeftU32x4Reg,
+            MachineSemanticKind::PackedShiftRightLogicalU32x4Reg => {
+                Self::PackedShiftRightLogicalU32x4Reg
+            }
+            MachineSemanticKind::PackedBitAndU32x4Reg => Self::PackedBitAndU32x4Reg,
+            MachineSemanticKind::PackedBitAndNotU32x4Reg => Self::PackedBitAndNotU32x4Reg,
+            MachineSemanticKind::PackedBitXorU32x4Reg => Self::PackedBitXorU32x4Reg,
+            MachineSemanticKind::PackedBitOrU32x4Reg => Self::PackedBitOrU32x4Reg,
+            MachineSemanticKind::PackedMulI32x4Reg => Self::PackedMulI32x4Reg,
+            MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg => {
+                Self::PackedShiftRightArithmeticI32x4Reg
+            }
+            MachineSemanticKind::PackedWidenI16x4ToI32x4Reg => Self::PackedWidenI16x4ToI32x4Reg,
+            MachineSemanticKind::PackedNarrowI32x4ToI16x4SaturatingReg => {
+                Self::PackedNarrowI32x4ToI16x4SaturatingReg
+            }
+            MachineSemanticKind::PackedSubI32x4Reg => Self::PackedSubI32x4Reg,
+            MachineSemanticKind::PackedPackI32x4PairToI16x8SaturatingReg => {
+                Self::PackedPackI32x4PairToI16x8SaturatingReg
+            }
+            MachineSemanticKind::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
+                Self::PackedNarrowPairI16x8ToU8x16SaturatingReg
+            }
+            MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg => Self::PackedWidenDupU8x4ToI16x8Reg,
+            MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4Reg => {
+                Self::PackedRoundingShiftRightArithmeticI32x4Reg
+            }
+            MachineSemanticKind::PackedWidenLowI16x8ToI32x4Reg => {
+                Self::PackedWidenLowI16x8ToI32x4Reg
+            }
+            MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg => {
+                Self::PackedWidenHighI16x8ToI32x4Reg
+            }
+            MachineSemanticKind::PackedMulAddI32x4Reg => Self::PackedMulAddI32x4Reg,
+            MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
+                Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
+            }
+            MachineSemanticKind::PackedCopy128Reg => Self::PackedCopy128Reg,
+            MachineSemanticKind::PackedConcatU8x8Reg => Self::PackedConcatU8x8Reg,
+            MachineSemanticKind::PackedShuffleGeneralI16x8Reg => Self::PackedShuffleGeneralI16x8Reg,
+            MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs => {
+                Self::PackedDeinterleave3U8x16MemToRegs
+            }
+            MachineSemanticKind::PackedInterleave3U8x16RegsToMem => {
+                Self::PackedInterleave3U8x16RegsToMem
+            }
+            MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs => {
+                Self::PackedDeinterleave4U8x16MemToRegs
+            }
+            MachineSemanticKind::PackedInterleave4U8x16RegsToMem => {
+                Self::PackedInterleave4U8x16RegsToMem
+            }
+            MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
+                Self::PackedInterleave4U8x8RegsToMem
+            }
+            MachineSemanticKind::CopyBytes => Self::CopyBytes,
+            MachineSemanticKind::BitwiseAndI64 => Self::BitwiseAndI64,
+            MachineSemanticKind::BitwiseXorI64 => Self::BitwiseXorI64,
+            MachineSemanticKind::CallAggregate => Self::CallAggregate,
+            MachineSemanticKind::ReturnAggregate => Self::ReturnAggregate,
+            MachineSemanticKind::Crash => Self::Crash,
+            MachineSemanticKind::PrivilegedCrash => Self::PrivilegedCrash,
+            MachineSemanticKind::HostedExitProcessI32 => Self::HostedExitProcessI32,
+            MachineSemanticKind::LoadPacked3 => Self::LoadPacked3,
+            MachineSemanticKind::LoadPacked5 => Self::LoadPacked5,
+            MachineSemanticKind::LoadPacked6 => Self::LoadPacked6,
+            MachineSemanticKind::LoadPacked7 => Self::LoadPacked7,
+            MachineSemanticKind::StorePacked => Self::StorePacked,
+            MachineSemanticKind::Load8 => Self::Load8,
+            MachineSemanticKind::Load16 => Self::Load16,
+            MachineSemanticKind::Load32 => Self::Load32,
+            MachineSemanticKind::Float32ToBits => Self::Float32ToBits,
+            MachineSemanticKind::Float64ToBits => Self::Float64ToBits,
+            MachineSemanticKind::BitsToFloat32 => Self::BitsToFloat32,
+            MachineSemanticKind::BitsToFloat64 => Self::BitsToFloat64,
+            MachineSemanticKind::HostedReadByte => Self::HostedReadByte,
+            MachineSemanticKind::HostedWriteByteI32 => Self::HostedWriteByteI32,
+            MachineSemanticKind::SaveFloatingControl => Self::SaveFloatingControl,
+            MachineSemanticKind::RestoreFloatingControl => Self::RestoreFloatingControl,
+            MachineSemanticKind::Store => Self::Store,
+            MachineSemanticKind::AddressOffset => Self::AddressOffset,
+            MachineSemanticKind::ByteViewAddress => Self::ByteViewAddress,
+            MachineSemanticKind::Load8Indexed => Self::Load8Indexed,
+            MachineSemanticKind::Load16Indexed => Self::Load16Indexed,
+            MachineSemanticKind::Load32Indexed => Self::Load32Indexed,
+            MachineSemanticKind::Load64Indexed => Self::Load64Indexed,
+            MachineSemanticKind::CompareI64Zero => Self::CompareI64Zero,
+            MachineSemanticKind::MaterializeI64 => Self::MaterializeI64,
+            MachineSemanticKind::CopyI64 => Self::CopyI64,
+            MachineSemanticKind::ExactAddI64 => Self::ExactAddI64,
+            MachineSemanticKind::ExactAddI64Immediate => Self::ExactAddI64Immediate,
+            MachineSemanticKind::ExactSubtractI64 => Self::ExactSubtractI64,
+            MachineSemanticKind::ExactDivideU64 => Self::ExactDivideU64,
+            MachineSemanticKind::WrappingRemainderI64 => Self::WrappingRemainderI64,
+            MachineSemanticKind::WrappingAddI64 => Self::WrappingAddI64,
+            MachineSemanticKind::SaturatingAdd(carrier) => Self::SaturatingAdd(carrier),
+            MachineSemanticKind::SaturatingSubtract(carrier) => Self::SaturatingSubtract(carrier),
+            MachineSemanticKind::SaturatingDivide(carrier) => Self::SaturatingDivide(carrier),
+            MachineSemanticKind::SaturatingRemainder(carrier) => Self::SaturatingRemainder(carrier),
+            MachineSemanticKind::ExactSubtractI64Immediate => Self::ExactSubtractI64Immediate,
+            MachineSemanticKind::ShiftLeftI64Immediate => Self::ShiftLeftI64Immediate,
+            MachineSemanticKind::ShiftRightU64Immediate => Self::ShiftRightU64Immediate,
+            MachineSemanticKind::ShiftRightI64Immediate => Self::ShiftRightI64Immediate,
+            MachineSemanticKind::BitwiseAndI64Mask => Self::BitwiseAndI64Mask,
+            MachineSemanticKind::ConditionalBranchNonZero => Self::ConditionalBranchNonZero,
+            MachineSemanticKind::ReturnScalar => Self::ReturnScalar,
+            MachineSemanticKind::ReturnUnit => Self::ReturnUnit,
+            MachineSemanticKind::CompareI64 => Self::CompareI64,
+            MachineSemanticKind::CompareI64Immediate => Self::CompareI64Immediate,
+            MachineSemanticKind::ConditionalBranchU64LessThan => Self::ConditionalBranchU64LessThan,
+            MachineSemanticKind::ConditionalBranchI64LessThan => Self::ConditionalBranchI64LessThan,
+            MachineSemanticKind::CallScalar => Self::CallScalar,
+            MachineSemanticKind::Jump => Self::Jump,
+            MachineSemanticKind::ZeroExtendU8 => Self::ZeroExtendU8,
+            MachineSemanticKind::ZeroExtendU32 => Self::ZeroExtendU32,
+            MachineSemanticKind::ZeroExtendU16 => Self::ZeroExtendU16,
+            MachineSemanticKind::ExtendIntegerWord => Self::ExtendIntegerWord,
+            MachineSemanticKind::SignExtendI8 => Self::SignExtendI8,
+            MachineSemanticKind::SignExtendI16 => Self::SignExtendI16,
+            MachineSemanticKind::SignExtendI32 => Self::SignExtendI32,
+            MachineSemanticKind::MaterializeBooleanEqual => Self::MaterializeBooleanEqual,
+            MachineSemanticKind::MaterializeBooleanU64LessThan => {
+                Self::MaterializeBooleanU64LessThan
+            }
+            MachineSemanticKind::MaterializeBooleanI64LessThan => {
+                Self::MaterializeBooleanI64LessThan
+            }
+            MachineSemanticKind::MaterializeBooleanU64LessOrEqual => {
+                Self::MaterializeBooleanU64LessOrEqual
+            }
+            MachineSemanticKind::MaterializeBooleanI64LessOrEqual => {
+                Self::MaterializeBooleanI64LessOrEqual
+            }
+
+            MachineSemanticKind::Load64 => Self::Load64,
+            MachineSemanticKind::Store64 => Self::Store64,
+            MachineSemanticKind::FrameAddress => Self::FrameAddress,
+            MachineSemanticKind::ImageAddress => Self::ImageAddress,
+            MachineSemanticKind::ScanByteSequence => Self::ScanByteSequence,
+            MachineSemanticKind::LoadEncodedScalar => Self::LoadEncodedScalar,
+            MachineSemanticKind::StoreEncodedScalar => Self::StoreEncodedScalar,
+            MachineSemanticKind::CompareByteSequences => Self::CompareByteSequences,
+            MachineSemanticKind::ZeroBytes => Self::ZeroBytes,
+            MachineSemanticKind::CallUnit => Self::CallUnit,
+            MachineSemanticKind::NormalizedForeignCall => Self::NormalizedForeignCall,
+            MachineSemanticKind::ExactMultiplyI64 => Self::ExactMultiplyI64,
+            MachineSemanticKind::ExactRemainderU64 => Self::ExactRemainderU64,
+            MachineSemanticKind::WrappingSubtractI64 => Self::WrappingSubtractI64,
+            MachineSemanticKind::WrappingMultiplyI64 => Self::WrappingMultiplyI64,
+            MachineSemanticKind::WrappingDivideI64 => Self::WrappingDivideI64,
+            MachineSemanticKind::BitwiseOrI64 => Self::BitwiseOrI64,
+            MachineSemanticKind::BitwiseNotI64 => Self::BitwiseNotI64,
+            MachineSemanticKind::WrappingShiftLeftI64 => Self::WrappingShiftLeftI64,
+            MachineSemanticKind::WrappingShiftRightI64 => Self::WrappingShiftRightI64,
+            MachineSemanticKind::WrappingShiftRightU64 => Self::WrappingShiftRightU64,
+            MachineSemanticKind::ExactShiftLeftI64 => Self::ExactShiftLeftI64,
+            MachineSemanticKind::ExactShiftRightI64 => Self::ExactShiftRightI64,
+            MachineSemanticKind::ExactShiftRightU64 => Self::ExactShiftRightU64,
+            MachineSemanticKind::ExactDivideI64 => Self::ExactDivideI64,
+            MachineSemanticKind::ExactRemainderI64 => Self::ExactRemainderI64,
+            MachineSemanticKind::SaturatingMultiply(carrier) => Self::SaturatingMultiply(carrier),
+            MachineSemanticKind::TrappingInteger(form) => Self::TrappingInteger(form),
+            MachineSemanticKind::PortWrite => Self::PortWrite,
+            MachineSemanticKind::AtomicFence => Self::AtomicFence,
+            MachineSemanticKind::AtomicAccess(form) => Self::AtomicAccess(form),
+            MachineSemanticKind::AccessorScalarAccess(form) => Self::AccessorScalarAccess(form),
+            MachineSemanticKind::FloatResultPolicy(form) => Self::FloatResultPolicy(form),
+            MachineSemanticKind::NearestIeeeFloatArithmetic(form) => {
+                Self::NearestIeeeFloatArithmetic(form)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MachineAlternativeKey {
+    pub family: MachineAlternativeFamily,
+    pub variant: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MachineAlternativeApplicability {
+    Always,
+    ResultAliasesOperand {
+        result: u16,
+        operand: u16,
+    },
+    ResultAliasesOperandAndDistinctFromOperand {
+        result: u16,
+        aliased_operand: u16,
+        distinct_operand: u16,
+    },
+    ResultAliasesOperands {
+        result: u16,
+        left: u16,
+        right: u16,
+    },
+    ResultDistinctFromOperands {
+        result: u16,
+        left: u16,
+        right: u16,
+    },
+    AtLeastOneOperandDoesNotAliasView {
+        left: u16,
+        right: u16,
+        excluded_view: RegisterViewId,
+    },
+    OptimizationSelected {
+        optimization: optimization_core::Optimization,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineMemoryEffect {
+    PrivateCallbackMaterializationV1,
+    CatalogFenceV1,
+    AtomicFenceV1,
+    TemporaryStackStorageV1,
+    AtomicPointerV1,
+    PackedBinary16BytesV1,
+    PackedUnary16To16BytesV1,
+    PackedUnary8To16BytesV1,
+    PackedUnary16To8BytesV1,
+    PackedUnary4To16BytesV1,
+    PackedUnary16To4BytesV1,
+    PackedVectorLoadBytesV1,
+    PackedVectorStoreBytesV1,
+    PackedTernary16BytesV1,
+    CopyBytesV1,
+    ScanByteSequenceV1,
+    ReadEncodedScalarV1,
+    WriteEncodedScalarV1,
+    CompareByteSequencesV1,
+    ZeroBytesV1,
+    HostedReadByteV1,
+    HostedWriteByteV1,
+    TaskRegisterActivationV1,
+    InstalledInterruptCpuCheckV1,
+    InstalledInterruptTaskCommitV1,
+    InstalledInterruptTablePublicationV1,
+
+    SegmentDescriptorReloadV1,
+    WritePointerV1,
+    NoneV1,
+    ReadPointerV1,
+    WriteFrameStorageV1,
+    ReadFrameStorageV1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineTrapBehavior {
+    ExplicitCrashV1,
+    TrappingIntegerV1,
+    HostedExitReturnedV1,
+    HostedReadFailureV1,
+    HostedWriteFailureV1,
+    NeverV1,
+    MayArchitecturalFaultV1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineBarrier {
+    ExternalEffect,
+    None,
+    ControlFlow,
+    Call,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineCallEffect {
+    NoneV1,
+    SupervisorNormalReturnV1,
+    InternalNormalReturnV1 { pre_call_stack_alignment: u16 },
+    InternalNoNormalV1 { pre_call_stack_alignment: u16 },
+    ExternalNormalReturnV1 { pre_call_stack_alignment: u16 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineCleanupEffect {
+    NoneV1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineSizeKnowledge {
+    ExactBytes(u16),
+    EncoderResolved {
+        minimum_bytes: u16,
+        maximum_bytes: Option<u16>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineLatencyKnowledge {
+    StableBaselineUnavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineEncodedEffects {
+    pub external_operand_reads: Vec<u16>,
+    pub external_operand_writes: Vec<u16>,
+    pub implicit_unit_uses: Vec<register_model::RegisterUnitId>,
+    pub implicit_unit_defs: Vec<register_model::RegisterUnitId>,
+    pub implicit_unit_clobbers: Vec<register_model::RegisterUnitId>,
+    pub memory: MachineEncodedMemoryEffect,
+    pub stack: MachineEncodedStackEffect,
+    pub trap: MachineEncodedTrapBehavior,
+    pub control: MachineEncodedControlEffect,
+}
+
+impl MachineEncodedEffects {
+    pub fn catalog_fence_v1() -> Self {
+        Self {
+            memory: MachineEncodedMemoryEffect::CatalogFenceV1,
+            ..Self::fallthrough_v1(Vec::new(), Vec::new())
+        }
+    }
+
+    pub fn atomic_fence_v1() -> Self {
+        Self {
+            memory: MachineEncodedMemoryEffect::AtomicFenceV1,
+            ..Self::fallthrough_v1(Vec::new(), Vec::new())
+        }
+    }
+
+    pub fn fallthrough_v1(
+        external_operand_reads: Vec<u16>,
+        external_operand_writes: Vec<u16>,
+    ) -> Self {
+        Self {
+            external_operand_reads,
+            external_operand_writes,
+            implicit_unit_uses: Vec::new(),
+            implicit_unit_defs: Vec::new(),
+            implicit_unit_clobbers: Vec::new(),
+            memory: MachineEncodedMemoryEffect::NoneV1,
+            stack: MachineEncodedStackEffect::UnchangedV1,
+            trap: MachineEncodedTrapBehavior::NeverV1,
+            control: MachineEncodedControlEffect::FallThroughV1,
+        }
+    }
+
+    pub fn supervisor_call_v1(row: &register_model::RegisterInstructionConstraint) -> Self {
+        Self {
+            external_operand_reads: row.operand_reads(),
+            external_operand_writes: row.operand_writes(),
+            implicit_unit_uses: row.implicit_uses.clone(),
+            implicit_unit_defs: row.implicit_defs.clone(),
+            implicit_unit_clobbers: row.clobbers.clone(),
+            memory: MachineEncodedMemoryEffect::NoneV1,
+            stack: MachineEncodedStackEffect::UnchangedV1,
+            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+            control: MachineEncodedControlEffect::SupervisorCallV1,
+        }
+    }
+
+    pub fn crash_v1(program_counter: &[register_model::RegisterUnitId]) -> Self {
+        Self {
+            implicit_unit_uses: program_counter.to_vec(),
+            implicit_unit_defs: program_counter.to_vec(),
+            trap: MachineEncodedTrapBehavior::ExplicitCrashV1,
+            control: MachineEncodedControlEffect::CrashV1,
+            ..Self::fallthrough_v1(Vec::new(), Vec::new())
+        }
+    }
+
+    pub fn privileged_stop_v1(
+        program_counter: &[register_model::RegisterUnitId],
+        control_flags: &[register_model::RegisterUnitId],
+    ) -> Self {
+        Self {
+            implicit_unit_uses: program_counter.to_vec(),
+            implicit_unit_defs: program_counter.to_vec(),
+            implicit_unit_clobbers: control_flags.to_vec(),
+            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+            control: MachineEncodedControlEffect::PrivilegedStopV1,
+            ..Self::fallthrough_v1(Vec::new(), Vec::new())
+        }
+    }
+
+    pub fn float_result_policy_v1(
+        inputs: u16,
+        clobbers: Vec<register_model::RegisterUnitId>,
+        trapping: bool,
+    ) -> Self {
+        let mut effects = Self {
+            implicit_unit_clobbers: clobbers,
+            ..Self::fallthrough_v1((0..inputs).collect(), vec![inputs])
+        };
+        if trapping {
+            effects.trap = MachineEncodedTrapBehavior::TrappingIntegerV1;
+            effects.control = MachineEncodedControlEffect::FallThroughOrTrapV1;
+        }
+        effects
+    }
+}
+
+pub use super::memory::MachineEncodedMemoryEffect;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineEncodedStackEffect {
+    TemporaryBytesV1 {
+        stack_pointer: RegisterViewId,
+        byte_count: u16,
+    },
+    UnchangedV1,
+    PopBytesV1 {
+        stack_pointer: RegisterViewId,
+        byte_count: u16,
+    },
+    CallReturnAddressLifecycleV1 {
+        stack_pointer: RegisterViewId,
+        return_address_byte_count: u16,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineEncodedTrapBehavior {
+    ExplicitCrashV1,
+    TrappingIntegerV1,
+    HostedExitReturnedV1,
+    HostedReadFailureV1,
+    HostedWriteFailureV1,
+    NeverV1,
+    MayArchitecturalFaultV1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineEncodedControlEffect {
+    CrashV1,
+    FallThroughOrTrapV1,
+    FallThroughOrStopV1,
+    PrivilegedStopV1,
+    HostedExitOrTrapV1,
+    HostedReadReturnOrTrapV1,
+    HostedWriteReturnOrTrapV1,
+    FallThroughV1,
+    AtomicRetryUntilCommitV1,
+    ConditionalRelativeBranchV1,
+    ReturnFromActivationStackV1,
+    ReturnIndirectRegisterV1 { target: RegisterViewId },
+    DirectRelativeCallV1,
+    IndirectExternalCallV1,
+    IndirectTableCallOrTrapV1,
+    SupervisorCallV1,
+    UnconditionalRelativeBranchV1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineAlternative {
+    pub key: MachineAlternativeKey,
+    pub applicability: MachineAlternativeApplicability,
+    pub size: MachineSizeKnowledge,
+    pub latency: MachineLatencyKnowledge,
+    pub encoded: MachineEncodedEffects,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineEffectDeclaration {
+    pub semantic: MachineSemanticKind,
+    pub constraint: RegisterConstraintKey,
+    pub memory: MachineMemoryEffect,
+    pub trap: MachineTrapBehavior,
+    pub barrier: MachineBarrier,
+    pub call: MachineCallEffect,
+    pub cleanup: MachineCleanupEffect,
+    pub alternatives: std::sync::Arc<[std::sync::Arc<MachineAlternative>]>,
+}
+
+impl MachineEffectDeclaration {
+    pub fn map_alternatives<E>(
+        &mut self,
+        mut f: impl FnMut(&mut MachineAlternative) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let updated = self
+            .alternatives
+            .iter()
+            .map(|alternative| {
+                let mut cloned = (**alternative).clone();
+                f(&mut cloned)?;
+                Ok(std::sync::Arc::new(cloned))
+            })
+            .collect::<Result<Vec<_>, E>>()?;
+        self.alternatives = std::sync::Arc::from(updated);
+        Ok(())
+    }
+
+    pub fn edit_alternatives(&mut self, f: impl FnOnce(&mut Vec<MachineAlternative>)) {
+        let mut owned: Vec<MachineAlternative> = self
+            .alternatives
+            .iter()
+            .map(|alternative| (**alternative).clone())
+            .collect();
+        f(&mut owned);
+        self.alternatives = owned.into_iter().map(std::sync::Arc::new).collect();
+    }
+
+    pub fn call(
+        semantic: MachineSemanticKind,
+        constraint: RegisterConstraintKey,
+        pre_call_stack_alignment: u16,
+        byte_count: u16,
+        foreign_supervisor_bytes: Option<u16>,
+        encoded: MachineEncodedEffects,
+    ) -> Self {
+        let mut alternative = MachineAlternative {
+            key: MachineAlternativeKey {
+                family: semantic.into(),
+                variant: 0,
+            },
+            applicability: MachineAlternativeApplicability::Always,
+            size: MachineSizeKnowledge::ExactBytes(byte_count),
+            latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+            encoded,
+        };
+        let call = match foreign_supervisor_bytes {
+            Some(supervisor_byte_count) if constraint.family == SystemCall => {
+                alternative.size = MachineSizeKnowledge::ExactBytes(supervisor_byte_count);
+                alternative.encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+                alternative.encoded.stack = MachineEncodedStackEffect::UnchangedV1;
+                alternative.encoded.control = MachineEncodedControlEffect::SupervisorCallV1;
+                MachineCallEffect::SupervisorNormalReturnV1
+            }
+            Some(_) => MachineCallEffect::ExternalNormalReturnV1 {
+                pre_call_stack_alignment,
+            },
+            None if semantic == MachineSemanticKind::InvokeNoNormal => {
+                MachineCallEffect::InternalNoNormalV1 {
+                    pre_call_stack_alignment,
+                }
+            }
+            None => MachineCallEffect::InternalNormalReturnV1 {
+                pre_call_stack_alignment,
+            },
+        };
+        Self {
+            semantic,
+            constraint,
+            memory: MachineMemoryEffect::NoneV1,
+            trap: MachineTrapBehavior::NeverV1,
+            barrier: MachineBarrier::Call,
+            call,
+            cleanup: MachineCleanupEffect::NoneV1,
+            alternatives: std::sync::Arc::from([std::sync::Arc::new(alternative)]),
+        }
+    }
+
+    pub fn single(
+        semantic: MachineSemanticKind,
+        constraint: RegisterConstraintKey,
+        memory: MachineMemoryEffect,
+        trap: MachineTrapBehavior,
+        barrier: MachineBarrier,
+        family: MachineAlternativeFamily,
+        size: MachineSizeKnowledge,
+        encoded: MachineEncodedEffects,
+    ) -> Self {
+        Self {
+            semantic,
+            constraint,
+            memory,
+            trap,
+            barrier,
+            call: MachineCallEffect::NoneV1,
+            cleanup: MachineCleanupEffect::NoneV1,
+            alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
+                key: MachineAlternativeKey { family, variant: 0 },
+                applicability: MachineAlternativeApplicability::Always,
+                size,
+                latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+                encoded,
+            })]),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineEffectCatalog {
+    pub target: NativeTarget,
+    pub register_constraints: RegisterConstraintCatalogIdentity,
+    pub selected_keys: SelectedConstraintKeys,
+    pub declarations: Vec<MachineEffectDeclaration>,
+}
+
+impl MachineEffectCatalog {
+    pub fn declaration(
+        &self,
+        constraint: RegisterConstraintKey,
+    ) -> Option<&MachineEffectDeclaration> {
+        self.declarations
+            .iter()
+            .find(|declaration| declaration.constraint == constraint)
+    }
+
+    pub fn declaration_by_semantic(
+        &self,
+        semantic: MachineSemanticKind,
+    ) -> Option<&MachineEffectDeclaration> {
+        self.declarations
+            .iter()
+            .find(|declaration| declaration.semantic == semantic)
+    }
+
+    pub fn declaration_by_semantic_mut(
+        &mut self,
+        semantic: MachineSemanticKind,
+    ) -> Option<&mut MachineEffectDeclaration> {
+        self.declarations
+            .iter_mut()
+            .find(|declaration| declaration.semantic == semantic)
+    }
+}
+
+/// Identity-bound machine effects prepared by their trusted ISA producer or checked on receipt.
+/// Preparation alone does not claim independent validation of the ISA description.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedMachineEffectCatalog {
+    catalog: MachineEffectCatalog,
+    identity: MachineEffectCatalogIdentity,
+}
+
+impl PreparedMachineEffectCatalog {
+    pub const fn catalog(&self) -> &MachineEffectCatalog {
+        &self.catalog
+    }
+
+    pub const fn identity(&self) -> MachineEffectCatalogIdentity {
+        self.identity
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineEffectCatalogValidationError {
+    TargetArchitectureMismatch,
+    RegisterConstraintRootMismatch,
+    DuplicateSelectedConstraintKey,
+    NonCanonicalDeclarations,
+    DeclarationRosterMismatch,
+    UnknownConstraint(MachineSemanticKind),
+    NonCanonicalAlternatives(MachineSemanticKind),
+    EmptyAlternatives(MachineSemanticKind),
+    AlternativeFamilyMismatch(MachineSemanticKind),
+    InvalidAlternativeApplicability(MachineSemanticKind),
+    InvalidEncodedEffects(MachineSemanticKind),
+    InvalidSizeKnowledge(MachineSemanticKind),
+    BarrierMismatch(MachineSemanticKind),
+}
+
+impl std::fmt::Display for MachineEffectCatalogValidationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "invalid machine-effect catalog: {self:?}")
+    }
+}
+
+impl std::error::Error for MachineEffectCatalogValidationError {}
+
+/// Reuses the compiler-owned ISA catalog and its identity without replaying its producer.
+/// The builder must be the target's trusted ISA owner, not a decoder of supplied data.
+/// Separately supplied catalogs enter through `validate_isa_machine_effect_catalog`.
+pub fn canonical_machine_effect_catalog<E>(
+    target: NativeTarget,
+    constraints: &PreparedRegisterConstraintCatalog,
+    build: impl FnOnce(
+        NativeTarget,
+        &PreparedRegisterConstraintCatalog,
+    ) -> Result<MachineEffectCatalog, E>,
+) -> Result<std::sync::Arc<PreparedMachineEffectCatalog>, E> {
+    type Canonical = (
+        NativeTarget,
+        RegisterConstraintCatalogIdentity,
+        std::sync::Arc<PreparedMachineEffectCatalog>,
+    );
+    static CANONICAL: std::sync::OnceLock<std::sync::Mutex<Vec<Canonical>>> =
+        std::sync::OnceLock::new();
+    let cache = CANONICAL.get_or_init(Default::default);
+    let constraint_identity = constraints.identity();
+    if let Some(catalog) = cache.lock().ok().and_then(|cached| {
+        cached
+            .iter()
+            .find(|(seen_target, seen_identity, _)| {
+                *seen_target == target && *seen_identity == constraint_identity
+            })
+            .map(|(_, _, catalog)| catalog.clone())
+    }) {
+        return Ok(catalog);
+    }
+    let catalog = build(target, constraints)?;
+    let identity = machine_effect_catalog_identity(&catalog);
+    let catalog = std::sync::Arc::new(PreparedMachineEffectCatalog { catalog, identity });
+    if let Ok(mut cached) = cache.lock() {
+        // Concurrent cold preparations may finish together; publish one retained
+        // value so every caller borrows the same catalog rather than a second copy.
+        if let Some((_, _, retained)) = cached.iter().find(|(seen_target, seen_identity, _)| {
+            *seen_target == target && *seen_identity == constraint_identity
+        }) {
+            return Ok(retained.clone());
+        }
+        cached.push((target, constraint_identity, catalog.clone()));
+    }
+    Ok(catalog)
+}
+
+#[derive(Debug)]
+pub enum IsaCatalogValidation<E> {
+    ArchitectureMismatch,
+    Structural(MachineEffectCatalogValidationError),
+    SemanticMismatch,
+    Builder(E),
+}
+
+pub fn validate_isa_machine_effect_catalog<E>(
+    architecture: target::Architecture,
+    target: NativeTarget,
+    constraints: &PreparedRegisterConstraintCatalog,
+    catalog: MachineEffectCatalog,
+    build: impl Fn(NativeTarget, &PreparedRegisterConstraintCatalog) -> Result<MachineEffectCatalog, E>,
+) -> Result<PreparedMachineEffectCatalog, IsaCatalogValidation<E>> {
+    if target.architecture != architecture || constraints.architecture() != architecture {
+        return Err(IsaCatalogValidation::ArchitectureMismatch);
+    }
+    let canonical = canonical_machine_effect_catalog(target, constraints, build)
+        .map_err(IsaCatalogValidation::Builder)?;
+    let validated = validate_machine_effect_catalog(constraints, catalog)
+        .map_err(IsaCatalogValidation::Structural)?;
+    if validated.catalog() != canonical.catalog() {
+        return Err(IsaCatalogValidation::SemanticMismatch);
+    }
+    Ok(validated)
+}
+
+#[macro_export]
+macro_rules! isa_machine_effect_catalog_plumbing {
+    ($error:ident, $validate:ident, $architecture:expr, $label:literal, $build:path) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $error {
+            TargetArchitectureMismatch,
+            UnsupportedTargetAbi,
+            Structural($crate::MachineEffectCatalogValidationError),
+            TargetSemanticMismatch,
+        }
+
+        impl std::fmt::Display for $error {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(formatter, "invalid {} machine effects: {:?}", $label, self)
+            }
+        }
+
+        impl std::error::Error for $error {}
+
+        pub fn $validate(
+            target: ::target::NativeTarget,
+            constraints: &::register_model::PreparedRegisterConstraintCatalog,
+            catalog: $crate::MachineEffectCatalog,
+        ) -> Result<$crate::PreparedMachineEffectCatalog, $error> {
+            $crate::validate_isa_machine_effect_catalog(
+                $architecture,
+                target,
+                constraints,
+                catalog,
+                $build,
+            )
+            .map_err(|failure| match failure {
+                $crate::IsaCatalogValidation::ArchitectureMismatch => {
+                    $error::TargetArchitectureMismatch
+                }
+                $crate::IsaCatalogValidation::Structural(error) => $error::Structural(error),
+                $crate::IsaCatalogValidation::SemanticMismatch => $error::TargetSemanticMismatch,
+                $crate::IsaCatalogValidation::Builder(error) => error,
+            })
+        }
+    };
+}

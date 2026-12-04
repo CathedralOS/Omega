@@ -170,6 +170,8 @@ pub(crate) mod primitive_selection {
     pub enum AccessorPrimitive {
         Read,
         Write,
+        Take,
+        Swap,
     }
 
     impl AccessorPrimitive {
@@ -177,6 +179,8 @@ pub(crate) mod primitive_selection {
             match self {
                 Self::Read => "read",
                 Self::Write => "write",
+                Self::Take => "take",
+                Self::Swap => "swap",
             }
         }
 
@@ -200,6 +204,12 @@ pub(crate) mod primitive_selection {
                 }
                 Some(SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Write)) => {
                     Self::Write
+                }
+                Some(SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Take)) => {
+                    Self::Take
+                }
+                Some(SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Swap)) => {
+                    Self::Swap
                 }
                 _ => return Ok(None),
             };
@@ -279,8 +289,14 @@ pub(crate) mod primitive_selection {
                 return Err(invalid());
             }
             let signature_matches = match operation {
-                Self::Read => {
+                Self::Read | Self::Take => {
                     parameters.len() == 1 && names_parameter(state.return_type, value.symbol)
+                }
+                Self::Swap => {
+                    parameters.len() == 2
+                        && !parameters[1].is_mutable
+                        && names_parameter(parameters[1].type_reference, value.symbol)
+                        && names_parameter(state.return_type, value.symbol)
                 }
                 Self::Write => {
                     parameters.len() == 2
@@ -301,6 +317,8 @@ pub(crate) mod primitive_selection {
             let expected_trait = match operation {
                 Self::Read => "Readable",
                 Self::Write => "Writable",
+                Self::Take => "DestructiveRead",
+                Self::Swap => "Swappable",
             };
             let trait_source = program
                 .symbols
@@ -354,7 +372,7 @@ pub(crate) mod primitive_selection {
             if fields.next().is_some() {
                 return Err(invalid("accessor identity belongs to more than one field"));
             }
-            let (value_leaf, accessor_leaf) = field.scalar_projection_leaf(program)?;
+            let (value_leaf, accessor_leaf) = field.projection_leaf(program)?;
             if program.normalized_type_identity(accessor_leaf)
                 != program.normalized_type_identity(accessor)
             {
@@ -408,6 +426,7 @@ pub(crate) mod sealed_accessors {
         Read,
         Take,
         Write,
+        Swap,
     }
 
     impl ScalarAccessorDeclaration {
@@ -501,7 +520,7 @@ pub(crate) mod sealed_accessors {
             {
                 return Ok(None);
             }
-            let (value_leaf, accessor_leaf) = field.scalar_projection_leaf(typed)?;
+            let (value_leaf, accessor_leaf) = field.projection_leaf(typed)?;
             let data = typed
                 .data_definition_by_symbol(view.data_symbol)
                 .ok_or_else(|| invalid("view definition is absent"))?;
@@ -551,6 +570,7 @@ pub(crate) mod sealed_accessors {
                 "read" => ScalarAccessorOperation::Read,
                 "take" => ScalarAccessorOperation::Take,
                 "write" => ScalarAccessorOperation::Write,
+                "swap" => ScalarAccessorOperation::Swap,
                 _ => return Ok(None),
             };
             if !field
@@ -603,6 +623,12 @@ pub(crate) mod sealed_accessors {
             let signature_matches = match operation {
                 ScalarAccessorOperation::Read | ScalarAccessorOperation::Take => {
                     parameters.len() == 1
+                        && typed.normalized_type_identity(state.return_type) == value_identity
+                }
+                ScalarAccessorOperation::Swap => {
+                    parameters.len() == 2
+                        && typed.normalized_type_identity(parameters[1].type_reference)
+                            == value_identity
                         && typed.normalized_type_identity(state.return_type) == value_identity
                 }
                 ScalarAccessorOperation::Write => {
@@ -756,7 +782,7 @@ pub struct AccessFieldPlan {
 }
 
 impl AccessFieldPlan {
-    pub fn scalar_projection_leaf(
+    pub fn projection_leaf(
         &self,
         program: &crate::source_state::TypedTrees,
     ) -> Result<(TypeReferenceHandle, TypeReferenceHandle), diagnostics::Diagnostic> {
@@ -788,13 +814,26 @@ impl AccessFieldPlan {
                 }
                 (_, TypeReferenceNode::Named { symbol, .. })
                     if *symbol == self.accessor_data_symbol
-                        && program.primitive_type_reference(value).is_some() =>
+                        && (program.primitive_type_reference(value).is_some()
+                            || (matches!(
+                                self.access,
+                                access_vocabulary::FieldAccess::Region {
+                                    observation: access_vocabulary::ObservationModel::Stable,
+                                    ..
+                                }
+                            ) && program
+                                .data_definition_by_symbol(
+                                    program.type_reference_table.type_symbol(value),
+                                )
+                                .is_some_and(|data| {
+                                    data.supply_mode == language_core::DataSupplyMode::CheckedShape
+                                }))) =>
                 {
                     return Ok((value, accessor));
                 }
                 _ => {
                     return Err(diagnostics::Diagnostic::error(format!(
-                        "access field `{}` requires corresponding fixed-array dimensions with one exact scalar accessor leaf",
+                        "access field `{}` requires corresponding fixed-array dimensions with one exact accessor value",
                         self.field_name,
                     ))
                     .with_refusal_kind(diagnostics::TypingRefusalKind::AccessViewInvalid));
@@ -851,11 +890,22 @@ pub struct PlanLaidLayout {
 pub struct PlanLaidSchemaArgument {
     pub abi_version: u16,
     pub fields: arena::HandleSpan<PlanLaidSchemaField>,
-    pub retired_field_identities: arena::HandleSpan<PlanLaidRetiredFieldIdentity>,
+    pub cases: arena::HandleSpan<PlanLaidSchemaCase>,
+    pub retired_identities: arena::HandleSpan<PlanLaidRetiredIdentity>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
-pub struct PlanLaidRetiredFieldIdentity {
+pub struct PlanLaidSchemaCase {
+    pub symbol: symbols::SymbolHandle,
+    pub key: u64,
+    pub identity: Option<u64>,
+    pub ordinal: u32,
+    pub fields: arena::HandleSpan<PlanLaidSchemaField>,
+    pub retired: arena::HandleSpan<PlanLaidRetiredIdentity>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
+pub struct PlanLaidRetiredIdentity {
     pub identity: u64,
 }
 
@@ -863,11 +913,72 @@ pub struct PlanLaidRetiredFieldIdentity {
 pub struct PlanLaidSchemaField {
     pub schema_field: symbols::SymbolHandle,
     pub key: u64,
+    pub declaration_position: u32,
     pub identity: Option<u64>,
     pub byte_size: u64,
     pub byte_alignment: u64,
     pub kind: PlanLaidSchemaFieldKind,
     pub layout_source: PlanLaidFieldLayoutSource,
+}
+
+impl PlanLaidSchemaField {
+    /// A member has one whole-field placement or a complete set of fragments.
+    /// A fragmented member has no single addressable byte offset.
+    pub fn record_storage(
+        &self,
+        report: &layout_plans::LayoutPlanReport,
+        name: &str,
+    ) -> Result<semantic_vocabulary::AuthoredFieldStorage, &'static str> {
+        use layout_plans::LayoutPlacementReport;
+        use semantic_vocabulary::{
+            AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage,
+        };
+        let mut placements = report
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.member_identity == self.identity
+                    && (self.identity.is_some() || entry.field == name)
+            })
+            .map(|entry| entry.placement)
+            .peekable();
+        match placements.peek() {
+            None => return Err("layout omits a field from its exact schema"),
+            Some(LayoutPlacementReport::At { offset }) => {
+                let storage = AuthoredFieldStorage::Direct {
+                    byte_offset: *offset,
+                };
+                placements.next();
+                return if placements.next().is_none() {
+                    Ok(storage)
+                } else {
+                    Err("layout mixes or repeats whole-field placements")
+                };
+            }
+            _ => {}
+        }
+        let fragments = placements
+            .map(|placement| match placement {
+                LayoutPlacementReport::Bits {
+                    container,
+                    container_width,
+                    destination_lsb,
+                    source_lsb,
+                    width,
+                } => Ok(AuthoredBitFragment {
+                    container_byte_offset: container,
+                    container_width_bits: container_width,
+                    destination_lsb,
+                    source_lsb,
+                    width,
+                }),
+                _ => Err("layout mixes or repeats whole-field placements"),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new(
+            fragments,
+        )))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
@@ -953,9 +1064,46 @@ pub struct PrivateCallbackSlotApplication {
     pub selection: application_identity::callback_declarations::PrivateCallbackSlotSelection,
 }
 
+/// The selected geometry for an exact policy application and target. Consumers
+/// that use record offsets must establish that the plan represents a record.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub enum FixedStoragePlan {
+    Record(layout_plans::LayoutPlanReport),
+    Tagged(layout_plans::tagged::TaggedSumLayout),
+    Overlay {
+        record: layout_plans::LayoutPlanReport,
+        /// (schema field key, group) in the supplying schema's field order.
+        members: Vec<(u64, u64)>,
+    },
+}
+
+impl FixedStoragePlan {
+    pub fn record(&self) -> Result<&layout_plans::LayoutPlanReport, &'static str> {
+        match self {
+            Self::Record(record) => Ok(record),
+            Self::Overlay { .. } => Err("operation requires disjoint record storage"),
+            Self::Tagged(_) => {
+                Err("operation requires a record layout, but the plan describes a tagged sum")
+            }
+        }
+    }
+
+    pub fn extent(&self) -> Option<layout_plans::StorageGeometry> {
+        match self {
+            Self::Record(record) | Self::Overlay { record, .. } => {
+                Some(layout_plans::StorageGeometry {
+                    byte_size: record.size?,
+                    byte_alignment: record.align,
+                })
+            }
+            Self::Tagged(sum) => Some(sum.storage),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PlanLaidGeometry {
-    pub validated_layout: layout_plans::LayoutPlanReport,
+    pub validated_layout: FixedStoragePlan,
     pub private_callback_demands:
         Vec<layout_plans::PrivateCallbackLayoutDemandReport<PrivateCallbackSlotApplication>>,
 }
@@ -963,11 +1111,19 @@ pub struct PlanLaidGeometry {
 impl PlanLaidGeometry {
     pub fn native_layout_report(
         &self,
-    ) -> layout_plans::NativeLayoutPlanReport<
-        application_identity::callback_declarations::PrivateCallbackSlotSelection,
+    ) -> Result<
+        layout_plans::NativeLayoutPlanReport<
+            application_identity::callback_declarations::PrivateCallbackSlotSelection,
+        >,
+        &'static str,
     > {
-        layout_plans::NativeLayoutPlanReport {
-            layout: self.validated_layout.clone(),
+        Ok(layout_plans::NativeLayoutPlanReport {
+            layout: match &self.validated_layout {
+                FixedStoragePlan::Record(record) | FixedStoragePlan::Overlay { record, .. } => {
+                    record.clone()
+                }
+                FixedStoragePlan::Tagged(_) => return Err("a tagged sum requires its case layout"),
+            },
             private_callback_demands: self
                 .private_callback_demands
                 .iter()
@@ -979,20 +1135,20 @@ impl PlanLaidGeometry {
                     placements: demand.placements.clone(),
                 })
                 .collect(),
-        }
+        })
     }
 }
 
 impl Default for PlanLaidGeometry {
     fn default() -> Self {
         Self {
-            validated_layout: layout_plans::LayoutPlanReport {
+            validated_layout: FixedStoragePlan::Record(layout_plans::LayoutPlanReport {
                 schema_report_fingerprint: 0,
                 entries: Vec::new(),
                 offsets: None,
                 size: None,
                 align: 0,
-            },
+            }),
             private_callback_demands: Vec::new(),
         }
     }

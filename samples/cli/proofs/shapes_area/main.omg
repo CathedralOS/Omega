@@ -19,7 +19,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("shapes_area: circle + rectangle + triangle areas via value-returning machines");
     // Circle radius 3: r*r*3 = 27.
     let a1: i32 in |numeric_policy|::Saturating = circle_area(3 as + |numeric_policy|::Saturating);
@@ -37,14 +37,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? bad(main)
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: areas 27+40+3 total 70 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: area total did not equal 70 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -53,7 +53,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // Approximate circle area: r * r * 3.
-machine circle_area(r: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+machine circle_area(r: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating  terminates?{
     let rr: i32 in |numeric_policy|::Saturating = r * r;
     transition {
         _ -> (rr * 3)
@@ -61,21 +61,21 @@ machine circle_area(r: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_p
 }
 
 // Rectangle area: w * h.
-machine rect_area(w: i32 in |numeric_policy|::Saturating, h: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+machine rect_area(w: i32 in |numeric_policy|::Saturating, h: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating  terminates?{
     transition {
         _ -> (w * h)
     }
 }
 
 // Triangle area: integer b * h / 2.
-machine tri_area(b: i32 in |numeric_policy|::Saturating, h: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+machine tri_area(b: i32 in |numeric_policy|::Saturating, h: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating  terminates?{
     transition {
         _ -> (b * h / 2)
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

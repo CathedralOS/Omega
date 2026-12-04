@@ -1,8 +1,7 @@
 use semantic_vocabulary::BoundaryMachineId;
 use terminal_psi::{
-    BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
-    StructuralTypeDeclaration, StructuralTypeShape, TerminalAccessViewPlan, TerminalAccessorKind,
-    TerminalIdentityTable,
+    AccessorValue, BoundaryMachineDeclaration, StructuralAccess, StructuralTypeDeclaration,
+    StructuralTypeShape, TerminalAccessViewPlan, TerminalAccessorKind, TerminalIdentityTable,
 };
 
 pub use terminal_psi::AccessorScalarBoundaryDemand;
@@ -80,10 +79,6 @@ pub fn accessor_scalar_boundary_demand(
     let (Some((plan, field, operation)), None) = (matches.next(), matches.next()) else {
         return Err("placed scalar boundary has no unique sealed operation".to_owned());
     };
-    let declaration = boundaries
-        .iter()
-        .find(|row| row.id == boundary)
-        .ok_or_else(|| "placed scalar boundary declaration is missing".to_owned())?;
     let schema = declarations
         .iter()
         .find(|row| row.id == plan.schema)
@@ -101,44 +96,26 @@ pub fn accessor_scalar_boundary_demand(
         field.accessor,
     )
     .map_err(|reason| format!("placed scalar projection is malformed: {reason:?}"))?;
-    let scalar = value_leaf
-        .scalar_type()
-        .ok_or_else(|| "placed scalar field has no exact scalar codec".to_owned())?;
+    let value = if let Some(scalar) = value_leaf.scalar_type() {
+        AccessorValue::Scalar(scalar)
+    } else {
+        let id = value_leaf
+            .as_structural()
+            .ok_or_else(|| "placed field has no exact value carrier".to_owned())?;
+        let ty = declarations
+            .iter()
+            .find(|row| row.id == id)
+            .ok_or_else(|| "placed field lost its structural value".to_owned())?;
+        if operation == TerminalAccessorKind::Read && !ty.is_copyable() {
+            return Err("placed read cannot copy a non-copyable resident".to_owned());
+        }
+        AccessorValue::Structural(id)
+    };
     let access = if operation == TerminalAccessorKind::Read {
         StructuralAccess::SharedBorrow
     } else {
         StructuralAccess::MutableBorrow
     };
-    let expected_order: &[BoundaryParameterKind] = if operation == TerminalAccessorKind::Write {
-        &[
-            BoundaryParameterKind::Structural,
-            BoundaryParameterKind::Scalar,
-        ]
-    } else {
-        &[BoundaryParameterKind::Structural]
-    };
-    let signature_matches = match operation {
-        TerminalAccessorKind::Read | TerminalAccessorKind::Take => {
-            declaration.scalar_parameters.is_empty()
-                && declaration.result == BoundaryMachineResult::Scalar(scalar.into())
-        }
-        TerminalAccessorKind::Write => {
-            declaration.scalar_parameters == [scalar]
-                && declaration.result == BoundaryMachineResult::Unit
-        }
-    };
-    if !signature_matches
-        || declaration.parameter_order != expected_order
-        || declaration.structural_parameters.len() != 1
-        || declaration.structural_parameters[0].structural_type != accessor_leaf
-        || declaration.structural_parameters[0].access != access
-        || declaration.role != terminal_psi::BoundaryDeclarationRole::Callable
-        || declaration.completion != semantic_vocabulary::BoundaryCompletion::NormalReturn
-    {
-        return Err(
-            "placed scalar boundary substituted its parameter, polarity or codec".to_owned(),
-        );
-    }
     let entry = plan
         .placement
         .access()
@@ -157,10 +134,7 @@ pub fn accessor_scalar_boundary_demand(
         ),
         (None, Some(region)) => (
             region.byte_offset(),
-            u16::from(
-                crate::reference_storage_byte_width(scalar)
-                    .ok_or_else(|| "placed scalar leaf has no fixed storage width".to_owned())?,
-            ) * 8,
+            region.transfer_width_bits(),
             region.observation(),
         ),
         _ => return Err("placed scalar field is inaccessible".to_owned()),
@@ -180,7 +154,7 @@ pub fn accessor_scalar_boundary_demand(
         placement_commitment: plan.placement.content_interpretation().commitment(),
         operation,
         access,
-        scalar,
+        value,
         byte_offset,
         transfer_width_bits,
         placement_byte_extent: extent,

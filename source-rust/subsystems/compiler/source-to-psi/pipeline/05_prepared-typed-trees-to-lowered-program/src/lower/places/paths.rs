@@ -217,7 +217,11 @@ impl<'a> Lowering<'a> {
         let (subject_root, subject_path) = self.lineage(subject)?;
         let (root, path) = self.lineage(place)?;
         Ok(subject_root == root
-            && terminal_semantics::storage::place_paths::may_overlap(&subject_path, &path))
+            && terminal_semantics::storage::place_paths::may_overlap(
+                &Default::default(),
+                &subject_path,
+                &path,
+            ))
     }
 
     /// Register a demanded scalar leaf. Logical identities are allocated in
@@ -715,37 +719,47 @@ impl<'a> Lowering<'a> {
         let Some(ValueType::Record(record, after, _)) = expression.result else {
             return Err(self.internal("a record cast has no record result"));
         };
-        let before = operand
-            .result
-            .map_or(Qualification::NONE, ValueType::qualification);
+        let (before_record, before) = match operand.result {
+            Some(ValueType::Record(before_record, before, _)) => (before_record, before),
+            _ => (record, Qualification::NONE),
+        };
         let (whole, projected) = self.memberships(record, after)?;
-        let (held, before_projected) = self.memberships(record, before)?;
-        let (shown, displayed) = if matches!(
-            self.record_type(record)?.shape,
-            StorageShape::Reference { .. }
-        ) {
-            let referent = |projected: &[terminal_psi::StructuralPathQualification]| {
-                projected
-                    .iter()
-                    .filter(|row| row.path == [StructuralPathSegment::Referent])
-                    .map(|row| row.domain)
-                    .collect::<Vec<_>>()
-            };
-            (referent(&projected), referent(&before_projected))
-        } else {
-            (Vec::new(), Vec::new())
+        let (held, before_projected) = self.memberships(before_record, before)?;
+        let (shown, displayed) = match self.record_type(record)?.shape {
+            StorageShape::Reference { .. } => {
+                let referent = |projected: &[terminal_psi::StructuralPathQualification]| {
+                    projected
+                        .iter()
+                        .filter(|row| row.path == [StructuralPathSegment::Referent])
+                        .map(|row| row.domain)
+                        .collect::<Vec<_>>()
+                };
+                (referent(&projected), referent(&before_projected))
+            }
+            StorageShape::ElementView { .. } | StorageShape::ByteSequence(_) => {
+                let elements = |projected: &[terminal_psi::StructuralPathQualification]| {
+                    projected
+                        .iter()
+                        .filter(|row| row.path == [StructuralPathSegment::AllElements])
+                        .map(|row| row.domain)
+                        .collect::<Vec<_>>()
+                };
+                (elements(&projected), elements(&before_projected))
+            }
+            _ => (Vec::new(), Vec::new()),
         };
         let changes_memberships = held != whole || shown != displayed;
         if !changes_memberships {
-            if clauses.is_empty() {
+            if clauses.is_empty() && before_record == record {
                 return self.located(operand);
             }
             // A byte view's qualification is a predicate over its backing
             // bytes. The ordinary predicate edge proves it of the operand.
-            if !matches!(
-                self.record_type(record)?.shape,
-                StorageShape::ByteSequence(_)
-            ) || before == after
+            if before_record == record
+                && (!matches!(
+                    self.record_type(record)?.shape,
+                    StorageShape::ByteSequence(_)
+                ) || before == after)
             {
                 return Err(self.internal("a cast that proves predicates adds no domain"));
             }
@@ -769,7 +783,66 @@ impl<'a> Lowering<'a> {
         let establishments = self
             .qualifications
             .structural_establishments(self.id, &added)?;
-        let value = continuing!(self.record(operand));
+        let value = if let StorageShape::ElementView {
+            element,
+            access: None,
+            ..
+        } = self.record_type(before_record)?.shape
+        {
+            let lent =
+                continuing!(self.lend(operand, language_core::ReferenceAccess::Mutable, false));
+            let operation = self.operation_identity(expression.source);
+            let before_point = self.here()?;
+            self.obligation(
+                ObligationKind::Loan {
+                    captured: lent.place,
+                    access: language_core::ReferenceAccess::Mutable,
+                    lender: lent.lender,
+                },
+                before_point,
+                expression.source,
+            );
+            let source = StructuralArgument {
+                place: lent.argument.0,
+                path: self.storage_path(
+                    &lent.argument.1,
+                    ExecutionSite::Operation(operation),
+                    expression.source,
+                )?,
+                access: lent.argument.2,
+            };
+            let (root, exact_view) = self.root(
+                StructuralPlaceKind::OperationResult {
+                    producer: operation,
+                    structural_type: before_record,
+                },
+                before_record,
+            )?;
+            self.draft()?.operations.push(Operation::unsuspended(
+                operation,
+                OperationResult::Structural(owned_result(
+                    root,
+                    before_record,
+                    StructuralMultiplicity::Affine,
+                    (held.clone(), before_projected.clone()),
+                )),
+                OperationKind::EstablishMutableElementView {
+                    destination: root,
+                    source,
+                    element,
+                    region: terminal_psi::ElementViewRegion::WholeCollection,
+                },
+            ));
+            self.point = Some(ProgramPoint::AfterOperation(operation));
+            self.write(
+                exact_view,
+                ProgramPoint::AfterOperation(operation),
+                Content::Overwritten,
+            )?;
+            root
+        } else {
+            continuing!(self.record(operand))
+        };
         let cast = self.block(expression.source);
         let (place, exact) = self.root(
             StructuralPlaceKind::BlockParameter {

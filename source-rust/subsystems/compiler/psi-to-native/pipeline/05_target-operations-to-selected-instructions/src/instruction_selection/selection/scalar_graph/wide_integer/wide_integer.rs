@@ -1,0 +1,1015 @@
+//! Generalized `65..=4096`-bit multiword N-limb integer native lowering.
+//!
+//! Every fixed-width integer above 64 bits is represented in a stack-backed
+//! `LocalStorageSlotId::WideScalar { value }` slot of `ceil(W / 64) * 8` bytes
+//! (8-byte aligned, little-endian 64-bit limbs, zero hidden heap allocation).
+//!
+//! **Canonicalization invariant:** The top limb (`limbs - 1`) always has bits
+//! `W % 64 .. 64` zero-extended for unsigned `u<W>` and sign-extended from bit
+//! `(W % 64) - 1` for signed `i<W>` whenever `W % 64 != 0`. Every operation
+//! relies on and preserves this invariant.
+
+use super::{
+    Builder, IntegerSign, LegalizedScalarInstructionKind, LocalStorageSlotId,
+    SelectedInstructionKind, SelectedInstructionProvenance, ValueId, VirtualRegister,
+    VirtualRegisterId, VirtualRegisterOrigin, operation_control, operation_provenance,
+};
+use crate::instruction_selection::SelectedInstructionError;
+use legalized_operations::LegalizedScalarInstruction;
+use selected_instructions::{FrameStorageSlotId, SelectedInstructionId, SelectedLocalStorageSlot};
+use semantic_vocabulary::{
+    ClosedIntegerType, ClosedScalarType, IntegerType, IntegerValue, ScalarType,
+};
+
+pub(crate) mod abi;
+pub(crate) mod arithmetic;
+pub(crate) mod shifts_compare_convert;
+pub(crate) mod storage;
+
+pub(crate) fn is_wide_integer(scalar: ClosedScalarType) -> Option<ClosedIntegerType> {
+    match scalar {
+        ClosedScalarType::Integer(integer)
+            if integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+                && integer.bits() > 64 =>
+        {
+            Some(integer)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn limbs(integer: ClosedIntegerType) -> u32 {
+    u32::from(integer.bits().div_ceil(64))
+}
+
+pub(crate) fn slot_bytes(integer: ClosedIntegerType) -> u32 {
+    limbs(integer) * 8
+}
+
+pub(crate) fn mem_bytes(integer: ClosedIntegerType) -> u32 {
+    u32::from(integer.bits().div_ceil(8))
+}
+
+pub(crate) fn ensure_wide_slot(
+    builder: &mut Builder<'_>,
+    value: ValueId,
+    integer: ClosedIntegerType,
+) -> LocalStorageSlotId {
+    let slot = LocalStorageSlotId::WideScalar { value };
+    let byte_size = slot_bytes(integer);
+    if !builder
+        .transport
+        .local_slots
+        .iter()
+        .any(|existing| existing.id == slot)
+    {
+        builder
+            .transport
+            .local_slots
+            .push(SelectedLocalStorageSlot {
+                id: slot,
+                byte_size,
+                alignment: 8,
+            });
+    }
+    slot
+}
+
+pub(crate) fn alloc_scratch_slot(
+    builder: &mut Builder<'_>,
+    operation: semantic_vocabulary::OperationId,
+    slot_index: u32,
+    byte_size: u32,
+) -> LocalStorageSlotId {
+    let slot = LocalStorageSlotId::WideScratch {
+        operation,
+        slot: slot_index,
+    };
+    if !builder
+        .transport
+        .local_slots
+        .iter()
+        .any(|existing| existing.id == slot)
+    {
+        builder
+            .transport
+            .local_slots
+            .push(SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: byte_size.max(8),
+                alignment: 8,
+            });
+    }
+    slot
+}
+
+pub(crate) fn u64_closed_type() -> Result<ClosedScalarType, SelectedInstructionError> {
+    semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+        .map(ClosedScalarType::Integer)
+        .map_err(|_| SelectedInstructionError::custody())
+}
+
+pub(crate) fn scratch_u64_reg(
+    builder: &mut Builder<'_>,
+    tag: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let id = VirtualRegisterId(super::next_index(builder.registers.len())?);
+    let instruction = SelectedInstructionId(super::next_index(builder.instructions.len())?);
+    builder.registers.push(VirtualRegister {
+        id,
+        scalar_type: ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64)
+                .map_err(|_| SelectedInstructionError::custody())?,
+        ),
+        class: builder.class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction,
+            operand: tag as u16,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    Ok(id)
+}
+
+pub(crate) struct WideEmitter<'a, 'b> {
+    pub(crate) builder: &'a mut Builder<'b>,
+    pub(crate) row: &'a LegalizedScalarInstruction,
+    pub(crate) provenance: SelectedInstructionProvenance,
+    pub(crate) next_scratch_slot: u32,
+    pub(crate) next_scratch_tag: u32,
+}
+
+impl<'a, 'b> WideEmitter<'a, 'b> {
+    pub(crate) fn new(
+        builder: &'a mut Builder<'b>,
+        row: &'a LegalizedScalarInstruction,
+        values: Vec<ValueId>,
+    ) -> Self {
+        Self {
+            builder,
+            row,
+            provenance: operation_provenance(row, values),
+            next_scratch_slot: 0,
+            next_scratch_tag: 0,
+        }
+    }
+
+    pub(crate) fn take_provenance(&mut self) -> SelectedInstructionProvenance {
+        let prov = self.provenance.clone();
+        self.provenance.clear_work();
+        prov
+    }
+
+    pub(crate) fn reg(&mut self) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let tag = self.next_scratch_tag;
+        self.next_scratch_tag = self.next_scratch_tag.wrapping_add(1);
+        scratch_u64_reg(self.builder, tag)
+    }
+
+    pub(crate) fn bool_reg(&mut self) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let tag = self.next_scratch_tag;
+        self.next_scratch_tag = self.next_scratch_tag.wrapping_add(1);
+        let id = VirtualRegisterId(super::next_index(self.builder.registers.len())?);
+        let instruction =
+            SelectedInstructionId(super::next_index(self.builder.instructions.len())?);
+        self.builder.registers.push(VirtualRegister {
+            id,
+            scalar_type: ScalarType::Boolean,
+            class: self.builder.class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand: tag as u16,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        Ok(id)
+    }
+
+    pub(crate) fn const_u64(
+        &mut self,
+        bits: u64,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let dst = self.reg()?;
+        let prov = self.take_provenance();
+        self.builder
+            .emit_materialize_i64(IntegerValue::Unsigned(u128::from(bits)), dst, prov)?;
+        Ok(dst)
+    }
+
+    pub(crate) fn slot_addr(
+        &mut self,
+        slot: LocalStorageSlotId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let dst = self.reg()?;
+        let prov = self.take_provenance();
+        self.builder
+            .emit_frame_address(FrameStorageSlotId::Local(slot), dst, prov)?;
+        Ok(dst)
+    }
+
+    pub(crate) fn alloc_scratch(
+        &mut self,
+        byte_size: u32,
+    ) -> Result<(LocalStorageSlotId, VirtualRegisterId), SelectedInstructionError> {
+        let idx = self.next_scratch_slot;
+        self.next_scratch_slot += 1;
+        let slot = alloc_scratch_slot(self.builder, self.row.operation, idx, byte_size);
+        let addr = self.slot_addr(slot)?;
+        Ok((slot, addr))
+    }
+
+    pub(crate) fn bin(
+        &mut self,
+        kind: SelectedInstructionKind,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let dst = self.reg()?;
+        let prov = self.take_provenance();
+        let key = self.builder.word_binary_constraint(kind)?;
+        self.builder
+            .emit_integer(kind, key, &[left, right, dst], prov)?;
+        Ok(dst)
+    }
+
+    pub(crate) fn not(
+        &mut self,
+        input: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let dst = self.reg()?;
+        let prov = self.take_provenance();
+        let key = self.builder.constraints.keys.copy_i64;
+        self.builder.emit_integer(
+            SelectedInstructionKind::BitwiseNotI64,
+            key,
+            &[input, dst],
+            prov,
+        )?;
+        Ok(dst)
+    }
+
+    pub(crate) fn cmp(
+        &mut self,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+        materialize: SelectedInstructionKind,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let prov = self.take_provenance();
+        self.builder.emit(
+            SelectedInstructionKind::CompareI64,
+            self.builder.constraints.keys.compare_i64,
+            &[left, right],
+            prov,
+        )?;
+        let dst = self.bool_reg()?;
+        let prov = self.take_provenance();
+        self.builder.emit(
+            materialize,
+            self.builder.constraints.keys.materialize_boolean,
+            &[dst],
+            prov,
+        )?;
+        Ok(dst)
+    }
+
+    pub(crate) fn eq(
+        &mut self,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        self.cmp(
+            left,
+            right,
+            SelectedInstructionKind::MaterializeBooleanEqual,
+        )
+    }
+
+    pub(crate) fn ne(
+        &mut self,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let eq = self.eq(left, right)?;
+        let one = self.const_u64(1)?;
+        self.bin(SelectedInstructionKind::BitwiseXorI64, eq, one)
+    }
+
+    pub(crate) fn ult(
+        &mut self,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        self.cmp(
+            left,
+            right,
+            SelectedInstructionKind::MaterializeBooleanU64LessThan,
+        )
+    }
+
+    pub(crate) fn ule(
+        &mut self,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        self.cmp(
+            left,
+            right,
+            SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
+        )
+    }
+
+    pub(crate) fn slt(
+        &mut self,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        self.cmp(
+            left,
+            right,
+            SelectedInstructionKind::MaterializeBooleanI64LessThan,
+        )
+    }
+
+    pub(crate) fn load_u64(
+        &mut self,
+        ptr: VirtualRegisterId,
+        byte_offset: u32,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let dst = self.reg()?;
+        let prov = self.take_provenance();
+        self.builder.emit_load64(byte_offset, ptr, dst, prov)?;
+        Ok(dst)
+    }
+
+    pub(crate) fn store_u64(
+        &mut self,
+        ptr: VirtualRegisterId,
+        byte_offset: u32,
+        val: VirtualRegisterId,
+    ) -> Result<(), SelectedInstructionError> {
+        let prov = self.take_provenance();
+        self.builder.emit_store(byte_offset, 8, ptr, val, prov)
+    }
+
+    pub(crate) fn elem_ptr(
+        &mut self,
+        base: VirtualRegisterId,
+        limb_index: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let three = self.const_u64(3)?;
+        let byte_off = self.bin(
+            SelectedInstructionKind::WrappingShiftLeftI64,
+            limb_index,
+            three,
+        )?;
+        self.bin(SelectedInstructionKind::WrappingAddI64, base, byte_off)
+    }
+
+    pub(crate) fn load_limb(
+        &mut self,
+        base: VirtualRegisterId,
+        limb_index: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let ptr = self.elem_ptr(base, limb_index)?;
+        self.load_u64(ptr, 0)
+    }
+
+    pub(crate) fn store_limb(
+        &mut self,
+        base: VirtualRegisterId,
+        limb_index: VirtualRegisterId,
+        val: VirtualRegisterId,
+    ) -> Result<(), SelectedInstructionError> {
+        let ptr = self.elem_ptr(base, limb_index)?;
+        self.store_u64(ptr, 0, val)
+    }
+
+    /// Canonicalize the top limb of `dst_ptr` according to `integer.bits()` and `integer.sign()`.
+    pub(crate) fn canonicalize_top_limb(
+        &mut self,
+        dst_ptr: VirtualRegisterId,
+        integer: ClosedIntegerType,
+    ) -> Result<(), SelectedInstructionError> {
+        let rem = integer.bits() % 64;
+        if rem == 0 {
+            return Ok(());
+        }
+        let top_offset = (limbs(integer) - 1) * 8;
+        let top = self.load_u64(dst_ptr, top_offset)?;
+        let normalized = if integer.sign() == IntegerSign::Unsigned {
+            let mask = self.const_u64((1u64 << rem) - 1)?;
+            self.bin(SelectedInstructionKind::BitwiseAndI64, top, mask)?
+        } else {
+            let shift = self.const_u64(u64::from(64 - rem))?;
+            let shl = self.bin(SelectedInstructionKind::WrappingShiftLeftI64, top, shift)?;
+            self.bin(SelectedInstructionKind::WrappingShiftRightI64, shl, shift)?
+        };
+        self.store_u64(dst_ptr, top_offset, normalized)
+    }
+
+    /// Returns `0` for unsigned or non-negative signed, `!0u64` for negative signed.
+    pub(crate) fn sign_ext_word(
+        &mut self,
+        src_ptr: VirtualRegisterId,
+        integer: ClosedIntegerType,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        if integer.sign() == IntegerSign::Unsigned {
+            return self.const_u64(0);
+        }
+        let top_offset = (limbs(integer) - 1) * 8;
+        let top = self.load_u64(src_ptr, top_offset)?;
+        let c63 = self.const_u64(63)?;
+        self.bin(SelectedInstructionKind::WrappingShiftRightI64, top, c63)
+    }
+
+    /// Returns `0` or `1`: the sign bit of `integer` (always `0` for unsigned).
+    pub(crate) fn sign_bit(
+        &mut self,
+        src_ptr: VirtualRegisterId,
+        integer: ClosedIntegerType,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        if integer.sign() == IntegerSign::Unsigned {
+            return self.const_u64(0);
+        }
+        let top_offset = (limbs(integer) - 1) * 8;
+        let top = self.load_u64(src_ptr, top_offset)?;
+        let c63 = self.const_u64(63)?;
+        self.bin(SelectedInstructionKind::WrappingShiftRightU64, top, c63)
+    }
+
+    /// Copy `count` 64-bit limbs from `src_ptr` to `dst_ptr` using a loop.
+    pub(crate) fn copy_limbs(
+        &mut self,
+        src_ptr: VirtualRegisterId,
+        dst_ptr: VirtualRegisterId,
+        count: u32,
+    ) -> Result<(), SelectedInstructionError> {
+        let (_, idx_ptr) = self.alloc_scratch(8)?;
+        let zero = self.const_u64(0)?;
+        self.store_u64(idx_ptr, 0, zero)?;
+        let row = self.row;
+        let prov = self.provenance.clone();
+        operation_control::while_nonzero(
+            self.builder,
+            row,
+            |builder| {
+                let mut e = WideEmitter::sub(builder, row, prov.clone(), 0);
+                let i = e.load_u64(idx_ptr, 0)?;
+                let n = e.const_u64(u64::from(count))?;
+                e.ult(i, n)
+            },
+            |builder| {
+                let mut e = WideEmitter::sub(builder, row, prov.clone(), 0);
+                let i = e.load_u64(idx_ptr, 0)?;
+                let v = e.load_limb(src_ptr, i)?;
+                e.store_limb(dst_ptr, i, v)?;
+                let one = e.const_u64(1)?;
+                let next_i = e.bin(SelectedInstructionKind::WrappingAddI64, i, one)?;
+                e.store_u64(idx_ptr, 0, next_i)
+            },
+        )
+    }
+
+    /// Fill limbs `[start..end)` of `dst_ptr` with `fill_val`.
+    pub(crate) fn fill_limbs(
+        &mut self,
+        dst_ptr: VirtualRegisterId,
+        start: u32,
+        end: u32,
+        fill_val: VirtualRegisterId,
+    ) -> Result<(), SelectedInstructionError> {
+        if start >= end {
+            return Ok(());
+        }
+        let (_, idx_ptr) = self.alloc_scratch(8)?;
+        let s = self.const_u64(u64::from(start))?;
+        self.store_u64(idx_ptr, 0, s)?;
+        let row = self.row;
+        let prov = self.provenance.clone();
+        operation_control::while_nonzero(
+            self.builder,
+            row,
+            |builder| {
+                let mut e = WideEmitter::sub(builder, row, prov.clone(), 0);
+                let i = e.load_u64(idx_ptr, 0)?;
+                let n = e.const_u64(u64::from(end))?;
+                e.ult(i, n)
+            },
+            |builder| {
+                let mut e = WideEmitter::sub(builder, row, prov.clone(), 0);
+                let i = e.load_u64(idx_ptr, 0)?;
+                e.store_limb(dst_ptr, i, fill_val)?;
+                let one = e.const_u64(1)?;
+                let next_i = e.bin(SelectedInstructionKind::WrappingAddI64, i, one)?;
+                e.store_u64(idx_ptr, 0, next_i)
+            },
+        )
+    }
+
+    /// Write the minimum value of `integer` into `dst_ptr`.
+    pub(crate) fn write_min(
+        &mut self,
+        dst_ptr: VirtualRegisterId,
+        integer: ClosedIntegerType,
+    ) -> Result<(), SelectedInstructionError> {
+        let n = limbs(integer);
+        let zero = self.const_u64(0)?;
+        self.fill_limbs(dst_ptr, 0, n, zero)?;
+        if integer.sign() == IntegerSign::Signed {
+            let rem = integer.bits() % 64;
+            let top = if rem == 0 {
+                1u64 << 63
+            } else {
+                // Canonical sign-extended -2^(rem-1) in 64-bit word.
+                !((1u64 << (rem - 1)) - 1)
+            };
+            let top_reg = self.const_u64(top)?;
+            self.store_u64(dst_ptr, (n - 1) * 8, top_reg)?;
+        }
+        Ok(())
+    }
+
+    /// Write the maximum value of `integer` into `dst_ptr`.
+    pub(crate) fn write_max(
+        &mut self,
+        dst_ptr: VirtualRegisterId,
+        integer: ClosedIntegerType,
+    ) -> Result<(), SelectedInstructionError> {
+        let n = limbs(integer);
+        let ones = self.const_u64(u64::MAX)?;
+        self.fill_limbs(dst_ptr, 0, n.saturating_sub(1), ones)?;
+        let rem = integer.bits() % 64;
+        let top = if integer.sign() == IntegerSign::Unsigned {
+            if rem == 0 {
+                u64::MAX
+            } else {
+                (1u64 << rem) - 1
+            }
+        } else if rem == 0 {
+            i64::MAX as u64
+        } else {
+            (1u64 << (rem - 1)) - 1
+        };
+        let top_reg = self.const_u64(top)?;
+        self.store_u64(dst_ptr, (n - 1) * 8, top_reg)
+    }
+
+    /// Trap if `condition_is_bad != 0` (i.e. require `condition_is_bad == 0`).
+    pub(crate) fn trap_if_nonzero(
+        &mut self,
+        condition_is_bad: VirtualRegisterId,
+    ) -> Result<(), SelectedInstructionError> {
+        let zero = self.const_u64(0)?;
+        let ok = self.eq(condition_is_bad, zero)?;
+        operation_control::require_nonzero(self.builder, self.row, ok)
+    }
+
+    pub(crate) fn sub(
+        builder: &'a mut Builder<'b>,
+        row: &'a LegalizedScalarInstruction,
+        mut provenance: SelectedInstructionProvenance,
+        next_scratch_tag: u32,
+    ) -> Self {
+        provenance.clear_work();
+        Self {
+            builder,
+            row,
+            provenance,
+            next_scratch_slot: 0,
+            next_scratch_tag,
+        }
+    }
+}
+
+/// Returns `Ok(true)` if `operation` was lowered as a wide-integer operation
+/// (either producing a wide result or consuming wide operands for a narrow
+/// result such as comparison or narrowing conversion).
+pub(crate) fn try_emit(
+    function: usize,
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    operation: &LegalizedScalarInstruction,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    builder: &mut Builder<'_>,
+) -> Result<bool, SelectedInstructionError> {
+    let Some(result) = operation.result else {
+        return Ok(false);
+    };
+    let result_wide = is_wide_integer(result.scalar_type);
+
+    match &operation.kind {
+        LegalizedScalarInstructionKind::Call(_) => {
+            if let Some(integer) = result_wide {
+                abi::emit_wide_call(function, source, operation, integer, environment, builder)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+        | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. } => {
+            if let Some(integer) = result_wide {
+                storage::emit_wide_read(source, operation, integer, builder)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        LegalizedScalarInstructionKind::Compare {
+            predicate,
+            left,
+            right,
+            ..
+        } => {
+            if builder.resolve_wide(*left).is_some() || builder.resolve_wide(*right).is_some() {
+                let out = shifts_compare_convert::emit_compare(
+                    operation, *predicate, *left, *right, result, builder,
+                )?;
+                builder.definitions.push((
+                    result.value,
+                    out,
+                    result.definition_site,
+                    result.scalar_type,
+                ));
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        LegalizedScalarInstructionKind::IntegerWiden { operand, .. }
+        | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. } => {
+            let src_wide = builder.resolve_wide(*operand).is_some();
+            if result_wide.is_some() || src_wide {
+                shifts_compare_convert::emit_convert_with_policy(
+                    operation,
+                    *operand,
+                    arithmetic::WidePolicy::Exact,
+                    result,
+                    builder,
+                )?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        LegalizedScalarInstructionKind::TrappingConvert { operand, .. } => {
+            let src_wide = builder.resolve_wide(*operand).is_some();
+            if result_wide.is_some() || src_wide {
+                shifts_compare_convert::emit_convert_with_policy(
+                    operation,
+                    *operand,
+                    arithmetic::WidePolicy::Trapping,
+                    result,
+                    builder,
+                )?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        _ => {}
+    }
+
+    let Some(integer) = result_wide else {
+        return Ok(false);
+    };
+
+    match &operation.kind {
+        LegalizedScalarInstructionKind::Constant(value) => {
+            arithmetic::emit_constant(operation, *value, result, integer, builder)?;
+        }
+        LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
+            arithmetic::emit_bitwise_binary(
+                operation,
+                SelectedInstructionKind::BitwiseAndI64,
+                *left,
+                *right,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::BitwiseOr { left, right } => {
+            arithmetic::emit_bitwise_binary(
+                operation,
+                SelectedInstructionKind::BitwiseOrI64,
+                *left,
+                *right,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::BitwiseXor { left, right } => {
+            arithmetic::emit_bitwise_binary(
+                operation,
+                SelectedInstructionKind::BitwiseXorI64,
+                *left,
+                *right,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::BitwiseNot { operand } => {
+            arithmetic::emit_bitwise_not(operation, *operand, result, integer, builder)?;
+        }
+        LegalizedScalarInstructionKind::WrappingAdd { left, right } => {
+            arithmetic::emit_add_sub(
+                operation,
+                *left,
+                *right,
+                false,
+                arithmetic::WidePolicy::Wrapping,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::WrappingSubtract { left, right } => {
+            arithmetic::emit_add_sub(
+                operation,
+                *left,
+                *right,
+                true,
+                arithmetic::WidePolicy::Wrapping,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::WrappingMultiply { left, right } => {
+            arithmetic::emit_multiply(
+                operation,
+                *left,
+                *right,
+                arithmetic::WidePolicy::Wrapping,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::WrappingDivide { left, right, .. } => {
+            arithmetic::emit_div_rem(
+                operation,
+                *left,
+                *right,
+                false,
+                arithmetic::WidePolicy::Wrapping,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::WrappingRemainder { left, right, .. } => {
+            arithmetic::emit_div_rem(
+                operation,
+                *left,
+                *right,
+                true,
+                arithmetic::WidePolicy::Wrapping,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::ExactBinary {
+            operator,
+            left,
+            right,
+            ..
+        } => {
+            use legalized_operations::LegalizedExactIntegerOperator as Op;
+            match operator {
+                Op::Add => arithmetic::emit_add_sub(
+                    operation,
+                    *left,
+                    *right,
+                    false,
+                    arithmetic::WidePolicy::Exact,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Subtract => arithmetic::emit_add_sub(
+                    operation,
+                    *left,
+                    *right,
+                    true,
+                    arithmetic::WidePolicy::Exact,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Multiply => arithmetic::emit_multiply(
+                    operation,
+                    *left,
+                    *right,
+                    arithmetic::WidePolicy::Exact,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Divide => arithmetic::emit_div_rem(
+                    operation,
+                    *left,
+                    *right,
+                    false,
+                    arithmetic::WidePolicy::Exact,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Remainder => arithmetic::emit_div_rem(
+                    operation,
+                    *left,
+                    *right,
+                    true,
+                    arithmetic::WidePolicy::Exact,
+                    result,
+                    integer,
+                    builder,
+                )?,
+            }
+        }
+        LegalizedScalarInstructionKind::SaturatingBinary {
+            operator,
+            left,
+            right,
+        } => {
+            use legalized_operations::LegalizedSaturatingOperator as Op;
+            match operator {
+                Op::Add => arithmetic::emit_add_sub(
+                    operation,
+                    *left,
+                    *right,
+                    false,
+                    arithmetic::WidePolicy::Saturating,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Subtract => arithmetic::emit_add_sub(
+                    operation,
+                    *left,
+                    *right,
+                    true,
+                    arithmetic::WidePolicy::Saturating,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Multiply => arithmetic::emit_multiply(
+                    operation,
+                    *left,
+                    *right,
+                    arithmetic::WidePolicy::Saturating,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Divide { .. } => arithmetic::emit_div_rem(
+                    operation,
+                    *left,
+                    *right,
+                    false,
+                    arithmetic::WidePolicy::Saturating,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Remainder { .. } => arithmetic::emit_div_rem(
+                    operation,
+                    *left,
+                    *right,
+                    true,
+                    arithmetic::WidePolicy::Saturating,
+                    result,
+                    integer,
+                    builder,
+                )?,
+            }
+        }
+        LegalizedScalarInstructionKind::TrappingBinary { form, left, right } => {
+            use legalized_operations::TrappingOperation as Op;
+            match form.operation {
+                Op::Add => arithmetic::emit_add_sub(
+                    operation,
+                    *left,
+                    *right,
+                    false,
+                    arithmetic::WidePolicy::Trapping,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Subtract => arithmetic::emit_add_sub(
+                    operation,
+                    *left,
+                    *right,
+                    true,
+                    arithmetic::WidePolicy::Trapping,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Multiply => arithmetic::emit_multiply(
+                    operation,
+                    *left,
+                    *right,
+                    arithmetic::WidePolicy::Trapping,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Divide => arithmetic::emit_div_rem(
+                    operation,
+                    *left,
+                    *right,
+                    false,
+                    arithmetic::WidePolicy::Trapping,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Remainder => arithmetic::emit_div_rem(
+                    operation,
+                    *left,
+                    *right,
+                    true,
+                    arithmetic::WidePolicy::Trapping,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::ShiftLeft => shifts_compare_convert::emit_shift(
+                    operation,
+                    *left,
+                    *right,
+                    true,
+                    arithmetic::WidePolicy::Trapping,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::ShiftRight => shifts_compare_convert::emit_shift(
+                    operation,
+                    *left,
+                    *right,
+                    false,
+                    arithmetic::WidePolicy::Trapping,
+                    result,
+                    integer,
+                    builder,
+                )?,
+                Op::Convert { .. } => return Err(SelectedInstructionError::custody()),
+            }
+        }
+        LegalizedScalarInstructionKind::WrappingShiftLeft { value, count } => {
+            shifts_compare_convert::emit_shift(
+                operation,
+                *value,
+                *count,
+                true,
+                arithmetic::WidePolicy::Wrapping,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::WrappingShiftRight { value, count } => {
+            shifts_compare_convert::emit_shift(
+                operation,
+                *value,
+                *count,
+                false,
+                arithmetic::WidePolicy::Wrapping,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::ExactShiftLeft { value, count, .. } => {
+            shifts_compare_convert::emit_shift(
+                operation,
+                *value,
+                *count,
+                true,
+                arithmetic::WidePolicy::Exact,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        LegalizedScalarInstructionKind::ExactShiftRight { value, count, .. } => {
+            shifts_compare_convert::emit_shift(
+                operation,
+                *value,
+                *count,
+                false,
+                arithmetic::WidePolicy::Exact,
+                result,
+                integer,
+                builder,
+            )?;
+        }
+        _ => return Err(SelectedInstructionError::unsupported_shape(function)),
+    }
+    Ok(true)
+}

@@ -108,13 +108,13 @@ public machine level_arena_reset(la: @mutable LevelArena) terminates? {
         la.dirty = false;
         clr_c(la, 0);
     }
-    machine clr_c(la: @mutable LevelArena, i: u32) terminates? {
+    machine clr_c(la: @mutable LevelArena, i: u64) terminates? {
         transition i < 8 {
             true -> clr_one(la, i),
             _ -> done()
         }
     }
-    machine clr_one(la: @mutable LevelArena, i: u32)
+    machine clr_one(la: @mutable LevelArena, i: u64)
     requires i < 8 terminates? {
         la.const_has[i] = 0;
         la.param_has[i] = 0;
@@ -130,16 +130,16 @@ public machine level_const(la: @mutable LevelArena, val: u32) -> u16 terminates?
     }
     machine check_c(la: @mutable LevelArena, val: u32) -> u16
     requires val < 8 terminates? {
-        transition la.const_has[val] != 0 {
-            true -> la.const_cache[val],
+        transition la.const_has[val as u64] != 0 {
+            true -> la.const_cache[val as u64],
             _ -> alloc_and_cache(la, val)
         }
     }
     machine alloc_and_cache(la: @mutable LevelArena, val: u32) -> u16
     requires val < 8 terminates? {
         let h: u16 = alloc_c(la, val);
-        la.const_cache[val] = h;
-        la.const_has[val] = 1;
+        la.const_cache[val as u64] = h;
+        la.const_has[val as u64] = 1;
         h
     }
     machine alloc_c(la: @mutable LevelArena, val: u32) -> u16 terminates? {
@@ -151,10 +151,10 @@ public machine level_const(la: @mutable LevelArena, val: u32) -> u16 terminates?
     }
     machine insert(la: @mutable LevelArena, idx: u32, val: u32) -> u16
     requires idx < 512 terminates? {
-        la.tag[idx] = LVL_CONST;
-        la.val[idx] = val;
-        la.left[idx] = 0;
-        la.right[idx] = 0;
+        la.tag[idx as u64] = LVL_CONST;
+        la.val[idx as u64] = val;
+        la.left[idx as u64] = 0;
+        la.right[idx as u64] = 0;
         la.count = (idx + 1) as u16;
         la.dirty = true;
         idx as u16
@@ -168,16 +168,16 @@ public machine level_param(la: @mutable LevelArena, p: u32) -> u16 terminates? {
     }
     machine check_p(la: @mutable LevelArena, p: u32) -> u16
     requires p < 8 terminates? {
-        transition la.param_has[p] != 0 {
-            true -> la.param_cache[p],
+        transition la.param_has[p as u64] != 0 {
+            true -> la.param_cache[p as u64],
             _ -> alloc_and_cache(la, p)
         }
     }
     machine alloc_and_cache(la: @mutable LevelArena, p: u32) -> u16
     requires p < 8 terminates? {
         let h: u16 = alloc_p(la, p);
-        la.param_cache[p] = h;
-        la.param_has[p] = 1;
+        la.param_cache[p as u64] = h;
+        la.param_has[p as u64] = 1;
         h
     }
     machine alloc_p(la: @mutable LevelArena, p: u32) -> u16 terminates? {
@@ -189,10 +189,10 @@ public machine level_param(la: @mutable LevelArena, p: u32) -> u16 terminates? {
     }
     machine insert(la: @mutable LevelArena, idx: u32, p: u32) -> u16
     requires idx < 512 terminates? {
-        la.tag[idx] = LVL_PARAM;
-        la.val[idx] = p;
-        la.left[idx] = 0;
-        la.right[idx] = 0;
+        la.tag[idx as u64] = LVL_PARAM;
+        la.val[idx as u64] = p;
+        la.left[idx as u64] = 0;
+        la.right[idx as u64] = 0;
         la.count = (idx + 1) as u16;
         la.dirty = true;
         idx as u16
@@ -208,8 +208,8 @@ public machine level_succ(la: @mutable LevelArena, inner: u16) -> LevelRes termi
     }
     machine check_fold(la: @mutable LevelArena, inner: u16, ii: u32) -> LevelRes
     requires ii < 512 terminates? {
-        let av: u32 = la.val[ii];
-        transition la.tag[ii] == LVL_CONST {
+        let av: u32 = la.val[ii as u64];
+        transition la.tag[ii as u64] == LVL_CONST {
             true -> fold_const(la, av),
             _ -> push_succ(la, inner)
         }
@@ -249,8 +249,8 @@ public machine level_succ(la: @mutable LevelArena, inner: u16) -> LevelRes termi
             }
             machine chk_s(la: @LevelArena, inner: u16, i: u32, n: u32) -> u32
             requires i < 64 terminates? {
-                let ti: u8 = la.tag[i];
-                let li: u16 = la.left[i];
+                let ti: u8 = la.tag[i as u64];
+                let li: u16 = la.left[i as u64];
                 transition ti == LVL_SUCC && li == inner {
                     true -> i,
                     _ -> find_s(la, inner, i + 1, n)
@@ -260,10 +260,10 @@ public machine level_succ(la: @mutable LevelArena, inner: u16) -> LevelRes termi
     }
     machine write_s(la: @mutable LevelArena, idx: u32, inner: u16) -> LevelRes
     requires idx < 512 terminates? {
-        la.tag[idx] = LVL_SUCC;
-        la.val[idx] = 0;
-        la.left[idx] = inner;
-        la.right[idx] = 0;
+        la.tag[idx as u64] = LVL_SUCC;
+        la.val[idx as u64] = 0;
+        la.left[idx as u64] = inner;
+        la.right[idx as u64] = 0;
         la.count = (idx + 1) as u16;
         la.dirty = true;
         LevelRes { handle: idx as u16, err: ERR_OK }
@@ -280,10 +280,10 @@ public machine level_max(la: @mutable LevelArena, left: u16, right: u16) -> u16 
     }
     machine check_fold(la: @mutable LevelArena, left: u16, right: u16, li: u32, ri: u32) -> u16
     requires li < 512, ri < 512 terminates? {
-        let lv: u32 = la.val[li];
-        let rv: u32 = la.val[ri];
-        let lt: u8 = la.tag[li];
-        let rt: u8 = la.tag[ri];
+        let lv: u32 = la.val[li as u64];
+        let rv: u32 = la.val[ri as u64];
+        let lt: u8 = la.tag[li as u64];
+        let rt: u8 = la.tag[ri as u64];
         transition lt == LVL_CONST && rt == LVL_CONST {
             true -> fold_c(la, lv, rv),
             _ -> push_m(la, left, right)
@@ -319,9 +319,9 @@ public machine level_max(la: @mutable LevelArena, left: u16, right: u16) -> u16 
                 }
                 machine chk_m(la: @LevelArena, left: u16, right: u16, i: u32, n: u32) -> u32
                 requires i < 64 terminates? {
-                    let ti: u8 = la.tag[i];
-                    let l_i: u16 = la.left[i];
-                    let r_i: u16 = la.right[i];
+                    let ti: u8 = la.tag[i as u64];
+                    let l_i: u16 = la.left[i as u64];
+                    let r_i: u16 = la.right[i as u64];
                     transition ti == LVL_MAX && l_i == left && r_i == right {
                         true -> i,
                         _ -> find_m(la, left, right, i + 1, n)
@@ -332,10 +332,10 @@ public machine level_max(la: @mutable LevelArena, left: u16, right: u16) -> u16 
     }
     machine write_m(la: @mutable LevelArena, idx: u32, left: u16, right: u16) -> u16
     requires idx < 512 terminates? {
-        la.tag[idx] = LVL_MAX;
-        la.val[idx] = 0;
-        la.left[idx] = left;
-        la.right[idx] = right;
+        la.tag[idx as u64] = LVL_MAX;
+        la.val[idx as u64] = 0;
+        la.left[idx as u64] = left;
+        la.right[idx as u64] = right;
         la.count = (idx + 1) as u16;
         la.dirty = true;
         idx as u16
@@ -351,8 +351,8 @@ public machine level_param_arity(la: @LevelArena, root: u16) -> u32 terminates? 
     }
     machine fast_chk(la: @LevelArena, root: u16, r: u32) -> u32
     requires r < 512 terminates? {
-        let t: u8 = la.tag[r];
-        let v: u32 = la.val[r];
+        let t: u8 = la.tag[r as u64];
+        let v: u32 = la.val[r as u64];
         transition t == LVL_CONST {
             true -> 0,
             _ -> fast_p(la, root, t, v)
@@ -377,7 +377,7 @@ public machine level_param_arity(la: @LevelArena, root: u16) -> u32 terminates? 
     }
     machine pop(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32) -> u32
     requires nsp < 64 terminates? {
-        let h: u32 = stack[nsp] as u32;
+        let h: u32 = stack[nsp as u64] as u32;
         transition h < (la.count as u32) && h < 512 {
             true -> step(la, stack, nsp, arity, h),
             _ -> walk(la, stack, nsp, arity)
@@ -385,9 +385,9 @@ public machine level_param_arity(la: @LevelArena, root: u16) -> u32 terminates? 
     }
     machine step(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32, h: u32) -> u32
     requires nsp < 64, h < 512 terminates? {
-        let t: u8 = la.tag[h];
+        let t: u8 = la.tag[h as u64];
         transition t == LVL_PARAM {
-            true -> do_param(la, stack, nsp, arity, la.val[h]),
+            true -> do_param(la, stack, nsp, arity, la.val[h as u64]),
             _ -> check_succ(la, stack, nsp, arity, h, t)
         }
     }
@@ -399,26 +399,26 @@ public machine level_param_arity(la: @LevelArena, root: u16) -> u32 terminates? 
     machine check_succ(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32, h: u32, t: u8) -> u32
     requires nsp < 64, h < 512 terminates? {
         transition t == LVL_SUCC {
-            true -> push1(la, stack, nsp, arity, la.left[h]),
+            true -> push1(la, stack, nsp, arity, la.left[h as u64]),
             _ -> check_max(la, stack, nsp, arity, h, t)
         }
     }
     machine push1(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32, c: u16) -> u32
     requires nsp < 64 terminates? {
-        stack[nsp] = c;
+        stack[nsp as u64] = c;
         walk(la, stack, nsp + 1, arity)
     }
     machine check_max(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32, h: u32, t: u8) -> u32
     requires nsp < 64, h < 512 terminates? {
         transition t == LVL_MAX && nsp < 63 {
-            true -> push2(la, stack, nsp, arity, la.left[h], la.right[h]),
+            true -> push2(la, stack, nsp, arity, la.left[h as u64], la.right[h as u64]),
             _ -> walk(la, stack, nsp, arity)
         }
     }
     machine push2(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32, l: u16, r: u16) -> u32
     requires nsp < 63 terminates? {
-        stack[nsp] = r;
-        stack[nsp + 1] = l;
+        stack[nsp as u64] = r;
+        stack[(nsp + 1) as u64] = l;
         walk(la, stack, nsp + 2, arity)
     }
 }
@@ -444,21 +444,21 @@ machine norm_upsert(nl: @mutable NormalLevel, pid: u32, off: u64) terminates? {
     }
     machine check_slot(nl: @mutable NormalLevel, pid: u32, off: u64, i: u32, n: u32)
     requires i < 8 terminates? {
-        transition nl.param_ids[i] == pid {
+        transition nl.param_ids[i as u64] == pid {
             true -> update_off(nl, off, i),
             _ -> search(nl, pid, off, i + 1, n)
         }
     }
     machine update_off(nl: @mutable NormalLevel, off: u64, i: u32)
     requires i < 8 terminates? {
-        transition off > nl.param_offs[i] {
+        transition off > nl.param_offs[i as u64] {
             true -> write_off(nl, off, i),
             _ -> done()
         }
     }
     machine write_off(nl: @mutable NormalLevel, off: u64, i: u32)
     requires i < 8 terminates? {
-        nl.param_offs[i] = off;
+        nl.param_offs[i as u64] = off;
     }
     machine append(nl: @mutable NormalLevel, pid: u32, off: u64, n: u32) terminates? {
         transition n < 8 {
@@ -468,8 +468,8 @@ machine norm_upsert(nl: @mutable NormalLevel, pid: u32, off: u64) terminates? {
     }
     machine do_append(nl: @mutable NormalLevel, pid: u32, off: u64, n: u32)
     requires n < 8 terminates? {
-        nl.param_ids[n] = pid;
-        nl.param_offs[n] = off;
+        nl.param_ids[n as u64] = pid;
+        nl.param_offs[n as u64] = off;
         nl.param_len = (n + 1) as u8;
     }
     machine done() terminates? {}
@@ -490,8 +490,8 @@ public machine level_normalize(la: @LevelArena, root: u16) -> NormalLevel termin
     }
     machine fast_norm(la: @LevelArena, nl: @mutable NormalLevel, root: u16, r: u32)
     requires r < 512 terminates? {
-        let t: u8 = la.tag[r];
-        let v: u32 = la.val[r];
+        let t: u8 = la.tag[r as u64];
+        let v: u32 = la.val[r as u64];
         transition t == LVL_CONST {
             true -> ret_c(nl, v),
             _ -> fast_p(la, nl, root, t, v)
@@ -528,8 +528,8 @@ public machine level_normalize(la: @LevelArena, root: u16) -> NormalLevel termin
     }
     machine pop(la: @LevelArena, nl: @mutable NormalLevel, s_lvl: @mutable [u16; 64], s_off: @mutable [u64; 64], nsp: u32)
     requires nsp < 64 terminates? {
-        let h: u32 = s_lvl[nsp] as u32;
-        let off: u64 = s_off[nsp];
+        let h: u32 = s_lvl[nsp as u64] as u32;
+        let off: u64 = s_off[nsp as u64];
         transition h < (la.count as u32) && h < 512 {
             true -> step(la, nl, s_lvl, s_off, nsp, h, off),
             _ -> walk(la, nl, s_lvl, s_off, nsp)
@@ -537,9 +537,9 @@ public machine level_normalize(la: @LevelArena, root: u16) -> NormalLevel termin
     }
     machine step(la: @LevelArena, nl: @mutable NormalLevel, s_lvl: @mutable [u16; 64], s_off: @mutable [u64; 64], nsp: u32, h: u32, off: u64)
     requires nsp < 64, h < 512 terminates? {
-        let t: u8 = la.tag[h];
+        let t: u8 = la.tag[h as u64];
         transition t == LVL_CONST {
-            true -> do_const(la, nl, s_lvl, s_off, nsp, la.val[h] as u64, off),
+            true -> do_const(la, nl, s_lvl, s_off, nsp, la.val[h as u64] as u64, off),
             _ -> check_param(la, nl, s_lvl, s_off, nsp, h, off, t)
         }
     }
@@ -557,7 +557,7 @@ public machine level_normalize(la: @LevelArena, root: u16) -> NormalLevel termin
     machine check_param(la: @LevelArena, nl: @mutable NormalLevel, s_lvl: @mutable [u16; 64], s_off: @mutable [u64; 64], nsp: u32, h: u32, off: u64, t: u8)
     requires nsp < 64, h < 512 terminates? {
         transition t == LVL_PARAM {
-            true -> do_param(la, nl, s_lvl, s_off, nsp, la.val[h], off),
+            true -> do_param(la, nl, s_lvl, s_off, nsp, la.val[h as u64], off),
             _ -> check_succ(la, nl, s_lvl, s_off, nsp, h, off, t)
         }
     }
@@ -579,29 +579,29 @@ public machine level_normalize(la: @LevelArena, root: u16) -> NormalLevel termin
     machine check_succ(la: @LevelArena, nl: @mutable NormalLevel, s_lvl: @mutable [u16; 64], s_off: @mutable [u64; 64], nsp: u32, h: u32, off: u64, t: u8)
     requires nsp < 64, h < 512 terminates? {
         transition t == LVL_SUCC && off < 18446744073709551615 {
-            true -> push_s(la, nl, s_lvl, s_off, nsp, la.left[h], off + 1),
+            true -> push_s(la, nl, s_lvl, s_off, nsp, la.left[h as u64], off + 1),
             _ -> check_max(la, nl, s_lvl, s_off, nsp, h, off, t)
         }
     }
     machine push_s(la: @LevelArena, nl: @mutable NormalLevel, s_lvl: @mutable [u16; 64], s_off: @mutable [u64; 64], nsp: u32, inner: u16, noff: u64)
     requires nsp < 64 terminates? {
-        s_lvl[nsp] = inner;
-        s_off[nsp] = noff;
+        s_lvl[nsp as u64] = inner;
+        s_off[nsp as u64] = noff;
         walk(la, nl, s_lvl, s_off, nsp + 1)
     }
     machine check_max(la: @LevelArena, nl: @mutable NormalLevel, s_lvl: @mutable [u16; 64], s_off: @mutable [u64; 64], nsp: u32, h: u32, off: u64, t: u8)
     requires nsp < 64, h < 512 terminates? {
         transition t == LVL_MAX && nsp < 63 {
-            true -> push_m(la, nl, s_lvl, s_off, nsp, la.left[h], la.right[h], off),
+            true -> push_m(la, nl, s_lvl, s_off, nsp, la.left[h as u64], la.right[h as u64], off),
             _ -> walk(la, nl, s_lvl, s_off, nsp)
         }
     }
     machine push_m(la: @LevelArena, nl: @mutable NormalLevel, s_lvl: @mutable [u16; 64], s_off: @mutable [u64; 64], nsp: u32, l: u16, r: u16, off: u64)
     requires nsp < 63 terminates? {
-        s_lvl[nsp] = r;
-        s_off[nsp] = off;
-        s_lvl[nsp + 1] = l;
-        s_off[nsp + 1] = off;
+        s_lvl[nsp as u64] = r;
+        s_off[nsp as u64] = off;
+        s_lvl[(nsp + 1) as u64] = l;
+        s_off[(nsp + 1) as u64] = off;
         walk(la, nl, s_lvl, s_off, nsp + 2)
     }
     machine finalize(nl: @mutable NormalLevel) terminates? {
@@ -622,7 +622,7 @@ public machine level_normalize(la: @LevelArena, root: u16) -> NormalLevel termin
     }
     machine step_m(nl: @NormalLevel, i: u32, n: u32, best: u64) -> u64
     requires i < 8 terminates? {
-        let nb: u64 = match nl.param_offs[i] > best { true -> nl.param_offs[i], _ -> best };
+        let nb: u64 = match nl.param_offs[i as u64] > best { true -> nl.param_offs[i as u64], _ -> best };
         max_param_off(nl, i + 1, n, nb)
     }
     machine zero_c(nl: @mutable NormalLevel) terminates? {
@@ -638,7 +638,7 @@ machine norm_find_param(nl: @NormalLevel, pid: u32, i: u32, n: u32) -> u32 termi
     }
     machine chk(nl: @NormalLevel, pid: u32, i: u32, n: u32) -> u32
     requires i < 8 terminates? {
-        transition nl.param_ids[i] == pid {
+        transition nl.param_ids[i as u64] == pid {
             true -> i,
             _ -> norm_find_param(nl, pid, i + 1, n)
         }
@@ -655,7 +655,7 @@ machine norm_floor(nl: @NormalLevel) -> u64 terminates? {
     }
     machine step(nl: @NormalLevel, i: u32, n: u32, best: u64) -> u64
     requires i < 8 terminates? {
-        let nb: u64 = match nl.param_offs[i] > best { true -> nl.param_offs[i], _ -> best };
+        let nb: u64 = match nl.param_offs[i as u64] > best { true -> nl.param_offs[i as u64], _ -> best };
         walk(nl, i + 1, n, nb)
     }
 }
@@ -696,7 +696,7 @@ public machine level_leq(la: @LevelArena, left: u16, right: u16) -> bool termina
     }
     machine check_one(nl: @NormalLevel, nr: @NormalLevel, i: u32, n: u32) -> bool
     requires i < 8 terminates? {
-        let pos: u32 = norm_find_param(nr, nl.param_ids[i], 0, nr.param_len as u32);
+        let pos: u32 = norm_find_param(nr, nl.param_ids[i as u64], 0, nr.param_len as u32);
         transition pos < 8 {
             true -> cmp_off(nl, nr, i, n, pos),
             _ -> false
@@ -704,7 +704,7 @@ public machine level_leq(la: @LevelArena, left: u16, right: u16) -> bool termina
     }
     machine cmp_off(nl: @NormalLevel, nr: @NormalLevel, i: u32, n: u32, pos: u32) -> bool
     requires i < 8, pos < 8 terminates? {
-        transition nl.param_offs[i] <= nr.param_offs[pos] {
+        transition nl.param_offs[i as u64] <= nr.param_offs[pos as u64] {
             true -> check_all(nl, nr, i + 1, n),
             _ -> false
         }
@@ -720,7 +720,7 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
     }
     machine fast_or_walk(la: @mutable LevelArena, root: u16, ri: u32, args: @[u16]) -> LevelRes
     requires ri < 512 terminates? {
-        let t: u8 = la.tag[ri];
+        let t: u8 = la.tag[ri as u64];
         transition t == LVL_CONST {
             true -> LevelRes { handle: root, err: ERR_OK },
             _ -> check_fast_param(la, root, ri, t, args)
@@ -728,7 +728,7 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
     }
     machine check_fast_param(la: @mutable LevelArena, root: u16, ri: u32, t: u8, args: @[u16]) -> LevelRes
     requires ri < 512 terminates? {
-        let pv: u32 = la.val[ri];
+        let pv: u32 = la.val[ri as u64];
         transition t == LVL_PARAM {
             true -> lookup_param(pv, args),
             _ -> run_worklist(la, root, args)
@@ -784,8 +784,8 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires nwp < 64 terminates? {
-        let k: u8 = w_kind[nwp];
-        let h: u16 = w_arg[nwp];
+        let k: u8 = w_kind[nwp as u64];
+        let h: u16 = w_arg[nwp as u64];
         transition k == 0 {
             true -> visit_h(la, w_kind, w_arg, vals, nwp, vp, h, args),
             _ -> build_op(la, w_kind, w_arg, vals, nwp, vp, k, args)
@@ -820,7 +820,7 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires nwp < 64, hi < 512 terminates? {
-        let t: u8 = la.tag[hi];
+        let t: u8 = la.tag[hi as u64];
         transition t == LVL_CONST && vp < 64 {
             true -> push_val(la, w_kind, w_arg, vals, nwp, vp, h, args),
             _ -> visit_p(la, w_kind, w_arg, vals, nwp, vp, hi, t, args)
@@ -837,7 +837,7 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires vp < 64 terminates? {
-        vals[vp] = v;
+        vals[vp as u64] = v;
         loop_w(la, w_kind, w_arg, vals, nwp, vp + 1, args)
     }
     machine visit_p(
@@ -852,7 +852,7 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires nwp < 64, hi < 512 terminates? {
-        let pv: u32 = la.val[hi];
+        let pv: u32 = la.val[hi as u64];
         transition t == LVL_PARAM {
             true -> do_p(la, w_kind, w_arg, vals, nwp, vp, pv, args),
             _ -> visit_sm(la, w_kind, w_arg, vals, nwp, vp, hi, t, args)
@@ -885,7 +885,7 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires pu < args.length, vp < 64 terminates? {
-        vals[vp] = args[pu];
+        vals[vp as u64] = args[pu];
         loop_w(la, w_kind, w_arg, vals, nwp, vp + 1, args)
     }
     machine visit_sm(
@@ -900,7 +900,7 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires nwp < 64, hi < 512 terminates? {
-        let inner: u16 = la.left[hi];
+        let inner: u16 = la.left[hi as u64];
         transition t == LVL_SUCC && nwp < 63 {
             true -> push_s_work(la, w_kind, w_arg, vals, nwp, vp, inner, args),
             _ -> visit_m_work(la, w_kind, w_arg, vals, nwp, vp, hi, t, args)
@@ -917,10 +917,10 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires nwp < 63 terminates? {
-        w_kind[nwp] = 1;
-        w_arg[nwp] = 0;
-        w_kind[nwp + 1] = 0;
-        w_arg[nwp + 1] = inner;
+        w_kind[nwp as u64] = 1;
+        w_arg[nwp as u64] = 0;
+        w_kind[(nwp + 1) as u64] = 0;
+        w_arg[(nwp + 1) as u64] = inner;
         loop_w(la, w_kind, w_arg, vals, nwp + 2, vp, args)
     }
     machine visit_m_work(
@@ -935,8 +935,8 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires nwp < 64, hi < 512 terminates? {
-        let l: u16 = la.left[hi];
-        let r: u16 = la.right[hi];
+        let l: u16 = la.left[hi as u64];
+        let r: u16 = la.right[hi as u64];
         transition t == LVL_MAX && nwp < 62 {
             true -> push_m_work(la, w_kind, w_arg, vals, nwp, vp, l, r, args),
             _ -> LevelRes { handle: 0, err: ERR_ARENA_OVERFLOW }
@@ -954,12 +954,12 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires nwp < 62 terminates? {
-        w_kind[nwp] = 2;
-        w_arg[nwp] = 0;
-        w_kind[nwp + 1] = 0;
-        w_arg[nwp + 1] = r;
-        w_kind[nwp + 2] = 0;
-        w_arg[nwp + 2] = l;
+        w_kind[nwp as u64] = 2;
+        w_arg[nwp as u64] = 0;
+        w_kind[(nwp + 1) as u64] = 0;
+        w_arg[(nwp + 1) as u64] = r;
+        w_kind[(nwp + 2) as u64] = 0;
+        w_arg[(nwp + 2) as u64] = l;
         loop_w(la, w_kind, w_arg, vals, nwp + 3, vp, args)
     }
     machine build_op(
@@ -987,7 +987,7 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires nvp < 64 terminates? {
-        let r: LevelRes = level_succ(la, vals[nvp]);
+        let r: LevelRes = level_succ(la, vals[nvp as u64]);
         transition r.err == ERR_OK {
             true -> push_s_res(la, w_kind, w_arg, vals, nwp, nvp, r.handle, args),
             _ -> r
@@ -1004,7 +1004,7 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires nvp < 64 terminates? {
-        vals[nvp] = h;
+        vals[nvp as u64] = h;
         loop_w(la, w_kind, w_arg, vals, nwp, nvp + 1, args)
     }
     machine do_build_max_chk(
@@ -1032,10 +1032,10 @@ public machine level_instantiate(la: @mutable LevelArena, root: u16, args: @[u16
         args: @[u16]
     ) -> LevelRes
     requires nvp < 63 terminates? {
-        let lv: u16 = vals[nvp];
-        let rv: u16 = vals[nvp + 1];
+        let lv: u16 = vals[nvp as u64];
+        let rv: u16 = vals[(nvp + 1) as u64];
         let mh: u16 = level_max(la, lv, rv);
-        vals[nvp] = mh;
+        vals[nvp as u64] = mh;
         loop_w(la, w_kind, w_arg, vals, nwp, nvp + 1, args)
     }
 }

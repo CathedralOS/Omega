@@ -23,7 +23,7 @@
 2 source-rust/subsystems/package-manager/source-acquisition/git/cache/invalidation.rs
 1 source-rust/subsystems/package-manager/source-acquisition/git/resolution/issuance.rs
 3 source-rust/subsystems/package-manager/source-acquisition/git/snapshot.rs
-4 source-rust/subsystems/package-manager/source-acquisition/local/snapshot.rs
+4 source-rust/subsystems/package-manager/source-acquisition/local/snapshot/snapshot.rs
 1 source-rust/subsystems/package-manager/source-acquisition/observations/storage.rs
 4 source-rust/subsystems/package-manager/source-acquisition/snapshot/construction.rs
 6 source-rust/subsystems/package-manager/source-acquisition/snapshot/permissions.rs

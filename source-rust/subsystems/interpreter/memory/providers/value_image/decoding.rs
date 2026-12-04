@@ -38,6 +38,7 @@ pub(crate) fn restore(
         home: destination.clone(),
         active: Vec::new(),
         geometry,
+        byte_order: super::byte_order(execution, plan.target.as_ref()),
     };
     for (identity, entry) in plan.image_fields.iter().zip(entries) {
         let field = fields
@@ -62,7 +63,7 @@ pub(crate) fn restore(
         crate::storage_materialization::decode_aggregate_field_into(
             plan.placement.layout(),
             &schema,
-            ByteOrder::LittleEndian,
+            decoder.byte_order,
             image,
             bytes.bytes_mut(),
         )
@@ -72,22 +73,55 @@ pub(crate) fn restore(
     Ok(decoder.storage)
 }
 
+pub(crate) fn restore_structure(
+    execution: &TerminalExecution<'_>,
+    target: Option<&terminal_psi::TargetLayoutInput>,
+    ty: StructuralTypeId,
+    image: &[u8],
+    home: StructuralRuntimePlace,
+) -> Result<ConstructorStorage, TerminalInterpretError> {
+    let mut decoder = ValueImageDecoder {
+        execution,
+        storage: ConstructorStorage::new(execution.account.as_ref()),
+        home,
+        active: Vec::new(),
+        geometry: ImageGeometry::new(execution, target)?,
+        byte_order: super::byte_order(execution, target),
+    };
+    decoder.structure(ty, image)?;
+    Ok(decoder.storage)
+}
+
 struct ValueImageDecoder<'execution, 'program> {
     execution: &'execution TerminalExecution<'program>,
     storage: ConstructorStorage,
     home: StructuralRuntimePlace,
     active: Vec<StructuralTypeId>,
     geometry: ImageGeometry<'execution, 'program>,
+    byte_order: ByteOrder,
 }
 
-fn scalar(scalar: ScalarType, bytes: &[u8]) -> Result<TerminalScalarValue, TerminalInterpretError> {
+pub(in crate::memory::providers) fn decode_scalar(
+    scalar: ScalarType,
+    bytes: &[u8],
+    byte_order: ByteOrder,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
     let width = terminal_semantics::reference_storage_byte_width(scalar).ok_or(malformed())?;
     if bytes.len() != usize::from(width) || bytes.len() > 16 {
         return Err(malformed());
     }
     let mut encoded = [0_u8; 16];
-    encoded[..bytes.len()].copy_from_slice(bytes);
-    crate::storage::primitive_storage::encoding::decode(scalar, u128::from_le_bytes(encoded))
+    let bits = match byte_order {
+        ByteOrder::LittleEndian => {
+            encoded[..bytes.len()].copy_from_slice(bytes);
+            u128::from_le_bytes(encoded)
+        }
+        ByteOrder::BigEndian => {
+            encoded[16 - bytes.len()..].copy_from_slice(bytes);
+            u128::from_be_bytes(encoded)
+        }
+    };
+    crate::storage::primitive_storage::encoding::decode(scalar, bits)
 }
 
 impl ValueImageDecoder<'_, '_> {
@@ -105,7 +139,7 @@ impl ValueImageDecoder<'_, '_> {
                     }
                     None => StructuralScalarRuntimeField::member(self.home.clone(), field.id),
                 }),
-                scalar(carrier, bytes)?,
+                decode_scalar(carrier, bytes, self.byte_order)?,
             )
         } else {
             if let Some(case) = case {
@@ -144,7 +178,7 @@ impl ValueImageDecoder<'_, '_> {
             StructuralTypeShape::PrimitiveScalar(carrier) => {
                 self.storage.stage_scalar_endpoint(
                     &PrimitiveStorageEndpoint::Scalar(self.home.clone()),
-                    scalar(*carrier, bytes)?,
+                    decode_scalar(*carrier, bytes, self.byte_order)?,
                 )?;
             }
             StructuralTypeShape::FixedArray {
@@ -163,7 +197,7 @@ impl ValueImageDecoder<'_, '_> {
                 {
                     let values = bytes
                         .chunks_exact(stride)
-                        .map(|bytes| scalar(*carrier, bytes))
+                        .map(|bytes| decode_scalar(*carrier, bytes, self.byte_order))
                         .collect::<Result<Vec<_>, _>>()?;
                     self.storage
                         .stage_array(self.execution, root, &values, &self.home)?;
@@ -200,7 +234,7 @@ impl ValueImageDecoder<'_, '_> {
                     crate::storage_materialization::decode_aggregate_field_into(
                         &layout,
                         &schema,
-                        ByteOrder::LittleEndian,
+                        self.byte_order,
                         bytes,
                         contents.bytes_mut(),
                     )
@@ -209,10 +243,13 @@ impl ValueImageDecoder<'_, '_> {
                 }
             }
             StructuralTypeShape::Sum { cases } => self.sum(root, &[], cases, bytes)?,
-            StructuralTypeShape::Mixed { fields, cases } => self.sum(root, fields, cases, bytes)?,
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                self.sum(root, fields, cases, bytes)?
+            }
             StructuralTypeShape::Reference { .. } => {
-                // Carried references are restored from `StagedOwnedValue.storage.references`
-                // by `stage_resident_image`.
+                // A reference codec does not reconstruct custody from address bytes.
+                self.storage.require_resident_reference(self.home.clone())?;
             }
             _ => {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
@@ -234,16 +271,18 @@ impl ValueImageDecoder<'_, '_> {
         let layout = self.geometry.sum_layout(root)?;
         match layout.discriminant {
             layout_plans::SumDiscriminantEncoding::Tagged => {
-                let width = self.geometry.tag_width()?;
-                let mut tag = [0_u8; 8];
-                tag[..width].copy_from_slice(bytes.get(..width).ok_or(malformed())?);
                 let case_position =
-                    usize::try_from(u64::from_le_bytes(tag)).map_err(|_| malformed())?;
-                let case = cases.get(case_position).ok_or(
-                    TerminalInterpretError::ContentTransformationMismatch(
-                        "resident image contains an invalid case tag",
-                    ),
-                )?;
+                    layout
+                        .read_tag(bytes, self.byte_order)
+                        .map_err(|error| match error {
+                            layout_plans::TagImageError::UnknownCase => {
+                                TerminalInterpretError::ContentTransformationMismatch(
+                                    "resident image contains an invalid case tag",
+                                )
+                            }
+                            layout_plans::TagImageError::InvalidPlacement => malformed(),
+                        })?;
+                let case = cases.get(case_position).ok_or(malformed())?;
                 self.storage.stage_case(self.home.clone(), root, case.id)?;
                 self.sum_fields(common, &layout.common_field_offsets, bytes, None)?;
                 self.sum_fields(
@@ -291,5 +330,28 @@ impl ValueImageDecoder<'_, '_> {
             self.field(field, bytes.get(start..end).ok_or(malformed())?, case)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+
+    #[test]
+    fn resident_payload_uses_the_selected_byte_order() {
+        let carrier = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 24).unwrap());
+        for (order, bytes, expected) in [
+            (ByteOrder::LittleEndian, [0xc3, 0xb2, 0xa1], 0xa1b2c3),
+            (ByteOrder::BigEndian, [0xa1, 0xb2, 0xc3], 0xa1b2c3),
+            (ByteOrder::BigEndian, [0xc3, 0xb2, 0xa1], 0xc3b2a1),
+        ] {
+            let value = decode_scalar(carrier, &bytes, order).unwrap();
+            assert_eq!(
+                crate::storage::primitive_storage::encoding::encode(carrier, value).unwrap(),
+                expected
+            );
+            assert!(decode_scalar(carrier, &bytes[..2], order).is_err());
+        }
     }
 }

@@ -456,7 +456,21 @@ impl Program<'_> {
                     }
                     None => None,
                 };
-                let index_ref = match index.result {
+                // `exact_collection_count` wraps non-`u64` fixed-integer slice
+                // and byte indices in an implicit `Cast` to `u64`; authenticate
+                // and resolve the operator against the authored index operand.
+                let index_operand = match &index.kind {
+                    ExpressionKind::Cast(inner)
+                        if !matches!(
+                            self.typed.expression_table.expression(indexed.index),
+                            ExpressionNode::Cast(_)
+                        ) =>
+                    {
+                        inner.result
+                    }
+                    _ => index.result,
+                };
+                let index_ref = match index_operand {
                     Some(operand) => {
                         self.structural_operator_operand_reference(machine, indexed.index, operand)?
                     }
@@ -474,7 +488,7 @@ impl Program<'_> {
                                 Some(crate::StorageShape::FixedArray { .. })
                             )
                     )
-                    && index.result.is_some_and(|ty| ty.qualification().is_none());
+                    && index_operand.is_some_and(|ty| ty.qualification().is_none());
                 self.complete_operator(
                     machine,
                     owner,
@@ -682,8 +696,10 @@ impl Program<'_> {
             }
             if spelling == OperatorSpelling::Index
                 && let [Some(collection), Some(index)] = operands
-                && crate::source_state::operator::operator_operand_is_qualified(typed, *index)
-                    == Some(true)
+                && [*collection, *index].into_iter().any(|operand| {
+                    crate::source_state::operator::operator_operand_is_qualified(typed, operand)
+                        == Some(true)
+                })
                 && !crate::source_state::operator::has_scoped_operator_meaning(
                     typed, owner, spelling, operands,
                 )
@@ -692,7 +708,7 @@ impl Program<'_> {
                     machine,
                     crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
                     format!(
-                        "no `[]` declaration accepts collection `{}` and index `{}`; a qualified index requires an exactly matching parameter or an explicit domain cast",
+                        "no `[]` declaration accepts collection `{}` and index `{}`; a qualified collection or index requires an exactly matching parameter or an explicit domain cast",
                         typed.display_type_reference_with_constraints(*collection),
                         typed.display_type_reference_with_constraints(*index),
                     ),

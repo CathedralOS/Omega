@@ -391,6 +391,16 @@ fn fresh(next: &mut u64) -> Result<ClaimId, Error> {
     Ok(id)
 }
 fn validate_bindings(expected: &[Vec<Path>], supplied: &[Binding]) -> Result<(), Error> {
+    validate_binding_paths(expected, supplied, true)
+}
+
+/// A known value carries its active case's paths. An incoming unknown value
+/// needs a guarded binding for every potentially active claim in its type.
+fn validate_binding_paths(
+    expected: &[Vec<Path>],
+    supplied: &[Binding],
+    complete: bool,
+) -> Result<(), Error> {
     let paths = supplied
         .iter()
         .map(|row| row.path.clone())
@@ -399,8 +409,8 @@ fn validate_bindings(expected: &[Vec<Path>], supplied: &[Binding]) -> Result<(),
         .windows(2)
         .any(|rows| rows[0].claim >= rows[1].claim)
         || paths.len() != supplied.len()
-        || paths.len() != expected.len()
-        || expected.iter().any(|path| !paths.contains(path))
+        || (complete && paths.len() != expected.len())
+        || expected.iter().filter(|path| paths.contains(*path)).count() != paths.len()
     {
         return Err(Error::malformed(
             "claim bindings do not cover the exact guarded type catalogue",
@@ -570,17 +580,38 @@ fn prepare_loan_completions(
     Ok(completions)
 }
 
+pub(super) enum FieldCustody<'a> {
+    Local {
+        resident: &'a StructuralArgument,
+        incoming: bool,
+    },
+    /// None means the incoming resident supplied the value to this activation.
+    /// Some carries the exact local claims previously installed in this slot.
+    Resident {
+        installed: &'a mut Option<Vec<Binding>>,
+        value_type: Option<StructuralTypeId>,
+    },
+}
+
 pub(super) struct Flow<'types> {
     mode: Mode,
     catalogues: Catalogues<'types>,
     fresh_results: Vec<OperationClaims>,
+    disposable_type_parameters: Vec<PlaceId>,
+    disposable_type_parameter_types: Vec<StructuralTypeId>,
     pub plan: ClaimsPlan,
 }
 impl<'types> Flow<'types> {
+    /// Whether this walk checks claim rows the machine already publishes.
+    pub(super) fn verifies(&self) -> bool {
+        self.mode == Mode::Verify
+    }
+
     pub fn new(
         machine: &TerminalMachine,
         types: &'types [StructuralTypeDeclaration],
         mode: Mode,
+        transports_result: impl Fn(&Op) -> bool,
     ) -> Result<(Self, ClaimsState), Error> {
         let mut contract = machine.contract.clone();
         let mut cache = Catalogues::new(types)?;
@@ -700,7 +731,7 @@ impl<'types> Flow<'types> {
                     | Op::CallMachine { .. }
                     | Op::BoundaryCall { .. }
             ) {
-                validate_bindings(expected, &rows)?;
+                validate_binding_paths(expected, &rows, !transports_result(&operation.kind))?;
             }
             fresh_results.push(OperationClaims {
                 operation: operation.id,
@@ -808,11 +839,51 @@ impl<'types> Flow<'types> {
         {
             return Err(Error::malformed("claim returns repeat an edge"));
         }
+        let mut disposable_type_parameter_types = types
+            .iter()
+            .filter(|decl| {
+                matches!(decl.shape, terminal_psi::StructuralTypeShape::TypeParameter)
+                    && decl.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+            })
+            .map(|decl| decl.id)
+            .collect::<Vec<_>>();
+        disposable_type_parameter_types.sort_unstable();
+        disposable_type_parameter_types.dedup();
+        let is_disposable_param =
+            |ty: StructuralTypeId| disposable_type_parameter_types.binary_search(&ty).is_ok();
+        let mut disposable_type_parameters = Vec::new();
+        for formal in &contract.structural_parameters {
+            if formal.access == StructuralAccess::Owned
+                && is_disposable_param(formal.structural_type)
+            {
+                disposable_type_parameters.push(formal.place);
+            }
+        }
+        for block in &machine.blocks {
+            for formal in &block.structural_parameters {
+                if formal.access == StructuralAccess::Owned
+                    && is_disposable_param(formal.structural_type)
+                {
+                    disposable_type_parameters.push(formal.place);
+                }
+            }
+        }
+        for operation in machine.operations() {
+            if let Some(result) = operation.result.as_structural()
+                && is_disposable_param(result.structural_type)
+            {
+                disposable_type_parameters.push(result.place);
+            }
+        }
+        disposable_type_parameters.sort_unstable();
+        disposable_type_parameters.dedup();
         Ok((
             Self {
                 mode,
                 catalogues: cache,
                 fresh_results,
+                disposable_type_parameters,
+                disposable_type_parameter_types,
                 plan: ClaimsPlan {
                     loan_completions,
                     entry_claims: contract.entry_claims,
@@ -848,22 +919,6 @@ impl<'types> Flow<'types> {
         }
         Ok(())
     }
-    fn field_path(
-        types: &[StructuralTypeDeclaration],
-        root: StructuralTypeId,
-        path: &[Path],
-        field: Option<semantic_vocabulary::StructuralFieldId>,
-    ) -> Result<Vec<Path>, Error> {
-        let mut selected = path.to_vec();
-        if let Some(field) = field {
-            let member = crate::projected_field_declaration(types.iter(), root, path, field)
-                .ok_or_else(|| {
-                    Error::malformed("claim transport field is not declared on its exact carrier")
-                })?;
-            selected.push(Path::Field(member.identity));
-        }
-        Ok(selected)
-    }
     fn relocate(
         state: &mut ClaimsState,
         argument: &StructuralArgument,
@@ -885,6 +940,132 @@ impl<'types> Flow<'types> {
                 .frontiers
                 .insert(site, state.live().cloned().collect::<Vec<_>>());
         }
+    }
+    /// A sealed stable accessor only transports existing local custody. A
+    /// borrowed input introduces its resident claims into this activation
+    /// using the same names as an ordinary move out of an exclusive input.
+    pub(super) fn placed(
+        &mut self,
+        state: &mut ClaimsState,
+        operation: &Operation,
+        kind: terminal_psi::TerminalAccessorKind,
+        mut backing: FieldCustody<'_>,
+        settled: bool,
+    ) -> Result<(), Error> {
+        use terminal_psi::TerminalAccessorKind as Kind;
+        let site = InvocationSite::Operation(operation.id);
+        self.snapshot(site, state, settled);
+        if matches!(kind, Kind::Take | Kind::Swap)
+            && let Some(result) = operation.result.as_structural()
+        {
+            match &mut backing {
+                FieldCustody::Local {
+                    resident,
+                    incoming: false,
+                } => {
+                    if state.at(resident.place).next().is_some() {
+                        Self::relocate(state, resident, result.place, &[])?;
+                    }
+                }
+                _ => {
+                    let installed = match &mut backing {
+                        FieldCustody::Resident { installed, .. } => installed.take(),
+                        _ => None,
+                    };
+                    let bindings = if let Some(bindings) = installed {
+                        bindings
+                    } else {
+                        let bindings = self.fresh_result(operation.id).unwrap_or_default().to_vec();
+                        validate_bindings(
+                            self.catalogues.paths(result.structural_type)?,
+                            &bindings,
+                        )?;
+                        bindings
+                    };
+                    for binding in bindings {
+                        state.put(ClaimLocation {
+                            identity: binding.claim,
+                            place: result.place,
+                            path: binding.path,
+                        })?;
+                    }
+                }
+            }
+        } else if matches!(&backing, FieldCustody::Local { resident, .. } if state.at(resident.place).any(|claim| claim.path.starts_with(&resident.path)))
+            || matches!(&backing, FieldCustody::Resident {installed, ..} if installed.as_ref().is_some_and(|bindings| !bindings.is_empty()))
+        {
+            return Err(Error::unsupported(
+                "stable access would copy or discard a resident logical claim",
+            ));
+        }
+        if let FieldCustody::Resident {
+            installed,
+            value_type: Some(ty),
+        } = &mut backing
+            && matches!(kind, Kind::Write | Kind::Swap)
+            && !self.catalogues.paths(*ty)?.is_empty()
+        {
+            // A known replacement may inhabit a case with no live claim
+            // even though another case of its type carries a guarded claim.
+            **installed = Some(Vec::new());
+        }
+        let mut receipts = Vec::new();
+        for (ordinal, replacement) in terminal_psi::call_structural_arguments(&operation.kind)
+            .iter()
+            .enumerate()
+            .skip(1)
+        {
+            for mut claim in state.take(replacement)? {
+                receipts.push(CompletionReceipt {
+                    claim: claim.identity,
+                    argument_index: u32::try_from(ordinal)
+                        .map_err(|_| Error::malformed("stable operand ordinal overflows"))?,
+                    path: claim.path.clone(),
+                });
+                if let FieldCustody::Resident { installed, .. } = &mut backing {
+                    installed.get_or_insert_with(Vec::new).push(Binding {
+                        claim: claim.identity,
+                        path: claim.path,
+                    });
+                } else if let FieldCustody::Local {
+                    resident,
+                    incoming: false,
+                } = &backing
+                {
+                    let place = resident.place;
+                    let path = &resident.path;
+                    if path.iter().any(|part| {
+                        !matches!(part, Path::Field(_) | Path::Case(_) | Path::FixedIndex(_))
+                    }) {
+                        return Err(Error::unsupported(
+                            "stable claim transport requires an exact inline path",
+                        ));
+                    }
+                    let mut receiving = path.to_vec();
+                    receiving.extend(claim.path);
+                    claim.path = receiving;
+                    claim.place = place;
+                    state.put(claim)?;
+                }
+            }
+        }
+        receipts.sort_by_key(|row| row.claim);
+        let Op::BoundaryCall {
+            completion_receipts,
+            ..
+        } = &operation.kind
+        else {
+            return Err(Error::malformed("stable accessor requires a boundary call"));
+        };
+        if self.mode == Mode::Verify && completion_receipts != &receipts {
+            return Err(Error::malformed(
+                "stable completion receipts differ from exact replacement custody",
+            ));
+        }
+        if settled {
+            self.plan.completion_receipts.insert(site, receipts);
+        }
+        self.record_result(operation, state)
     }
     pub fn operation(
         &mut self,
@@ -1066,7 +1247,7 @@ impl<'types> Flow<'types> {
                         return self.record_result(operation, state);
                     }
                     let selected = if state.at(*source).next().is_some() {
-                        Self::field_path(types, root_type(*source)?, path, *field)?
+                        super::field_path(types, root_type(*source)?, path, *field)?
                     } else {
                         Vec::new()
                     };
@@ -1102,28 +1283,44 @@ impl<'types> Flow<'types> {
                     }
                     if state.at(value.place).next().is_some() {
                         let selected =
-                            Self::field_path(types, root_type(*destination)?, path, *field)?;
+                            super::field_path(types, root_type(*destination)?, path, *field)?;
                         Self::relocate(state, value, *destination, &selected)?;
                     }
                 }
                 Op::EstablishRecord { fields } | Op::EstablishStructuralCase { fields, .. } => {
                     if let Some(result) = operation.result.as_structural() {
+                        let owner =
+                            terminal_psi::find_structural_type(types, result.structural_type)
+                                .ok_or_else(|| {
+                                    Error::malformed("claim constructor has no declared carrier")
+                                })?;
+                        let (case, _) = operation
+                            .kind
+                            .constructor_fields()
+                            .expect("matched constructor");
+                        let mut members =
+                            terminal_psi::structural_initializer_declarations(&owner.shape, case)
+                                .ok_or_else(|| {
+                                Error::malformed("claim constructor has no field roster")
+                            })?;
                         for field in fields {
+                            let (namespace, member) = members.next().filter(|(_, member)| member.id == field.field)
+                                .ok_or_else(|| Error::malformed("claim constructor field does not belong to its declared carrier"))?;
                             let RecordFieldValue::Structural(argument) = &field.value else {
                                 continue;
                             };
-                            let mut prefix = Vec::new();
-                            if let Op::EstablishStructuralCase { result_case, .. } = &operation.kind
-                            {
-                                prefix.push(Path::Case(*result_case));
-                            }
-                            let member=crate::projected_field_declaration(types.iter(),result.structural_type,&prefix,field.field).ok_or_else(||Error::malformed("claim constructor field does not belong to its declared carrier"))?;
+                            let mut prefix =
+                                Vec::with_capacity(1 + usize::from(namespace.is_some()));
+                            prefix.extend(namespace.map(Path::Case));
                             prefix.push(Path::Field(member.identity));
                             Self::relocate(state, argument, result.place, &prefix)?;
                         }
-                        if terminal_psi::find_structural_type(types, result.structural_type)
-                            .is_some_and(|ty| ty.owns_linear_claim)
-                        {
+                        if members.next().is_some() {
+                            return Err(Error::malformed(
+                                "claim constructor field roster is incomplete",
+                            ));
+                        }
+                        if owner.owns_linear_claim {
                             let row = self
                                 .fresh_result(operation.id)
                                 .and_then(|rows| rows.iter().find(|row| row.path.is_empty()))
@@ -1347,6 +1544,22 @@ impl<'types> Flow<'types> {
         settled: bool,
     ) -> Result<(), Error> {
         for (ordinal, action) in actions.iter().enumerate() {
+            if let TerminalAffineCleanupAction::DiscardRoot(place) = action {
+                if self.disposable_type_parameters.binary_search(place).is_ok() {
+                    let _ = state.take_at(*place, |claim| claim.path.is_empty());
+                }
+                continue;
+            }
+            if let TerminalAffineCleanupAction::DiscardResidual(discard) = action {
+                if self
+                    .disposable_type_parameter_types
+                    .binary_search(&discard.structural_type)
+                    .is_ok()
+                {
+                    let _ = state.take_at(discard.place, |claim| claim.path == discard.path);
+                }
+                continue;
+            }
             let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action else {
                 continue;
             };

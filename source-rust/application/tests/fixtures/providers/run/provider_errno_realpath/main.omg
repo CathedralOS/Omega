@@ -15,7 +15,7 @@ boundary trait HostErrno {
 
 machine read_errno(slot: @i32) -> i32 { $slot }
 
-machine main() reaches |filesystem_authority|::FilesystemMetadataQuery {
+machine main() reaches |filesystem_authority|::FilesystemMetadataQuery crashes? Trap {
     let mutable missing: [u8; 4096];
     missing[0] = 113u8;
     let mutable output: [u8; 4096];
@@ -24,7 +24,7 @@ machine main() reaches |filesystem_authority|::FilesystemMetadataQuery {
         true -> failed_lookup(),
         false -> wrong()
     }
-    machine failed_lookup() {
+    machine failed_lookup() crashes? Trap {
         let code: i32 = read_errno(HostErrno::slot());
         transition code == 2i32 {
             true -> done(),

@@ -11,9 +11,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedBitwiseOrTarget, |app|::ArmBitwiseOrTarget>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedBitwiseOrTarget, |app|::ArmBitwiseOrTarget>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedBitwiseOrTarget, |app|::ArmBitwiseOrTarget>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedBitwiseOrTarget, |app|::X86BitwiseOrTarget>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedBitwiseOrTarget, |app|::X86BitwiseOrTarget>(builder, windows_x86_64);
 }

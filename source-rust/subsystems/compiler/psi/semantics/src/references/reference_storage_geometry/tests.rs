@@ -357,7 +357,7 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
             module.types.structural_types.iter(),
             &StructuralFieldType::BoundedInteger(bounded)
         ),
-        Some(3),
+        Some(32),
     );
     assert_eq!(source(2), Ok(Source::Scalar));
     assert_eq!(source(3), Ok(Source::Default));
@@ -393,6 +393,8 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
     let mut selected = Selected {
         application,
         realization: TargetLayoutRealization {
+            overlay_members: Vec::new(),
+            tagged: None,
             schema_argument: terminal_psi::TargetLayoutSchemaArgument {
                 abi_version: 4,
                 fields: Vec::new(),
@@ -451,14 +453,7 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
         extent(&recipe(31), 4),
         Err("fragment source ranges do not tile the declaration representation")
     );
-    assert_eq!(
-        validate_storage_destination_intervals(vec![(0, 8), (8, 16)]),
-        Ok(())
-    );
-    assert_eq!(
-        validate_storage_destination_intervals(vec![(0, 8), (7, 16)]),
-        Err("authored field destination bits overlap")
-    );
+
     let array = StructuralFieldType::Structural(identity(5));
     assert_eq!(
         schema_field_layout_source(&module, &array, &selected),
@@ -546,7 +541,7 @@ fn sum_image_offsets_and_array_extent_share_the_selected_tag_geometry() {
                         identity: TerminalIdentityIndex(5),
                         ..field(
                             2,
-                            StructuralFieldType::Scalar(scalar(64)),
+                            StructuralFieldType::Scalar(scalar(32)),
                             Some(AuthoredFieldStorage::Scalar {
                                 byte_offset: 0,
                                 stored_scalar: Some(scalar(32)),
@@ -603,7 +598,7 @@ fn sum_image_offsets_and_array_extent_share_the_selected_tag_geometry() {
         assert_eq!(region.scalar.unwrap().logical_scalar, scalar(64));
         let narrow = geometry.region(identity(4), &selected).unwrap();
         assert_eq!((narrow.byte_offset, narrow.byte_length), (tag_size, 4));
-        assert_eq!(narrow.scalar.unwrap().logical_scalar, scalar(64));
+        assert_eq!(narrow.scalar.unwrap().logical_scalar, scalar(32));
         assert_eq!(narrow.scalar.unwrap().stored_scalar, scalar(32));
         let mut nested = vec![StructuralPathSegment::Field(TerminalIdentityIndex(5))];
         nested.extend_from_slice(&selected);
@@ -836,7 +831,7 @@ fn canonical_parent_keeps_authored_child_width_and_codec() {
                 }),
                 fields: vec![field(
                     1,
-                    StructuralFieldType::Scalar(scalar(64)),
+                    StructuralFieldType::Scalar(scalar(8)),
                     Some(AuthoredFieldStorage::Scalar {
                         byte_offset: 0,
                         stored_scalar: Some(scalar(8)),
@@ -875,15 +870,59 @@ fn canonical_parent_keeps_authored_child_width_and_codec() {
         ),
         Some(ReferenceStorageProjection {
             byte_offset: 0,
-            logical_scalar: scalar(64),
+            logical_scalar: scalar(8),
             stored_scalar: scalar(8)
         })
     );
 }
 
 #[test]
+fn explicit_fragments_tile_the_declared_integer_even_when_its_values_are_bounded() {
+    let unsigned = |width| IntegerType::new(IntegerSign::Unsigned, width).expect("integer width");
+    let bounded = StructuralFieldType::BoundedInteger(
+        semantic_vocabulary::BoundedIntegerType::new(
+            unsigned(8),
+            semantic_vocabulary::IntegerValue::Unsigned(0),
+            semantic_vocabulary::IntegerValue::Unsigned(7),
+        )
+        .expect("0 through 7"),
+    );
+    let extent = |field_type, width| {
+        let storage =
+            AuthoredFieldStorage::Fragmented(semantic_vocabulary::AuthoredBitFragments::new([
+                semantic_vocabulary::AuthoredBitFragment {
+                    container_byte_offset: 0,
+                    container_width_bits: 8,
+                    destination_lsb: 0,
+                    source_lsb: 0,
+                    width,
+                },
+            ]));
+        authored_field_storage_extent(
+            std::iter::empty(),
+            &field(1, field_type, Some(storage.clone())),
+            &storage,
+            1,
+            |_| None,
+        )
+    };
+    assert_eq!(
+        extent(
+            StructuralFieldType::Scalar(ScalarType::Integer(unsigned(3))),
+            3
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        extent(bounded.clone(), 3),
+        Err("fragment source ranges do not tile the declaration representation")
+    );
+    assert_eq!(extent(bounded, 8), Ok(None));
+}
+
+#[test]
 fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() {
-    let types = [StructuralTypeDeclaration {
+    let mut types = [StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         requires: Vec::new(),
         quotient_carrier: None,
@@ -934,6 +973,71 @@ fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() 
         ),
         None
     );
+    let coverage = |types: &[StructuralTypeDeclaration]| {
+        ReferenceStorageGeometry::new(types.iter(), |application| {
+            Err(StorageGeometryError::UnresolvedExtent(application))
+        })
+        .fragmented_record_bytes_are_initialized(identity(1))
+    };
+    assert_eq!(coverage(&types), Some(true));
+    let StructuralTypeShape::Record {
+        storage: StructuralRecordStorage::Authored(extent),
+        ..
+    } = &mut types[0].shape
+    else {
+        unreachable!()
+    };
+    extent.byte_size = 2;
+    let mutable_byte_view = |types: &[StructuralTypeDeclaration]| {
+        let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let mut declarations = types.to_vec();
+        for (id, shape) in [
+            (2, StructuralTypeShape::PrimitiveScalar(byte)),
+            (
+                3,
+                StructuralTypeShape::FixedArray {
+                    element: identity(2),
+                    length: terminal_psi::ArrayExtent::Literal(2),
+                },
+            ),
+            (
+                4,
+                StructuralTypeShape::Reference {
+                    referent: identity(3),
+                    access: terminal_psi::StructuralAccess::MutableBorrow,
+                },
+            ),
+        ] {
+            declarations.push(StructuralTypeDeclaration {
+                id: identity(id),
+                identity: TerminalIdentityIndex(id.try_into().unwrap()),
+                shape,
+                ..types[0].clone()
+            });
+        }
+        ReferenceStorageGeometry::new(declarations.iter(), |app| {
+            Err(StorageGeometryError::UnresolvedExtent(app))
+        })
+        .source_compatible(identity(1), identity(4), None)
+    };
+    assert_eq!(coverage(&types), Some(false));
+    assert!(!mutable_byte_view(&types));
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields.push(field(
+        2,
+        StructuralFieldType::Atomic(scalar(8)),
+        Some(AuthoredFieldStorage::Direct { byte_offset: 1 }),
+    ));
+    assert_eq!(coverage(&types), Some(false));
+    assert!(!mutable_byte_view(&types));
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields[1].field_type = StructuralFieldType::Scalar(scalar(8));
+    assert_eq!(coverage(&types), Some(true));
+    assert!(mutable_byte_view(&types));
 }
 
 #[test]
@@ -1043,4 +1147,79 @@ fn inline_scalar_field_storage_view_admits_matching_byte_and_rejects_wider_field
     assert!(!geometry.view_source_compatible(identity(4), &path, identity(2), Some(u8_scalar)));
     assert!(!geometry.view_source_compatible(identity(4), &path, identity(2), Some(u16_scalar)));
     assert!(!geometry.view_source_compatible(identity(5), &path, identity(2), Some(i8_scalar)));
+}
+
+#[test]
+fn a_byte_view_of_a_sum_requires_initialized_bytes_in_every_case() {
+    use layout_plans::{ConventionalSumGeometry, StorageGeometry, SumDiscriminantEncoding};
+    use terminal_psi::{StructuralCaseDeclaration, StructuralSumStorage};
+    let byte = StorageGeometry {
+        byte_size: 1,
+        byte_alignment: 1,
+    };
+    let ty = identity(1);
+    let layout = ConventionalSumGeometry {
+        storage: StorageGeometry {
+            byte_size: 2,
+            byte_alignment: 1,
+        },
+        tag: byte,
+        tag_byte_offset: 0,
+        payload_byte_offset: 1,
+        common_field_offsets: vec![],
+        case_field_offsets: vec![vec![1], vec![1]],
+        case_tag_values: Some(vec![7, 42]),
+        discriminant: SumDiscriminantEncoding::Tagged,
+    };
+    let cases = (1..=2)
+        .map(|ordinal| StructuralCaseDeclaration {
+            id: semantic_vocabulary::StructuralCaseId::new(ordinal).unwrap(),
+            identity: TerminalIdentityIndex(ordinal as u32),
+            declaration_identity: Default::default(),
+            fields: vec![field(ordinal, StructuralFieldType::Scalar(scalar(8)), None)],
+        })
+        .collect::<Vec<_>>();
+    let mut types = [StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: vec![],
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        id: ty,
+        identity: TerminalIdentityIndex(1),
+        shape: StructuralTypeShape::TargetSum {
+            fields: vec![],
+            cases,
+            storage: StructuralSumStorage::Resolved(Box::new(layout)),
+        },
+    }];
+    let covers = |types: &[StructuralTypeDeclaration]| {
+        ReferenceStorageGeometry::new(types.iter(), |application| {
+            Err(StorageGeometryError::UnresolvedExtent(application))
+        })
+        .sum_bytes_are_initialized(ty)
+    };
+    assert_eq!(covers(&types), Some(true));
+    let mut atomic_case = types.clone();
+    let StructuralTypeShape::TargetSum { cases, .. } = &mut atomic_case[0].shape else {
+        unreachable!()
+    };
+    cases[1].fields[0].field_type = StructuralFieldType::Atomic(scalar(8));
+    assert_eq!(covers(&atomic_case), None);
+    let StructuralTypeShape::TargetSum {
+        cases,
+        storage: StructuralSumStorage::Resolved(layout),
+        ..
+    } = &mut types[0].shape
+    else {
+        unreachable!()
+    };
+    cases[1].fields.clear();
+    layout.case_field_offsets[1].clear();
+    assert_eq!(covers(&types), Some(false));
 }

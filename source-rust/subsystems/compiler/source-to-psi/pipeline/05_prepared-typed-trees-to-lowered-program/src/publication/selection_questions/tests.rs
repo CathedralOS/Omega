@@ -499,6 +499,7 @@ fn intrinsic_casts_keep_operand_selections_and_target_dependencies_without_a_dom
                     kind,
                     first: true,
                     after_carrier: false,
+                    slice_element: false,
                 }),
                 policy,
             ));
@@ -574,6 +575,7 @@ fn declared_cast_domains_remain_dependencies_and_incomplete_coordinates_still_re
                     kind: CastEntryKind::Add,
                     first: true,
                     after_carrier: false,
+                    slice_element: false,
                 })
             }
             4 => cast.semantic_domain_symbol = SymbolHandle::from_parts(9_999, 1),
@@ -585,6 +587,7 @@ fn declared_cast_domains_remain_dependencies_and_incomplete_coordinates_still_re
                     kind: CastEntryKind::Add,
                     first: true,
                     after_carrier: false,
+                    slice_element: false,
                 });
             }
         }

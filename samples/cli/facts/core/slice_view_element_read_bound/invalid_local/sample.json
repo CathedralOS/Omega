@@ -2,6 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "index < items.length"
+    "cannot prove operation safety",
+    "cannot prove index is within length"
   ]
 }

@@ -46,18 +46,44 @@
       (epsilon_runtime_reverse_roots rest
         (MoreEpsilonRuntimeRoots identifier value output)))))
 
-; The public write first proves this root exists. Rebuild only its prefix.
+; Rebuild a changed prefix once, in source order. Prior full groups retain
+; their original spine, so the reverse walk needs one checkpoint per eight
+; roots. Only copy_group nests calls, with a depth bounded by that width.
+(def epsilon_runtime_copy_root_group ((rows EpsilonRuntimeRoots) (count Int)
+  (following EpsilonRuntimeRoots)) EpsilonRuntimeRoots
+  (if count
+    (match rows
+      (NoEpsilonRuntimeRoots following)
+      ((MoreEpsilonRuntimeRoots id value rest)
+        (MoreEpsilonRuntimeRoots id value
+          (epsilon_runtime_copy_root_group rest (- count 1) following))))
+    following))
+
+(def epsilon_runtime_restore_root_groups ((groups EpsilonRuntimeRootCheckpoints)
+  (following EpsilonRuntimeRoots)) EpsilonRuntimeRoots
+  (match groups
+    (NoEpsilonRuntimeRootCheckpoints following)
+    ((MoreEpsilonRuntimeRootCheckpoints group prior)
+      (epsilon_runtime_restore_root_groups prior
+        (epsilon_runtime_copy_root_group group 8 following)))))
+
+; The caller already found the identifier in these immutable roots.
 (def epsilon_runtime_replace_root ((identifier Int) (value EpsilonRuntimeValue)
-  (roots EpsilonRuntimeRoots) (prefix EpsilonRuntimeRoots)) EpsilonRuntimeRoots
+  (roots EpsilonRuntimeRoots) (group EpsilonRuntimeRoots) (count Int)
+  (prior EpsilonRuntimeRootCheckpoints)) EpsilonRuntimeRoots
   (match roots
     (NoEpsilonRuntimeRoots
-      (epsilon_runtime_reverse_roots prefix NoEpsilonRuntimeRoots))
+      (epsilon_runtime_restore_root_groups prior
+        (epsilon_runtime_copy_root_group group count NoEpsilonRuntimeRoots)))
     ((MoreEpsilonRuntimeRoots current previous rest)
       (if (eq identifier current)
-        (epsilon_runtime_reverse_roots prefix
-          (MoreEpsilonRuntimeRoots current value rest))
-        (epsilon_runtime_replace_root identifier value rest
-          (MoreEpsilonRuntimeRoots current previous prefix))))))
+        (epsilon_runtime_restore_root_groups prior
+          (epsilon_runtime_copy_root_group group count
+            (MoreEpsilonRuntimeRoots current value rest)))
+        (if (eq count 7)
+          (epsilon_runtime_replace_root identifier value rest rest 0
+            (MoreEpsilonRuntimeRootCheckpoints group prior))
+          (epsilon_runtime_replace_root identifier value rest group (+ count 1) prior))))))
 
 (def epsilon_runtime_read ((place EpsilonRuntimePlace)
   (store EpsilonRuntimeStore)) EpsilonRuntimeValueLookup
@@ -80,12 +106,13 @@
         ((SomeEpsilonRuntimeValue previous)
           (match (epsilon_runtime_replace_path previous path value
             NoEpsilonRuntimeParents)
-            (NoEpsilonRuntimeValue EpsilonRuntimeStoreInternal)
-            ((SomeEpsilonRuntimeValue updated)
+            (EpsilonRuntimePathInvalid EpsilonRuntimeStoreInternal)
+            (EpsilonRuntimePathUnchanged (EpsilonRuntimeStoreUpdated store))
+            ((EpsilonRuntimePathChanged updated)
               (EpsilonRuntimeStoreUpdated
                 (EpsilonRuntimeStoreState nextIdentifier
-                  (epsilon_runtime_replace_root identifier updated roots
-                    NoEpsilonRuntimeRoots) input)))))))))
+                  (epsilon_runtime_replace_root identifier updated roots roots 0
+                    NoEpsilonRuntimeRootCheckpoints) input)))))))))
 
 (def epsilon_runtime_write ((place EpsilonRuntimePlace)
   (value EpsilonRuntimeValue) (store EpsilonRuntimeStore))

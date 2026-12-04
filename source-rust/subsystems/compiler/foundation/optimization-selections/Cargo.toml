@@ -4,6 +4,9 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[lib]
+path = "optimization_selections.rs"
+
 [dependencies]
 optimization = { path = "../../psi/artifact/optimization-selections" }
 wire = { path = "../../../../foundation/wire" }

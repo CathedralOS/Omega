@@ -1,0 +1,3 @@
+alarm_scheduler: 5-arm case dispatch over a scripted alarm sequence (set/snooze/trigger/dismiss/cancel)
+PASS: fire_count 2, alarm 7:00 inactive after the full sequence (exit 70)
+[press Enter to close]

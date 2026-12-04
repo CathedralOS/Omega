@@ -298,6 +298,7 @@ impl Program<'_> {
         let mut source = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let mut wildcard = None;
         let mut full_cases = Vec::new();
+        let owner = self.machine_symbol(id)?;
         let is_reflected = self
             .symbols
             .get(id)
@@ -326,6 +327,11 @@ impl Program<'_> {
                 }
                 let subject = self.expression(id, slots, subject, None)?;
                 let source = SourceOrigin::of(transition.source_span);
+                self.completed_operators.record_transition(
+                    owner,
+                    statement,
+                    crate::publication::selection_questions::TransitionRead::GuardAndTarget,
+                );
                 return Ok((
                     Statement::Dispatch {
                         subject,
@@ -382,26 +388,58 @@ impl Program<'_> {
                     {
                         return Err(unserved("case arm guard and pattern condition differ"));
                     }
-                    // Generated visitation candidates name callbacks for precisely
-                    // the cases that can occur. Use the same record and contracts
-                    // as the dispatch lowerer before discovering the target.
-                    if is_reflected {
-                        let coverage = reflected_coverage.get_or_insert_with(|| {
-                            terminal_semantics::inhabitation::Inhabitation::prepare(
-                                &crate::body::inhabitation::SourceContracts(&self.records),
-                            )
+                    // Skip arms whose case is proved empty by the subject's
+                    // default domain (or reflected coverage) before reading
+                    // their target; lowering emits `EliminateEmpty` for stage 06.
+                    let excluded = self.case_exclusion(id, read.result, case.case)?
+                        == crate::read::dispatch::CaseExclusion::DefaultDomain
+                        || (is_reflected && {
+                            let coverage = reflected_coverage.get_or_insert_with(|| {
+                                terminal_semantics::inhabitation::Inhabitation::prepare(
+                                    &crate::body::inhabitation::SourceContracts(&self.records),
+                                )
+                            });
+                            coverage.as_ref().is_ok_and(|coverage| {
+                                coverage.case_status(record.record(), case.case)
+                                    == terminal_semantics::inhabitation::Status::ProvedEmpty
+                            })
                         });
-                        if coverage.as_ref().is_ok_and(|coverage| {
-                            coverage.case_status(record.record(), case.case)
-                                == terminal_semantics::inhabitation::Status::ProvedEmpty
-                        }) {
-                            taken += 1;
-                            continue;
-                        }
+                    if excluded {
+                        self.completed_operators.record_transition(
+                            owner,
+                            statement,
+                            crate::publication::selection_questions::TransitionRead::Guard,
+                        );
+                        taken += 1;
+                        continue;
                     }
                     Some(case)
                 }
                 (TransitionGuardNode::Always, [], Some(_)) => None,
+                // A final domain arm with no wildcard before it closes a
+                // dispatch whose coverage typing has already established
+                // (patterns.md, "Coverage and domain tests": "Finite case
+                // coverage includes ... pure case-union domains"). Every
+                // value that reaches it lies in the domain, so it is the
+                // dispatch's default.
+                (TransitionGuardNode::When(_), [pattern], Some(known))
+                    if transition.ends_dispatch
+                        && wildcard.is_none()
+                        && !transition.has_row_guard
+                        && self.names_domain(&pattern.pattern)
+                        && !pattern.pattern.guard.is_valid()
+                        && self
+                            .typed
+                            .expression_table
+                            .match_fields(pattern.pattern.fields)
+                            .is_empty() =>
+                {
+                    let read = self.expression(id, slots, pattern.subject, None)?;
+                    if !same_computation(known, &read) {
+                        break;
+                    }
+                    None
+                }
                 (TransitionGuardNode::Always | TransitionGuardNode::When(_), _, _) => break,
             };
             if transition.continuation.is_valid() {
@@ -417,6 +455,11 @@ impl Program<'_> {
                 TransitionExit::Ordinary => self.target(id, slots, statement, result)?,
                 TransitionExit::Crash(_) => return Err(unserved("crash in a case arm")),
             };
+            self.completed_operators.record_transition(
+                owner,
+                statement,
+                crate::publication::selection_questions::TransitionRead::GuardAndTarget,
+            );
             taken += 1;
             let arm_source = SourceOrigin::of(transition.source_span);
             if let Some(earlier) =
@@ -534,16 +577,12 @@ impl Program<'_> {
                 if !evidence_arguments.is_empty() {
                     return Err(refuse_at(id, Unserved::Call("static or evidence call")));
                 }
-                // A boundary trait qualifier completes a requirement name;
-                // it is never a value supplying an implicit argument.
+                // Stage 01 names a successor only by a bare machine name. A
+                // qualified arm call is an ordinary value call and takes the
+                // expression route (`01_tokens-to-syntax-trees`,
+                // `classify_transition_target_handle`).
                 let members = typed.statement_table.name_path_members(path.members).len();
-                let qualified = members == 2
-                    && path.head_symbol == path.receiver_symbol
-                    && (self.names_requirement(path.symbol, path.receiver_symbol)
-                        || self
-                            .record_requirement_signature(id, path.receiver_symbol, path.symbol)?
-                            .is_some());
-                if !qualified && (members != 1 || path.receiver_symbol.is_valid()) {
+                if members != 1 || path.receiver_symbol.is_valid() {
                     return Err(refuse_at(id, Unserved::Call("qualified or receiver call")));
                 }
                 let arguments = typed.statement_table.expression_handles(*arguments);

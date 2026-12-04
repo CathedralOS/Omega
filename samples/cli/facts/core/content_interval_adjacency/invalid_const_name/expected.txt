@@ -1,1 +1,1 @@
-cannot prove ensures contract
+interval pieces overlap or leave an unproved gap

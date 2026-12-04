@@ -9,20 +9,20 @@ and turns the result into output and an exit status:
 | --- | --- |
 | `omega <root.omg>` (build), `--check`, `omega psi inspect` | the compiler |
 | `omega run` | the interpreter runtime |
-| `omega source parse` | the [source subsystem](../subsystems/source/lib.rs) |
+| `omega source parse` | the [source subsystem](../subsystems/source/source.rs) |
 | `omega packages install`, `omega packages update`, `omega packages audit` | the package manager |
 
-[main.rs](src/main.rs) dispatches an invocation. [Arguments](src/arguments/mod.rs) owns command spelling. [Commands](src/commands/mod.rs) presents results and sets the shell exit status.
+[main.rs](src/main.rs) dispatches an invocation. [Arguments](src/arguments/arguments.rs) owns command spelling. [Commands](src/commands/mod.rs) presents results and sets the shell exit status.
 
-For source inputs, the CLI asks the package manager to prepare the project and resolve the dependencies its Build requests. Project planning opens the Product and hands its compiler request to the source pipeline. The saved-Psi reader decodes and authorizes an existing artifact for the native or interpreter entry. [Project preparation](../subsystems/package-manager/project/mod.rs) · [Build planning](../subsystems/compiler/build/project_build.rs) · [Saved Psi](src/saved_program.rs)
+For source inputs, the CLI asks the package manager to prepare the project and resolve the dependencies its Build requests. Project planning opens the Product and hands its compiler request to the source pipeline. The saved-Psi reader decodes and authorizes an existing artifact for the native or interpreter entry. [Project preparation](../subsystems/package-manager/project/project.rs) · [Build planning](../subsystems/compiler/build/project_build.rs) · [Saved Psi](src/saved_program/saved_program.rs)
 
 | Operation | Request and result |
 | --- | --- |
-| [Project build library](src/build/mod.rs) | `omega::build::build_project` and `execute_project_build`: shared project preparation, admission, checking, and staged publication for the CLI and Rust release callers |
+| [Project build library](src/build/build.rs) | `omega::build::build_project` and `execute_project_build`: shared project preparation, admission, checking, and staged publication for the CLI and Rust release callers |
 | [Compile](src/commands/compile.rs) | CLI adapter over `omega::build` for ordered reports, timings, and saved-Psi publication |
-| [Run](src/execution/mod.rs) | Run options to interpreted Psi termination and output |
-| [Inspect](src/inspection/mod.rs) | Source and machine, or a saved artifact, to a Psi inspection report |
-| [Package operations](src/commands/packages.rs) | Package selection and policy decisions to package-manager operations |
+| [Run](src/execution/execution.rs) | Run options to interpreted Psi termination and output |
+| [Inspect](src/inspection/inspection.rs) | Source and machine, or a saved artifact, to a Psi inspection report |
+| [Package operations](src/commands/packages/packages.rs) | Package selection and policy decisions to package-manager operations |
 
 A grant in the root's `build.omg` accepts that claim or provider plan; a
 dependency's claims are accepted through `omega.lock`. There is no second
@@ -41,6 +41,14 @@ stdin and private filesystem. Build checks termination, stdout, stderr and
 declared file outcomes. Matching traps or matching incorrect output fail the
 test. A project with no selected tests reports zero comparisons.
 [Build test comparison](../../wiki/spec/build/testing.md#comparing-native-and-psi-tests)
+
+Find CLI integration tests under the behavior they exercise in [tests/](tests/).
+For example, [registered tests](tests/build/testing/) cover Build’s test groups
+and provider selection, and [Psi tests](tests/commands/psi/) cover opening, inspecting
+and running saved programs. Run a suite with `mbx test -p omega --test build_testing`
+or a standalone target with `mbx test -p omega --test named_psi_inspection`.
+The [manifest](Cargo.toml) maps each test target to its source file. Grouped
+suites use a `main.rs` that lists their test modules.
 
 For repository samples with application entry points, run
 `mbx xtask sample-gate --filter samples/cli/basics/cli_mvp`. To inspect an
@@ -158,7 +166,7 @@ Startup and dispatch live in `src/main.rs`; typed invocations are parsed in
 
 ```text
 omega --check [<root.omg>]
-omega [--check] [--offline] [--timings]
+omega [--check] [--offline] [--timings] [--timings-tsv]
       [--report-file <path>]
       [--build-input <path>]... [--optional-build-input <path>]...
       [--build-dir <dir>] [--target <name>]... [--disable-optimization <ExactName>]... <root.omg>
@@ -223,9 +231,12 @@ native images. Streams are forwarded afterwards, not live.
 Compilation emits requested products and diagnostics, not debug dumps.
 `--timings` prints the command timeline and total elapsed time to stderr.
 For source builds it also prints the measured Product stages with their input
-and output forms. Each phase row sums its recorded durations and gives the
-number of measurements in `[n=…]`. Nested phases and parallel workers can
-cover the same elapsed interval. Use the command timeline for wall time.
+and output forms, boundary work counts, and throughput rates. Each phase row
+sums its recorded durations and gives the number of measurements in `[n=…]`.
+`--timings-tsv` prints the same measured phases as tab-separated values to
+stderr starting with a `# omega-timings-tsv/1` header row. Nested phases and
+parallel workers can cover the same elapsed interval. Use the command timeline
+for wall time.
 `--report-file <path>` writes the compile report (product, target, summary and
 publication lines) to a plain-text file. For a native publication, it includes
 the launchable executable path, the program’s process-exit capability and the
@@ -238,7 +249,7 @@ the
 `omega --version` reports the compiler version, source commit (when the
 packager supplies it) and Rust host target. Release bundles carry their
 library beside the executable; Cargo development builds fall back to the
-checkout. See [release packaging](../../_recycling/tools/release/README.md#build-a-relocatable-bundle)
+checkout. See [release packaging](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tools/release/README.md#build-a-relocatable-bundle)
 for installation layout, explicit library selection and relocation tests.
 
 `omega psi inspect --artifact <file>` reads an existing portable Psi artifact

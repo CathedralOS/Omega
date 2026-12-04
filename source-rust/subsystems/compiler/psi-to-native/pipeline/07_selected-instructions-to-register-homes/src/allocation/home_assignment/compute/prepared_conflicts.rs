@@ -57,43 +57,46 @@ impl DomainPair {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct PreparedNeighbor {
-    neighbor: [u8; 4],
-    relations: u8,
-}
+const REV_MASK: [u8; 8] = [0, 1, 4, 5, 2, 3, 6, 7];
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct PreparedNeighbor(u32);
 
 const _: () = {
-    assert!(std::mem::size_of::<PreparedNeighbor>() == 5);
-    assert!(std::mem::align_of::<PreparedNeighbor>() == 1);
+    assert!(std::mem::size_of::<PreparedNeighbor>() == 4);
+    assert!(std::mem::align_of::<PreparedNeighbor>() == 4);
 };
 
 impl PreparedNeighbor {
     #[inline]
     fn new(neighbor: u32, pair: DomainPair) -> Self {
-        Self {
-            neighbor: neighbor.to_le_bytes(),
-            relations: pair.to_mask(),
-        }
+        debug_assert!(neighbor < (1 << 29));
+        Self((neighbor << 3) | u32::from(pair.to_mask()))
     }
 
     #[inline]
     fn neighbor(self) -> u32 {
-        u32::from_le_bytes(self.neighbor)
+        self.0 >> 3
+    }
+
+    #[inline]
+    fn rev_relations_mask(self) -> u8 {
+        REV_MASK[(self.0 & 7) as usize]
     }
 
     #[inline]
     fn pair(self) -> DomainPair {
+        let relations = (self.0 & 7) as u8;
         DomainPair {
-            interferes: (self.relations & MASK_INTERFERES) != 0,
-            left_defines: (self.relations & MASK_LEFT_DEFINES) != 0,
-            right_defines: (self.relations & MASK_RIGHT_DEFINES) != 0,
+            interferes: (relations & MASK_INTERFERES) != 0,
+            left_defines: (relations & MASK_LEFT_DEFINES) != 0,
+            right_defines: (relations & MASK_RIGHT_DEFINES) != 0,
         }
     }
 
     #[inline]
     fn merge(&mut self, other: Self) {
-        self.relations |= other.relations;
+        self.0 |= other.0 & 7;
     }
 }
 
@@ -114,6 +117,10 @@ impl PreparedConflicts {
                 .map(|d| d as usize)
         };
         let domain_count = domains.len();
+        assert!(
+            domain_count < (1 << 29),
+            "domain count exceeds 29-bit packed neighbor index"
+        );
         let mut counts = vec![0u32; domain_count];
         for interference in &ranges.interference {
             if let (Some(left), Some(right)) =
@@ -238,7 +245,7 @@ impl PreparedConflicts {
                     continue;
                 }
                 if len <= 32 {
-                    row.sort_unstable_by_key(|entry| entry.neighbor());
+                    row.sort_unstable();
                     let mut kept = 0usize;
                     for idx in 1..len {
                         if row[kept].neighbor() == row[idx].neighbor() {
@@ -280,7 +287,7 @@ impl PreparedConflicts {
                         domain_offset[row[idx].neighbor() as usize] = u32::MAX;
                     }
                     if !monotonic {
-                        row[..unique].sort_unstable_by_key(|entry| entry.neighbor());
+                        row[..unique].sort_unstable();
                     }
                     if write_pos != start {
                         entries.copy_within(start..start + unique, write_pos);
@@ -379,12 +386,16 @@ impl PreparedConflicts {
             }
         }
         let mut physical_counts = vec![0u16; view_count];
-        let mut physical_matrix = vec![0u8; view_count * view_count];
         let use_conflict_masks = all_domains_under_128
             && used_views
                 .iter()
                 .enumerate()
                 .all(|(idx, &used)| !used || idx < 128);
+        let mut physical_matrix = if use_conflict_masks {
+            Vec::new()
+        } else {
+            vec![0u8; view_count * view_count]
+        };
         let mut conflict_masks = if use_conflict_masks {
             vec![[0u128; 8]; view_count.min(128)]
         } else {
@@ -402,7 +413,6 @@ impl PreparedConflicts {
             if mask == 0 {
                 return false;
             }
-            physical_matrix[left_idx * view_count + right_idx] = mask;
             if use_conflict_masks {
                 let bit = 1u128 << left_idx;
                 let right_masks = &mut conflict_masks[right_idx];
@@ -411,6 +421,8 @@ impl PreparedConflicts {
                         right_masks[pm as usize] |= bit;
                     }
                 }
+            } else {
+                physical_matrix[left_idx * view_count + right_idx] = mask;
             }
             true
         };
@@ -433,21 +445,57 @@ impl PreparedConflicts {
                 view_masks[idx] = (u_mask, w_mask, u_mask | w_mask);
                 active_indices.push(idx);
             }
-            for &left_idx in &active_indices {
-                let (left_u, left_w, left_all) = view_masks[left_idx];
-                let mut count = 0u16;
-                for &right_idx in &active_indices {
-                    let (right_u, right_w, right_all) = view_masks[right_idx];
-                    let pair = DomainPair {
-                        interferes: (left_all & right_all) != 0,
-                        left_defines: (left_w & right_u) != 0,
-                        right_defines: (right_w & left_u) != 0,
-                    };
-                    if record_pair(left_idx, right_idx, pair.to_mask()) {
-                        count += 1;
+            if use_conflict_masks {
+                for &left_idx in &active_indices {
+                    let (left_u, left_w, left_all) = view_masks[left_idx];
+                    let left_bit = 1u128 << left_idx;
+                    let mut count = 0u16;
+                    for &right_idx in &active_indices {
+                        let (right_u, right_w, right_all) = view_masks[right_idx];
+                        let interferes = (left_all & right_all) != 0;
+                        let left_defines = (left_w & right_u) != 0;
+                        let right_defines = (right_w & left_u) != 0;
+                        if interferes || left_defines || right_defines {
+                            let right_masks = &mut conflict_masks[right_idx];
+                            if interferes {
+                                right_masks[1] |= left_bit;
+                            }
+                            if left_defines {
+                                right_masks[2] |= left_bit;
+                            }
+                            if right_defines {
+                                right_masks[4] |= left_bit;
+                            }
+                            count += 1;
+                        }
                     }
+                    physical_counts[left_idx] = count;
                 }
-                physical_counts[left_idx] = count;
+                for &right_idx in &active_indices {
+                    let m = &mut conflict_masks[right_idx];
+                    let (m1, m2, m4) = (m[1], m[2], m[4]);
+                    m[3] = m1 | m2;
+                    m[5] = m1 | m4;
+                    m[6] = m2 | m4;
+                    m[7] = m1 | m2 | m4;
+                }
+            } else {
+                for &left_idx in &active_indices {
+                    let (left_u, left_w, left_all) = view_masks[left_idx];
+                    let mut count = 0u16;
+                    for &right_idx in &active_indices {
+                        let (right_u, right_w, right_all) = view_masks[right_idx];
+                        let pair = DomainPair {
+                            interferes: (left_all & right_all) != 0,
+                            left_defines: (left_w & right_u) != 0,
+                            right_defines: (right_w & left_u) != 0,
+                        };
+                        if record_pair(left_idx, right_idx, pair.to_mask()) {
+                            count += 1;
+                        }
+                    }
+                    physical_counts[left_idx] = count;
+                }
             }
         } else {
             for left in &model.views {
@@ -567,6 +615,11 @@ impl PreparedConflicts {
     }
 
     #[inline]
+    pub(crate) fn conflict_masks_for_view(&self, other_view: RegisterViewId) -> &[u128; 8] {
+        &self.conflict_masks[usize::from(other_view.0)]
+    }
+
+    #[inline]
     fn row(&self, domain: usize) -> &[PreparedNeighbor] {
         let start = self.offsets[domain] as usize;
         let end = self.offsets[domain + 1] as usize;
@@ -589,6 +642,16 @@ impl PreparedConflicts {
         self.row(domain)
             .iter()
             .map(|entry| (entry.neighbor() as usize, entry.pair()))
+    }
+
+    #[inline]
+    pub(crate) fn get_constrained_neighbors_with_rev_mask(
+        &self,
+        domain: usize,
+    ) -> impl Iterator<Item = (usize, u8)> + '_ {
+        self.row(domain)
+            .iter()
+            .map(|entry| (entry.neighbor() as usize, entry.rev_relations_mask()))
     }
 
     #[inline]

@@ -1,0 +1,371 @@
+//! A local stable field transfers custody from the schema occurrence aliased by
+//! a placed view. External reads return snapshots and do not vacate the lender.
+use super::*;
+use terminal_psi::{OperationKind, TerminalAccessorKind as Kind};
+
+#[derive(Clone, Copy)]
+pub(super) struct StableAccessor {
+    pub(super) kind: Kind,
+    pub(super) carrier: StructuralTypeId,
+    pub(super) schema: StructuralTypeId,
+    pub(super) field: terminal_psi::TerminalIdentityIndex,
+}
+
+pub(super) fn stable_accessor(
+    module: &terminal_psi::TerminalModule,
+    operation: &OperationKind,
+) -> Option<StableAccessor> {
+    let OperationKind::BoundaryCall { boundary, .. } = operation else {
+        return None;
+    };
+    for plan in &module.access.access_view_plans {
+        for field in &plan.fields {
+            let Some(operation) = field.operations.iter().find(|op| op.boundary == *boundary)
+            else {
+                continue;
+            };
+            let entry = plan
+                .placement
+                .access()
+                .plan()
+                .entries()
+                .get(field.access_slot as usize)?;
+            if matches!(
+                entry.access(),
+                access_vocabulary::FieldAccess::Stable { .. }
+                    | access_vocabulary::FieldAccess::Region {
+                        observation: access_vocabulary::ObservationModel::Stable,
+                        ..
+                    }
+            ) {
+                return Some(StableAccessor {
+                    kind: operation.kind,
+                    schema: plan.schema,
+                    carrier: plan.carrier,
+                    field: field.schema_field,
+                });
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn needs_custody(
+    module: &terminal_psi::TerminalModule,
+    operation: &terminal_psi::Operation,
+) -> bool {
+    stable_accessor(module, &operation.kind).is_some_and(|accessor| {
+        matches!(accessor.kind, Kind::Take | Kind::Swap)
+            || operation.result.as_structural().is_some()
+            || terminal_psi::call_structural_arguments(&operation.kind).len() > 1
+    })
+}
+
+impl Analysis<'_> {
+    /// Returns false when the operation is an ordinary scalar access on
+    /// proven resident storage and must retain the ordinary call checks.
+    pub(super) fn placed_operation(
+        &mut self,
+        state: &mut State,
+        operation: &terminal_psi::Operation,
+        accessor: StableAccessor,
+        settled: bool,
+    ) -> Result<bool, Error> {
+        let site = Site::Operation(operation.id);
+        let (receiver, replacements) = terminal_psi::call_structural_arguments(&operation.kind)
+            .split_first()
+            .ok_or(Error::malformed(
+                "stable accessor requires its generated receiver",
+            ))?;
+        let mutates = accessor.kind != Kind::Read;
+        if mutates {
+            let declared = self
+                .root(receiver.place)?
+                .map(|root| root.structural_type)
+                .ok_or(Error::malformed(
+                    "stable field transfer has no typed receiver",
+                ))?;
+            if receiver.access != StructuralAccess::MutableBorrow
+                || receiver.path.iter().enumerate().any(|(at, segment)| {
+                    *segment == StructuralPathSegment::Referent
+                        && !crate::runtime_structural_path_tip(
+                            self.types.iter(),
+                            declared,
+                            &receiver.path[..at],
+                        )
+                        .is_some_and(|ty| {
+                            matches!(
+                                ty.shape,
+                                StructuralTypeShape::Reference {
+                                    access: StructuralAccess::MutableBorrow,
+                                    ..
+                                }
+                            )
+                        })
+                })
+            {
+                return Err(Error::malformed(
+                    "stable field transfer needs an exclusive accessor",
+                ));
+            }
+        }
+        let (place, path) =
+            match self.backings(state, receiver.place, &receiver.path, site, None)? {
+                WindowBacking::Exact(target) => target,
+                WindowBacking::Resident(Some(target)) => {
+                    self.resident_operation(
+                        state,
+                        operation,
+                        accessor,
+                        replacements,
+                        target,
+                        settled,
+                    )?;
+                    return Ok(true);
+                }
+                WindowBacking::Resident(None)
+                    if state.residents.is_empty()
+                        && matches!(accessor.kind, Kind::Read | Kind::Write)
+                        && replacements.is_empty()
+                        && operation.result.as_structural().is_none() =>
+                {
+                    // A resident scalar operation cannot open or fill a local
+                    // vacancy. Preserve its ordinary call fence and argument uses.
+                    let fenced = self.fenced(state, fences::operation(&operation.kind), site)?;
+                    self.unavailable.extend(fenced);
+                    return Ok(false);
+                }
+                WindowBacking::Resident(None) | WindowBacking::Alternatives(_) => {
+                    return Err(Error::unsupported(
+                        "a stable field transfer has no exact live backing correspondence",
+                    ));
+                }
+            };
+        for replacement in replacements {
+            self.restore_reference_leaves(state, replacement.place, &replacement.path, site)?;
+            self.argument(state, replacement, site, true)?;
+        }
+        let root = self.root(place)?.ok_or(Error::unsupported(
+            "stable field transfer has no tracked lender",
+        ))?;
+        if mutates && !root.owned && !root.exclusive {
+            return Err(Error::unsupported(
+                "stable field transfer has no exclusive lender",
+            ));
+        }
+        let incoming = root.parameter && root.exclusive;
+        let root_type = root.structural_type;
+        let field_position = path
+            .iter()
+            .enumerate()
+            .find_map(|(index, segment)| {
+                (*segment == StructuralPathSegment::Field(accessor.field)
+                    && crate::runtime_structural_path_tip(
+                        self.types.iter(),
+                        root_type,
+                        &path[..index],
+                    )
+                    .is_some_and(|ty| ty.id == accessor.schema || ty.id == accessor.carrier)
+                    && path[index + 1..].iter().all(|step| {
+                        matches!(
+                            step,
+                            StructuralPathSegment::FixedIndex(_)
+                                | StructuralPathSegment::RuntimeIndex { .. }
+                        )
+                    }))
+                .then_some(index)
+            })
+            .ok_or(Error::unsupported(
+                "stable field transfer lost its declared schema or field",
+            ))?;
+        let value = crate::runtime_structural_path_tip(
+            self.types.iter(),
+            accessor.schema,
+            &path[field_position..],
+        );
+        let selected = self.affine_path(place, &path)?;
+        match accessor.kind {
+            Kind::Read => {
+                if value.is_some_and(|value| !value.is_copyable()) {
+                    return Err(Error::malformed(
+                        "stable read cannot copy the resident field",
+                    ));
+                }
+                self.read(state, place, &selected, site)?;
+            }
+            Kind::Take | Kind::Swap => {
+                // A transfer has to supply the resident value's claims now.
+                // A reachable arrival without that value already refutes the
+                // transfer; meeting more arrivals can only shrink availability.
+                if let Some(reason) = self.unavailable_at(state, place, &selected)? {
+                    return Err(Error::Unavailable(Unavailable {
+                        site,
+                        place,
+                        reason,
+                    }));
+                }
+                if accessor.kind == Kind::Take {
+                    if !self.nominal_ancestors_partitioned(state, place, &selected)? {
+                        return Err(Error::unsupported(
+                            "stable take crosses an intact nominal wrapper",
+                        ));
+                    }
+                    self.vacate_contents(state, place, &selected)?;
+                }
+            }
+            Kind::Write => {
+                let block = self.position.map(|(block, _)| block);
+                let Some(region) = &mut state.regions[index(place.get())?] else {
+                    self.read(state, place, &selected, site)?;
+                    return Ok(true);
+                };
+                let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+                if !region.base || region.contains_partition_with(&selected, &mut rel) {
+                    return Err(Error::unsupported(
+                        "stable write cannot reconstruct an ended owner",
+                    ));
+                }
+                match classify_store(self.types, root_type, region, &selected, &mut rel)? {
+                    StoreTarget::Occupied
+                        if settled
+                            && value.is_some_and(|value| {
+                                value.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                            }) =>
+                    {
+                        return Err(Error::LinearReplacement(operation.id));
+                    }
+                    StoreTarget::Occupied
+                        if settled
+                            && value.is_some_and(|value| {
+                                !crate::discardable_store_value(
+                                    self.types.iter(),
+                                    value.id,
+                                    value.multiplicity,
+                                    value.owns_linear_claim,
+                                )
+                            }) =>
+                    {
+                        return Err(Error::unsupported(
+                            "stable write displaces a nondiscardable value; use swap",
+                        ));
+                    }
+                    StoreTarget::Occupied => (),
+                    StoreTarget::Vacant => region.set_with(&selected, true, &mut rel),
+                    StoreTarget::AmbiguousIndex if settled => self.unavailable.push(Unavailable {
+                        site,
+                        place,
+                        reason: UnavailableReason::AmbiguousIndexStore,
+                    }),
+                    StoreTarget::Partial if settled => {
+                        return Err(Error::unsupported(
+                            "stable write targets a partially moved value",
+                        ));
+                    }
+                    StoreTarget::AmbiguousIndex | StoreTarget::Partial => (),
+                }
+            }
+        }
+        if let Some(flow) = &mut self.claim_flow {
+            flow.placed(
+                &mut state.claims,
+                operation,
+                accessor.kind,
+                claims::FieldCustody::Local {
+                    resident: &StructuralArgument {
+                        place,
+                        path,
+                        access: StructuralAccess::Owned,
+                    },
+                    incoming,
+                },
+                settled,
+            )?;
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BoundaryMachineId, ScalarType, ValueId};
+    use terminal_psi::{Operation, OperationResult, StructuralFieldType, TerminalIdentityIndex};
+
+    #[test]
+    fn stable_take_and_refill_change_only_the_selected_occurrence_field() {
+        let mut types = super::super::tests::reconvergence_types();
+        let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+            unreachable!()
+        };
+        for field in fields {
+            field.field_type = StructuralFieldType::Scalar(ScalarType::Boolean);
+        }
+        let place = PlaceId::new(1).unwrap();
+        let mut state = State {
+            regions: vec![Some(Region::new(true))],
+            active: vec![place],
+            claims: Default::default(),
+            residents: Default::default(),
+        };
+        let mut check = super::super::tests::owned_analysis(&types);
+        let mut apply = |state: &mut State, kind, field, address| {
+            let receiver = StructuralArgument {
+                place,
+                access: address,
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(field))],
+            };
+            let result = if kind == Kind::Write {
+                OperationResult::Unit
+            } else {
+                OperationResult::Scalar(terminal_psi::ValueDeclaration {
+                    id: ValueId::new(2).unwrap(),
+                    scalar_type: ScalarType::Boolean,
+                    qualifications: Default::default(),
+                })
+            };
+            let operation = Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                result,
+                OperationKind::BoundaryCall {
+                    boundary: BoundaryMachineId::new(1).unwrap(),
+                    arguments: if matches!(kind, Kind::Write | Kind::Swap) {
+                        vec![ValueId::new(1).unwrap()]
+                    } else {
+                        vec![]
+                    },
+                    structural_arguments: vec![receiver],
+                    completion_receipts: vec![],
+                    requirement_obligations: vec![],
+                },
+            );
+            let accessor = StableAccessor {
+                kind,
+                carrier: types[0].id,
+                schema: types[0].id,
+                field: TerminalIdentityIndex(field),
+            };
+            check.placed_operation(state, &operation, accessor, true)
+        };
+        let exclusive = StructuralAccess::MutableBorrow;
+        apply(&mut state, Kind::Take, 1, exclusive).unwrap();
+        assert!(!state.regions[0].as_ref().unwrap().available(&[]));
+        apply(&mut state, Kind::Swap, 2, exclusive).unwrap();
+        assert!(matches!(
+            apply(&mut state, Kind::Take, 1, exclusive),
+            Err(Error::Unavailable(Unavailable {
+                reason: UnavailableReason::Use,
+                ..
+            }))
+        ));
+        assert!(matches!(
+            apply(&mut state, Kind::Swap, 1, exclusive),
+            Err(Error::Unavailable(Unavailable {
+                reason: UnavailableReason::Use,
+                ..
+            }))
+        ));
+        apply(&mut state, Kind::Write, 1, exclusive).unwrap();
+        assert!(state.regions[0].as_ref().unwrap().available(&[]));
+        assert!(apply(&mut state, Kind::Take, 1, StructuralAccess::SharedBorrow).is_err());
+    }
+}

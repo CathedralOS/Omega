@@ -1,0 +1,211 @@
+//! `reflect::inspect_record_fields<Record, callback>(@mutable context)` runs the
+//! callback once per field of `Record`, in declared order.
+//! Typed preparation writes those calls after checking the callback against
+//! the binder the library publishes; a callback that adds a precondition on
+//! its inputs is refused even when every generated call would meet it.
+
+#[path = "../../support/project.rs"]
+mod project;
+#[path = "../../support/mod.rs"]
+mod support;
+
+use std::path::Path;
+
+fn fixture(name: &str) -> std::path::PathBuf {
+    support::repository_root().join(name)
+}
+
+fn invoke(route: &[&str], name: &str) -> (bool, String) {
+    let (status, report) = run_project(route, &fixture(name));
+    (status == Some(0), report)
+}
+
+fn run_project(route: &[&str], project: &Path) -> (Option<i32>, String) {
+    let output = project::observe(project, &[route, &["build.omg"][..]].concat());
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let _ = std::fs::remove_dir_all(project.join("build"));
+    let _ = std::fs::remove_file(project.join("omega.lock"));
+    (output.status.code(), report)
+}
+
+#[test]
+fn runtime_visitors_preserve_field_order_and_mutate_the_actual_fields() {
+    for fact in ["typed_reflection", "typed_reflection_mutation"] {
+        let project = support::repository_root()
+            .join("samples/cli/facts/extended")
+            .join(fact)
+            .join("local");
+        for command in ["run", "build"] {
+            let (status, report) = run_project(&[command], &project);
+            assert_eq!(status, Some(0), "{fact}: {report}");
+        }
+    }
+}
+
+#[test]
+fn runtime_visitors_reject_callbacks_that_exclude_an_actual_field_type() {
+    for fact in ["typed_reflection", "typed_reflection_mutation"] {
+        let project = support::repository_root()
+            .join("samples/cli/facts/extended")
+            .join(fact)
+            .join("invalid_local");
+        let (status, report) = run_project(&["--check"], &project);
+        assert_ne!(status, Some(0), "{fact}: {report}");
+        assert!(
+            report.contains("the type arguments of this application do not meet its requirement"),
+            "{fact}: {report}"
+        );
+    }
+}
+
+#[test]
+fn field_collections_match_direct_selectors_and_report_absence() {
+    let path = "source-rust/application/tests/fixtures/reflection/run/field_enumeration";
+    for command in ["run", "build"] {
+        let (success, report) = invoke(&[command], path);
+        assert!(success, "{report}");
+    }
+}
+
+#[test]
+fn enumerating_fields_requires_a_type_operand() {
+    let build = include_str!("../../fixtures/reflection/run/field_enumeration/build.omg");
+    let main = include_str!("../../fixtures/reflection/run/field_enumeration/main.omg")
+        .replace("::fields(u32)", "::fields(17u32)");
+    let project = project::stage(
+        "field-operand",
+        &[("build.omg", build), ("main.omg", &main)],
+    );
+    let (status, report) = run_project(&["--check"], project.path());
+    assert_ne!(status, Some(0), "{report}");
+    assert!(report.contains("requires its selected type"), "{report}");
+}
+
+#[test]
+fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
+    let build = include_str!("../../fixtures/reflection/run/field_enumeration/build.omg");
+    let fixture = include_str!("../../fixtures/reflection/run/field_enumeration/main.omg");
+    let schema = "schema::<Ledger<Balance>>()";
+    let field = "field(Ledger::<Balance>::balance)";
+    let case = "case_of(|option|::Optional::<Payload>::Some)";
+    for (original, replacement, expected) in [
+        (
+            case,
+            "case_of(|option|::Optional::<Payload>::None {})",
+            "requires an uninvoked path",
+        ),
+        (
+            case,
+            "case_of(|option|::Optional::<Payload>::Some::value)",
+            "requires its exact resolved case declaration",
+        ),
+        (
+            case,
+            "case_of(|extent|::ExtentSlot::Live)",
+            "not public to a foreign package",
+        ),
+        (
+            schema,
+            "schema::<@Balance>()",
+            "does not have its selected scalar carrier",
+        ),
+        (
+            schema,
+            "schema::<|extent|::ExtentSlot>()",
+            "not public to a foreign package",
+        ),
+        (
+            field,
+            "field(|extent|::ExtentSlot::Live::extent)",
+            "not public to a foreign package",
+        ),
+        (
+            field,
+            "field(Ledger::<Balance>::missing)",
+            "lost its selected declaration",
+        ),
+    ] {
+        let main = format!(
+            "use {{omega}}/language/core/vec.omg;\nuse {{omega}}/language/core/extent.omg;\n{}",
+            fixture.replace(original, replacement),
+        );
+        let project = project::stage(
+            "reflection-author",
+            &[("build.omg", build), ("main.omg", &main)],
+        );
+        let (status, report) = run_project(&["--check"], project.path());
+        assert_ne!(status, Some(0), "{replacement}: {report}");
+        assert!(report.contains(expected), "{replacement}: {report}");
+    }
+}
+
+#[test]
+fn inspecting_a_record_calls_the_callback_once_per_field_when_interpreted_and_built() {
+    for command in ["run", "build"] {
+        let (success, report) = invoke(
+            &[command],
+            "source-rust/application/tests/fixtures/reflection/run/inspect_record_fields",
+        );
+        assert!(success, "{report}");
+    }
+}
+
+#[test]
+fn a_callback_with_a_precondition_the_binder_does_not_publish_is_refused() {
+    let name = "source-rust/application/tests/fixtures/reflection/fail/inspect_record_fields_input_precondition";
+    let expected = std::fs::read_to_string(fixture(name).join("expected.txt")).unwrap();
+    let (success, report) = invoke(&["--check"], name);
+    assert!(!success, "{report}");
+    assert!(report.contains(expected.trim()), "{report}");
+    assert!(report.contains("main.omg:21:5"), "{report}");
+}
+
+#[test]
+fn a_parameter_description_retains_a_non_first_formal_when_interpreted_and_built() {
+    for command in ["run", "build"] {
+        let (success, report) = invoke(
+            &[command],
+            "tests/fixtures/reflection/run/parameter_description",
+        );
+        assert!(success, "{report}");
+    }
+}
+
+#[test]
+fn an_address_field_cannot_substitute_for_a_parameter_declaration() {
+    let name = "tests/fixtures/reflection/fail/parameter_description_wrong_kind";
+    let expected = std::fs::read_to_string(fixture(name).join("expected.txt")).unwrap();
+    let (success, report) = invoke(&["--check"], name);
+    assert!(!success, "{report}");
+    assert!(report.contains(expected.trim()), "{report}");
+}
+
+#[test]
+fn runtime_visitors_preserve_the_contexts_borrowed_storage() {
+    for command in ["run", "build"] {
+        let (success, report) = invoke(
+            &[command],
+            "source-rust/application/tests/fixtures/reflection/run/borrowed_context",
+        );
+        assert!(success, "{report}");
+    }
+}
+
+#[test]
+fn the_wire_program_round_trips_thirteen_bytes_and_every_field() {
+    let project = support::repository_root().join("samples/cli/systems/wire_protocol");
+    for command in ["run", "build"] {
+        let (status, report) = run_project(&[command], &project);
+        assert_eq!(status, Some(70), "{report}");
+        assert!(
+            report.lines().any(
+                |line| line == "PASS: 13 bytes round-tripped with every field intact (exit 70)"
+            ),
+            "{report}"
+        );
+    }
+}

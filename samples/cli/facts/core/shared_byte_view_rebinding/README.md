@@ -44,3 +44,11 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Local view rebinding
+
+The samples still assign to a `mutable` parameter. The migration moves that
+binding into the body as `mutable cursor: @[u8] = selected`, then assigns
+`replacement` to `cursor`. The local can read either input on their common
+lifetime. The negative twin still needs mutable access to write the bytes.
+[Carried-loan transport](../../../../../wiki/spec/language/lifetimes.md#carried-loan-transport) · [Owned local mutability](../../../../../wiki/spec/language/ownership.md#owned-local-mutability)

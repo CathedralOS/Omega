@@ -12,7 +12,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("digital_root: collapse 12345 by repeated digit sums (15, then 6)");
 
     transition {
@@ -20,7 +20,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // Outer loop: stop once the value is a single digit, else sum its digits.
-    machine collapse(value: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine collapse(value: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
         transition value < 10 {
             true -> blocks? done(value),
             _ -> blocks? digits(value, 0 as + |numeric_policy|::Wrapping)
@@ -28,14 +28,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // Inner loop: peel off decimal digits, adding each to the running sum.
-    machine digits(value: i32 in |numeric_policy|::Wrapping, sum: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine digits(value: i32 in |numeric_policy|::Wrapping, sum: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
         transition value == 0 {
             true -> blocks? collapse(sum),
             _ -> blocks? add_digit(value, sum)
         }
     }
 
-    machine add_digit(value: i32 in |numeric_policy|::Wrapping, sum: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine add_digit(value: i32 in |numeric_policy|::Wrapping, sum: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
         let next_sum: i32 in |numeric_policy|::Wrapping = sum + value % 10;
         let remaining: i32 in |numeric_policy|::Wrapping = value / 10;
         transition {
@@ -43,7 +43,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine done(result: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine done(result: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
         |console|::Console::write_line("result: the digital root, 6 for 12345 (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -53,7 +53,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

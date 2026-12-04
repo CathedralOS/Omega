@@ -257,12 +257,13 @@ fn successive_windows_from_one_site_keep_their_source_without_claiming_an_offset
         Some(vec![terminal_psi::ReferenceOriginProjection::Element])
     );
     assert!(selected.captured_address_path().is_err());
-    assert!(
+    // Stripped of its coordinates the window still lies in its descriptor.
+    assert_eq!(
         recurring
             .clone()
             .without_runtime_coordinates()
-            .validate_captured_storage_address(|_| true)
-            .is_err()
+            .validate_captured_storage_address(|_| true),
+        Ok(None)
     );
     assert!(
         window
@@ -504,4 +505,49 @@ fn without_runtime_coordinates_in_type_enforces_window_and_dynamic_slice_bounds(
     );
     assert!(!dynamic_start.exact);
     assert!(dynamic_start.captured_address_path().is_err());
+}
+
+/// byte_views.md: "unresolved callee-local range coordinates retain the
+/// whole enclosing backing conservatively and never become caller scalar
+/// IDs". A returned window is a complete storage family inside the storage
+/// named before it, whether or not its bounds were constants at its
+/// producer, and it is never one exact path. An erased element selector
+/// stays refused.
+#[test]
+fn a_returned_window_is_a_complete_family_within_its_enclosing_backing() {
+    let labels = StructuralPathSegment::Field(TerminalIdentityIndex(7));
+    let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+    let (start, end) = (ValueId::new(1).unwrap(), ValueId::new(2).unwrap());
+    let window = Projection::new(std::slice::from_ref(&labels)).with_window(start, end, at);
+    for returned in [
+        window.clone().without_runtime_coordinates(),
+        window.clone().without_runtime_coordinates_with(
+            |value| Some(if value == start { 2 } else { 4 }),
+            |_| true,
+        ),
+    ] {
+        assert_eq!(
+            returned.validate_captured_storage_address(|_| false),
+            Ok(None)
+        );
+        assert!(returned.captured_address_path().is_err());
+        assert_eq!(returned.captured_storage_path(), None);
+        assert_eq!(
+            returned.captured_window_carrier_path(),
+            Some((vec![labels.clone()], 1))
+        );
+        assert_eq!(returned.path.as_slice(), std::slice::from_ref(&labels));
+        assert!(!returned.exact);
+        assert!(returned.captured_window_input_path(|_| true).is_none());
+    }
+
+    let selector = StructuralPathSegment::RuntimeIndex {
+        index: ValueId::new(3).unwrap(),
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    };
+    let element = Projection::new(&[labels, selector]).without_runtime_coordinates();
+    assert_eq!(
+        element.validate_captured_storage_address(|_| true),
+        Err("captured storage address has an erased element selector")
+    );
 }

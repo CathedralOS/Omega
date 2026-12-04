@@ -14,7 +14,7 @@ machine store(target: @mutable Cell, value: i64) -> bool requires value == 41 {
 
 machine consume<'storage>(loan: Loan<'storage>, value: i64) -> bool requires value == 41 {
     transition loan {
-        Loan::Active { target } -> (store(@mutable target, value)),
+        Loan::Active { target } -> (store(target, value)),
         Loan::Empty -> false
     }
 }

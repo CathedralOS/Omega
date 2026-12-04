@@ -55,7 +55,7 @@ ArmBitwiseAndTarget satisfies SelectedBitwiseAndTarget {
     }
 }
 
-machine probe() -> i64 {
+machine probe() -> i64 crashes? Trap {
     SelectedBitwiseAndTarget::bitwise_and_target(116i64)
 }
 

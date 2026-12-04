@@ -10,5 +10,5 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedComputation, |app|::X86Computation>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedComputation, |app|::ArmComputation>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedComputation, |app|::ArmComputation>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedComputation, |app|::ArmComputation>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedComputation, |app|::X86Computation>(builder, macos_x86_64);
 }

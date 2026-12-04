@@ -49,6 +49,12 @@ impl TerminalExecution<'_> {
             referent.structural_type,
             observed.byte_offset,
             byte_length,
+            &mut |owner, path| {
+                let mut home = StructuralRuntimePlace::from(referent);
+                home.path.extend_from_slice(path);
+                let selected = self.case_at(&home)?;
+                (selected.structural_type == owner).then_some(selected.case)
+            },
         )
         .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
             "aggregate scalar window contains padding or noncontiguous storage",
@@ -56,15 +62,33 @@ impl TerminalExecution<'_> {
         let mut fragments = Vec::with_capacity(geometry.len());
         let mut shared = false;
         for fragment in geometry {
-            let canonical = backing_scalar_path(&types, referent.structural_type, &fragment.path)
-                .ok_or(malformed())?;
-            let (storage, actual, shared_view) = self.original_view_primitive_access(
-                referent,
-                home,
-                &canonical,
-                fragment.scalar.logical_scalar,
-                writing,
-            )?;
+            let (storage, actual, shared_view) = if let Some((owner, index)) = fragment.tag_byte {
+                if writing {
+                    return Err(malformed());
+                }
+                let mut home = StructuralRuntimePlace::from(referent);
+                home.path.extend_from_slice(&fragment.path);
+                (
+                    PrimitiveStorage::canonical(PrimitiveStorageEndpoint::CaseTagByte {
+                        home,
+                        owner,
+                        index,
+                    }),
+                    fragment.scalar.logical_scalar,
+                    true,
+                )
+            } else {
+                let canonical =
+                    backing_scalar_path(&types, referent.structural_type, &fragment.path)
+                        .ok_or(malformed())?;
+                self.original_view_primitive_access(
+                    referent,
+                    home,
+                    &canonical,
+                    fragment.scalar.logical_scalar,
+                    writing,
+                )?
+            };
             if actual != fragment.scalar.logical_scalar {
                 return Err(malformed());
             }
@@ -81,10 +105,8 @@ impl TerminalExecution<'_> {
                 .ok_or(malformed())?;
             let selected_length = fragment_end - start;
             let stored_bits = u64::from(
-                reference_storage_byte_width(fragment.scalar.stored_scalar).ok_or(malformed())?,
-            )
-            .checked_mul(8)
-            .ok_or(malformed())?;
+                encoding::encoded_bit_width(fragment.scalar.stored_scalar).ok_or(malformed())?,
+            );
             if selected_length == 0
                 || source_bit_offset
                     .checked_add(selected_length)
@@ -182,11 +204,11 @@ impl PrimitiveStorageWrites {
     ) -> Result<(), TerminalInterpretError> {
         let bits = encoding::encode(stored, value)?;
         for fragment in fragments {
-            let width = reference_storage_byte_width(fragment.stored).ok_or(malformed())?;
+            let stored_bits = encoding::encoded_bit_width(fragment.stored).ok_or(malformed())?;
             let source_shift = usize::from(fragment.source_bit_offset);
             let selected_mask = mask(fragment.bit_length)? << source_shift;
             let old_bits = if fragment.source_bit_offset == 0
-                && u16::from(fragment.bit_length) == u16::from(width) * 8
+                && u16::from(fragment.bit_length) == stored_bits
             {
                 0
             } else {

@@ -1,0 +1,10 @@
+output-pair	exit	42
+forward-and-resume	exit	42
+live-guard	exit	42
+call-invalidates-guard	refuse	2
+write-through-shared	refuse	1
+disjoint-arguments	exit	42
+overlapping-arguments	refuse	1
+wrong-carrier	refuse	1
+packed-byte-projection	refuse	2
+owner-invariant	refuse	2

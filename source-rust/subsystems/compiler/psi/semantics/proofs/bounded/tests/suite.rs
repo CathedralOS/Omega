@@ -1,27 +1,55 @@
-//! Every integration test of this crate as one binary: each topic file is a module here,
-//! shared support modules are declared once, and `cargo nextest run -p <crate> --test suite`
-//! runs them all. A new `tests/<topic>.rs` joins by one `mod` line below.
+//! Integration tests for bounded proof admission, built as one test binary.
 
-mod bitwise_sibling_premises;
 mod common;
-mod contradiction_elimination;
-mod equality_symmetry;
-mod exact_multiply_result_bound;
-mod indexed_derivation;
-mod indexed_levels;
-mod indexed_mutual;
-mod indexed_nested;
-mod indexed_relations;
-mod indexed_vector;
-mod integer_order_weakening;
-mod multiple_remainder;
-mod nonconstructive_existence;
-mod predicate_conversion;
-mod predicate_denotation;
-mod quotient_at_most_dividend;
-mod remainder_within_dividend;
+
+#[path = "admission/source_checked_authority.rs"]
 mod source_checked_authority;
-mod sum_subjects;
+#[path = "admission/theorem_certificate_admission.rs"]
 mod theorem_certificate_admission;
-mod theorem_parameters;
+
+#[path = "indexed_data/derivation.rs"]
+mod indexed_derivation;
+#[path = "indexed_data/levels.rs"]
+mod indexed_levels;
+#[path = "indexed_data/mutual.rs"]
+mod indexed_mutual;
+#[path = "indexed_data/nested.rs"]
+mod indexed_nested;
+#[path = "indexed_data/relations.rs"]
+mod indexed_relations;
+#[path = "indexed_data/vector.rs"]
+mod indexed_vector;
+
+#[path = "integer_bounds/bitwise_sibling_premises.rs"]
+mod bitwise_sibling_premises;
+#[path = "integer_bounds/bitwise_within_prefix.rs"]
+mod bitwise_within_prefix;
+#[path = "integer_bounds/exact_multiply_result_bound.rs"]
+mod exact_multiply_result_bound;
+#[path = "integer_bounds/integer_order_weakening.rs"]
+mod integer_order_weakening;
+#[path = "integer_bounds/multiple_remainder.rs"]
+mod multiple_remainder;
+#[path = "integer_bounds/quotient_at_most_dividend.rs"]
+mod quotient_at_most_dividend;
+#[path = "integer_bounds/remainder_within_dividend.rs"]
+mod remainder_within_dividend;
+
+#[path = "logic/contradiction_elimination.rs"]
+mod contradiction_elimination;
+#[path = "logic/equality_symmetry.rs"]
+mod equality_symmetry;
+#[path = "logic/nonconstructive_existence.rs"]
+mod nonconstructive_existence;
+
+#[path = "predicates/predicate_conversion.rs"]
+mod predicate_conversion;
+#[path = "predicates/predicate_denotation.rs"]
+mod predicate_denotation;
+#[path = "predicates/value_equality_transport.rs"]
 mod value_equality_transport;
+
+#[path = "theorems/sum_subjects.rs"]
+mod sum_subjects;
+#[path = "theorems/theorem_parameters.rs"]
+mod theorem_parameters;

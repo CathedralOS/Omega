@@ -115,10 +115,10 @@ pub(crate) fn write_fields(
         initializers.iter().zip(fields.iter().copied())
     {
         match &initializer.value {
-            terminal_psi::RecordFieldValue::Scalar {
-                value,
-                range_obligation,
-            } => {
+            terminal_psi::RecordFieldValue::Uninitialized => continue,
+            terminal_psi::RecordFieldValue::Scalar { value, .. }
+            | terminal_psi::RecordFieldValue::PendingScalar { value } => {
+                let range_obligation = initializer.value.range_obligation();
                 if let Some((src_slot, integer)) = builder.resolve_wide(*value) {
                     if Some(semantic_vocabulary::ClosedScalarType::Integer(integer).as_checking())
                         != expected_scalar
@@ -258,11 +258,13 @@ pub(crate) fn store(
         width,
         pointer,
         value,
-        SelectedInstructionProvenance {
-            values,
-            obligations,
-            ..provenance(row)
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                values,
+                obligations,
+                ..provenance(row).into_data()
+            },
+        ),
     )?;
     Ok(())
 }

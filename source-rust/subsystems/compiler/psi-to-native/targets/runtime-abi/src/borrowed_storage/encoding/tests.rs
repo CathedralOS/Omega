@@ -48,9 +48,10 @@ fn full_layout() -> NativeBorrowedStorageLayout {
             repetitions.clone(),
             StructuralTypeId::new(4).unwrap(),
             4,
+            4,
             vec![NativeStorageCaseTag {
                 case: StructuralCaseId::new(3).unwrap(),
-                native_tag: -2,
+                native_tag: u64::from(u32::MAX - 1),
             }],
         )],
         [(path, repetitions, 8, 8)],
@@ -92,7 +93,7 @@ fn canonical_bytes_pin_geometry_and_scalar_identity() {
     assert_eq!(roster.canonical_bytes(), expected);
     assert_eq!(
         roster.identity_bytes(),
-        <[u8; 32]>::from(Sha256::digest(&expected))
+        <[u8; 32]>::from(blake3::hash(&expected))
     );
     assert_eq!(
         NativeBorrowedStorageLayouts::decode(&expected).unwrap(),
@@ -344,5 +345,29 @@ fn ambiguous_geometry_rosters_refuse_without_reordering_rows() {
     assert_eq!(
         NativeBorrowedStorageLayouts::decode(reverse.canonical_bytes()).unwrap(),
         reverse
+    );
+}
+
+#[test]
+fn explicit_discriminator_width_bounds_and_preserves_the_physical_tag() {
+    let mut narrow = full_layout();
+    discriminator_mut(&mut narrow).tag_byte_size = 1;
+    let tag = &mut case_mut(&mut narrow).0.as_mut().unwrap().native_tag;
+    *tag = 256;
+    assert!(NativeBorrowedStorageLayouts::seal(vec![narrow.clone()]).is_err());
+    case_mut(&mut narrow).0.as_mut().unwrap().native_tag = 42;
+    let sealed = NativeBorrowedStorageLayouts::seal(vec![narrow]).unwrap();
+    assert!(sealed.canonical_bytes().starts_with(EXPLICIT_TAG_WIDTHS));
+    assert_eq!(
+        NativeBorrowedStorageLayouts::decode(sealed.canonical_bytes()).unwrap(),
+        sealed
+    );
+    let mut wide = full_layout();
+    discriminator_mut(&mut wide).tag_byte_size = 8;
+    case_mut(&mut wide).0.as_mut().unwrap().native_tag = 0x8000_0000_0000_0007;
+    let sealed = NativeBorrowedStorageLayouts::seal(vec![wide]).unwrap();
+    assert_eq!(
+        NativeBorrowedStorageLayouts::decode(sealed.canonical_bytes()).unwrap(),
+        sealed
     );
 }

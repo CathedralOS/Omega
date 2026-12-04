@@ -75,5 +75,5 @@ machine main() crashes? Trap {
     let observed: i32 = exercise(@mutable context);
     transition observed == 31 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

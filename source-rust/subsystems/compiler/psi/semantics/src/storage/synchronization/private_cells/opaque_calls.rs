@@ -9,7 +9,8 @@ use terminal_psi::{
     ModuleInvocationInputs, Operation, OperationResult, TargetMachineCallable, TerminalModule,
 };
 
-pub(super) fn returns_without_new_authority(
+fn returns_without_escaping_loans(
+    module: &TerminalModule,
     row: &BoundaryMachineDeclaration,
     operation: &Operation,
     call: &ModuleInvocationInputs<'_, TargetMachineCallable>,
@@ -22,15 +23,40 @@ pub(super) fn returns_without_new_authority(
         && call.required_contract.is_none()
         && call.arguments.len() == row.scalar_parameters.len()
         && call.structural_arguments.len() == row.structural_parameters.len()
-        && matches!(
-            operation.result,
-            OperationResult::Unit | OperationResult::Scalar(_)
-        )
+        && match &operation.result {
+            OperationResult::Unit | OperationResult::Scalar(_) => true,
+            OperationResult::Structural(result) => {
+                (result.is_unrestricted_plain() || result.is_affine_plain())
+                    && row.result_reference_regions.is_empty()
+                    && module
+                        .structural_type(result.structural_type)
+                        .is_some_and(|ty| ty.no_code_affine_cleanup && !ty.owns_linear_claim)
+                    && !terminal_psi::structural_type_has_borrowed_storage_by(
+                        |id| module.structural_type(id),
+                        result.structural_type,
+                    )
+            }
+        }
         && row.reference_outputs.is_empty()
         && row.program_local_root_introductions.is_empty()
+        && row.published_synchronous_entries.is_empty()
+}
+
+pub(super) fn returns_without_new_authority(
+    module: &TerminalModule,
+    row: &BoundaryMachineDeclaration,
+    operation: &Operation,
+    call: &ModuleInvocationInputs<'_, TargetMachineCallable>,
+) -> bool {
+    returns_without_escaping_loans(module, row, operation, call)
         && row.fixed_service_reach.is_empty()
         && row.published_service_ceiling.is_empty()
-        && row.published_synchronous_entries.is_empty()
+}
+
+pub(super) enum NormalReturn {
+    MayBlock,
+    Guaranteed,
+    UnknownServiceEffects,
 }
 
 pub(super) fn normal_return(
@@ -41,10 +67,15 @@ pub(super) fn normal_return(
     bindings: &Bindings,
     memory: &mut Storage,
     pending_provider: bool,
-) -> Option<bool> {
-    if !returns_without_new_authority(row, operation, call) {
+) -> Option<NormalReturn> {
+    // Before provider selection, writes through these actual loans await
+    // the installed provider even when its contract reaches another service.
+    // The closed receipt must still judge that service composition.
+    if !returns_without_escaping_loans(module, row, operation, call) {
         return None;
     }
+    let unknown_effects = !pending_provider
+        && (!row.fixed_service_reach.is_empty() || !row.published_service_ceiling.is_empty());
     let contract = row.declaration.as_ref()?;
     let mut loans = Vec::new();
     for (formal, actual) in row
@@ -60,9 +91,12 @@ pub(super) fn normal_return(
         {
             return None;
         }
-        if formal.access != terminal_psi::StructuralAccess::Owned {
+        if !unknown_effects && formal.access != terminal_psi::StructuralAccess::Owned {
             loans.push(memory.locate(bindings, actual.place, &actual.path)?);
         }
+    }
+    if unknown_effects {
+        return Some(NormalReturn::UnknownServiceEffects);
     }
     for loan in loans {
         memory.set(
@@ -75,12 +109,17 @@ pub(super) fn normal_return(
         );
     }
     Some(
-        row.unconditional_termination
+        if row.unconditional_termination
             && row.scalar_requires.is_empty()
             && row.requires.is_empty()
             && row.scalar_domain_requirements.is_empty()
             && row.crash_routes.is_empty()
             && !contract.source.published_may_suspend
-            && !contract.source.published_may_block,
+            && !contract.source.published_may_block
+        {
+            NormalReturn::Guaranteed
+        } else {
+            NormalReturn::MayBlock
+        },
     )
 }

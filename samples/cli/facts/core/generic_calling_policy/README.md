@@ -23,12 +23,12 @@ must refuse because the u64 result's other four bytes have no placement.
 ## Canonical transport row
 
 Every positive below, including the root, declares `Expected exit: 0` and binds
-`ProgramEntry` for `windows_x86_64`, `linux_x86_64`, `macos_arm64` and
-`linux_arm64`.
+`ProgramEntry` for all six hosted targets. On Windows ARM64 the scalar result uses register
+`x0` through `AapcsValuePlan`.
 
 | Place | Positive | Width-4 reject twin |
 | --- | --- | --- |
-| Root | [main](main.omg) | Existing [inline const control](invalid_inline_const_exit/main.omg) |
+| Root | [main](main.omg) | [Local width-4 control](invalid_local/main.omg) copies the result through a second local |
 | Local | [main](local/main.omg) | [invalid](invalid_local/main.omg) |
 | Field | [main](field/main.omg) | [invalid](invalid_field/main.omg) |
 | Parameter | [main](parameter/main.omg) | [invalid](invalid_parameter/main.omg) |
@@ -39,12 +39,36 @@ Every positive below, including the root, declares `Expected exit: 0` and binds
 | Another machine | [main](other_machine/main.omg) | [invalid](invalid_other_machine/main.omg) |
 | Another target body | [main](target_body/main.omg) | [invalid](invalid_target_body/main.omg) |
 
-Run each positive with `mbx xtask sample-gate --filter samples/cli/facts/generic_calling_policy/<place>`; check each twin with
-`omega --check <place>/invalid/main.omg`. The twin's intended diagnostic is
+Run the maintained family, including the helper controls, with
+`mbx xtask sample-gate --filter samples/cli/facts/core/generic_calling_policy`.
+The gate compares native and Psi observations for positive programs and
+checks each negative against its authored diagnostic.
+The nine width-4 placement twins must report
 `calling policy accepted an invalid plan: value 0 placement does not cover every source byte`.
-Four entry bindings establish authored target coverage, not native execution on
-unavailable hosts. Target compile observations and matching-host execution are
-recorded separately.
+The six entry bindings select the application entry on each target. Run the
+native executable on its matching host to verify its result.
+
+## Linux x86-64 qualification
+
+At `3cfe3bcf26927a65766732b7616ba9edbbd2dd02`, all 16 runnable
+programs completed with native wait status 0 and a Psi unit return. The
+root and all nine placement cases observed 42 using the Linux
+`SysVValuePlan`, which places the eight-byte integer result in RAX at byte
+offset zero with no shadow space. The field case also checked its adjacent
+fields (17 and 23), and the match case checked the value and tag on both arms.
+
+All 17 intended rejections exited 1 and matched their authored diagnostics.
+The nine placement twins and three helper controls failed byte-coverage
+validation at width 4. The other five controls rejected an unranked call
+cycle, a missing policy provider, a missing nested provider, an explicit
+helper rejection and an unselected implementation's stronger precondition.
+
+The Linux run selected all 33 projects with `mbx xtask qualify`. The release
+compiler's SHA-256 was
+`e52a140793c4aafc3f5d8a27c95830e41898501ea4e659c4430580b350ffd7b8`.
+Earlier runs covered [local Psi](https://github.com/CathedralOS/Omega/pull/7758),
+[selected placement cases](https://github.com/CathedralOS/Omega/pull/7760)
+and [all 33 cases on macOS ARM64](https://github.com/CathedralOS/Omega/pull/7997).
 
 ## Governing contracts
 

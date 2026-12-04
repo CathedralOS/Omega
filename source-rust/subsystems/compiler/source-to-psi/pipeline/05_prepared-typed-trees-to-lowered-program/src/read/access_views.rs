@@ -1,17 +1,17 @@
-//! Placed access views: join an evaluated `LayoutStorage<Schema, Layout>` with an
-//! evaluated `AccessPolicy` domain into a canonical `AccessView` carrier, its per-field
-//! `Accessor` leaf types and generated boundary operations, and publish `TerminalAccessViewPlan`
-//! and `TerminalAccessViewInput` onto the lowered `TerminalModule`.
+//! Placed access views: joins an evaluated `LayoutStorage<Schema, Layout>` with an
+//! evaluated `AccessPolicy` domain into an `AccessView` record, its per-field
+//! `Accessor` leaf types and boundary operations, and publishes `TerminalAccessViewPlan`
+//! and `TerminalAccessViewInput` onto `TerminalModule`.
 
 use access_admission::{AccessFields, ValidatedPlacement, validate_placement};
 use access_vocabulary::{
     AccessExposure, AccessPermissions, ExternalRead, FieldAccess, ObservationDemand,
-    ObservationModel,
+    ObservationModel, StablePermissions,
 };
 use language_core::ReferenceAccess;
 use semantic_vocabulary::{
     AuthoredFieldStorage, AuthoredRecordStorage, BoundaryCompletion, BoundaryMachineId,
-    BoundaryRequirementKind, MachineId, ScalarType, StructuralFieldId, StructuralTypeId,
+    BoundaryRequirementKind, MachineId, StructuralFieldId, StructuralTypeId,
 };
 use symbols::SymbolHandle;
 use terminal_check_tables::{Checked, Construct};
@@ -87,13 +87,11 @@ pub(crate) struct ReadAccessAccessor {
     pub accessor_leaf: StructuralTypeId,
     pub view_index: usize,
     pub field_index: usize,
-    pub leaf_scalar: ScalarType,
-    pub read_boundary: Option<BoundaryMachineId>,
-    pub write_boundary: Option<BoundaryMachineId>,
+    pub value: ValueType,
 }
 
 impl Program<'_> {
-    /// Returns the placed access view metadata when `record` is an `AccessView` carrier.
+    /// Returns placed access view metadata when `record` is an `AccessView` record.
     pub(super) fn access_view_for_carrier(
         &self,
         record: StructuralTypeId,
@@ -112,13 +110,15 @@ impl Program<'_> {
     }
 
     pub(super) fn is_generated_accessor_boundary(&self, boundary: BoundaryMachineId) -> bool {
-        self.access_view_accessors.iter().any(|entry| {
-            entry.read_boundary == Some(boundary) || entry.write_boundary == Some(boundary)
-        })
+        self.access_views
+            .iter()
+            .flat_map(|view| &view.fields)
+            .flat_map(|field| &field.operations)
+            .any(|op| op.boundary == boundary)
     }
 
-    /// Returns `true` if `record` is an `AccessView` carrier, an `Accessor` leaf,
-    /// or a fixed array wrapping an `Accessor` leaf.
+    /// Returns `true` if `record` is an `AccessView`, an `Accessor` leaf, or a
+    /// fixed array of `Accessor` leaves.
     pub(super) fn is_access_projection_record(&self, mut record: StructuralTypeId) -> bool {
         if self.access_view_for_carrier(record).is_some() {
             return true;
@@ -178,11 +178,14 @@ impl Program<'_> {
                 .iter()
                 .find(|entry| entry.accessor_leaf == *acc_elem)
             {
-                return matches!(
-                    self.records.get(*decl_elem).map(|row| &row.shape),
-                    Some(StorageShape::PrimitiveScalar { scalar_type, .. })
-                        if *scalar_type == accessor.leaf_scalar
-                );
+                return match accessor.value {
+                    ValueType::Scalar(scalar, _) => matches!(
+                        self.records.get(*decl_elem).map(|row| &row.shape),
+                        Some(StorageShape::PrimitiveScalar { scalar_type, .. }) if *scalar_type == scalar
+                    ),
+                    ValueType::Record(record, _, _) => record == *decl_elem,
+                    ValueType::Rigid(_) => false,
+                };
             }
             accessor_record = *acc_elem;
             declared_record = *decl_elem;
@@ -190,8 +193,7 @@ impl Program<'_> {
         false
     }
 
-    /// Returns the domains logically carried by `value_type`, including the
-    /// domain absorbed into an `AccessView` carrier.
+    /// Returns `value_type`'s domains, including any domain absorbed into an `AccessView`.
     pub(super) fn effective_qualification(&self, value_type: ValueType) -> Qualification {
         let mut qualification = value_type.qualification();
         if let ValueType::Record(record, _, _) = value_type
@@ -204,7 +206,7 @@ impl Program<'_> {
         qualification
     }
 
-    /// Locate the `(base, length)` geometry field IDs of an `Extent` carrier record.
+    /// Returns the `(base, length)` field IDs of an `Extent` record.
     pub(super) fn extent_geometry_fields(
         &self,
         id: MachineId,
@@ -234,9 +236,8 @@ impl Program<'_> {
         }
     }
 
-    /// If `carrier` is a `LayoutStorage<Schema, Layout>` record qualified by a domain
-    /// whose evaluated `AccessPolicy` demands observation backing, materialize (or reuse)
-    /// the canonical `AccessView` carrier and return it with that domain absorbed.
+    /// Materializes or reuses an `AccessView` record when `carrier` is a
+    /// `LayoutStorage<Schema, Layout>` qualified by an observation-backed `AccessPolicy`.
     pub(super) fn try_placed_access_view(
         &mut self,
         id: MachineId,
@@ -338,7 +339,36 @@ impl Program<'_> {
                 unavailable("placed access view needs target-resolved FixedLayout geometry")
             })?
             .clone();
-        let layout_report = geometry.validated_layout;
+        let selected_schemas: Vec<_> = match &plan_laid.realizations {
+            crate::source_state::PlanLaidRealizations::Invariant(_) => {
+                vec![plan_laid.schema_argument]
+            }
+            crate::source_state::PlanLaidRealizations::TargetInputs(span) => typed
+                .plan_laid_target_layouts
+                .span_or_empty(*span)
+                .iter()
+                .map(|member| member.schema_argument)
+                .collect(),
+        };
+        let schema_geometry = |symbol| {
+            let mut sizes = selected_schemas.iter().map(|schema| {
+                let row = typed
+                    .plan_laid_schema_fields
+                    .span(schema.as_ref()?.fields)?
+                    .iter()
+                    .find(|row| row.schema_field == symbol)?;
+                Some((row.byte_size, row.byte_alignment))
+            });
+            let first = sizes.next()??;
+            sizes
+                .all(|geometry| geometry == Some(first))
+                .then_some(first)
+        };
+        let layout_report = geometry
+            .validated_layout
+            .record()
+            .map_err(unavailable)?
+            .clone();
         let layout_size = layout_report
             .size
             .ok_or_else(|| unavailable("placed access view layout has no fixed byte size"))?;
@@ -443,7 +473,7 @@ impl Program<'_> {
             let key = access_fields
                 .key_at(slot_index)
                 .ok_or_else(|| unavailable("placed access view lost its access key"))?;
-            let Some((_, _, schema_field_type, _)) = schema_fields_info
+            let Some((_, _, schema_field_type, field_symbol)) = schema_fields_info
                 .iter()
                 .find(|(_, ident, _, _)| ident == &canonical_member || ident == field_name)
             else {
@@ -453,9 +483,13 @@ impl Program<'_> {
             };
             let field_access = match demand {
                 None => FieldAccess::Inaccessible,
-                Some((observation, exposure)) => {
-                    self.build_field_access(id, *schema_field_type, *observation, *exposure)?
-                }
+                Some((observation, exposure)) => self.build_field_access(
+                    id,
+                    *schema_field_type,
+                    schema_geometry(*field_symbol),
+                    *observation,
+                    *exposure,
+                )?,
             };
             access_fields
                 .set(key, field_access)
@@ -475,7 +509,7 @@ impl Program<'_> {
             )
         })?;
 
-        // 6. Mint Accessor leaf types, array wrappers, generated boundaries, and AccessView fields.
+        // 6. Create Accessor leaves, array wrappers, boundaries, and AccessView fields.
         let view_index = self.access_views.len();
         let mut view_record_fields = Vec::new();
         let mut view_field_symbols = Vec::new();
@@ -507,15 +541,16 @@ impl Program<'_> {
                 ));
             };
 
-            let (leaf_scalar, array_dimensions) =
+            let (leaf_value, array_dimensions) =
                 self.unwrap_access_field_shape(id, schema_field_type)?;
             let descriptor = placement.access().field_descriptor(entry.key());
             let region = placement.access().field_region(entry.key());
-            let leaf_byte_size = if region.is_some() {
-                u64::from(
-                    terminal_semantics::reference_storage_byte_width(leaf_scalar)
-                        .ok_or_else(|| unavailable("placed region scalar has no fixed width"))?,
-                )
+            let leaf_byte_size = if let Some(region) = region {
+                let elements = array_dimensions
+                    .iter()
+                    .try_fold(1u64, |count, dim| count.checked_mul(*dim))
+                    .ok_or_else(|| unavailable("placed accessor element count overflows"))?;
+                region.byte_length() / elements
             } else {
                 descriptor.map_or(0, |d| d.effect_footprint().length_bytes())
             };
@@ -533,7 +568,7 @@ impl Program<'_> {
                     identity: accessor_leaf_identity.clone(),
                     shape: StorageShape::Record(Vec::new()),
                     requires: Vec::new(),
-                    authored_layout: false,
+                    authored_layout: None,
                     has_erased_lifetimes: false,
                     erased: Vec::new(),
                 },
@@ -565,7 +600,7 @@ impl Program<'_> {
                             length: ArrayExtent::Literal(length),
                         },
                         requires: Vec::new(),
-                        authored_layout: false,
+                        authored_layout: None,
                         has_erased_lifetimes: false,
                         erased: Vec::new(),
                     },
@@ -582,29 +617,29 @@ impl Program<'_> {
                 );
             }
 
-            // Generate BoundaryMachineId for each admitted operation ("read", "take", "write").
+            // Repeatable reads require a copyable resident value.
+            let copyable = match leaf_value {
+                ValueType::Record(record, _, _) => {
+                    self.data_type(id, record)?.multiplicity == StructuralMultiplicity::Unrestricted
+                }
+                _ => true,
+            };
             let mut operations = Vec::new();
-            let mut read_boundary = None;
-            let mut write_boundary = None;
             for op_name in entry.access().operation_names() {
                 let kind = match op_name {
-                    "read" => TerminalAccessorKind::Read,
+                    "read" if copyable => TerminalAccessorKind::Read,
                     "take" => TerminalAccessorKind::Take,
                     "write" => TerminalAccessorKind::Write,
+                    "swap" => TerminalAccessorKind::Swap,
                     _ => continue,
                 };
                 let boundary = self.register_accessor_boundary(
                     &view_identity,
                     &canonical_member,
                     accessor_leaf,
-                    leaf_scalar,
+                    leaf_value,
                     kind,
                 );
-                match kind {
-                    TerminalAccessorKind::Read => read_boundary = Some(boundary),
-                    TerminalAccessorKind::Take => {}
-                    TerminalAccessorKind::Write => write_boundary = Some(boundary),
-                }
                 operations.push(TerminalAccessor { kind, boundary });
             }
 
@@ -633,13 +668,11 @@ impl Program<'_> {
                 accessor_leaf,
                 view_index,
                 field_index,
-                leaf_scalar,
-                read_boundary,
-                write_boundary,
+                value: leaf_value,
             });
         }
 
-        // Push the AccessView carrier record LAST (after all its Accessor fields).
+        // Push the AccessView record last (after all Accessor fields).
         let _ = (layout_size, layout_align);
         let carrier = self.push_record_row(
             RecordType {
@@ -648,7 +681,7 @@ impl Program<'_> {
                 identity: view_identity.clone(),
                 shape: StorageShape::Record(view_record_fields),
                 requires: Vec::new(),
-                authored_layout: false,
+                authored_layout: None,
                 has_erased_lifetimes: false,
                 erased: Vec::new(),
             },
@@ -719,14 +752,17 @@ impl Program<'_> {
         &self,
         id: MachineId,
         mut value_type: ValueType,
-    ) -> Checked<(ScalarType, Vec<u64>)> {
+    ) -> Checked<(ValueType, Vec<u64>)> {
         let mut dimensions = Vec::new();
         loop {
             match value_type {
-                ValueType::Scalar(scalar, _) => return Ok((scalar, dimensions)),
+                ValueType::Scalar(..) => return Ok((value_type, dimensions)),
                 ValueType::Record(record, _, _) => match &self.data_type(id, record)?.shape {
                     StorageShape::PrimitiveScalar { scalar_type, .. } => {
-                        return Ok((*scalar_type, dimensions));
+                        return Ok((
+                            ValueType::Scalar(*scalar_type, Qualification::NONE),
+                            dimensions,
+                        ));
                     }
                     StorageShape::FixedArray {
                         element,
@@ -736,12 +772,13 @@ impl Program<'_> {
                         dimensions.push(*length);
                         value_type = self.storage_value_type(id, *element, *qualification)?;
                     }
+                    StorageShape::Record(_) | StorageShape::Sum(_) => {
+                        return Ok((value_type, dimensions));
+                    }
                     _ => {
                         return Err(refuse_at(
                             id,
-                            Unserved::Type(
-                                "placed access field must be a scalar or fixed array of scalars",
-                            ),
+                            Unserved::Type("placed field requires fixed resident storage"),
                         ));
                     }
                 },
@@ -759,33 +796,39 @@ impl Program<'_> {
         &self,
         id: MachineId,
         schema_field_type: ValueType,
+        field_geometry: Option<(u64, u64)>,
         observation: ObservationDemand,
         exposure: AccessExposure,
     ) -> Checked<FieldAccess> {
         let unavailable = |detail| refuse_at(id, Unserved::Type(detail));
-        let (leaf_scalar, dimensions) = self.unwrap_access_field_shape(id, schema_field_type)?;
-        let leaf_bytes = terminal_semantics::reference_storage_byte_width(leaf_scalar)
-            .ok_or_else(|| unavailable("placed access field scalar has no fixed byte width"))?;
-        let transfer_width_bits = u16::from(leaf_bytes)
-            .checked_mul(8)
-            .ok_or_else(|| unavailable("placed access field transfer width overflows"))?;
-
-        if dimensions.is_empty() {
+        let (leaf, dimensions) = self.unwrap_access_field_shape(id, schema_field_type)?;
+        let scalar_bytes = match leaf {
+            ValueType::Scalar(scalar, _) => Some(u64::from(
+                terminal_semantics::reference_storage_byte_width(scalar)
+                    .ok_or_else(|| unavailable("placed accessor scalar has no fixed width"))?,
+            )),
+            _ => None,
+        };
+        if let Some(bytes) = scalar_bytes
+            && dimensions.is_empty()
+        {
+            let transfer_width_bits = (bytes * 8) as u16;
             match observation {
                 ObservationDemand::Stable {
                     read,
-                    take: false,
+                    take,
                     write,
-                    swap: false,
+                    swap,
                 } => Ok(FieldAccess::Stable {
                     transfer_width_bits,
-                    read,
-                    write,
+                    operations: StablePermissions {
+                        read,
+                        take,
+                        write,
+                        swap,
+                    },
                     exposure,
                 }),
-                ObservationDemand::Stable { .. } => Err(unavailable(
-                    "placed stable scalar take/swap observation is not supported yet",
-                )),
                 ObservationDemand::External { read, write } => Ok(FieldAccess::External {
                     transfer_width_bits,
                     read,
@@ -799,41 +842,46 @@ impl Program<'_> {
                 }),
             }
         } else {
-            let mut total_elements = 1u64;
-            for dim in dimensions {
-                total_elements = total_elements
-                    .checked_mul(dim)
-                    .ok_or_else(|| unavailable("placed access array element count overflows"))?;
-            }
-            let byte_alignment = u64::from(leaf_bytes);
-            let byte_length = total_elements
-                .checked_mul(byte_alignment)
-                .ok_or_else(|| unavailable("placed access array byte length overflows"))?;
+            let (byte_length, byte_alignment, transfer_bytes) = if let Some(bytes) = scalar_bytes {
+                let length = dimensions
+                    .iter()
+                    .try_fold(bytes, |length, dim| length.checked_mul(*dim))
+                    .ok_or_else(|| unavailable("placed access array byte length overflows"))?;
+                (length, bytes, bytes)
+            } else {
+                if !matches!(observation, ObservationDemand::Stable { .. }) {
+                    return Err(unavailable(
+                        "placed structural value requires stable storage",
+                    ));
+                }
+                let (size, align) = field_geometry.ok_or_else(|| {
+                    unavailable("placed structural field needs its fixed schema geometry")
+                })?;
+                (size, align, align.min(8))
+            };
+            let transfer_width_bits = (transfer_bytes * 8) as u16;
             let (model, permissions) = match observation {
                 ObservationDemand::Stable {
                     read,
-                    take: false,
+                    take,
                     write,
-                    swap: false,
+                    swap,
                 } => (
                     ObservationModel::Stable,
                     AccessPermissions {
                         read,
-                        take: false,
+                        take,
                         write,
+                        swap,
                         atomic: Default::default(),
                     },
                 ),
-                ObservationDemand::Stable { .. } => {
-                    return Err(unavailable(
-                        "placed stable region take/swap observation is not supported yet",
-                    ));
-                }
                 ObservationDemand::External { read, write } => (
                     ObservationModel::External,
                     AccessPermissions {
                         read: read == ExternalRead::Read,
                         take: read == ExternalRead::Take,
+                        swap: false,
                         write,
                         atomic: Default::default(),
                     },
@@ -860,28 +908,29 @@ impl Program<'_> {
         view_identity: &str,
         canonical_member: &str,
         accessor_leaf: StructuralTypeId,
-        leaf_scalar: ScalarType,
+        leaf_value: ValueType,
         kind: TerminalAccessorKind,
     ) -> BoundaryMachineId {
         let op_name = match kind {
             TerminalAccessorKind::Read => "read",
             TerminalAccessorKind::Take => "take",
             TerminalAccessorKind::Write => "write",
+            TerminalAccessorKind::Swap => "swap",
         };
         let access = match kind {
             TerminalAccessorKind::Read => ReferenceAccess::Shared,
-            TerminalAccessorKind::Take | TerminalAccessorKind::Write => ReferenceAccess::Mutable,
+            TerminalAccessorKind::Take
+            | TerminalAccessorKind::Write
+            | TerminalAccessorKind::Swap => ReferenceAccess::Mutable,
         };
         let mut parameters = vec![ValueType::record(accessor_leaf)];
-        let result = match kind {
-            TerminalAccessorKind::Read | TerminalAccessorKind::Take => {
-                Some(ValueType::Scalar(leaf_scalar, Qualification::NONE))
-            }
-            TerminalAccessorKind::Write => {
-                parameters.push(ValueType::Scalar(leaf_scalar, Qualification::NONE));
-                None
-            }
-        };
+        if matches!(
+            kind,
+            TerminalAccessorKind::Write | TerminalAccessorKind::Swap
+        ) {
+            parameters.push(leaf_value);
+        }
+        let result = (kind != TerminalAccessorKind::Write).then_some(leaf_value);
         let signature = Signature {
             operational: OperationalCeilings {
                 suspension: Some(false),
@@ -934,6 +983,7 @@ impl Program<'_> {
                 identity,
                 owner_identity,
             }),
+            names: crate::MachineNames::default(),
         })
     }
 
@@ -1030,10 +1080,8 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// If `expr` projects an `Accessor` leaf (e.g., `view.value` or `view.words[i]`) in
-    /// rvalue position, lower it to a `BoundaryCall` to that field's `Read` boundary.
-    /// If `expr` is an `AccessView` carrier or `[Accessor; N]` array in rvalue position,
-    /// refuse copying it by value.
+    /// Lowers an rvalue `Accessor` leaf (`view.value`, `view.words[i]`) to a `Read`
+    /// boundary call, and rejects copying an `AccessView` or `[Accessor; N]` by value.
     pub(super) fn maybe_read_access_leaf(
         &self,
         id: MachineId,
@@ -1044,52 +1092,14 @@ impl Program<'_> {
         };
         if let Some(accessor) = self.accessor_leaf_info(result) {
             let source = expr.source;
-            self.check_access_view_caller(
+            return self.accessor_call(
                 id,
-                accessor.view_index,
-                accessor.field_index,
-                false,
+                expr,
+                None,
+                accessor,
+                TerminalAccessorKind::Read,
                 source,
-            )?;
-            let Some(boundary) = accessor.read_boundary else {
-                let field_name = &self.access_views[accessor.view_index].fields
-                    [accessor.field_index]
-                    .schema_field_identity;
-                return Err(crate::reject(
-                    id,
-                    source,
-                    format!("field `{field_name}` is not readable under its access policy"),
-                ));
-            };
-            let leaf_scalar = accessor.leaf_scalar;
-            let borrow_arg = Expression {
-                call_context: None,
-                result: Some(result),
-                kind: ExpressionKind::Borrow {
-                    access: ReferenceAccess::Shared,
-                    place: Box::new(expr),
-                    home: None,
-                },
-                source,
-            };
-            return Ok(Expression {
-                call_context: None,
-                result: Some(ValueType::Scalar(leaf_scalar, Qualification::NONE)),
-                kind: ExpressionKind::Call {
-                    callee: CallTarget::Boundary {
-                        boundary,
-                        installed_interrupt: None,
-                    },
-                    required_contract: None,
-                    static_reach_binding: None,
-                    static_reach_arguments: Vec::new(),
-                    forwarded_binders: Vec::new(),
-                    proof_arguments: Vec::new(),
-                    arguments: vec![borrow_arg],
-                    designated: None,
-                },
-                source,
-            });
+            );
         }
         if let ValueType::Record(record, _, _) = result
             && self.is_access_projection_record(record)
@@ -1103,8 +1113,7 @@ impl Program<'_> {
         Ok(expr)
     }
 
-    /// Lower an assignment (`view.value = x` or `view.words[i] = x`) targeting an
-    /// `Accessor` leaf into a `BoundaryCall` to that field's `Write` boundary.
+    /// Lowers an `Accessor` leaf assignment (`view.value = x`) to a `Write` boundary call.
     pub(super) fn make_accessor_write_call(
         &self,
         id: MachineId,
@@ -1113,22 +1122,81 @@ impl Program<'_> {
         accessor: &ReadAccessAccessor,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        self.check_access_view_caller(id, accessor.view_index, accessor.field_index, true, source)?;
-        let Some(boundary) = accessor.write_boundary else {
-            let field_name = &self.access_views[accessor.view_index].fields[accessor.field_index]
-                .schema_field_identity;
+        self.accessor_call(
+            id,
+            place,
+            Some(value),
+            accessor,
+            TerminalAccessorKind::Write,
+            source,
+        )
+    }
+
+    fn accessor_call(
+        &self,
+        id: MachineId,
+        place: Expression,
+        value: Option<Expression>,
+        accessor: &ReadAccessAccessor,
+        kind: TerminalAccessorKind,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let field = &self.access_views[accessor.view_index].fields[accessor.field_index];
+        if kind != TerminalAccessorKind::Write {
+            self.check_access_view_caller(
+                id,
+                accessor.view_index,
+                accessor.field_index,
+                false,
+                source,
+            )?;
+        }
+        if kind != TerminalAccessorKind::Read {
+            self.check_access_view_caller(
+                id,
+                accessor.view_index,
+                accessor.field_index,
+                true,
+                source,
+            )?;
+        }
+        if kind == TerminalAccessorKind::Read
+            && let ValueType::Record(record, _, _) = accessor.value
+            && self.data_type(id, record)?.multiplicity != StructuralMultiplicity::Unrestricted
+        {
             return Err(crate::reject(
                 id,
                 source,
-                format!("field `{field_name}` is not writable under its access policy"),
+                "stable read cannot copy the resident field",
+            ));
+        }
+        let Some(target) = field.operations.iter().find(|target| target.kind == kind) else {
+            let reason = match kind {
+                TerminalAccessorKind::Read => "is not readable",
+                TerminalAccessorKind::Write => "is not writable",
+                TerminalAccessorKind::Take => "does not permit take",
+                TerminalAccessorKind::Swap => "does not permit swap",
+            };
+            return Err(crate::reject(
+                id,
+                source,
+                format!(
+                    "field `{}` {reason} under its access policy",
+                    field.schema_field_identity
+                ),
             ));
         };
+        let boundary = target.boundary;
         let place_type = place.result;
         let borrow_arg = Expression {
             call_context: None,
             result: place_type,
             kind: ExpressionKind::Borrow {
-                access: ReferenceAccess::Mutable,
+                access: if kind == TerminalAccessorKind::Read {
+                    ReferenceAccess::Shared
+                } else {
+                    ReferenceAccess::Mutable
+                },
                 place: Box::new(place),
                 home: None,
             },
@@ -1136,7 +1204,7 @@ impl Program<'_> {
         };
         Ok(Expression {
             call_context: None,
-            result: None,
+            result: (kind != TerminalAccessorKind::Write).then_some(accessor.value),
             kind: ExpressionKind::Call {
                 callee: CallTarget::Boundary {
                     boundary,
@@ -1147,15 +1215,13 @@ impl Program<'_> {
                 static_reach_arguments: Vec::new(),
                 forwarded_binders: Vec::new(),
                 proof_arguments: Vec::new(),
-                arguments: vec![borrow_arg, value],
+                arguments: std::iter::once(borrow_arg).chain(value).collect(),
                 designated: None,
             },
             source,
         })
     }
 
-    /// Lower explicit `|layout|::read::<Accessor<T>, T>(@view.field)` and
-    /// `|layout|::write::<Accessor<T>, T>(@mutable view.field, value)` calls.
     /// Confirm that a write to an `Accessor` leaf reaches a mutable access view,
     /// whether through a local `@mutable` reference or a `@mutable` borrowed parameter.
     pub(super) fn require_mutable_access_view_place(
@@ -1200,7 +1266,7 @@ impl Program<'_> {
         id: MachineId,
         slots: &[super::Slot],
         primitive: crate::source_state::AccessorPrimitive,
-        target: SymbolHandle,
+        declared_value: ValueType,
         arguments: &[crate::source_state::expression::ExpressionHandle],
         source: SourceOrigin,
     ) -> Checked<Expression> {
@@ -1208,11 +1274,11 @@ impl Program<'_> {
         use crate::source_state::AccessorPrimitive;
         use crate::source_state::expression::ExpressionNode;
 
-        self.visible_to(id, target)?;
         let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let (expected_access, expected_argc) = match primitive {
             AccessorPrimitive::Read => (ReferenceAccess::Shared, 1),
-            AccessorPrimitive::Write => (ReferenceAccess::Mutable, 2),
+            AccessorPrimitive::Take => (ReferenceAccess::Mutable, 1),
+            AccessorPrimitive::Write | AccessorPrimitive::Swap => (ReferenceAccess::Mutable, 2),
         };
         if arguments.len() != expected_argc {
             return Err(unavailable(
@@ -1269,24 +1335,50 @@ impl Program<'_> {
                     "placed accessor operand is not a placed access field",
                 )
             })?;
+        if declared_value != accessor.value {
+            return Err(crate::reject(
+                id,
+                source,
+                "placed accessor value type does not match the selected field",
+            ));
+        }
         match primitive {
             AccessorPrimitive::Read => self.maybe_read_access_leaf(id, place),
-            AccessorPrimitive::Write => {
-                let value_expected = ValueType::Scalar(accessor.leaf_scalar, Qualification::NONE);
+            AccessorPrimitive::Take => self.accessor_call(
+                id,
+                place,
+                None,
+                &accessor,
+                TerminalAccessorKind::Take,
+                source,
+            ),
+            AccessorPrimitive::Write | AccessorPrimitive::Swap => {
+                let value_expected = accessor.value;
                 let value = self.expression(id, slots, arguments[1], Some(value_expected))?;
                 if !value.diverges() && !self.agrees(value.result, Some(value_expected)) {
                     return Err(crate::reject(
                         id,
                         value.source,
-                        "placed accessor write value type disagrees with field scalar type",
+                        "placed accessor replacement must have the exact field value type",
                     ));
                 }
-                self.make_accessor_write_call(id, place, value, &accessor, source)
+                self.accessor_call(
+                    id,
+                    place,
+                    Some(value),
+                    &accessor,
+                    if primitive == AccessorPrimitive::Write {
+                        TerminalAccessorKind::Write
+                    } else {
+                        TerminalAccessorKind::Swap
+                    },
+                    source,
+                )
             }
         }
     }
 
-    /// Reject accessing an inaccessible field of an `AccessView` carrier with a clear message.
+    /// Rejects accessing a field forbidden by an `AccessView`'s access policy.
     pub(super) fn check_inaccessible_access_view_field(
         &self,
         id: MachineId,
@@ -1540,9 +1632,9 @@ impl Program<'_> {
         result
     }
 
-    /// Record a specialized resident `PlacementLifecycle` boundary (`view_from_profile`,
-    /// `view_mut_from_profile`, `initialize_from_profile`, `extract_resident`) together
-    /// with its validated `AccessView` placement, extent/profile carriers, and profile `Role`.
+    /// Records a specialized `PlacementLifecycle` boundary (`view_from_profile`,
+    /// `view_mut_from_profile`, `initialize_from_profile`, `extract_resident`) with
+    /// its placement, extent/profile types, and `Role`.
     pub(in crate::read) fn record_access_lifecycle(
         &mut self,
         context: MachineId,
@@ -2606,8 +2698,11 @@ fn build_native_run_placement_for_target(
                 })?;
             FieldAccess::Stable {
                 transfer_width_bits,
-                read: true,
-                write: true,
+                operations: StablePermissions {
+                    read: true,
+                    write: true,
+                    ..Default::default()
+                },
                 exposure: AccessExposure::Exported,
             }
         } else {
@@ -2623,6 +2718,7 @@ fn build_native_run_placement_for_target(
                 permissions: AccessPermissions {
                     read: true,
                     take: false,
+                    swap: false,
                     write: true,
                     atomic: Default::default(),
                 },

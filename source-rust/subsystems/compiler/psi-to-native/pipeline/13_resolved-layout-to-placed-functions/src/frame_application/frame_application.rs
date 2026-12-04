@@ -1,0 +1,213 @@
+//! Write the frame as instruction rows are emitted. Widen displaced branches to a
+//! fixed point before patching their bytes. Replay independently checks widths,
+//! fallthroughs, fixups and the prologue and epilogue spans against the original rows.
+
+use crate::fragment_emission::ResolvedFragmentEmissionError as FunctionFragmentEmissionError;
+use crate::fragment_emission::validate_resolved_function_fragments;
+use crate::function_realization::{self, FunctionRelativeOptimizationRealizationError};
+use crate::relative_branches::{
+    self, FrameBranchOrigin, FunctionFrameBranchOrigins, RelativeBranchError, validate_branch_row,
+};
+use machine_code::{
+    EncodedControlIndex, FunctionFragment, FunctionFragmentBranchEvidence,
+    FunctionFragmentConditionalBranchEvidence, FunctionFragmentControlProvenance,
+    FunctionFragmentEmissionPlan, FunctionFragmentInstructionSpan,
+    FunctionFragmentInternalMachineFixup,
+};
+use machine_code::{
+    FunctionAppliedFrameEpilogue, FunctionAppliedFrameProtocol, FunctionFragmentFrameApplication,
+};
+use machine_code::{FunctionTargetFrameProtocolEncoding, TargetFrameProtocolEncodingPlan};
+use placed_body::{InstalledFunctionBranches, PlacedBodyEvidence, RetainedFrameApplication};
+use placed_body_issuer::PLACER;
+use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInstructionId};
+use semantic_vocabulary::MachineId;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use target::Architecture;
+
+/// Replay both the issued preservation requirements and the auditor's reconstruction.
+pub fn verify_frame_requirements(
+    retained: &RetainedFrameApplication,
+    requirements: &register_homes::AllocatedCalleeSavedRequirements,
+) -> Result<(), FunctionRelativeOptimizationRealizationError> {
+    function_realization::verify_frame_requirements(
+        retained.relaxed_layout(),
+        retained.exits(),
+        &retained.program().context.preservation,
+    )?;
+    function_realization::verify_frame_requirements(
+        retained.relaxed_layout(),
+        retained.exits(),
+        requirements,
+    )
+}
+
+pub(crate) fn validate_function_fragment_frame_application(
+    staged: &RetainedFrameApplication,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    use FunctionFragmentFrameApplicationError::{ArtifactMismatch, Realization, Source};
+    let program = staged.program();
+    function_realization::verify_frame_requirements(
+        staged.relaxed_layout(),
+        staged.exits(),
+        &program.context.preservation,
+    )
+    .map_err(Realization)?;
+    validate_resolved_function_fragments(program, staged.unframed()).map_err(Source)?;
+    let branches = prepare_branch_origins(staged.unframed(), &program.control_alternatives)?;
+    let expected = capture_placed_body_evidence(
+        program,
+        &staged.placed_body().code().frame_application,
+        &branches,
+        staged.placed_body().has_installed_branch_checks(),
+    );
+    if *staged.placed_body().as_ref() != expected {
+        return Err(ArtifactMismatch);
+    }
+    validate_frame_protocol_application(
+        staged.unframed(),
+        &program.protocol,
+        &program.control_alternatives,
+        staged.application(),
+    )
+}
+
+pub(super) fn capture_placed_body_evidence(
+    program: &machine_code::ResolvedMachineProgram,
+    application: &Arc<FunctionFragmentFrameApplication>,
+    branches: &[FunctionFrameBranchOrigins],
+    check_installed_branches: bool,
+) -> PlacedBodyEvidence {
+    let installed_branches = check_installed_branches.then(|| {
+        let mut functions: Vec<_> = application
+            .fragments
+            .functions
+            .iter()
+            .map(|function| {
+                let checked = relative_branches::validate_published_relative_branches(
+                    &application.fragments,
+                    branches,
+                    function.machine,
+                    &function.bytes,
+                );
+                InstalledFunctionBranches {
+                    machine: function.machine,
+                    checked,
+                }
+            })
+            .collect();
+        functions.sort_unstable_by_key(|row| row.machine);
+        functions.into_boxed_slice()
+    });
+    PlacedBodyEvidence::from_placement(
+        PLACER,
+        program.bindings.clone(),
+        Arc::new(machine_code::placed_body::NativeBodyReadback {
+            environment: program.context.environment.clone(),
+            instruction_effects: program.exit_requirements.placed_instruction_effects(),
+            layout: Arc::clone(&program.layout),
+            frame: Arc::clone(&program.frame),
+            protocol: Arc::clone(&program.protocol),
+            frame_application: Arc::clone(application),
+            allocation: Arc::clone(&program.context.publication),
+        }),
+        installed_branches,
+    )
+}
+
+pub(super) fn prepare_branch_origins(
+    fragments: &FunctionFragmentEmissionPlan,
+    controls: &[EncodedControlIndex],
+) -> Result<Vec<FunctionFrameBranchOrigins>, FunctionFragmentFrameApplicationError> {
+    if fragments.functions.len() != controls.len() {
+        return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
+    }
+    Ok(fragments
+        .functions
+        .iter()
+        .zip(controls)
+        .map(|(function, controls)| branch_origins(function, controls))
+        .collect())
+}
+
+pub(super) fn branch_origins(
+    function: &FunctionFragment,
+    controls: &EncodedControlIndex,
+) -> FunctionFrameBranchOrigins {
+    FunctionFrameBranchOrigins {
+        machine: function.machine,
+        controls: controls.clone(),
+        branches: function
+            .instructions()
+            .filter_map(|row| {
+                row.branch.as_deref().map(|branch| FrameBranchOrigin {
+                    instruction: row.instruction,
+                    branch: branch.clone(),
+                    elided: row.bytes.is_empty(),
+                })
+            })
+            .collect(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FunctionFragmentFrameApplicationError {
+    Source(FunctionFragmentEmissionError),
+    Realization(FunctionRelativeOptimizationRealizationError),
+    RootMismatch,
+    FunctionRosterMismatch,
+    MissingFunction(MachineId),
+    InvalidProtocolSpan(MachineId),
+    UnsupportedFramedControl(MachineId),
+    MissingFinalReturn(MachineId),
+    SourceShapeMismatch(MachineId),
+    MissingTargetBlock(SelectedBlockId),
+    BranchFallthroughMismatch(SelectedInstructionId),
+    BranchEffectsMismatch(SelectedInstructionId),
+    BranchEncoding(SelectedInstructionId, machine_code::BranchPatchError),
+    BranchBytes(SelectedInstructionId),
+    OffsetOverflow,
+    ArtifactMismatch,
+}
+
+diagnostics::failed_display!(
+    FunctionFragmentFrameApplicationError,
+    "function-fragment frame application failed"
+);
+
+impl std::error::Error for FunctionFragmentFrameApplicationError {}
+
+impl From<RelativeBranchError> for FunctionFragmentFrameApplicationError {
+    fn from(error: RelativeBranchError) -> Self {
+        use RelativeBranchError as Source;
+        match error {
+            Source::MissingFunction(machine) => Self::MissingFunction(machine),
+            Source::SourceShapeMismatch(machine) => Self::SourceShapeMismatch(machine),
+            Source::MissingTargetBlock(block) => Self::MissingTargetBlock(block),
+            Source::BranchFallthroughMismatch(instruction) => {
+                Self::BranchFallthroughMismatch(instruction)
+            }
+            Source::BranchEffectsMismatch(instruction) => Self::BranchEffectsMismatch(instruction),
+            Source::BranchBytes(instruction) => Self::BranchBytes(instruction),
+            Source::OffsetOverflow => Self::OffsetOverflow,
+            Source::ArtifactMismatch => Self::ArtifactMismatch,
+        }
+    }
+}
+
+mod branch_patching;
+mod validate;
+mod writer;
+
+pub(crate) use branch_patching::patch_branches;
+use branch_patching::required_widening;
+use validate::advance;
+#[cfg(test)]
+pub(crate) use validate::unique_protocol;
+pub(crate) use validate::validate_frame_protocol_application;
+pub(crate) use writer::FrameWriter;
+use writer::{shift_fixup, shift_foreign_fixup, shift_row_fixups};
+
+#[cfg(test)]
+mod tests;

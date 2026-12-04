@@ -231,14 +231,18 @@ impl<'a> CallObservations<'_, 'a> {
         for row in &self.storage.log {
             if !matches!(
                 row.stored,
-                Stored::Value(_) | Stored::ErasedScalar(_) | Stored::Moved(_) | Stored::Established
+                Stored::Value(_)
+                    | Stored::ErasedScalar(_)
+                    | Stored::Moved(_)
+                    | Stored::Established
+                    | Stored::IdentityTransfer(_)
             ) {
                 continue;
             }
             for address_index in 0..row.backing.address_count() {
                 record_lineage(row.backing.address(address_index));
             }
-            if let Stored::Moved(source) = &row.stored {
+            if let Stored::Moved(source) | Stored::IdentityTransfer(source) = &row.stored {
                 record_lineage(source);
             }
         }
@@ -264,32 +268,24 @@ impl<'a> CallObservations<'_, 'a> {
     /// callee's `main.k` and the callee learns nothing of `main.sp`. Crossing
     /// each held field like a scalar formal lets the description state
     /// `main.sp == main.k` as well. An element of a fixed-length array
-    /// crosses the same way, named by the read `items[0]` a call states for
-    /// that cell, so a caller's guard `items[0] == 7` reaches a private
-    /// helper that receives `@items`. This is inference only: every arrival
-    /// still proves the resulting condition. Case payloads and elements of
-    /// arrays whose length is not a literal are not walked, and at most a
-    /// fixed number of leaves cross per arrival.
+    /// crosses the same way, so a caller's guard `items[0] == 7` reaches a
+    /// private helper that receives the array. Behind a shared loan the
+    /// element is named by the read `items[0]` a call states for that cell
+    /// (`Storage::entry_read`). An input received by value or through another
+    /// loan has no such read, so its element is named as the field it is at
+    /// entry, the name `bind_recorded` gives a fact about it; a record such
+    /// as `Row { cells: [10, 20, 50, 80] }` passed by value then also tells
+    /// the helper that `row.cells[2] == 50`. This is inference only: every
+    /// arrival still proves the resulting condition. Case payloads and
+    /// elements of arrays whose length is not a literal are not walked, and
+    /// at most a fixed number of leaves cross per arrival.
     pub(crate) fn field_crossings(&mut self) -> Vec<(ScalarTerm, ScalarTerm)> {
-        self.field_crossings_with_seeds().0
-    }
-
-    /// Like [`Self::field_crossings`], plus the caller `ValueId`s currently
-    /// held by observed fixed-array elements of non-shared readable inputs.
-    /// Non-shared fixed-array elements have no `entry_read` crossing name, so
-    /// they do not appear in the crossing list, yet `bind_recorded` still
-    /// projects facts about them to entry `Field` terms. Seeding their
-    /// `ValueId`s ensures `known_at_indexed` retains those caller facts.
-    pub(crate) fn field_crossings_with_seeds(
-        &mut self,
-    ) -> (Vec<(ScalarTerm, ScalarTerm)>, Vec<ValueId>) {
         enum Read {
             Scalar(ScalarType),
             Extent,
         }
         const MAXIMUM_FIELD_CROSSINGS: usize = 256;
         let mut crossings = Vec::new();
-        let mut extra_seeds = Vec::new();
         let mut observed_indices: Option<Vec<(StructuralTypeId, u64)>> = None;
         let types = self.storage.types;
         let formals = self.callee_formals;
@@ -306,15 +302,51 @@ impl<'a> CallObservations<'_, 'a> {
             let Ok(actual) = self.readable_actual(declaration).cloned() else {
                 continue;
             };
+            if declaration.access != StructuralAccess::Owned
+                && crossings.len() < MAXIMUM_FIELD_CROSSINGS
+                && terminal_psi::find_structural_type(types, declaration.structural_type)
+                    .is_some_and(|declared| {
+                        !declared.shape.is_borrowed_byte_view()
+                            && !matches!(declared.shape, StructuralTypeShape::ElementView { .. })
+                    })
+            {
+                let u64_scalar = ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .expect("u64 is valid"),
+                );
+                if let Ok(observed @ ScalarTerm::Integer { .. }) = self.storage.alignment_at_call(
+                    self.tables,
+                    &actual,
+                    declaration,
+                    &[],
+                    u64_scalar,
+                ) {
+                    crossings.push((
+                        ScalarTerm::StructuralRead {
+                            root: declaration.place,
+                            path: vec![semantic_vocabulary::ScalarReadProjection::Alignment],
+                            scalar_type: u64_scalar,
+                        },
+                        observed,
+                    ));
+                }
+            }
             let shared = self.shared_input_origin(&actual, declaration);
-            let mut pending = vec![(declaration.structural_type, Vec::new(), false)];
-            while let Some((structural_type, path, seed_only)) = pending.pop() {
+            let mut pending = vec![(declaration.structural_type, Vec::new())];
+            while let Some((structural_type, path)) = pending.pop() {
                 // Each scalar leaf directly below this storage, with its path.
                 let mut leaves = Vec::new();
                 match terminal_psi::find_structural_type(types, structural_type)
                     .map(|declaration| &declaration.shape)
                 {
-                    Some(StructuralTypeShape::Record { fields, .. }) => {
+                    Some(
+                        StructuralTypeShape::Record { fields, .. }
+                        | StructuralTypeShape::Mixed { fields, .. }
+                        | StructuralTypeShape::TargetSum { fields, .. },
+                    ) => {
                         for field in fields {
                             let mut field_path: Vec<CanonicalStructuralPathSegment> = path.clone();
                             field_path.push(CanonicalStructuralPathSegment::Field(field.id));
@@ -326,35 +358,29 @@ impl<'a> CallObservations<'_, 'a> {
                                     leaves.push((field_path, Read::Extent))
                                 }
                                 StructuralFieldType::Structural(nested) => {
-                                    pending.push((nested, field_path, seed_only));
+                                    pending.push((nested, field_path));
                                 }
                                 _ => {}
                             }
                         }
                     }
-                    // An element's crossing name is the read a call or entry
-                    // clause states for that cell, which exists only for a
-                    // shared input (`Storage::entry_read`). For non-shared
-                    // readable inputs, walk only observed indices to seed
-                    // `known_at_indexed` without adding unmatchable crossing
-                    // names.
+                    // Only a shared input lists the elements its origin
+                    // names. For every other readable input, walk the
+                    // indices this machine observes: visiting each of
+                    // `0..length` would cross untouched nested arrays.
                     Some(StructuralTypeShape::FixedArray { element, length }) => {
                         let Some(length) = length.literal() else {
                             continue;
                         };
-                        let array_seed_only =
-                            seed_only || declaration.access != StructuralAccess::SharedBorrow;
                         let scalar = leaf_type(*element);
-                        let remaining = MAXIMUM_FIELD_CROSSINGS
-                            .saturating_sub(crossings.len() + extra_seeds.len());
+                        let remaining = MAXIMUM_FIELD_CROSSINGS.saturating_sub(crossings.len());
                         let end = if scalar.is_some() {
                             length.min(remaining as u64)
                         } else {
                             length
                         };
-                        let positions: Vec<u64> = match (!array_seed_only)
-                            .then_some(shared.as_ref())
-                            .flatten()
+                        let positions: Vec<u64> = match shared
+                            .as_ref()
                             .and_then(|origin| self.named_shared_indices(origin, &path))
                         {
                             Some(named) => named.take_while(|index| *index < end).collect(),
@@ -400,31 +426,8 @@ impl<'a> CallObservations<'_, 'a> {
                                 Some(scalar_type) => {
                                     leaves.push((element_path, Read::Scalar(scalar_type)))
                                 }
-                                None => pending.push((*element, element_path, array_seed_only)),
+                                None => pending.push((*element, element_path)),
                             }
-                        }
-                        if array_seed_only {
-                            for (leaf_path, read) in leaves {
-                                if extra_seeds.len() + crossings.len() >= MAXIMUM_FIELD_CROSSINGS {
-                                    return (crossings, extra_seeds);
-                                }
-                                let Read::Scalar(ty) = read else {
-                                    continue;
-                                };
-                                let Ok(leaf) = self.storage.actual_projection(
-                                    &actual,
-                                    declaration.structural_type,
-                                    &leaf_path,
-                                    self.concerns,
-                                ) else {
-                                    continue;
-                                };
-                                if let Some(ScalarTerm::Value { id, .. }) = self.contents(leaf, ty)
-                                {
-                                    extra_seeds.push(id);
-                                }
-                            }
-                            continue;
                         }
                     }
                     Some(shape)
@@ -433,11 +436,16 @@ impl<'a> CallObservations<'_, 'a> {
                     {
                         leaves.push((path, Read::Extent))
                     }
+                    Some(StructuralTypeShape::PrimitiveScalar(
+                        scalar_type @ (ScalarType::Integer(_) | ScalarType::Boolean),
+                    )) => {
+                        leaves.push((path, Read::Scalar(*scalar_type)));
+                    }
                     _ => continue,
                 }
                 for (leaf_path, read) in leaves {
-                    if crossings.len() + extra_seeds.len() >= MAXIMUM_FIELD_CROSSINGS {
-                        return (crossings, extra_seeds);
+                    if crossings.len() >= MAXIMUM_FIELD_CROSSINGS {
+                        return crossings;
                     }
                     let Ok(leaf) = self.storage.actual_projection(
                         &actual,
@@ -447,17 +455,14 @@ impl<'a> CallObservations<'_, 'a> {
                     ) else {
                         continue;
                     };
-                    if seed_only {
-                        if let Read::Scalar(ty) = read
-                            && let Some(ScalarTerm::Value { id, .. }) = self.contents(leaf, ty)
-                        {
-                            extra_seeds.push(id);
-                        }
-                        continue;
-                    }
                     let (name, held) = match read {
                         Read::Scalar(ty) => (
-                            crossing_name(declaration.place, leaf_path, ty),
+                            crossing_name(
+                                declaration.place,
+                                leaf_path,
+                                ty,
+                                declaration.access == StructuralAccess::SharedBorrow,
+                            ),
                             self.contents(leaf, ty)
                                 .filter(|value| matches!(value, ScalarTerm::Value { .. })),
                         ),
@@ -486,7 +491,7 @@ impl<'a> CallObservations<'_, 'a> {
                 }
             }
         }
-        (crossings, extra_seeds)
+        crossings
     }
 
     pub(crate) fn formal_observation(
@@ -732,20 +737,23 @@ pub(in crate::storage::places) fn formal_observation_path(
 }
 
 /// The callee's name for one scalar leaf of a structural input. A path of
-/// record fields names the field at entry; a path through an array element
-/// names the read of that cell, with each position as a `u64` index, which
-/// is the form `AtCall::structural_read` and `Storage::entry_read`
-/// give the same cell at a call.
+/// record fields names the field at entry. A path through an array element
+/// of a shared input names the read of that cell, with each position as a
+/// `u64` index, which is the form `AtCall::structural_read` and
+/// `Storage::entry_read` give the same cell at a call. No such read exists
+/// for another input, whose element is the field it is at entry.
 pub(in crate::storage::places) fn crossing_name(
     root: PlaceId,
     path: Vec<CanonicalStructuralPathSegment>,
     scalar_type: ScalarType,
+    shared: bool,
 ) -> Option<ScalarTerm> {
     use semantic_vocabulary::ScalarReadProjection as Projection;
     let version = semantic_vocabulary::ContentPlaceVersion::Entry;
-    if path
-        .iter()
-        .any(|segment| matches!(segment, CanonicalStructuralPathSegment::FixedIndex(_)))
+    if shared
+        && path
+            .iter()
+            .any(|segment| matches!(segment, CanonicalStructuralPathSegment::FixedIndex(_)))
     {
         let index =
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)

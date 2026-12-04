@@ -167,3 +167,141 @@ fn supplied_operand_does_not_acquire_preexisting_region_node() {
         owner
     );
 }
+
+#[test]
+fn applied_generic_conformance_matches_instantiated_carrier_and_refuses_mismatch() {
+    use crate::source_state::{
+        data::{TypeParameter, TypeParameterKind},
+        name::Identifier,
+        trait_definition::{Conformance, TraitDefinition},
+    };
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    let mut symbols = SymbolTableBuilder::default();
+    let reading = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Reading"));
+    let selected_impl =
+        symbols.insert_root(SymbolKind::Conformance, SymbolNameRef::Static("Selected"));
+    let owner = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("owner"));
+    let minimum = symbols
+        .insert_children(
+            reading,
+            [(SymbolKind::TypeParameter, SymbolNameRef::Static("Minimum"))],
+        )
+        .start();
+    let value_param = symbols
+        .insert_children(
+            selected_impl,
+            [(SymbolKind::TypeParameter, SymbolNameRef::Static("Value"))],
+        )
+        .start();
+    let mut program = TypedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    let u64_type = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Named {
+            symbol: symbols::SymbolHandle::invalid(),
+            name: Identifier::generated("u64"),
+        });
+    let trait_params = program.data_type_parameters.insert_many([TypeParameter {
+        symbol: minimum,
+        name: Identifier::generated("Minimum"),
+        kind: TypeParameterKind::Const {
+            type_reference: u64_type,
+        },
+        ..Default::default()
+    }]);
+    program.push_trait_definition(TraitDefinition {
+        symbol: reading,
+        name: Identifier::generated("Reading"),
+        type_parameters: trait_params,
+        ..Default::default()
+    });
+    let impl_params = program.data_type_parameters.insert_many([TypeParameter {
+        symbol: value_param,
+        name: Identifier::generated("Value"),
+        kind: TypeParameterKind::Const {
+            type_reference: u64_type,
+        },
+        ..Default::default()
+    }]);
+    let value_ref = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Named {
+            symbol: value_param,
+            name: Identifier::generated("Value"),
+        });
+    let conformance_trait_args = program
+        .type_reference_table
+        .insert_type_reference_handles([value_ref]);
+    program.push_conformance(Conformance {
+        symbol: selected_impl,
+        trait_symbol: reading,
+        trait_name: Identifier::generated("Reading"),
+        type_parameters: impl_params,
+        arguments: conformance_trait_args,
+        ..Default::default()
+    });
+
+    let int_ref = |program: &mut TypedTrees, n: i64| {
+        let lit = program
+            .expression_table
+            .insert(expression::ExpressionNode::Integer(
+                numeric_literals::IntegerLiteral::from_value(n),
+            ));
+        program
+            .type_reference_table
+            .insert(types::TypeReferenceNode::ConstExpression(lit))
+    };
+    let seven = int_ref(&mut program, 7);
+    let six = int_ref(&mut program, 6);
+
+    let reading_7_args = program
+        .type_reference_table
+        .insert_type_reference_handles([seven]);
+    let carrier = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Generic {
+            base_symbol: reading,
+            base_name: Identifier::generated("Reading"),
+            lifetime_arguments: Vec::new(),
+            arguments: reading_7_args,
+        });
+    let selected_7_args = program
+        .type_reference_table
+        .insert_type_reference_handles([seven]);
+    let matching = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Generic {
+            base_symbol: selected_impl,
+            base_name: Identifier::generated("Selected"),
+            lifetime_arguments: Vec::new(),
+            arguments: selected_7_args,
+        });
+    let selected_6_args = program
+        .type_reference_table
+        .insert_type_reference_handles([six]);
+    let mismatched = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Generic {
+            base_symbol: selected_impl,
+            base_name: Identifier::generated("Selected"),
+            lifetime_arguments: Vec::new(),
+            arguments: selected_6_args,
+        });
+
+    let expr =
+        CallableApplication::selected_value_expression(&mut program, matching, carrier, owner)
+            .expect("Selected<7> satisfies Reading<7>");
+    let name = program.expression_table.name_path_node(expr).unwrap();
+    assert_eq!(name.symbol, selected_impl);
+    assert_eq!(name.head_symbol, selected_impl);
+
+    assert!(
+        CallableApplication::selected_value_expression(&mut program, mismatched, carrier, owner)
+            .is_err(),
+        "Selected<6> must be refused for carrier Reading<7>"
+    );
+}

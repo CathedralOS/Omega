@@ -14,24 +14,25 @@ use std::sync::Arc;
 
 fn record() -> PostAllocationOptimizationManifest {
     let selected = selected_instructions::test_support::placeholder_plan(1);
+    let homes = Arc::new(RegisterHomePlan {
+        selected: Arc::clone(&selected),
+        register_environment: TargetRegisterEnvironmentIdentity::from_bytes([4; 32]),
+        allocator_availability: AllocatorAvailabilityIdentity::from_bytes([5; 32]),
+        functions: Vec::new(),
+    });
     PostAllocationOptimizationManifest {
         stage: PostAllocationManifestStage::RegisterHomes,
         optimization_unit: OptimizationUnitIdentity::from_canonical_bytes(b"unit"),
         selection: OptimizationSelectionIdentity::from_bytes([3; 32]),
         budget_per_pass: OptimizationWorkBudget::new(1, 1, 1, 1, 1).unwrap(),
         target: target::NativeTarget::linux_x64(),
-        selected: Arc::clone(&selected),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(&selected),
         selected_lowering_output: None,
         pre_allocation_output: None,
         selected_transformations: Vec::new(),
         register_environment: TargetRegisterEnvironmentIdentity::from_bytes([4; 32]),
         allocator_availability: AllocatorAvailabilityIdentity::from_bytes([5; 32]),
-        homes: Arc::new(RegisterHomePlan {
-            selected,
-            register_environment: TargetRegisterEnvironmentIdentity::from_bytes([4; 32]),
-            allocator_availability: AllocatorAvailabilityIdentity::from_bytes([5; 32]),
-            functions: Vec::new(),
-        }),
+        homes: register_homes::RegisterHomePlanHandle::of(&homes),
         spills: PostAllocationSpillStatus::NotRequiredForValidatedHomePlan,
         frame: PostAllocationUnavailableData::Unavailable,
         emission: PostAllocationUnavailableData::Unavailable,
@@ -55,8 +56,8 @@ fn replay(
 
 #[test]
 fn recovery_audit_requires_the_exact_selected_rule() {
-    let fixed = Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranchV1;
-    let rematerialize = Optimization::ActiveResidentImmediateU64MultiUseRematerializationV1;
+    let fixed = Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch;
+    let rematerialize = Optimization::ActiveResidentImmediateU64MultiUseRematerialization;
     let none = OptimizationSelections::default();
     let selected = OptimizationSelections::new([fixed]).unwrap();
     assert_eq!(validate_recovery_selection(&none, None), Ok(()));
@@ -109,7 +110,10 @@ fn publication_audit_requires_matching_phase_outputs_and_phase_selections() {
     ] {
         let mut post = record();
         let mut history = SelectedOptimizationRecord::default();
-        let output = Some(selected_instructions::test_support::placeholder_plan(2));
+        let plan = selected_instructions::test_support::placeholder_plan(2);
+        let output = Some(selected_instructions::SelectedInstructionPlanHandle::of(
+            &plan,
+        ));
         if phase == OptimizationExecutionPhase::SelectedLowering {
             history.selected_lowering_output = output;
         } else {

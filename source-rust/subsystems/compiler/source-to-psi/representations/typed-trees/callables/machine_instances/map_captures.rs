@@ -182,7 +182,6 @@ impl NamedConformanceCaptureIndex {
         let declaration = capture.conformance_application.declaration;
         if source.registration_operation != declaration
             || source.binding_declaration != declaration
-            || source.lexical_owner != supplying.lexical_owner
             || !program
                 .symbols
                 .symbols()
@@ -191,6 +190,24 @@ impl NamedConformanceCaptureIndex {
         {
             return Err("named capture changed its constructor or source owner");
         }
+        // A generated caller can carry a receiver supplied by another
+        // declaration. Rejoin that receiver through its exact call occurrence.
+        let supplied_identity = if source.lexical_owner == supplying.lexical_owner {
+            None
+        } else {
+            let call = program
+                .expression_table
+                .call_node(capture.supplying_call)
+                .filter(|call| call.authored_machine_application == capture.supplying_application)
+                .ok_or("named capture lost the call that supplied its receiver")?;
+            let (owner, identity) = program
+                .named_conformance_capture_key(call)?
+                .ok_or("named capture lost its supplied receiver application")?;
+            if owner != source.lexical_owner {
+                return Err("named capture changed its supplied receiver owner");
+            }
+            Some(identity)
+        };
         let implementation = program
             .conformance_by_symbol(declaration)
             .ok_or("named capture lost its implementation")?;
@@ -233,12 +250,31 @@ impl NamedConformanceCaptureIndex {
                 return Err("named capture changed its actual requirement row");
             }
         }
+        let lifetimes = program.static_machine_application_lifetimes(capture.binding_application());
+        let recorded = &capture.conformance_application.lifetime_arguments;
+        if implementation.lifetime_parameters.len() != lifetimes.len()
+            || recorded.len() != lifetimes.len()
+            || (!lifetimes.is_empty() && source.lifetime_binding_declaration != declaration)
+            || implementation
+                .lifetime_parameters
+                .iter()
+                .zip(lifetimes)
+                .zip(recorded)
+                .any(|((parameter, binding), argument)| {
+                    binding.parameter != *parameter || binding.argument.as_str() != argument
+                })
+        {
+            return Err("named capture changed its actual constructor lifetime bindings");
+        }
         let identity = |arguments: &[StaticMachineArgument]| {
             let selected = StaticMachineArgument {
                 symbol: declaration,
                 application: Some(Box::new(StaticSymbolApplication {
                     member: arena::Handle::invalid(),
-                    lifetime_arguments: Box::new([]),
+                    lifetime_arguments: lifetimes
+                        .iter()
+                        .map(|binding| binding.argument.clone())
+                        .collect(),
                     arguments: arguments.into(),
                 })),
                 ..Default::default()
@@ -275,8 +311,11 @@ impl NamedConformanceCaptureIndex {
         {
             return Err("named capture changed its actual constructor bindings");
         }
-        if Some(selected)
-            != identity(program.static_machine_application_arguments(capture.binding_application()))
+        if supplied_identity.is_some_and(|identity| identity != selected)
+            || Some(selected)
+                != identity(
+                    program.static_machine_application_arguments(capture.binding_application()),
+                )
             || program
                 .type_identity_text(selected)
                 .as_deref()

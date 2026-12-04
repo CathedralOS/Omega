@@ -59,6 +59,55 @@ impl Backing {
         Some((&a.place, &b.place))
     }
 
+    /// Two exact addresses in the same storage can differ at a captured
+    /// element index. A later dereference could alias again, so compare
+    /// only the element itself and its inline fields.
+    pub(in crate::storage::places) fn competing_indices(
+        &self,
+        other: &Self,
+    ) -> Option<(
+        terminal_semantics::plain_affine::IndexSelector,
+        terminal_semantics::plain_affine::IndexSelector,
+    )> {
+        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+            return None;
+        };
+        if !a.place_is_exact
+            || !b.place_is_exact
+            || a.native_storage
+            || b.native_storage
+            || a.index_can_change_on_reentry
+            || b.index_can_change_on_reentry
+            || a.place.root != b.place.root
+            || self.native_operand.is_some()
+            || other.native_operand.is_some()
+        {
+            return None;
+        }
+        let i = a
+            .place
+            .segments
+            .iter()
+            .zip(&b.place.segments)
+            .position(|(a, b)| a != b)?;
+        // A reference or a window before the indices may select different
+        // bases at the two captures. Inline fields of one root are stable.
+        if !a.place.segments[..i]
+            .iter()
+            .all(|s| matches!(s, Segment::Field(_) | Segment::FixedIndex(_)))
+            || !a.place.segments[i + 1..]
+                .iter()
+                .chain(&b.place.segments[i + 1..])
+                .all(|s| matches!(s, Segment::Field(_)))
+        {
+            return None;
+        }
+        Some((
+            backing_index_selector(&a.place.segments[i])?,
+            backing_index_selector(&b.place.segments[i])?,
+        ))
+    }
+
     pub(in crate::storage::places) fn has_runtime_index(&self) -> bool {
         self.regions.iter().any(|region| {
             region
@@ -228,6 +277,16 @@ impl Backing {
         let mut backing = Self::captured(subject, regions, None)?;
         backing.native_operand = shared_native_operand;
         Ok(backing)
+    }
+
+    /// Only an inline path retains the block input's own storage permission.
+    /// Following a stored reference can reach a different input's referent.
+    pub(in crate::storage::places) fn inline_borrowed_input(
+        &self,
+        actual: &Lineage,
+    ) -> Option<BlockId> {
+        let (block, subject) = self.subject.as_ref()?;
+        (subject == actual && !subject.segments.contains(&Segment::Referent)).then_some(*block)
     }
 
     /// The same borrowed block input keeps its selected address during this
@@ -465,9 +524,12 @@ impl Backing {
 
     /// Descriptor analysis widens a dynamically-indexed fixed-array element
     /// (`arr[idx]`) into its finite family of fixed-index cells (`arr[0..N]`)
-    /// across callees and reborrows. When descriptor flow already proved that
-    /// `child` reborrows `self`, accept each cell that matches `self` everywhere
-    /// except replacing `RuntimeIndex` with `FixedIndex`.
+    /// across callees and reborrows, and widens an incoming view-element query
+    /// (`views[idx].field`) to `AnyElement` while a derived view keeps its
+    /// captured `RuntimeIndex` selector. When descriptor flow already proved
+    /// that `child` reborrows `self`, accept each cell that matches `self`
+    /// everywhere except refining `RuntimeIndex` to `FixedIndex` or
+    /// `AnyElement` to `RuntimeIndex`/`FixedIndex`.
     fn contains_expanded_indexed_reborrow(&self, child: &Self) -> bool {
         let [parent] = self.regions.as_slice() else {
             return false;
@@ -478,7 +540,7 @@ impl Backing {
                 .place
                 .segments
                 .iter()
-                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. } | Segment::AnyElement))
         {
             return false;
         }
@@ -496,6 +558,10 @@ impl Backing {
                             || matches!(
                                 (p_seg, c_seg),
                                 (Segment::RuntimeIndex { .. }, Segment::FixedIndex(_))
+                                    | (
+                                        Segment::AnyElement,
+                                        Segment::RuntimeIndex { .. } | Segment::FixedIndex(_)
+                                    )
                             )
                     })
         })
@@ -669,11 +735,15 @@ impl Backing {
     /// strictly above a `Segment::Referent` in `watched`. Moving or vacating
     /// a reference carrier slot changes that slot, never the remote storage
     /// reached across `Segment::Referent`.
-    pub(in crate::storage::places) fn only_carrier_above_referent(&self, watched: &Self) -> bool {
+    pub(in crate::storage::places) fn only_carrier_above_referent(
+        &self,
+        storage: &Storage,
+        watched: &Self,
+    ) -> bool {
         let mut any_overlap = false;
         for carrier in self.possible_regions() {
             for target in watched.possible_regions() {
-                if !overlap(carrier, target) {
+                if !crate::places::overlap(&storage.field_overlaps, carrier, target) {
                     continue;
                 }
                 any_overlap = true;
@@ -949,7 +1019,7 @@ impl<'a> Storage<'a> {
         if sum != other {
             return Ok(None);
         }
-        let StructuralTypeShape::Sum { cases } = &self.declaration(sum, concerns)?.shape else {
+        let Some(cases) = self.declaration(sum, concerns)?.shape.sum_cases() else {
             return Ok(None);
         };
         Ok(cases
@@ -1485,9 +1555,10 @@ impl<'a> Storage<'a> {
             } else if projection.stripped_reference_origin_path().is_some() {
                 (self.stored_beneath(*source, &[], &[], concerns)?, false)
             } else {
-                return Err(
-                    self.unsupported(concerns, "a captured window has no enclosing storage")
-                );
+                return Err(self.unsupported(
+                    concerns,
+                    "internal compiler error: captured borrow scope has no enclosing storage",
+                ));
             };
             let mut index_can_change_on_reentry = false;
             for (selector, (block, _)) in projection.index_captures() {
@@ -1553,7 +1624,7 @@ mod address_comparison_tests {
         )
         .unwrap();
         let whole = Backing::direct(bounds);
-        assert!(overlap(&window, &whole));
+        assert!(overlap(&Default::default(), &window, &whole));
         assert_eq!(window.place, subject);
         assert_eq!(window.single_place(), None);
         assert_eq!(window.single_window(), Some(&capture));
@@ -1596,13 +1667,13 @@ mod address_comparison_tests {
             place(root(1), vec![field(2)]),
             place(root(3), vec![field(1)]),
         ]);
-        assert!(!overlap(&left, &disjoint));
-        assert!(!overlap(&disjoint, &left));
+        assert!(!overlap(&Default::default(), &left, &disjoint));
+        assert!(!overlap(&Default::default(), &disjoint, &left));
         let descendant = family(vec![
             place(root(1), vec![field(1), field(2)]),
             place(root(3), vec![field(2)]),
         ]);
-        assert!(overlap(&left, &descendant));
+        assert!(overlap(&Default::default(), &left, &descendant));
         let runtime = family(vec![
             place(
                 root(1),
@@ -1616,13 +1687,13 @@ mod address_comparison_tests {
             place(root(1), vec![Segment::FixedIndex(0)]),
             place(root(3), vec![field(2)]),
         ]);
-        assert!(overlap(&runtime, &fixed));
+        assert!(overlap(&Default::default(), &runtime, &fixed));
         let singleton = place(root(1), vec![field(1), field(3)]);
-        assert!(overlap(&singleton, &left));
-        assert!(overlap(&left, &singleton));
+        assert!(overlap(&Default::default(), &singleton, &left));
+        assert!(overlap(&Default::default(), &left, &singleton));
         let other_root = place(root(4), vec![field(1)]);
-        assert!(!overlap(&other_root, &left));
-        assert!(!overlap(&left, &other_root));
+        assert!(!overlap(&Default::default(), &other_root, &left));
+        assert!(!overlap(&Default::default(), &left, &other_root));
     }
 
     #[test]

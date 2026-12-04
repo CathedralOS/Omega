@@ -1,4 +1,4 @@
-//! Reading domain theories, domain instances, refinements, and carrier eligibility.
+//! Reading domain theories, instances, refinements, and base-type eligibility.
 
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::Checked;
@@ -12,8 +12,8 @@ use crate::source_state::expression::ExpressionNode;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 
 impl<'t> Program<'t> {
-    /// An application carries its prepared theory, not permission to replace
-    /// an unavailable one with the family's unapplied predicate.
+    /// Returns the prepared theory for `domain`; never falls back to the
+    /// family's unapplied predicate when the prepared theory is missing.
     pub(crate) fn domain_theory(
         &self,
         id: MachineId,
@@ -23,9 +23,9 @@ impl<'t> Program<'t> {
         if self.reading_schema || self.is_generic_check_form() {
             return self.domain_theory_in_scope(id, domain, Some(scope));
         }
-        // An erased package can retain Resident<P, S> on its stored carrier.
-        // Only hidden types bound in this exact declaration or opening can
-        // justify a symbolic application when reading an ordinary machine.
+        // An erased package can keep `Resident<P, S>` on its stored type. Only
+        // hidden types bound in this declaration or opening allow a symbolic
+        // application when reading an ordinary machine.
         let scoped_rigid = self
             .typed
             .domain_application(domain.declaration, domain.identity)
@@ -39,9 +39,9 @@ impl<'t> Program<'t> {
         self.domain_theory_in_scope(id, domain, scoped_rigid.then_some(scope))
     }
 
-    /// A generic schema quantifies its own indices. Their prepared application
-    /// can be read symbolically when all arguments are in scope and substitution
-    /// preserves their identity. Concrete code still needs its own closed row.
+    /// Reads a domain theory symbolically in a generic schema when all
+    /// arguments are in scope and substitution keeps their identity. Concrete
+    /// code always requires a closed application row.
     pub(crate) fn domain_theory_in_scope(
         &self,
         id: MachineId,
@@ -117,8 +117,8 @@ impl<'t> Program<'t> {
 }
 
 impl Program<'_> {
-    /// Resolve a forwarded domain telescope to its prepared application in the
-    /// supplying scope. An out-of-scope argument still owes the ordinary check.
+    /// Resolves a forwarded domain application in the supplying scope;
+    /// out-of-scope arguments still require ordinary checking.
     pub(in crate::read) fn supplied_domain_instance(
         &self,
         id: MachineId,
@@ -206,7 +206,7 @@ impl Program<'_> {
                 })
             };
         let Some(identity) = identity else {
-            if !exact_handles {
+            if !exact_handles || self.is_generic_check_form() {
                 return Ok(domain);
             }
             if handle_label.is_err() {
@@ -276,8 +276,8 @@ impl Program<'_> {
             .ok_or_else(|| refuse_at(id, Unserved::Type("domain on a type parameter")))
     }
 
-    /// One intermediate coordinate of a simultaneous cast. Its displayed
-    /// domains need a complete carrier only at the input and result of the run.
+    /// Intermediate type of a simultaneous cast; displayed domains need a
+    /// complete base type only at the cast's start and result.
     pub(in crate::read) fn cast_coordinate_type(
         &mut self,
         id: MachineId,
@@ -321,9 +321,9 @@ impl Program<'_> {
         self.core_policy_domain(domain).is_some()
     }
 
-    /// Read a scalar domain cast's result without forming a new domain or
-    /// storage representation. Its carrier and retained domains must come
-    /// from the already checked operand; additions need establishment proof.
+    /// Reads a scalar domain cast's result without forming a new storage type.
+    /// The base type and kept domains come from the checked operand; new
+    /// domains require proof.
     pub(in crate::read) fn scalar_domain_cast_type(
         &self,
         id: MachineId,
@@ -383,13 +383,11 @@ impl Program<'_> {
         self.scalar_type(id, handle).map(ValueType::plain)
     }
 
-    /// Rejects a type whose domain name no domain visible from its source
-    /// has, as typing classified it: `state_contracts.md`, "Statements after
-    /// a call that never returns": "an unknown machine name or malformed
-    /// type is an error wherever it appears". A name typing did not bind but
-    /// that some visible domain has (a domain of another carrier, two
-    /// visible candidates) is left to `declared_domain`, which refuses what
-    /// it does not read.
+    /// Rejects a domain name with no visible declaration (`state_contracts.md`,
+    /// "Statements after a call that never returns": "an unknown machine name
+    /// or malformed type is an error wherever it appears"). Names that match a
+    /// visible domain on another base type or match multiple domains fall
+    /// through to `declared_domain`.
     pub(super) fn named_domain(
         &self,
         id: MachineId,
@@ -413,17 +411,12 @@ impl Program<'_> {
         ))
     }
 
-    /// Whether the checker reads the declared domain `domain` on `carrier`:
-    /// it must be a domain of exactly that carrier (domains.md,
-    /// "Carrier-exact membership": "form membership against the domain's
-    /// exact resolved applied carrier"), with nothing typing left unserved
-    /// on it.
+    /// Checks whether `domain` applies to `carrier` (domains.md,
+    /// "Carrier-exact membership": "form membership against the domain's exact
+    /// resolved applied carrier") with no unsupported features.
     ///
-    /// A domain whose meaning is not on its own declaration is refused by
-    /// name until the checker reads that meaning: an alias (its expansion),
-    /// a child (a type carrying it carries every ancestor), an indexed or
-    /// carrier-generic family (its application), and a domain that selects
-    /// a cleanup machine.
+    /// Refuses aliases, unapplied generic/indexed families, and domains with
+    /// cleanup machines until the checker supports them directly.
     pub(in crate::read) fn declared_domain(
         &mut self,
         id: MachineId,
@@ -501,9 +494,30 @@ impl Program<'_> {
             ValueType::Record(subject_record, _, _),
             ValueType::Record(plain_record, _, plain_regions),
         ) = (subject, plain)
-            && subject_record == plain_record
         {
-            crate::read::places::with_regions(subject, plain_regions)
+            if subject_record == plain_record {
+                crate::read::places::with_regions(subject, plain_regions)
+            } else if let (
+                crate::StorageShape::ElementView {
+                    element: s_el,
+                    qualification: s_q,
+                    access: None,
+                },
+                crate::StorageShape::ElementView {
+                    element: p_el,
+                    qualification: p_q,
+                    access: Some(_),
+                },
+            ) = (
+                &self.data_type(id, subject_record)?.shape,
+                &self.data_type(id, plain_record)?.shape,
+            ) && s_el == p_el
+                && s_q == p_q
+            {
+                plain
+            } else {
+                subject
+            }
         } else {
             subject
         };
@@ -674,17 +688,12 @@ impl Program<'_> {
             )
     }
 
-    /// Whether `carrier` meets the type bounds the domain family
-    /// `declaration` puts on its carrier parameter (ownership.md, "type
-    /// properties": `domain<T [copy]> T::Plain` admits only a `copy` `T`).
+    /// Checks whether `carrier` satisfies the type bounds `declaration` puts
+    /// on its base-type parameter (ownership.md, "type properties":
+    /// `domain<T [copy]> T::Plain` accepts only a `copy` `T`).
     ///
-    /// The carrier is judged by the record the reader built from its exact
-    /// declaration, so another package's `data` with the same name never
-    /// answers for it. A carrier that is not `copy` breaks the rule and is
-    /// rejected where the type names the domain. Only `[copy]` on the
-    /// carrier parameter itself is read: a `[linear]` or `carry(...)` bound,
-    /// or a bound on another parameter, is refused by name until the reader
-    /// judges it.
+    /// Rejects non-`copy` base types by exact declaration identity. Refuses
+    /// `[linear]`, `carry(...)`, or bounds on other parameters until supported.
     pub(super) fn domain_type_bounds(
         &self,
         id: MachineId,
@@ -730,11 +739,9 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Check every static carrier-eligibility conjunct of an applied domain
-    /// before admitting the application or reading its value predicates.
-    /// `generics.md`, "Integer carrier constraints": failure rejects the
-    /// application as invalid, never as an empty domain; conjunct position
-    /// does not matter.
+    /// Checks every static base-type eligibility conjunct of an applied domain
+    /// before reading its value predicates (`generics.md`, "Integer carrier
+    /// constraints"). Failure rejects the application regardless of conjunct order.
     pub(super) fn check_domain_carrier_eligibility(
         &mut self,
         id: MachineId,

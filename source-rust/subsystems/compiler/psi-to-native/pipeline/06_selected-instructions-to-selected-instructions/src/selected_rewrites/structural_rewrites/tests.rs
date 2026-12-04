@@ -57,7 +57,7 @@ fn a_build_that_selects_neither_rewrite_runs_neither() {
     for selected in [
         selections(&[]),
         selections(&[Optimization::SelectedIncomingU12ExactAddImmediate]),
-        selections(&[Optimization::SelectedSameBlockCopyI64RemovalV1]),
+        selections(&[Optimization::SelectedSameBlockCopyI64Removal]),
     ] {
         assert!(selected_structural_rewrites(&selected).is_empty());
         assert!(
@@ -77,7 +77,7 @@ fn a_build_that_selects_neither_rewrite_runs_neither() {
 #[test]
 fn selected_inlining_removes_the_call_and_passes_its_validator() {
     let (environment, program) = caller_and_callee_program();
-    let selected = selections(&[Optimization::SelectedAcyclicCallInliningV1]);
+    let selected = selections(&[Optimization::SelectedAcyclicCallInlining]);
     let run = run_structural_rewrites(
         &program,
         custody(&environment, &program),
@@ -100,8 +100,8 @@ fn selected_inlining_removes_the_call_and_passes_its_validator() {
 fn both_rewrites_run_in_catalog_order_and_validate() {
     let (environment, program) = caller_and_callee_program();
     let selected = selections(&[
-        Optimization::SelectedPackedVectorPromotionV1,
-        Optimization::SelectedAcyclicCallInliningV1,
+        Optimization::SelectedPackedVectorPromotion,
+        Optimization::SelectedAcyclicCallInlining,
     ]);
     let run = run_structural_rewrites(
         &program,
@@ -143,7 +143,7 @@ fn promotion_is_supported_on_x86_and_aarch64() {
 #[test]
 fn a_tampered_or_mismatched_run_is_refused() {
     let (environment, program) = caller_and_callee_program();
-    let selected = selections(&[Optimization::SelectedAcyclicCallInliningV1]);
+    let selected = selections(&[Optimization::SelectedAcyclicCallInlining]);
     let run = run_structural_rewrites(
         &program,
         custody(&environment, &program),
@@ -167,14 +167,14 @@ fn a_tampered_or_mismatched_run_is_refused() {
     assert_eq!(
         validate_structural_rewrites(&unreproduced),
         Err(StructuralRewriteValidationError::Nondeterministic {
-            optimization: Optimization::SelectedAcyclicCallInliningV1
+            optimization: Optimization::SelectedAcyclicCallInlining
         })
     );
 
     // A step that does not start where the previous one ended is refused.
     let both = selections(&[
-        Optimization::SelectedAcyclicCallInliningV1,
-        Optimization::SelectedPackedVectorPromotionV1,
+        Optimization::SelectedAcyclicCallInlining,
+        Optimization::SelectedPackedVectorPromotion,
     ]);
     let mut detached = run_structural_rewrites(
         &program,
@@ -215,7 +215,7 @@ fn each_rewrite_checks_its_own_postconditions() {
     assert_eq!(
         StructuralRewrite::AcyclicCallInlining.check_postconditions(input, &new_call),
         Err(StructuralRewriteValidationError::PostconditionFailed {
-            optimization: Optimization::SelectedAcyclicCallInliningV1,
+            optimization: Optimization::SelectedAcyclicCallInlining,
             machine: callee_machine,
         })
     );
@@ -229,7 +229,7 @@ fn each_rewrite_checks_its_own_postconditions() {
     assert_eq!(
         StructuralRewrite::PackedVectorPromotion.check_postconditions(input, &merged),
         Err(StructuralRewriteValidationError::PostconditionFailed {
-            optimization: Optimization::SelectedPackedVectorPromotionV1,
+            optimization: Optimization::SelectedPackedVectorPromotion,
             machine: callee_machine,
         })
     );
@@ -241,7 +241,7 @@ fn each_rewrite_checks_its_own_postconditions() {
     assert_eq!(
         StructuralRewrite::AcyclicCallInlining.check_postconditions(input, &dangling),
         Err(StructuralRewriteValidationError::MalformedOutput {
-            optimization: Optimization::SelectedAcyclicCallInliningV1,
+            optimization: Optimization::SelectedAcyclicCallInlining,
             machine: callee_machine,
             reason: "an operand names a missing register",
         })
@@ -253,7 +253,7 @@ fn each_rewrite_checks_its_own_postconditions() {
     assert_eq!(
         StructuralRewrite::PackedVectorPromotion.check_postconditions(input, &other_entry),
         Err(StructuralRewriteValidationError::ProgramChanged {
-            optimization: Optimization::SelectedPackedVectorPromotionV1
+            optimization: Optimization::SelectedPackedVectorPromotion
         })
     );
 }
@@ -393,7 +393,7 @@ fn structural_rewrites_inlines_multi_level_callee_with_edge_transfer_and_block_p
     .into();
 
     let prog = program(NativeTarget::windows_x64(), vec![caller, callee]);
-    let selected = selections(&[Optimization::SelectedAcyclicCallInliningV1]);
+    let selected = selections(&[Optimization::SelectedAcyclicCallInlining]);
     let run = run_structural_rewrites(&prog, custody(&environment, &prog), &environment, &selected)
         .unwrap()
         .unwrap();
@@ -408,7 +408,7 @@ fn validate_promotion_run(
     functions: Vec<SelectedFunction>,
 ) -> SelectedProgram {
     let prog = program(target, functions);
-    let selected = selections(&[Optimization::SelectedPackedVectorPromotionV1]);
+    let selected = selections(&[Optimization::SelectedPackedVectorPromotion]);
     let run = run_structural_rewrites(&prog, custody(env, &prog), env, &selected)
         .unwrap()
         .unwrap();

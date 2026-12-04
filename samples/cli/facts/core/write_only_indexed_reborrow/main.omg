@@ -12,7 +12,7 @@ machine exercise(main: @mutable Main) crashes? Trap {
     main.cells[1].value = 29;
     main.position = 1;
     let parent: @write [Cell; 2] = @write main.cells;
-    let child: @write [Cell; 2] = @write parent;
+    let child: @write [Cell; 2] = parent;
     replace(@write child[main.position], 7);
     replace(@write child[main.position], 9);
     main.position = 0;

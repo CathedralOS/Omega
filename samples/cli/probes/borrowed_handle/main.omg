@@ -20,5 +20,5 @@ machine main() crashes? Trap {
     close(handle);
     transition observed == 41 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

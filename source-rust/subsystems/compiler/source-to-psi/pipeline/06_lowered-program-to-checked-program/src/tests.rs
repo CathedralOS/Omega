@@ -1377,7 +1377,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
     };
     let mut records = IdTable::default();
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -1390,7 +1390,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
         requires: Vec::new(),
     });
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -1432,6 +1432,7 @@ fn read(base: Expression, field: usize) -> Expression {
 fn point_of(x: Expression, y: Expression) -> Expression {
     of_type(
         ExpressionKind::Record {
+            mutable_omission: None,
             package_witnesses: Vec::new(),
             erased: Vec::new(),
             fields: vec![(0, x), (1, y)],
@@ -1716,7 +1717,7 @@ fn a_value_transferred_on_one_path_is_not_owned_after_the_join() {
 fn an_affine_empty_case_cannot_be_moved_twice() {
     let mut records = IdTable::default();
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
@@ -2501,8 +2502,8 @@ fn sibling_fields_are_disjoint_and_ancestors_overlap() {
     let tables = elaboration.tables.machines.get(id(1)).unwrap();
     let overlap = |left, right| {
         let of = |place| crate::places::lineage(id(1), &tables.places, place).unwrap();
-        let forward = crate::places::overlap(&of(left), &of(right));
-        let backward = crate::places::overlap(&of(right), &of(left));
+        let forward = crate::places::overlap(&Default::default(), &of(left), &of(right));
+        let backward = crate::places::overlap(&Default::default(), &of(right), &of(left));
         assert_eq!(forward, backward, "overlap is symmetric");
         forward
     };
@@ -2542,7 +2543,7 @@ fn sibling_fields_are_disjoint_and_ancestors_overlap() {
     let first_index = child(Segment::FixedIndex(0));
     let second_index = child(Segment::FixedIndex(1));
     let of = |place| crate::places::lineage(id(1), &places, place).unwrap();
-    let may = |left, right| crate::places::overlap(&of(left), &of(right));
+    let may = |left, right| crate::places::overlap(&Default::default(), &of(left), &of(right));
     assert!(may(first_case, second_case));
     assert!(may(first_case, field));
     assert!(may(field, first_case));
@@ -2829,6 +2830,7 @@ fn a_whole_assignment_replaces_every_leaf_after_constructing_its_operands() {
                 2,
                 of_type(
                     ExpressionKind::Record {
+                        mutable_omission: None,
                         package_witnesses: Vec::new(),
                         erased: Vec::new(),
                         fields: vec![(0, place(1, point())), (1, place(1, point()))],
@@ -3242,7 +3244,7 @@ fn every_use_of_storage_has_exactly_one_verdict() {
     // `Gated { v } requires 1 <= v` beside `Point` and `Line`.
     let mut types = records();
     types.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -3404,7 +3406,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
     let scalar = ValueType::plain(u32_type());
     let mut records = IdTable::default();
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -3417,7 +3419,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
         requires: Vec::new(),
     });
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -3436,7 +3438,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
         requires: Vec::new(),
     });
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -3451,6 +3453,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
 fn case_of(case: usize, fields: Vec<(usize, Expression)>) -> Expression {
     of_type(
         ExpressionKind::Case {
+            mutable_omission: None,
             case,
             fields,
             erased: Vec::new(),
@@ -3634,7 +3637,11 @@ fn a_bound_payload_is_what_its_leaf_was_constructed_with_and_nothing_from_a_sibl
         }
         crate::places::lineage(id(1), &tables.places, place).unwrap()
     };
-    assert!(!crate::places::overlap(&leaf(2, 4), &leaf(2, 5)));
+    assert!(!crate::places::overlap(
+        &Default::default(),
+        &leaf(2, 4),
+        &leaf(2, 5)
+    ));
 }
 
 #[test]
@@ -3656,8 +3663,11 @@ fn payloads_of_two_cases_under_one_sum_overlap() {
     let r = child(pair, Segment::Field(id(5)));
     let of = |place| crate::places::lineage(id(1), &places, place).unwrap();
     let may = |left, right| {
-        let forward = crate::places::overlap(&of(left), &of(right));
-        assert_eq!(forward, crate::places::overlap(&of(right), &of(left)));
+        let forward = crate::places::overlap(&Default::default(), &of(left), &of(right));
+        assert_eq!(
+            forward,
+            crate::places::overlap(&Default::default(), &of(right), &of(left))
+        );
         forward
     };
     assert!(may(at, l));
@@ -3819,6 +3829,7 @@ fn a_membership_test_establishes_its_case_on_its_true_edge_and_a_write_to_the_su
         0,
         of_type(
             ExpressionKind::Record {
+                mutable_omission: None,
                 package_witnesses: Vec::new(),
                 erased: Vec::new(),
                 fields: vec![(0, case_of(DOT, vec![(0, unsigned(3))]))],
@@ -4097,7 +4108,7 @@ fn constrained() -> IdTable<StructuralTypeId, RecordType> {
         requires: Vec<semantic_vocabulary::Proposition>,
     ) -> RecordType {
         RecordType {
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             cleanup: None,
@@ -4130,7 +4141,7 @@ fn constrained() -> IdTable<StructuralTypeId, RecordType> {
         )],
     ));
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -4199,6 +4210,7 @@ fn domains<'a>(
 fn literal_of(record: u64, fields: Vec<Expression>) -> Expression {
     of_type(
         ExpressionKind::Record {
+            mutable_omission: None,
             package_witnesses: Vec::new(),
             erased: Vec::new(),
             fields: fields.into_iter().enumerate().collect(),
@@ -4495,6 +4507,7 @@ fn a_clause_that_tests_a_case_is_decided_by_the_constructed_case() {
     let byte = |operand: Expression| {
         of_type(
             ExpressionKind::Case {
+                mutable_omission: None,
                 erased: Vec::new(),
                 case: 1,
                 fields: vec![(0, operand)],
@@ -4518,6 +4531,7 @@ fn a_clause_that_tests_a_case_is_decided_by_the_constructed_case() {
         Vec::new(),
         of_type(
             ExpressionKind::Case {
+                mutable_omission: None,
                 erased: Vec::new(),
                 case: 0,
                 fields: Vec::new(),
@@ -4658,6 +4672,7 @@ fn every_data_domain_obligation_has_exactly_one_verdict() {
             declare(1, data(GATED)),
             returns(of_type(
                 ExpressionKind::Case {
+                    mutable_omission: None,
                     erased: Vec::new(),
                     case: 0,
                     fields: Vec::new(),
@@ -4887,6 +4902,7 @@ fn a_dispatched_payload_this_machine_built_lends_no_clause() {
                     1,
                     of_type(
                         ExpressionKind::Case {
+                            mutable_omission: None,
                             erased: Vec::new(),
                             case: 1,
                             fields: vec![(0, slot(0, u32_type()))],
@@ -5693,7 +5709,7 @@ fn windowed() -> IdTable<StructuralTypeId, RecordType> {
     let at_least_one = |raw| Proposition::LessOrEqual(number(1), field_of_self(raw));
     let mut records = constrained();
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -5703,7 +5719,7 @@ fn windowed() -> IdTable<StructuralTypeId, RecordType> {
         requires: vec![at_least_one(10), at_least_one(11)],
     });
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -5713,7 +5729,7 @@ fn windowed() -> IdTable<StructuralTypeId, RecordType> {
         requires: vec![at_least_one(12)],
     });
     records.push(RecordType {
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -7221,6 +7237,7 @@ fn inferred_crashes_update_ordinary_self_and_no_normal_calls_atomically() {
     crate::crashes::publish(
         &mut elaboration,
         id(2),
+        crate::crashes::Narrowing::Contract,
         routes.clone(),
         calls,
         &mut Default::default(),
@@ -7240,6 +7257,7 @@ fn inferred_crashes_update_ordinary_self_and_no_normal_calls_atomically() {
     crate::crashes::publish(
         &mut elaboration,
         id(2),
+        crate::crashes::Narrowing::Contract,
         routes.clone(),
         calls,
         &mut Default::default(),

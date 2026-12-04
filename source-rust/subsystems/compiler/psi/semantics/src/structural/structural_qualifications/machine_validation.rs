@@ -1,3 +1,4 @@
+use super::default_bindings::DisplayedSubject;
 use super::*;
 
 pub(super) fn validate_change(
@@ -25,10 +26,10 @@ pub(super) fn validate_change(
             "a structural qualification change alters a projected membership",
         );
     }
-    // A whole value and its referent are distinct subjects. Each known
-    // carrier prerequisite must be displayed on the same one, even when
-    // both domains are added on this edge.
-    for &(id, referent) in &shown {
+    // A whole value, its referent, and a slice's elements are distinct
+    // subjects. Each known carrier prerequisite must be displayed on the
+    // same one, even when both domains are added on this edge.
+    for &(id, subject) in &shown {
         let Some(declared) = domain(module, id) else {
             return malformed(
                 machine,
@@ -40,8 +41,8 @@ pub(super) fn validate_change(
             Some(required) => {
                 declared.required_memberships_are_well_formed(&module.types.structural_domains)
                     && required.iter().all(|semantic| {
-                        shown.iter().any(|&(other, on_referent)| {
-                            on_referent == referent
+                        shown.iter().any(|&(other, other_subject)| {
+                            other_subject == subject
                                 && domain(module, other).is_some_and(|row| {
                                     row.carrier == declared.carrier
                                         && row.semantic_domain == *semantic
@@ -50,8 +51,16 @@ pub(super) fn validate_change(
                     })
             }
             None => {
-                held.contains(&(id, referent))
-                    || facts.structural_on_edge(module, change, referent, id) == Some(true)
+                held.contains(&(id, subject))
+                    || match subject {
+                        DisplayedSubject::Whole => {
+                            facts.structural_on_edge(module, change, false, id) == Some(true)
+                        }
+                        DisplayedSubject::Referent => {
+                            facts.structural_on_edge(module, change, true, id) == Some(true)
+                        }
+                        DisplayedSubject::AllElements => false,
+                    }
             }
         };
         if !satisfied {
@@ -91,18 +100,25 @@ pub(super) fn validate_change(
         return Ok(());
     }
     let declaration = places.machine.declaration.as_ref();
-    for (id, referent) in &added {
-        let Some(declared) = domain(module, *id) else {
+    for &(id, subject) in &added {
+        let Some(declared) = domain(module, id) else {
             return malformed(
                 machine,
                 "a structural qualification change adds an absent domain",
             );
         };
-        let membership = facts.structural_on_edge(module, change, *referent, *id);
+        let membership = match subject {
+            DisplayedSubject::Whole => facts.structural_on_edge(module, change, false, id),
+            DisplayedSubject::Referent => facts.structural_on_edge(module, change, true, id),
+            DisplayedSubject::AllElements => Some(false),
+        };
         let conserved = declared.content_projection.is_some();
         // A cast on the same current value can reuse its membership. A different
         // value needs the conservation law that transfers this projection.
-        let forwarded = if conserved && !*referent && membership != Some(true) {
+        let forwarded = if conserved
+            && subject == DisplayedSubject::Whole
+            && membership != Some(true)
+        {
             places
                 .partition_casts
                 .get_or_init(|| {
@@ -119,7 +135,7 @@ pub(super) fn validate_change(
                         }
                     }),
                 })?
-                .contains(&(change.edge, change.destination, *id))
+                .contains(&(change.edge, change.destination, id))
         } else {
             membership == Some(true)
         };
@@ -130,40 +146,88 @@ pub(super) fn validate_change(
         if let Some(predicate) = &declared.predicate
             && declared.byte_predicate.is_none()
         {
-            let Ok(expected) = crate::substitution::clauses::substitute_clause(
-                &predicate.proposition,
-                &mut Rerooted {
-                    subject: predicate.subject,
-                    root: change.destination,
-                    referent: *referent,
-                },
-            ) else {
-                return malformed(
-                    machine,
-                    "a structural cast's domain predicate cannot be restated",
-                );
+            let referent = match subject {
+                DisplayedSubject::Whole => false,
+                DisplayedSubject::Referent => true,
+                DisplayedSubject::AllElements => {
+                    if predicate.proposition != Proposition::Truth && !forwarded {
+                        return malformed(
+                            machine,
+                            "a slice element cast leaves an element predicate unproved",
+                        );
+                    }
+                    false
+                }
             };
-            let retained = module
-                .proofs
-                .scalar_block_invariants
-                .iter()
-                .any(|invariant| {
-                    Some(invariant.machine) == machine
-                        && invariant.header == target
-                        && crate::scalar_qualifications::retains_predicate(
-                            &expected,
-                            std::iter::once(&invariant.predicate),
-                        )
-                });
-            if !retained {
-                return malformed(
-                    machine,
-                    "a structural cast lost its declared predicate arrival obligation",
-                );
+            if subject != DisplayedSubject::AllElements {
+                let Ok(expected) = crate::substitution::clauses::substitute_clause(
+                    &predicate.proposition,
+                    &mut Rerooted {
+                        subject: predicate.subject,
+                        root: change.destination,
+                        referent,
+                    },
+                ) else {
+                    return malformed(
+                        machine,
+                        "a structural cast's domain predicate cannot be restated",
+                    );
+                };
+                let retained = module
+                    .proofs
+                    .scalar_block_invariants
+                    .iter()
+                    .any(|invariant| {
+                        Some(invariant.machine) == machine
+                            && invariant.header == target
+                            && crate::scalar_qualifications::retains_predicate(
+                                &expected,
+                                std::iter::once(&invariant.predicate),
+                            )
+                    });
+                if !retained {
+                    return malformed(
+                        machine,
+                        "a structural cast lost its declared predicate arrival obligation",
+                    );
+                }
             }
         }
-        let establishment = change.establishments.iter().find(|row| row.domain == *id);
+        let establishment = change.establishments.iter().find(|row| row.domain == id);
+        // A cast never mints content (authority.md, "External roots and
+        // issuance"). When no conservation law of this machine names the
+        // projection, the cast can only be an attempt to introduce it: a
+        // verdict, not a gap in the checker.
+        let fresh = || -> Judged<()> {
+            Err(StructuralQualificationError {
+                machine,
+                detail: "fresh content needs an authorized introduction",
+                violation: Some(QualificationViolation::FreshContent(DeniedEstablishment {
+                    machine: places.machine.id,
+                    edge: change.edge,
+                    domain: declared.semantic_domain,
+                })),
+            })
+        };
+        let names_projection = || {
+            declared.content_projection.as_ref().is_some_and(|owner| {
+                places.machine.ensures.iter().any(|clause| {
+                    let Proposition::ContentConservation(law) = &clause.proposition else {
+                        return false;
+                    };
+                    let mut named = false;
+                    let _ = law.try_for_each_projection(|projection, _| {
+                        named |= projection == owner.identity;
+                        Ok::<(), ()>(())
+                    });
+                    named
+                })
+            })
+        };
         if conserved && establishment.is_some() {
+            if !names_projection() {
+                return fresh();
+            }
             return malformed(
                 machine,
                 "transferring conserved content cannot also introduce it",
@@ -217,7 +281,10 @@ pub(super) fn validate_change(
                 }
             }
         }
-        if conserved && (*referent || !forwarded) {
+        if conserved && (subject != DisplayedSubject::Whole || !forwarded) {
+            if membership != Some(true) && !names_projection() {
+                return fresh();
+            }
             return malformed(
                 machine,
                 "a structural cast needs a proved transfer of this exact content projection",
@@ -260,8 +327,8 @@ pub(super) fn byte_change_judgment(
         .collect::<Vec<_>>();
     let mut byte_domain = false;
     let mut established = true;
-    for (id, referent) in &added {
-        let declared = domain(module, *id).ok_or(StructuralQualificationError {
+    for &(id, subject) in &added {
+        let declared = domain(module, id).ok_or(StructuralQualificationError {
             violation: None,
             machine,
             detail: "a structural qualification change adds an absent domain",
@@ -277,10 +344,10 @@ pub(super) fn byte_change_judgment(
                 machine,
                 detail: "a byte qualification change has no declared destination carrier",
             })?;
-        let path = if *referent {
-            &[StructuralPathSegment::Referent][..]
-        } else {
-            &[][..]
+        let path = match subject {
+            DisplayedSubject::Whole => &[][..],
+            DisplayedSubject::Referent => &[StructuralPathSegment::Referent][..],
+            DisplayedSubject::AllElements => &[StructuralPathSegment::AllElements][..],
         };
         let carrier =
             crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)
@@ -299,7 +366,7 @@ pub(super) fn byte_change_judgment(
         let predicates = crate::byte_qualification_predicates_in(
             module.types.structural_domains.iter(),
             carrier,
-            std::slice::from_ref(id),
+            std::slice::from_ref(&id),
         )
         .ok_or(StructuralQualificationError {
             violation: None,
@@ -373,6 +440,7 @@ pub(super) fn validate_machine(
         .collect();
     let mut used = vec![false; changes.len()];
     let mut byte_establishments = Vec::new();
+    let mut provisional = Vec::new();
     let find_block = |target| machine.blocks.iter().find(|block| block.id == target);
     for block in &machine.blocks {
         let edges = block.terminator.successor_edges();
@@ -609,6 +677,12 @@ pub(super) fn validate_machine(
                         else {
                             return malformed(id, "a structural literal names an absent field");
                         };
+                        // The result declares the domains that later stores must deliver.
+                        // Affine replay keeps a vacant member unavailable until its store.
+                        if initializer.value == terminal_psi::RecordFieldValue::Uninitialized {
+                            covered.push(segments);
+                            continue;
+                        }
                         let expected = produced.beneath(&segments);
                         let actual = match initializer.value.as_structural() {
                             Some(argument) => places.argument(argument),
@@ -962,31 +1036,46 @@ pub(super) fn validate_machine(
                             machine: id,
                             detail,
                         })?;
-                    let byte_projected = active_projected.iter().copied().filter(|row| {
-                        domain(module, row.domain)
-                            .is_some_and(|domain| domain.byte_predicate.is_some())
-                    });
-                    let byte_defaults_hold =
-                        crate::structural::zeroed_structural::zeroed_byte_qualifications_hold(
-                            module.types.structural_types.iter(),
-                            module.types.structural_domains.iter(),
-                            carrier,
-                            produced
-                                .whole
+                    let rows = produced
+                        .whole
+                        .iter()
+                        .map(|domain| (&[][..], *domain))
+                        .chain(
+                            active_projected
                                 .iter()
-                                .map(|domain| (&[][..], *domain))
-                                .chain(byte_projected.map(|row| (row.path.as_slice(), row.domain))),
+                                .map(|row| (row.path.as_slice(), row.domain)),
                         );
-                    if !byte_defaults_hold
-                        || active_projected
-                            .iter()
-                            .copied()
-                            .filter(|row| {
-                                domain(module, row.domain)
-                                    .is_none_or(|domain| domain.byte_predicate.is_none())
-                            })
-                            .any(|row| !zero_admits(module, row))
-                    {
+                    let byte = |(_, id): &(_, _)| {
+                        domain(module, *id).is_some_and(|domain| domain.byte_predicate.is_some())
+                    };
+                    // A standalone zero can carry ordinary projected fields' defaults
+                    // and unrestricted marker domains, whole or at array elements:
+                    // zero already satisfies a domain with no predicate, issuer or
+                    // prerequisite. Any other new whole domain or element domain is
+                    // only a provisional initializer for a record or selected case
+                    // field, whose repair window proves it.
+                    if rows.clone().filter(|row| !byte(row)).any(|(path, id)| {
+                        domain(module, id).is_some_and(|domain| {
+                            domain.establishment_routes.is_some()
+                                || !domain.has_no_required_memberships()
+                                || ((path.is_empty()
+                                    || path.last() == Some(&StructuralPathSegment::AllElements))
+                                    && !domain.predicate.as_ref().is_some_and(|predicate| {
+                                        predicate.proposition == Proposition::Truth
+                                    }))
+                        })
+                    }) {
+                        let result = result.expect("zero result carrier checked above");
+                        provisional.push((result.place, block.id, operation.id));
+                    }
+                    if !crate::structural::zeroed_structural::zeroed_byte_qualifications_hold(
+                        module.types.structural_types.iter(),
+                        module.types.structural_domains.iter(),
+                        carrier,
+                        rows.clone().filter(byte),
+                    ) || rows.filter(|row| !byte(row)).any(|(path, id)| {
+                        !zero_admits(module, machine, carrier, &produced, path, id)
+                    }) {
                         return malformed(
                             id,
                             "zero provisioning cannot establish a structural domain",
@@ -1016,7 +1105,67 @@ pub(super) fn validate_machine(
             "a structural qualification change names no successor argument",
         );
     }
+    validate_provisional_uses(machine, &mut provisional)?;
     Ok(byte_establishments)
+}
+
+/// The actual zero must go straight into one field of its aggregate. It
+/// cannot be read, returned, forwarded, projected or supplied twice.
+fn validate_provisional_uses(
+    machine: &TerminalMachine,
+    provisional: &mut [(PlaceId, BlockId, OperationId)],
+) -> Judged<()> {
+    if provisional.is_empty() {
+        return Ok(());
+    }
+    provisional.sort_unstable_by_key(|row| row.0);
+    let index = |root| provisional.binary_search_by_key(&root, |row| row.0).ok();
+    let mut delivered = vec![false; provisional.len()];
+    let error = "a provisional structural zero must initialize exactly one aggregate field";
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            for (storage, _) in operation.kind.storage_uses() {
+                let Some((root, index)) = crate::storage::storage_use_root(storage)
+                    .and_then(|root| index(root).map(|index| (root, index)))
+                else {
+                    continue;
+                };
+                let supplied = match &operation.kind {
+                    OperationKind::EstablishRecord { fields }
+                    | OperationKind::EstablishStructuralCase { fields, .. } => {
+                        fields.iter().any(|field| {
+                            field.value.as_structural().is_some_and(|value| {
+                                value.place == root
+                                    && value.path.is_empty()
+                                    && value.access == terminal_psi::StructuralAccess::Owned
+                            })
+                        })
+                    }
+                    _ => false,
+                };
+                if !supplied
+                    || provisional[index].1 != block.id
+                    || provisional[index].2 >= operation.id
+                    || std::mem::replace(&mut delivered[index], true)
+                {
+                    return malformed(Some(machine.id), error);
+                }
+            }
+        }
+        if block
+            .terminator
+            .execution_storage_uses()
+            .iter()
+            .any(|usage| index(usage.root).is_some())
+        {
+            return malformed(Some(machine.id), error);
+        }
+    }
+    if delivered.into_iter().all(|used| used) {
+        Ok(())
+    } else {
+        malformed(Some(machine.id), error)
+    }
 }
 
 /// The path to `field` of the value at `path` beneath `root`.

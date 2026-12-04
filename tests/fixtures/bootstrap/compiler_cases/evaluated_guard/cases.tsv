@@ -1,0 +1,5 @@
+guard-call-preserved-slice	exit	42
+guard-call-without-bound	refuse	2	0	read
+guard-call-disjoint-write	exit	42
+guard-call-overlapping-write	refuse	2	0	use
+guard-call-stale-conjunct	refuse	2	0	use

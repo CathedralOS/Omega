@@ -1,0 +1,6 @@
+data Cell { value:u8; }
+        machine run(cell:@mutable Cell)->u8 terminates? {
+            transition { _ -> next(cell) }
+            machine next(held:@mutable Cell)->u8 { held.value=42; held.value }
+        }
+        machine main()->u8 {let mutable cell:Cell; let done:u8=run(@mutable cell); cell.value}

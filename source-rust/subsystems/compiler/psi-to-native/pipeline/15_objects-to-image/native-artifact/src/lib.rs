@@ -40,10 +40,12 @@ mod component_description;
 mod component_product;
 pub use component_description::describe_portable_component;
 mod fragment_object_publication;
+#[path = "native_artifact/native_artifact.rs"]
 mod native_artifact;
 mod runtime_image;
 pub use runtime_image::RuntimeCodeLayout;
 mod package_publication;
+#[path = "physical/physical.rs"]
 mod physical;
 mod publication;
 mod runtime_provisions;

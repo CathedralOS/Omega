@@ -26,13 +26,60 @@ The stable artifact names and task IDs `D` and `C` in older records identify the
 bootstrap compiler and Omega compiler respectively. Implementation and remaining
 closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
+The [math-kernel fixture suite](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel)
+builds the production modules directly. `kernel-certificate` checks a closed
+term of type Two and rejects an ill-typed term. `kernel-source-proof` checks
+the same distinction through the source-declaration verifier.
+`kernel-self-test` compiles and runs the kernel's own thirteen test groups.
+The [construction measurements and replay command](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#complete-math-kernel)
+identify the inputs and emitted Alpha tapes.
+
+The [kernel regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-terms)
+compiles the full product term and universe-level modules. Its [Omega
+driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/complete/main.omg) exercises sparse
+reset, hash collisions, constant storage exhaustion, structural equality on
+separately allocated trees, free-variable lookup and recursor arity.
+The [substitution regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-substitution)
+adds the complete substitution module and executes capture-avoiding substitution
+under a lambda, including a free variable that must shift across the binder.
+The [weak-head normalization regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-normalization)
+compiles the complete normalizer with those three modules. It applies an
+identity function, stops under a lambda and checks the exact budget error.
+The [typechecker regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-typing)
+adds the complete typing module. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/typing/main.omg)
+checks a constructor against its type and requires the unbound-variable error
+when inferring a variable in an empty context.
+The [inductive regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-inductive)
+adds the complete inductive checker. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/inductive/main.omg)
+checks the two-constructor Nat family and requires the empty block to fail.
+The [signature regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-signature)
+adds prefix signature checking. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/signature/main.omg)
+checks the transitive assumption mask and rejects a declaration whose type
+refers to an unavailable declaration.
+The [quotient signature regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-quotient-signature)
+builds eight production kernel files together. Its driver checks all twenty
+quotient declarations, reads the assumptions of two declarations, and requires
+the signature checker to reject an invalid extension.
+The [quotient regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-quotient)
+constructs all twenty quotient declarations. It checks that each has a type and
+that exactly the seven axiom declarations omit a body.
+
+Boundary traits and their operations retain separate static parameter ranges.
+Each applied reach operand keeps its own type arguments. The native bootstrap
+services accept monomorphic identities. [Service specialization controls](../../../tests/fixtures/bootstrap/compiler_cases/applied_service_reach)
+
 ## Compiler stages
 
 The parser asks `scan_significant_token` for the next grammar token. The method
 skips trivia, checks that the scanner advanced correctly, and distinguishes a
 token from end of input and an internal failure. The scalar compiler checks
 the parsed declarations and bodies and calls the Alpha encoder directly.
-These stages share one Epsilon translation unit.
+These stages share one Epsilon translation unit. Whole-file lexical validation
+and token production use the same identifier and whitespace extents. Only
+token production classifies keywords. When the parser asks for a significant
+token, it advances past a whitespace run using that same extent. At the end of
+the file it preserves the scanner's trailing whitespace and end observations. A leading `r` goes through the full
+scanner in both passes because it can introduce a raw string.
 
 | Stage | Input and result | Implementation |
 | --- | --- | --- |
@@ -45,6 +92,43 @@ These stages share one Epsilon translation unit.
 The Rust compiler's front end also separates tokenization, parsing and name
 resolution. Its later stages produce Psi. The Epsilon compiler's executable
 product is an Alpha tape. [Rust pipeline](../../../source-rust/subsystems/compiler/source-to-psi/pipeline)
+
+A parameter can borrow a whole scalar binding. Passing `@mutable value`
+to a parameter of type `@mutable u32` lends its storage to the callee.
+Reading or assigning `$parameter` uses that storage. The caller can reuse
+the binding when the call returns. A shared reborrow grants read access.
+A write through an exclusive call invalidates earlier facts about the
+same location. Projected scalar fields and packed array elements require
+additional checks for the owner's invariants and storage width.
+[Scalar borrow cases](../../../tests/fixtures/bootstrap/compiler_cases/scalar_reference_parameters)
+
+A domain declaration retains its carrier type, its declared name and any family
+indices. For `domain<T> View<T>::Ready<T, 7>`, the parser records `View<T>`
+as the carrier and the ordered arguments `T, 7` on `Ready`. File-qualified
+carriers use the same type grammar as unqualified carriers. Resolving a domain
+and checking its access policy are later compiler operations.
+
+A pure numeric `match` can establish a bound for the value it returns.
+Every arm and the fallback must meet that bound. When a predicate selects
+an arm, the checker may use its truth value to bound that arm's result.
+A literal-pattern comparison introduces no predicate fact. [Match bounds](../../../tests/fixtures/bootstrap/compiler_cases/match_bounds)
+
+Inside a transition block, `env.depth > 0` can justify
+`env.depth = env.depth - 1`. The guard applies while the assignment evaluates
+its operands. A write ends a guard over mutable storage, and an effectful
+operand ends it before the operand runs. Guards over immutable scalar inputs
+survive later writes. [Block guard cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_block_guards)
+
+In a guard such as `end > start && marker(tag)`, the true arm can use
+`end - start` when both offsets are immutable. The marker runs normally.
+It can invalidate a comparison over mutable storage. A false disjunction
+likewise establishes that both operands were false.
+[Compound guard cases](../../../tests/fixtures/bootstrap/compiler_cases/compound_guard_facts)
+
+A guard on an exact unsigned sum can justify a narrower result when the
+same operands are added in the selected arm. For example, a source span
+can add its offsets in `u64`, check the sum against 4294967295, and return
+the checked endpoint as `u32`. [Guarded sum casts](../../../tests/fixtures/bootstrap/compiler_cases/guarded_sum_casts)
 
 ### Private helper arrivals
 
@@ -106,17 +190,24 @@ remaining package supplies the trusted core default. Build-only dependencies,
 additional graph edges and overlapping package selections require further
 coverage. To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
-with `--embedding FILE`. It checks every Product and Build file against Git.
+with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
+its version-two source-row reader. Use `--omega PATH` to choose the compiler
+or `--reader PATH` to reuse a trusted reader built from
+`tests/bootstrap/independent/deployment_source_rows/build.omg`. The reader
+checks that each source interval fits and consumes the complete declared
+arena before publishing any rows. The host compares each Product and Build
+path and its exact bytes against Git. A source present in only one inventory
+fails the check.
 [Origin verifier](../../../tests/bootstrap/independent/deployment_origins.py)
 
 The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,332,545 bytes with SHA-256
-`db19436c31ac0bcab58ef01f736fcf3c2d51ddd4c056d410ccfab4cbb0745903`.
-The manifest itself is 3,249 bytes, SHA-256
-`c7a03f9a1354f3e21db3e32a4f95eeb1fca19dee8d2f1e2e2cc1408d174c19fc`;
+The manifest materializes 1,831,114 bytes with SHA-256
+`3016243b53df8444b5e5caa151df08dfa50ce5dcee9ca788c6c4decec0e6dde0`.
+The manifest itself is 12,129 bytes, SHA-256
+`323c55943333f93e71558fe18e7829a4a330c259c5a1f7b7eb9a7c5c52058b6a`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -141,13 +232,44 @@ rejects the retired `module` header. Types and calls retain
 their exact declaration identity across units. Source-order changes do not
 select a different imported declaration.
 
-For multi-unit construction the compiler parses each whole file in a fresh
-syntax arena. Free machines may take or return by-value scalars, records or sums,
-and may contain nested states. A machine without a result completes with Unit.
+The compiler normally retains one syntax tree for resolution, checking, and
+Alpha emission. When that tree fills, it retries with file-local arenas and a
+shared declaration directory. For multi-file inputs of at least 256 KiB it can
+index each file first. It keeps that result when the counted expressions or
+path members exceed the pooled table's capacity. Otherwise it uses the ordinary
+pooled parse, including its usual diagnostic order. In the file-local path
+each source unit owns its indexed syntax. Its first load assigns program-wide
+declaration ordinals. Expressions, type references and statement handles stay
+file-local. Each subsequent load restores the current declaration headers.
+Requests that compact parameter slots reparse files against the active slots.
+The compiler releases retained syntax on success and refusal. A single file
+keeps its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
+and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
+can borrow quoted image bytes or the signature’s single shared reference input.
+The call keeps the actual input borrowed while its result is in use. Terminal
+calls can lend a local to another state of the same machine in their shared
+activation. The checker verifies that the receiving state consumes the loan
+before its next terminal transfer. It can still forward unrelated input
+references. Transfers that need the local beyond that point retain the caller’s
+frame, which the bootstrap checker refuses on a recursive cycle.
+[Terminal loan checks](../../../tests/fixtures/bootstrap/compiler_cases/terminal_backing)
+
+An [immutable local slice](../../../tests/bootstrap/independent/local_views.py)
+copies the descriptor and preserves its backing through aliases and returns.
+Image bytes and shared incoming storage outlive that local. A slice into
+owned local storage or an exclusive input still requires a retained loan.
+A machine without a result completes with Unit.
 The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
 and parameters. Up to 16,384 state labels can span a construction request.
 Each file still parses at most 4,096 states.
+
+When the pooled syntax arena fills, the directory can retain each file's
+leading imports. Reloading a file restores their syntax rows and resumes
+parsing after the last retained semicolon. The ordinary resolver checks the
+whole file, including aliases on either side of that point. The cache holds
+up to 8,192 imports and 32,768 member spans across the request. Once it fills,
+the parser reads the remaining source on each visit.
 The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
 files, and nested machines reuse the remaining slots while their file is
@@ -160,6 +282,30 @@ A state body, its lexical scope, and its checked terminal instructions belong
 to the current file. Calls across files resolve a machine root; nested states
 remain visible through their lexical owner.
 
+A structural callable alias stores the signature on the right of `= machine`.
+The parser uses the same signature record for trait requirements. Parameters,
+result, predicates, and effect rows belong to that signature. An outer alias
+binder and a static parameter of the signature have separate ranges. Executable
+construction with these callable types still reports `Incomplete`.
+[Callable contracts](../../../wiki/spec/language/machine_values.md)
+
+A transparent type alias owns its target type expression. Scalar and nominal
+aliases resolve in the file that declares each target, including through a
+chain of imports. Constructors and signatures use the resulting declaration
+identity. Cycles and public signatures that expose private names reject.
+Applied targets, stored lifetimes and explicit multiplicity assertions still
+require additional checking.
+[Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/fixtures/bootstrap/compiler_cases/type_aliases)
+
+A bodiless `boundary data` declaration supplies an opaque nominal type.
+Its shared and exclusive borrows can pass through checked calls without a
+selected representation. An affine record containing an unbound opaque field
+can also travel by reference. Accessing its fields or placing an owned value
+requires a layout. This bootstrap request does not yet select opaque carriers.
+Two loans of one opaque root overlap for exclusive-access checks even when
+the referent's byte extent is unknown.
+[Opaque representation selection](../../../wiki/spec/build/opaque_representations.md)
+
 A fixed-array literal uses the declared element type and count. Each initializer
 runs once in increasing index order. Byte elements occupy one byte, while word
 and copy-record elements use their checked stride. A policy-qualified element
@@ -169,8 +315,8 @@ call can lend a local fixed array to a shared or exclusive scalar-array
 parameter. The callee indexes the caller's storage. Separately written types
 must agree on element type and extent, including across source files. Calls
 can forward an incoming loan, and a terminal state transfer can carry one of
-its owner's incoming loans. A fresh loan of a local at that transfer still
-receives an incomplete outcome.
+its owner's incoming loans. A transfer lending a local retains its backing for
+the callee's complete terminal chain.
 
 Each file's imports resolve before signature or body checking. Record and case
 payload fields retain the scalar type or nominal declaration resolved in their
@@ -185,8 +331,10 @@ effects are checked before publishing the tape.
 Shared byte-slice parameters carry a borrowed range and its live length across
 a file boundary. Sum predicates and machine entry requirements resolve in the
 declaring file. The checked case bounds, parameter bounds and crash ceilings
-remain available after that file's syntax is released. Nested array fields,
-array-valued parameters and results, other references and clauses naming
+remain available after that file's syntax is released. [Fixed-array value
+parameters](../../../tests/fixtures/bootstrap/compiler_cases/array_parameters) retain their
+element identity and extent. Passing a copyable array captures its value before
+the next argument runs. Nested array fields, array results, other references and clauses naming
 services still use the pooled checker. The single-unit public resource limits
 remain in force.
 [Per-unit compilation](construction/units.epsilon)
@@ -216,11 +364,16 @@ nonzero. The implementation remains under construction; Epsilon source
 acceptance alone does not establish compilation of the Omega compiler closure.
 
 The emitted subset retains a nullary `u8` program entry. Free and nested
-machines may use plain `u8`, `u32`, `i32`, `u64`, `bool`, `u32 in Trapping`,
+machines may use plain unsigned `u1` through `u32`, `i32`, `u64`, `bool`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
 locals retain their declared types, and mutable bindings permit checked stores.
+A named record binding on a copyable value evaluates its initializer into one
+local. Each bound field reads that snapshot at its checked layout offset.
+The checker requires full field coverage or an explicit rest. Linear moves still
+require ownership checking before the bootstrap compiler can emit them.
+[Record binding controls](../../../tests/fixtures/bootstrap/compiler_cases/record_bindings)
 It supports
 resolved ordinary free calls, nested argument calls, scalar comparisons,
 short-circuit Boolean operations, and parameterized same-owner tail transfers.
@@ -237,6 +390,13 @@ including `target`. The ordinary name resolver checks that binding.
 Boolean literals and `self` retain their expression roles. Match expressions
 and the type spelling `Self` remain outside this transition-subject slice.
 Constant transition subjects retain their specialized code path.
+
+When a checked Boolean controls a branch, [condition emission](alpha/conditions.epsilon)
+can jump directly on the comparison. A two-arm Boolean transition evaluates its
+subject once. Logical operands run in source order, and a skipped operand has
+no effects. Using the same expression as a value still yields a Boolean word.
+The [short-circuit regression](../../../tests/fixtures/bootstrap/compiler_cases/predicate_transition/boolean-subject-short-circuit.omg)
+checks the mutations observed after taking the false arm.
 
 The bootstrap compiler implements intrinsic equality and inequality for values
 of the same payload-free sum. It reads the left case before evaluating the
@@ -275,15 +435,18 @@ A signature census runs before bodies resolve calls or transfers. Unsupported
 overload families refuse; identical admitted signatures reject as duplicates
 regardless of binder spelling. Every body and arm is checked, including those
 unreachable from the selected entry. Machine clauses beyond the requirements
-and the crash and blocking ceilings described below, receivers,
+and the crash and blocking ceilings described below,
 other runtime carriers/policies, arithmetic beyond the checked unsigned families below,
 and other dynamic subjects remain explicit coverage boundaries. Nested declarations use canonical `machine`; the retired `state`
 alias is no longer accepted. The spelling `state` remains an ordinary identifier.
-Expression calls to visible nested declarations use their own parameter and result
+Ordinary calls to visible nested declarations use their own parameter and result
 signature, entry requirements, effect acknowledgements and checked call loans.
 Lexical helpers take precedence over a free machine with the same name; a local
-value binding still takes precedence over a helper. Ordinary nested call statements
-remain an explicit coverage boundary.
+value binding still takes precedence over a helper. A Unit call resumes at the next
+statement. A caller discarding a copyable result writes `_ = call();`. The callee
+still executes and its loans, entry conditions and effects are checked.
+[Call result use](../../../wiki/spec/language/effects.md) ·
+[Call checker](checking/ordinary_calls.epsilon)
 
 Each machine owns the helpers declared after its executable body. Terminal
 transfers search the caller's children and then each enclosing declaration
@@ -292,8 +455,89 @@ Parameters and locals belong to the individual invocation. A child receives
 an enclosing value through an explicit argument. The parser admits up to
 4,096 state bodies per file. Construction can address 16,384 states across files.
 
-A terminal transfer naming a visible global is `Incomplete` in this same-owner
-subset; only an absent target is reported as missing.
+Terminal transfers can name a visible global machine. The destination receives
+the staged argument values and inherits the current return address. Its entry
+contract, reach and loan checks apply at the transfer.
+
+For an Exact `u32` or `u64` addition with a literal addend, the compiler
+can use the authored entry bound or an immutable snapshot to prove the other
+operand fits. The upper limit is the carrier maximum minus the addend. Entry
+predicates and branch guards retain both words of a wide endpoint, including
+the borrow across a low zero word in a strict comparison.
+
+An integer value match evaluates its subject once and tries literal patterns
+in source order. Every arm and the fallback must produce the expected type.
+Integer transition guards and value-match patterns use the same checked literal
+expression. A signed pattern retains the minus and operand spans. The subject
+carrier determines whether the value fits. The POSIX network provider uses
+negative error codes in transition arms. The math kernel dispatches on term tags in
+`term_subterm_count` and `whnf_focus_slot`.
+[Integer match regressions](../../../tests/fixtures/bootstrap/compiler_cases/integer_matches)
+
+Named case patterns in a value match use the same syntax record as transition
+guards. Each arm owns its qualified case name, payload bindings, waivers and
+source range. A nested match preserves the enclosing pattern. The parser can
+read the complete Vec push and grow postconditions in the system library.
+The producer executes named patterns on copyable sums with copyable results.
+It evaluates the subject once, selects the first matching case, and exposes
+payload bindings only inside that arm. A match needs all cases or a fallback.
+A match requiring ownership transfer still reports Incomplete.
+[Executed cases and refusals](../../../tests/fixtures/bootstrap/compiler_cases/case_matches) ·
+[Parser checks](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+
+A selected Boolean match or transition arm can use its predicate for exact
+arithmetic and fixed-array indexing. The final match fallback can use the last
+failed predicate. The checker scopes this fact to evaluation of the arm and
+requires its predicate and operands to preserve the compared values.
+An unproved entry bound points at the invoking call or terminal target.
+An unsupported entry predicate points at its authored requirement.
+[Branch checking](checking/branch_facts.epsilon) ·
+[Production universe-level walk](../../../tests/fixtures/bootstrap/compiler_cases/branch_facts)
+
+A requirement such as `start + count <= 4096` binds both unsigned parameters
+to one ceiling. Callers can supply a checked sum guard, forward the same bound,
+or substitute a smaller operand with a proved order. Reassigning either upper
+bound invalidates its entry evidence. The sum and both comparison operands use
+plain Exact arithmetic.
+
+Longer expressions such as `used + machines + cases < 64` retain the exact
+unsigned term and its inclusive upper limit. A call can discharge the bound
+with constant arguments, a branch guard, or the caller’s bound after argument
+substitution. A write to a participating parameter invalidates the evidence.
+[Literal term ceilings](checking/term_ceilings.epsilon) ·
+[Call and mutation tests](../../../tests/fixtures/bootstrap/compiler_cases/term_ceilings)
+
+Callers can also pass the checked expression as one scalar argument or use it
+as a fixed-array index. If `nm <= 4` and `nc <= 8`, the upper bound of
+`nm + nc` is 12. The checker combines inclusive bounds only for exact sums
+and products over immutable inputs. It also accepts a matching compound
+entry requirement when individual parameter bounds are too loose.
+Within a selected branch, an unsigned comparison with a bounded immutable
+argument can also prove an arithmetic operand fits. For example, the right
+side of `m < count && (position + m) < limit` can use the ceiling on `count`
+and the independent ceiling on `position`.
+[Guarded argument bounds](../../../tests/fixtures/bootstrap/compiler_cases/guarded_argument_bounds)
+
+An ordinary call inside a match arm can use the comparison that selected it.
+The inductive validator saves two bounds in a Boolean local before calling
+the constructor checker. The bounds survive because both inputs are
+immutable. A saved comparison against mutable storage cannot establish its
+current value at the call.
+[Guarded call contracts](../../../tests/fixtures/bootstrap/compiler_cases/guarded_call_contracts)
+
+[Scalar argument and array index cases](../../../tests/fixtures/bootstrap/compiler_cases/argument_ceilings)
+
+A guard `a <= limit - b` proves `a + b` fits the unsigned carrier of
+`limit` after the subtraction has passed its own check. The universe-level
+normalizer uses this condition before adding a parameter offset to its
+constant floor.
+[Guard comparisons](checking/guard_comparisons.epsilon) ·
+[Production normalizer](../../../tests/fixtures/bootstrap/compiler_cases/universe_normalization)
+
+[Entry contracts](checking/entry_bounds.epsilon) ·
+[Word bounds](checking/word_bounds.epsilon) ·
+[Level constructors](../../../tests/fixtures/bootstrap/compiler_cases/level_constructors) ·
+[Level successor and refusal tests](../../../tests/fixtures/bootstrap/compiler_cases/word_bounds)
 
 Anonymous constant arithmetic retains its mathematical meaning. The bounded
 folder supports integral `+`, `-`, `*`, and `/` when every intermediate lies in
@@ -303,10 +547,11 @@ negative, and wider intermediates return `Incomplete`; division never silently
 truncates. Anonymous remainder and width-dependent bitwise/shift operations
 also return `Incomplete`. Typed operations need their own checked lowering.
 
-For plain `u64` subtraction, the compiler checks both operands as `u64`
-and proves the result is nonnegative. In `capacity - used`, a declared
+For plain unsigned subtraction, the compiler checks both operands against
+the same carrier and proves the result is nonnegative. A checked ordering
+premise such as `low <= high` admits `high - low`. In `capacity - used`, a declared
 ceiling on `used` can establish the proof. In `value - count`, a floor on
-`value` can establish it. Subtracting zero preserves every bit of a `u64`.
+`value` can establish it. Subtracting zero preserves every bit of the value.
 An unsigned difference that returns is at least zero and at most its left
 operand. Calls and state transfers can use a checked ceiling on that operand.
 A Trapping subtraction still checks for underflow on Alpha.
@@ -315,12 +560,10 @@ The interval checker accepts nonnegative literal endpoints through
 A direct out-of-range `u8` literal and division by zero reject. Full rational
 folding, broader explicit landing, and other typed runtime operations remain work.
 
-Private static storage separates parameter, local, pending-argument and
-expression-scratch cells within a checked 1 GiB backing window
-`[0x20000000, 0x60000000)`, above Alpha's downward-growing return stack.
-`omega_storage_base()` and `omega_storage_capacity()` supply this private map
-to every backing-address emitter and layout/allocation check, including borrowed
-byte-view descriptors. The Alpha tape limit remains **16,777,212 bytes**.
+The compiler assigns checked homes to parameters, locals, pending arguments
+and expression temporaries. The acyclic profile places each home in a fixed
+1 GiB window above Alpha's downward-growing return stack. Reentrant code uses
+the same layouts relative to an invocation base. The Alpha tape limit remains **16,777,212 bytes**.
 This map describes the emitted Omega program, not the Epsilon evaluator or
 Gamma runtime that executes the compiler; those have separate memory profiles.
 
@@ -328,9 +571,10 @@ Gamma runtime that executes the compiler; those have separate memory profiles.
 | --- | --- | --- |
 | Tape and inline data | `[0, L)`, `L <= 0x00fffffc` | Existing encoder and seed materializer check the unchanged raw tape limit. |
 | Alpha return stack | Origin `0x10000000`, grows downward | Alpha checks each complete eight-byte push and pop against its memory extent. |
-| Checked value backing | `[0x20000000, 0x60000000)` | Nonzero rounded extents and the accumulated arena must fit `0x40000000` bytes. |
+| Acyclic checked value backing | `[0x20000000, 0x60000000)` | Nonzero rounded extents and the accumulated arena must fit `0x40000000` bytes. |
+| Reentrant invocation frames | Origin `0x100000000`, grows upward | Each frame uses its checked machine layout. Alpha bounds each access to its memory extent. |
 
-The backing window is disjoint from tape and stack, and its exclusive end is
+The acyclic backing window is disjoint from tape and stack, and its exclusive end is
 below signed `i32`'s maximum and AlphaBootstrapV5's `0x2000000000` memory extent.
 Array products are admitted by `count <= capacity / stride` before multiplying;
 record/payload growth and cell allocation use `extent <= capacity - used`
@@ -352,17 +596,51 @@ an unused parameter region, so testing a 1 GiB reservation does not execute a
 1 GiB initialization loop. Source-owned seed observations require a replay
 against the exact selected compiler identity.
 
-Each call evaluates arguments left to right into
-its own pending cells before copying them into destination parameters, including
-same-state transfers. This preserves
-earlier arguments and caller locals across nested calls. A whole-owner call
-DAG collects free-machine calls from every state. Nested expression calls retain
-exact declaration identities in the state-invocation graph. For each such call,
-a bounded reverse walk through ordinary calls and terminal transfers refuses
-any route from the callee back into its suspended caller. Each state is queued
-once per walk. Terminal-only cycles remain admitted, including within a called
-helper. Both checks cover unused declarations as well as the selected entry.
-At most 16,384 distinct state invocations can be suspended by ordinary calls.
+Each call evaluates arguments left to right and copies each value into a pending
+cell before evaluating the next. With reentrant emission enabled by
+`terminates?`, ordinary calls get a fresh frame for their parameters, locals
+and expression temporaries. A borrowed parameter holds its caller's address,
+so a write through a mutable loan is visible when the caller resumes. A
+terminal transition forwarding incoming loans reuses the current frame after
+staging all arguments. On a transfer to another machine the emitter first
+assembles the target parameters above that frame, then copies them down before
+jumping. States of the same machine occupy disjoint storage in that frame.
+A receiving state can consume a loan of another state's local before
+transferring again. For loans that require the caller's frame, the emitter
+uses a returning call and forwards its result. The caller's backing survives the callee's
+terminal chain. The invocation checker refuses this lowering if the lending
+edge lies on a cycle, where preserving another caller on each turn could
+accumulate frames. [Terminal backing](checking/terminal_backing.epsilon) ·
+[Execution and refusal tests](../../../tests/fixtures/bootstrap/compiler_cases/terminal_backing)
+
+The [invocation checker](checking/invocation_cycles.epsilon) groups states that
+can call or transfer back to each other. A machine with `terminates by n` can
+use the canonical natural order of a plain unsigned parameter. Within the same
+package, a terminal transfer can pass its original entry value or subtract a
+positive literal after proving the subtraction cannot underflow. Every cycle
+must contain a strict decrease. The checker detects cycles made entirely of
+equal transfers, including a smaller cycle within a larger component. A
+transfer that needs to retain its caller's frame cannot close a ranked cycle.
+
+Other ranking views and ranked ordinary calls currently return `Incomplete`.
+For unranked cycles containing an ordinary call or a cross-owner transfer the
+existing bootstrap rule requires every member to declare `terminates?`.
+Unranked same-owner terminal cycles retain their previous treatment.
+[Natural ranking](checking/natural_ranking.epsilon) ·
+[Ranked cycles](../../../tests/fixtures/bootstrap/compiler_cases/natural_rank_cycles) ·
+[Invocation tests](../../../tests/fixtures/bootstrap/compiler_cases/invocation_cycles)
+
+A fixed-array constant of plain scalar elements owns a checked, immutable
+Alpha image. Forward length and element constants use normal name resolution.
+Array aliases reuse their target's image after checking the element type and
+extent. Assigning the array to a mutable local copies its value. The lexer
+uses this form for its sixteen-byte scan tables.
+[Checking](checking/constant_arrays.epsilon) · [Array constant cases](../../../tests/fixtures/bootstrap/compiler_cases/constant_arrays)
+
+The acyclic emission profile uses fixed addresses. The
+[activation frame tests](../../../tests/fixtures/bootstrap/compiler_cases/activation_frames)
+execute recursive aggregate locals, overlapping evaluation of by-value arguments
+and loans through calls and transitions on Alpha.
 No admitted source operation converts these private addresses to numeric values.
 An `i32` value retains its sign through local storage, parameters, and returns.
 Comparisons between `i32` and `i32`, `u8`, or `u32` use signed Alpha word order.
@@ -374,7 +652,7 @@ For `i32`, a literal mask of contiguous low ones admits either operand order.
 The Alpha emitter evaluates the other operand once, then normalizes signed
 remainder modulo `mask + 1`. Integer expressions accept binary, octal, decimal
 and hexadecimal spellings and digit separators. An expression with an
-explicit `u8`, `u32`, `i32`, or `u64` suffix
+explicit supported integer suffix
 retains that carrier through storage,
 calls, domain casts, and returns. A mismatched destination rejects at the
 literal. Other valid integer carriers retain their spelling in the parser and
@@ -391,12 +669,49 @@ carrier mask. Both operands execute once in source order.
 Plain `u64` addition by a nonnegative literal is admitted when
 checked upper bounds prove the complete result at most 2147483647. The emitted
 word addition is then exact; unproved plain arithmetic remains unsupported.
+For plain `u32` and `u64`, a [three-operand bound](../../../tests/fixtures/bootstrap/compiler_cases/variable_sum)
+such as `a + b <= limit` also proves the sum fits its carrier. Callers can
+supply the bound using the checked remaining capacity `limit - b`. Equality
+requires both directions or an exact subtraction with the same operands.
+For expressions such as `((pos + groups + member) as u64) < view.length`,
+the bootstrap compiler retains the checked arithmetic and the identity of
+the slice. A strict bound permits a read at that index. An inclusive bound
+permits the index to reach the end. A caller can forward either fact across
+source files when the operands and the slice match. See the
+[slice extent checks](../../../tests/fixtures/bootstrap/compiler_cases/slice_extent_bounds).
+For `u64` slice offsets, `count <= bytes.length - start` and
+`start + count <= bytes.length` describe the same range. A caller must
+establish the bound for the slice it actually passes. Within that range,
+`index < count` proves both that `start + index` fits and that it selects
+an element. See the [remaining slice capacity cases](../../../tests/fixtures/bootstrap/compiler_cases/residual_slice_extent).
+A `u64` count can also equal the length of a specific slice. A call checks
+that equality in both directions. Inside the callee, `index < count` then
+suffices to read the slice. See the [slice length equality cases](../../../tests/fixtures/bootstrap/compiler_cases/slice_length_equality).
+The certificate scanner tests a cursor against a shared slice's length before
+passing the indexed byte to a predicate. That guard remains valid across calls
+when both the cursor and descriptor are immutable. Its saturating cursor advance
+also keeps a checked subtraction in a local and compares against that limit.
+[Scanner programs and refusal cases](../../../tests/fixtures/bootstrap/compiler_cases/guarded_slice_scans)
+For a literal scale, the bootstrap checker divides the available unsigned
+capacity by the scale and checks the input against that bound. This covers the
+decimal scanner in `math-kernel/certificate.omg`. On the successful path,
+`acc <= 429496720` and `digit <= 9` leave room for both `acc * 10` and the
+addition. The same rule applies to other literal bases and to commuted operands.
+[Scaled arithmetic cases](../../../tests/fixtures/bootstrap/compiler_cases/scaled_u32)
+
 Qualified `u32 in Trapping` supports addition, subtraction and multiplication;
 qualified `u64 in Trapping` supports addition and subtraction. Each selected
 core operator checks overflow or underflow and realizes an abnormal Alpha Trap.
 For unsigned subtraction by a nonnegative literal, a checked lower bound on the
 left operand can discharge the underflow route. Both operands still contribute
 their own effects and Alpha still performs the runtime check.
+The explicit `+%`, `-%`, and `*%` operators accept unqualified unsigned
+operands of width 1 through 32 or 64. At least one operand establishes the
+carrier. Both operands evaluate once, left to right, and the result is the
+bare carrier reduced modulo its width. An enclosing Exact operation must
+establish its own bounds. The [wrapping operator gate](../../../tests/fixtures/bootstrap/compiler_cases/wrapping_operators)
+exercises word overflow, narrow underflow, precedence and carrier mismatches.
+
 Qualified `u64 in Wrapping` supports addition, subtraction and multiplication
 modulo 2^64. These operations introduce no crash effect and retain the policy
 on the result. The qualified operand selects the family; a same-carrier plain peer is allowed,
@@ -409,32 +724,36 @@ results never acquire or drop a domain implicitly: `as +Trapping` and
 `as -Trapping`, or `as +Wrapping` and `as -Wrapping` on `u64`, express the
 supported domain changes. Core comparisons admit a
 plain peer of the same carrier, as specified by the policy-domain operator
-family; that does not qualify the peer. Carrier casts accept plain `u8`, `u32` and `u64` identity,
+family; that does not qualify the peer. Carrier casts accept supported plain unsigned identities,
 anonymous landing within the supported literal range, and exact widening
 between these carriers. On `u32` or `u64`, `value as T +Trapping` checks
 the carrier conversion and then the destination domain, evaluating the
 operand once. A value already qualified by Trapping must first remove it.
-Narrowing and unsupported domain establishment remain coverage refusals.
+An unsigned cast to a narrower carrier through `u32` preserves the value when
+its checked width or a current bound proves it fits. For example, a `u64` below
+4,294,967,296 narrows to `u32`. A Boolean transition can carry the complementary
+bound into its default arm after handling the other Boolean value. Word masks participate in width
+reasoning. Exact shifts require a count below 64 and left shifts also require
+a representable result. Alpha word helpers are emitted when referenced.
+Remaining unsupported conversions and domain establishment produce coverage refusals.
 
 This closed slice projects the primitive operators and the fixed core policy
 comparison and arithmetic families specified by [numeric values](../../../wiki/spec/language/numeric_values.md#policy-domains);
 it does not claim general
 operator-declaration or package/core admission. Imports, custom operators and
-user domains remain unsupported. Core comparisons publish `crashes none`,
-including on Trapping operands. Evaluating either operand can still call a
-machine that publishes `Trap` or perform Trapping arithmetic. The compiler
-propagates those effects through calls and terminal transitions.
-Each nested machine can declare its own unguarded crash ceiling. A disconnected
-helper still satisfies its own contract and contributes no route to its owner.
-An unguarded `crashes Trap` permits that route and publishes it to callers.
-Private checked bodies infer an omitted ceiling. Public bodies with an omitted
-ceiling and bodies declaring `crashes none` must discharge it. An explicit
-`crash Trap;` terminates the current activation abnormally, using Alpha's
-division-by-zero trap. The compiler checks unused declarations as well as
-the selected entry. A forbidden unconditional first crash in an unconstrained
-entry rejects, including an uncalled nested entry. Possible routes needing a path proof still return Incomplete,
-as do guarded clauses and Abort. Full product effect admission remains open.
-[Effect admission](../../../wiki/spec/language/effects.md)
+user domains remain unsupported. Core comparisons are crash-free, including comparisons on
+Trapping operands. Evaluating an operand can still contribute a crash route.
+
+An omitted crash clause promises crash-free execution at each public, private
+and nested entry. `crashes? Trap` and `crashes? Abort` publish separate
+possible causes. Ordinary calls and terminal transfers propagate those causes
+through the checked graph. An unused helper must meet its own promise.
+A single unconditional `crash Trap;` establishes the stronger `crashes Trap`
+guarantee and executes as an Alpha trap. Guarded routes, execution of Abort,
+and more general proofs of guaranteed crashing remain incomplete.
+[Crash contracts](../../../wiki/spec/language/effects.md#guarded-crashes) ·
+[Executable checks](../../../tests/bootstrap/independent/crash_routes.py)
+
 A bare `blocks` or `blocks true` publishes a possible block on the machine
 that declares it. A public machine with an omitted bound and any machine
 declaring `blocks false` promise that their bodies cannot block. Private
@@ -468,6 +787,17 @@ For an array in a retained nominal declaration, the row is 16,384 plus its
 field ID. That field retains the resolved element type and logical count after
 the compiler releases the declaring file's syntax. Layout, indexed access and
 borrowed byte ranges all consult those same two values.
+
+A fixed-array store captures the address before checking its right-hand side.
+The captured backing remains available for shared reads through the store.
+The checker refuses a conflicting mutable borrow of the same backing.
+[Indexed store controls](../../../tests/fixtures/bootstrap/compiler_cases/indexed_guard_values)
+
+Exact shifts check the original count against the shifted value's width.
+For a left shift the checker also bounds the significant bits of the result.
+These bounds can discharge a later exact narrowing. Unsigned complement uses
+the operand's own width, including for non-power-of-two carriers.
+[Word operation controls](../../../tests/fixtures/bootstrap/compiler_cases/exact_word_operations)
 
 Records retain declaration identity, field qualification and copy/affine
 multiplicity. In the private Alpha layout, a scalar cell occupies one
@@ -503,32 +833,55 @@ element type, layout stride, array length, collection, selector, access mode,
 parent backing and bounds evidence. A call returning a copy record or an indexed record can supply a named field
 in an rvalue. Each field suffix retains its base expression and name span. The
 compiler resolves the field against that record declaration and applies its
-checked field offset. Whole-record stores copy exactly one element while the
-loan covers the parent array. Explicit shared or mutable removal of the array
+checked field offset. Fields of statically indexed records can also be borrowed or written. Each
+field keeps its declared bounds and writability. A literal selector borrows the
+selected element. A computed selector conservatively borrows its backing array. Explicit shared or mutable removal of the array
 shell's `Trapping` domain preserves element types
 and closes its empty restoration debt. Reads use shared views and writes use
-mutable views; other reference attenuation remains unsupported. A bare `u64`
-array local without an initializer uses zero-initialized storage and the same
-checked selectors and element stride as a record field.
+mutable views. A mutable incoming record or fixed array can also be forwarded to a shared parameter of the same referent. Its child loan remains live across later arguments and closes when the call returns. Bare fixed arrays of supported plain integers, Booleans and copy records
+use zero-initialized storage and the same checked selectors and element stride
+as a record field. Shared and mutable array parameters retain the declaring
+identity of a record element across package boundaries.
+
+The toolchain's `byte_observation/byte_observation.omg` supplies four bodyless
+machines over a shared byte slice. `valid_utf8`, `no_nul`, `ascii_only` and
+`non_empty` inspect the selected range. Resolution verifies the toolchain
+package role, logical file path and complete source contents before selecting
+an implementation. An authored machine with a body and the same name follows
+ordinary resolution. [Byte observation cases](../../../tests/bootstrap/independent/byte_observations.py)
 
 A machine taking `@[u8]` can read the live length of a shared byte slice.
 A literal index needs a proved lower bound on that length. A scalar index
-can also carry the declared requirement `index < bytes.length`. A half-open
+can also carry the declared requirement `index < bytes.length`. A narrow
+unsigned index can use `(index as u64) < bytes.length`. Callers discharge
+that requirement for the same index and slice. This licenses the read even
+when the slice length exceeds the maximum value of the index carrier. Any
+arithmetic on the narrow index still needs its own overflow proof. A half-open
 endpoint can use `index <= bytes.length`; it still needs a strict bound for
 a byte read. Two parameters with the same plain `u8`, `u32` or `u64` type
 may require `start <= index` or
 `start < index`. At each call or transfer the compiler substitutes both
 actual arguments. Literals, pure selected comparisons and preserved entry
-requirements can establish the relation on that exact pair. A true conjunction
+requirements can establish the relation on that exact pair. A selected comparison may also order immutable local integers. For example, `available >= count` establishes that `available - count` fits when a local holds the count returned by a helper. If `index > cutoff` and `cutoff` is unsigned,
+`index` is positive even when the value of `cutoff` is unknown. A true conjunction
 can supply either of its comparisons. With `index < bytes.length`, the plain
 `u64` successor `index + 1` cannot overflow and can reach the endpoint.
 Reading at that successor requires a further bound. A preserved strict pair
-`unit < limit` likewise establishes that `unit + 1` fits its unsigned carrier. Callers can borrow a whole packed byte array or a half-open subrange with literal endpoints,
-including an empty range. The descriptor carries the original address and
+`unit < limit` likewise establishes that `unit + 1` fits its unsigned carrier. Callers can borrow a whole scalar array or a half-open subrange, including
+an empty range. For dynamic endpoints the compiler checks that both are
+`u64`, that `start <= end`, and that `end` fits the array extent. A terminal
+call borrowing such a range retains its backing just as a literal range does. The descriptor carries the original address and
 the live length in two words. The caller retains the shared loan through
 argument evaluation. The storage test forwards the final two bytes of the
 construction input and reads the last byte through a nested call.
-[Shared byte slices](shared_byte_slices.epsilon)
+[Shared slice checking](checking/shared_slices.epsilon) · [Alpha slice emission](alpha/shared_slices.epsilon)
+
+For a shared fixed-array parameter `block: @[T; N]`, `block as @[T]`
+yields a descriptor spanning the same `N` elements. An explicit borrow of an
+owned array place can form the same view. Both use the checked range's backing,
+element stride, loan and return provenance. The parser retains other reference
+cast targets for later checking. General layout reinterpretation and mutable
+slice results remain outside this construction profile.
 
 A shared incoming slice can also be narrowed with pure, checked `u64`
 endpoints. The compiler proves `start <= end <= source.length` for that exact
@@ -538,17 +891,46 @@ retains the same backing, evaluates start before end exactly once, and stages
 before any callee parameter is overwritten. Nested transfers may narrow an
 incoming shared loan but cannot introduce local array backing.
 
-Mutable slices, effectful or inclusive range endpoints, other domains and
-structural equivalence of separately spelled array value types remain outside
-this profile. Dynamic ranges do not yet supply a derived length to a callee's
-entry contract; that unsupported proof cannot become an assumed fact.
+A shared slice retains its exact element type when forwarded. The descriptor
+counts elements. Fixed ranges, narrowed views and reads use the same stride as
+their backing arrays. Byte arrays use packed bytes, while the other supported
+plain scalars occupy one Alpha word per element. A string literal supplies
+`@[u8]`. The production level-parameter lookup takes `@[u16]`, compares an
+immutable local index with that slice's length, and returns the original
+16-bit handle. [Typed slice tests](../../../tests/bootstrap/independent/typed_slices.py)
 
-`tests/bootstrap/independent/shared_subranges.py CONSTRUCTOR NEW_DIRECTORY`
-runs normal closed-set requests, then executes accepted tapes on Alpha. It
-covers endpoint order, backing identity, empty/open ranges, argument staging,
-tail reuse and refusal twins. `--product-helpers` additionally requires all
-three unchanged Build-path helper callers to execute; this remains a separate
-acceptance while later guard/call coverage is unfinished.
+A shared slice of records retains the declared element identity across files.
+A range advances by the checked record size. Indexing it as a value requires a
+copyable record and a proof that the index is within the live element count.
+The resulting record can outlive a later write to the source array.
+[Record slice tests](../../../tests/fixtures/bootstrap/compiler_cases/record_slices)
+
+An exclusive parameter `view: @mutable [T]` can receive a writable array
+range or a reborrow of another exclusive descriptor. The caller holds the
+backing loan while it evaluates the other arguments. A callee can forward
+the descriptor to a shared reader or assign `view[i] = value` after proving
+`i < view.length`. Copyable records use their complete layout and packed
+bytes retain their neighbors. Two explicit constant endpoints give the
+narrowed descriptor a known length, including zero for an empty range.
+[Exclusive slice tests](../../../tests/fixtures/bootstrap/compiler_cases/exclusive_slices)
+
+Exclusive locals and results still need backing-lifetime support. Effectful
+or inclusive endpoints and bounds relating arbitrary dynamic subrange
+lengths also remain outside this profile.
+
+The [shared subrange cases](../../../tests/fixtures/bootstrap/compiler_cases/shared_subranges/)
+cover endpoint order, backing identity, empty and open ranges, argument staging
+and tail reuse. Run the suite through the constructor and execute the accepted
+tapes on Alpha. The second command separately exercises the live Build-path
+helpers on a valid path, a traversal and an empty path component.
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/shared_subranges "$constructor" "$output"
+python3 tests/bootstrap/independent/directory_names.py "$constructor" \
+  --case quoted-image-original-valid-path --case quoted-image-original-traversal \
+  --case quoted-image-original-empty-component
+```
 
 The storage test runs the production `path_length` on two nonzero `SourceRange`
 elements of the production `SourceSet`. It checks a copy taken before a write,
@@ -569,17 +951,32 @@ at file byte 14,466. [Storage test](../../../tests/bootstrap/conformance/omega/i
 Index bounds come from literals, immutable snapshots, declared scalar-field
 upper bounds, or explicit checked machine entry requirements. The requirement
 profile supports `true`, conjunction, and unsigned formal or projected-field
-bounds against a literal using `<`, `<=`, `>` and `>=`. Each retained entry bound
-records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
-requirements; unsupported predicates cannot disappear. Pure Boolean guards
-establish bounds at nested arrivals, with pure actual expressions required for
-contract-bearing calls. No private requirement is inferred from a later access.
+bounds against a literal using `<`, `<=`, `>` and `>=`. An exact unsigned addition by a literal translates both endpoints. For
+example, a checked `i + 3` is at least three, and `i < 100` also bounds the
+result by 102. The caller must first establish that the addition fits its carrier.
+[Record-field order contracts](../../../tests/fixtures/bootstrap/compiler_cases/record_order)
+can compare an unsigned parameter with a field of a shared record parameter.
+A caller must prove the inequality for the actual record and field it supplies.
+A comparison can use an immutable copy of a shared parameter’s field. The
+checker follows the copy to the original field and record. With a checked
+`index + 1` and `index < context.size`, it can prove the subtraction
+`context.size - (index + 1)` fits. If the successor was saved in a local,
+the index must still have its original value.
+
+Each retained entry bound records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
+requirements; unsupported predicates cannot disappear. A selected Boolean guard can establish bounds at a nested call or transfer.
+A call in a sibling argument preserves comparisons on integer literals and
+immutable by-value integers. Comparisons on borrowed storage require a fresh
+check after a potentially overlapping write. No private requirement is inferred from a later access.
 An overlapping write or exclusive call invalidates the entry version. Call
 mutation ranges are retained before checking the next operand, including within
 the same expression; disjoint sibling ranges preserve their evidence. When a transition condition calls a
 machine, its target may use independently established bounds that survived
 the call. The checker discards proof derived from the condition itself and
 checks retained writes before reusing an entry bound.
+The [call-effect history](checking/call_effects.epsilon) indexes these writes
+by caller state. A terminal match arm rewinds to its saved prefix before the
+checker visits its sibling.
 The collection is captured before
 the selector and the resulting destination before the RHS; selector mutation
 cannot redirect a pending store. A scoped collection loan remains live during
@@ -598,11 +995,10 @@ either argument order, including when a nested transfer forwards one
 exclusive parameter twice. The referenced
 root cannot be rebound. Nested transfers may forward the enclosing invocation's
 original incoming reference as a bare matching parameter; its whole referent
-loan remains live while later arguments evaluate. A local-backed reference
-cannot enter this path, so repeated tail transfers cannot outlive reused local
-storage. Ordinary calls also accept a bare matching incoming reference and
-retain the same argument-order loan and mutation range. Escaping/stored references, implicit
-shared lending and lifetime syntax decline. Mutation through a shared reference rejects. All these checks finish before
+loan remains live while later arguments evaluate. Transfers borrowing local
+records or arrays retain their caller's backing under the frame rules above.
+Ordinary calls also accept a bare matching incoming reference and
+retain the same argument-order loan and mutation range. Escaping local references, stored references and implicit shared lending decline. Mutation through a shared reference rejects. All these checks finish before
 any executable bytes are published.
 
 The `--omega-storage` customer takes exact SourceId, SourceUnit, ModulePath,
@@ -670,7 +1066,7 @@ resource codes 15–23 onto canonical source and 24–25 onto the
 coordinate-free space. Producers still record the unassigned marker for
 the syntax, checking, and coverage refusals themselves, so the encoder
 keeps refusing those recorded tuples until the recording side is wired. The
-[outcome gate](../../../_recycling/tests/bootstrap/omega-outcome/README.md) exercises the
+[outcome gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-outcome/README.md) exercises the
 embedded tables, exact and refused frame encodings, bounded arithmetic, and
 the recorded tuples through the selected evaluator.
 
@@ -702,7 +1098,7 @@ language limits, and move only with the common seed/checker profile.
 The four direct address-writing paths admit offsets `0..16777211`, matching
 that payload provision; finalization additionally requires every target to lie
 on an instruction start inside the actual payload. The
-[whole-member D customer](../../../_recycling/tests/epsilon/interpreted-omega-experiment/README.md)
+[whole-member D customer](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/interpreted-omega-experiment/README.md)
 checks exact forward fixups, sealing, undefined-label failure, and exact/adjacent
 address admission through the selected Epsilon evaluator. It also constructs
 a 79-byte echo/count tape through D's emitters and executes those exact emitted
@@ -718,7 +1114,7 @@ states of one canonical invocation. Its retained slices sequence empty,
 trivia-only, ordinary `use path::member;`, basic `[public] data`, and ordinary
 machine roots whose current bodies contain neutral path calls and simple
 assignments.
-The explicit slow [complete-D parser customer](../../../_recycling/tests/bootstrap/omega-parser/README.md)
+The explicit slow [complete-D parser customer](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-parser/README.md)
 checks this manifested implementation through the lower chain. Sum-valued
 parser guards use Epsilon case transitions; scalar equality is not a sum test.
 One root table preserves source order for imports, data, machines, domains, ordinary traits and boundary traits. Optionally
@@ -728,17 +1124,103 @@ the retained statement slice. An optional leading target selector is
 retained as an exact span on the same machine row; selection and activation
 remain later phases.
 
-A data declaration can bind lifetimes and forward them through a named field
-type. In `source/library/system/calling.omg`, the `Rejected` case of
+A free machine may bind one of the fixed operator spellings before its name.
+The [parser gate](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+checks the operator span, optional file alias and ordinary declaration path
+independently. In `machine + |units|::Distance::add` the name ends in `add`.
+In `machine |units|::Distance::get` the first pipe opens the file alias.
+Construction of an operator declaration or an externally attached machine
+requires checked operand selection and attachment. This compiler reports
+incomplete for those declarations and for operator-bearing trait rows.
+
+A named type can take type arguments. The parser records each application as
+a constructor and one argument, so `Pair<u8, List<@[u16]>>` retains the
+argument order and the reference to the inner slice. A numeric or Boolean
+literal argument points to its expression node. In `Lanes<f32, 4>` the first
+argument is a type, and the second retains the integer spelling and suffix.
+Cast targets use the same named-type grammar. Parentheses in `(x as u32) < y`
+separate the cast from the comparison. A leading lifetime list
+belongs to its named constructor. Both closers in `>>` keep their own positions
+in type syntax. Generic layout and substitution still require resolution.
+[Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+
+Machine, state and trait signatures retain `suspends` and `suspends?` as
+distinct clauses. Scalar construction reports incomplete at an unsupported
+suspension clause. Opaque data such as `ReadyActivation` uses the ordinary
+ordered lifetime, type and const parameter list before its multiplicity.
+Records and sums retain `[linear]` on the declaration. The scalar constructor
+reports incomplete when a layout would require exactly-once ownership checks.
+The [multiplicity controls](../../../tests/fixtures/bootstrap/compiler_cases/data_multiplicity)
+exercise a copyable record, both linear shapes and conflicting properties.
+
+In `Supply::<Role>::profile::<Handler>(storage)`, the receiver is the
+applied type `Supply<Role>`. The call selects `profile` and owns the single
+machine argument `Handler`. Both statement calls and value calls retain the
+type receiver. Scalar lowering reports incomplete at the call until it can
+resolve that applied requirement.
+
+A qualified type owns its carrier and the domain terms selected by the author,
+in order. In `Extent in Granted & Resident<P, Source>` the second term retains
+both static arguments. Scalar and array checking select a built-in numeric
+policy only when it is the entire qualification and has no arguments.
+
+A bodyless boundary machine retains its ordered lifetime, type and static
+parameters on the same owned signature as an ordinary machine. Selecting the
+native process-exit primitive requires a concrete signature.
+
+An applied static machine operand, such as `compact_write_packed<Element>`,
+retains its head and nested arguments in the type-reference tree. A plain
+machine path keeps its member range. The executable checker requires a
+supported specialization before emitting a call with an applied operand.
+
+An applied type can occupy either side of equality in a requirement or
+transition condition. The [operand parser](parser/type_operands.epsilon)
+tries the ordinary type grammar on a snapshot. If the surrounding expression
+requires a comparison instead, it keeps the original expression and tables.
+
+A fixed-array type in an expression, such as `Kind == [Element; N]`, points
+into the same type-reference tree as a field annotation. Each reference prefix
+owns its access and lifetime. In `@'a mutable @'b [u8]`, the outer reference
+can replace the inner view, and the inner view gives shared access to the bytes.
+Compilation still requires a checked specialization before using a type operand.
+
+A data declaration or alias retains lifetime, type and typed constant
+parameters in the same ordered table used by machine signatures. In
+`Lanes<T, const N: u64>`, the array field `[T; N]` retains the element type
+and extent name in its declaring scope. Specialization is still required
+before layout or execution. A data declaration can forward lifetimes through
+a named field type. In `source/library/system/calling.omg`, the `Rejected` case of
 `BoundaryPlanResult<'reason>` stores a `CallingPolicyRejection<'reason>`.
 The parser retains each binder and argument in source order. The checker
 rejects duplicate binders, unbound field lifetimes and applications with the
 wrong lifetime arity. A valid declaration with explicit data lifetimes still
 reports incomplete until the compiler checks loans carried through storage.
+Free and nested machines can use a named lifetime on a direct reference.
+For a shared slice result, its lifetime selects the matching input. A call
+retains the loan on that argument alone. A result lifetime carried by no
+input can use immutable image bytes. Multiple possible input backings still
+require a broader return relation. The [machine lifetime
+regression](../../../tests/fixtures/bootstrap/compiler_cases/machine_lifetimes)
+checks selection of the second argument, mutation of the other backing, and refusal
+when a body returns the wrong input.
+A boundary operation's final `requires` or `ensures` expression can end at
+the declaration semicolon. For example, `ArrayAccess::index` retains
+`index < items.length` as an entry obligation. A bodyless free machine still
+needs its designated implementation before its contract can be used.
+
+Each boundary operation owns its ordered type, lifetime and const parameters.
+Machine and operation declarations share the binder parser. A type or const
+parameter cannot stand in for a lifetime in the signature. The Linux `ProcessArguments::argument` signature retains the same
+binder on its borrowed input and returned byte slice. Duplicate or unbound
+names reject. Calling a lifetime-generic host operation still needs a checked
+provider signature.
+
 See [lifetimes and carried borrows](../../../wiki/spec/language/lifetimes.md).
 
-A nongeneric domain declaration retains its visibility, name, carrier type,
-and ordered predicate expressions. For example,
+A domain declaration retains its visibility, binders, carrier type and ordered
+predicate expressions. The core numeric policy declaration
+`public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();`
+owns one type binder and one predicate. For example,
 `public domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]);`
 in `source/library/system/calling.omg` retains the slice carrier and the call on
 its borrowed subject. A declaration ending directly in `;` has zero predicates.
@@ -746,16 +1228,21 @@ The parser rejects the retired subject binder and brace body. The compiler
 reports incomplete at the domain keyword until it checks the carrier and its
 proof obligations.
 
-An ordinary `trait` retains its ordered typed static parameters. For example,
-`trait Calling<const Policy: CallingPolicy> {}` preserves the parameter name
-and declared type. The parser rejects repeated parameter names and the retired
-`Policy satisfies CallingPolicy` binder. The compiler still reports incomplete
-for an ordinary trait until it can check and publish its contract.
+Domains, ordinary traits, free machines and nested states use the same ordered
+parameter list. A bare type binder such as `T` and a typed `const` binder
+have distinct kinds and share duplicate-name checking. Each type binder retains
+its own optional `[copy]` or `[linear]` requirement, independently of the
+enclosing declaration and its other binders. For example, `posix_console_read_byte<const Raw:
+PosixConsoleRawOperations>()` in `source/library/system/console.omg` owns a
+parameter named `Raw` with that declared type. Nested states and sibling
+declarations own separate parameter ranges and may reuse a name. A duplicate
+within a list and the retired `Policy satisfies CallingPolicy` binder are syntax
+errors. Executable construction reports incomplete at a machine's first
+static binder until it can check and instantiate its arguments.
 [Typed static parameters](../../../wiki/spec/language/generics.md#typed-static-parameters)
-govern the source spelling. The installed `std/calling.omg` still uses the
-retired binder. Its migration belongs to `TYPED-STATIC-PARAMETERS` in
-[TASKS.md](../../../TASKS.md), alongside the product compiler's checks on callers
-such as `Calling<LinuxX86_64CallingPolicy>`.
+
+Free and nested machines use the same parser for a ranking subject and its
+optional view. The clause ends before the next header clause or body.
 
 An ordinary `trait` retains each bodyless machine signature in
 its declaring trait's range. `ConsoleByteOperations` and
@@ -763,17 +1250,32 @@ its declaring trait's range. `ConsoleByteOperations` and
 traits in a separate table from boundary services. Executable construction
 reports incomplete coverage at an ordinary trait until its conformance is checked.
 
+A boundary requirement can interleave `native callback name from Selected` with
+ordinary parameters. The parser records the native position and binder while
+counting only the ordinary parameters as source arguments. The checker looks
+up the binder in that requirement and rejects duplicate callback names.
+Construction reports incomplete until it can resolve the callable requirement
+and realize its target calling plan.
+[Callback contract](../../../wiki/spec/build/private_callbacks.md)
+
 A nongeneric `[public] boundary trait`
 can declare bodyless machine requirements. Each trait owns its name, visibility,
 source span and ordered requirements. A requirement's name, parameters, return
 type, predicates and effect clauses retain their original spans and handles.
 Requirement names may repeat across overloads. Reach, invocation, crash and
 blocking clauses use the ordinary machine-header parser. Each `invokes Entry`
-on a free machine or trait requirement owns a distinct binding-name span. The
-rows preserve source order. Checking an entry ceiling needs the binding and
+on a free machine or trait requirement owns a distinct binding-name span, including the file qualifier in
+`invokes |firmware|::Entry`. The rows preserve source order. Checking an entry ceiling needs the binding and
 its direction, so this compiler currently returns `Incomplete` on such contracts. Bare `terminates` on a
 requirement retains the public eventual-termination guarantee. The checker resolves a memberless service to its exact declaration, including
-its package and module. An ordinary call contributes its callee's published
+its package and module. A boundary can inherit marker services from its own file
+or an explicitly imported file. The checker closes each reach over the exact
+parent graph and rejects inheritance cycles. The parser also retains named
+arguments on parent applications. Checking an ordinary applied parent such as
+`Calling<Policy>` or inheriting an operation-bearing service remains incomplete.
+[Boundary parent checks](../../../tests/fixtures/bootstrap/compiler_cases/service_parents)
+
+An ordinary call contributes its callee's published
 reach. An omitted ceiling infers that reach through every checked call. An
 explicit ceiling publishes its authored set and rejects an excess at the
 contributing call. The construction suite uses the actual core process service
@@ -781,11 +1283,18 @@ declarations across a package edge and runs the resulting tape on Alpha.
 [Service checker](resolution/services.epsilon) ·
 [Construction suite](../../../tests/bootstrap/independent/service_reach.py)
 
+A Build can receive the core sandbox stream declarations before it selects a
+provider. The bootstrap checker resolves each requirement's parameter and result
+types, public reach and supported numeric result predicates. Loading the
+declarations alone supplies no callable host endpoint. The regression executes
+an entry that imports the bundled streams, then checks refusal of an uninstalled
+write and malformed variants of those same declarations.
+[Stream declaration checks](../../../tests/bootstrap/independent/abstract_requirements.py)
+
 A boundary may declare one terminal operation taking an ordinary `i32` and
 returning a fieldless record whose sole default predicate is the literal
 `false`. The checker resolves its result under the boundary's source unit.
-Its requirement publishes the owner's service reach, `crashes none` and
-`terminates`. Both statement and expression calls check the single signed status argument.
+Its requirement publishes the owner's service reach and promises crash-free termination. Both statement and expression calls check the single signed status argument.
 Wrong arity or a mismatched value rejects at the call or argument. Calling
 the uninstalled requirement with a well-typed status returns `Incomplete` at
 its boundary keyword.
@@ -794,16 +1303,43 @@ Like the product scalar lowerer, the isolated Alpha adapter accepts a
 parameterless entry returning either an ordinary byte or Unit. A normally
 returning Unit entry yields process status zero. An explicit `_ -> {}` (or
 a guarded `true -> {}`) completes a Unit state and returns to its caller.
+A tail `match` inside a Boolean arm can supply the enclosing result. The
+checker follows the join to the enclosing state and checks each leaf against
+its return type and postconditions. A semicolon ends a statement match and
+gives its arms a Unit result. [Nested result cases](../../../tests/fixtures/bootstrap/compiler_cases/nested_block_results)
+
+A braced transition arm can initialize locals, assign to checked places and
+return a final expression. The arm owns its locals. Every arm must satisfy
+the declared result type and exit predicates, including arms skipped at
+runtime. A transfer to another machine with an outstanding exit proof
+still reports incomplete.
+[Transition checking](checking/transition_blocks.epsilon)
+
+A transition arm can call a Unit machine before yielding its result. A call
+such as `reset(kernel);` resolves its target, checks arguments and effects,
+and executes only when its arm runs. A call can invalidate a guard over
+mutable storage. [Statement calls](checking/statement_calls.epsilon) ·
+[Regression cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_statement_calls)
+
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)
+
+A conformance target uses the ordinary type-reference arena. For example,
+the Linux ARM64 filesystem provider's `|layout|::FixedLayout<LinuxArm64StatRecord>`
+retains its file-qualified trait and argument. The bootstrap service selector
+accepts plain service names and reports incomplete coverage for applied targets.
+An inline provider machine owns its type and constant parameters in the same
+state header as a free machine. The concrete console and process-exit checks
+report an unspecialized member at its binder.
+[Provider resolution](resolution/providers.epsilon)
 
 A construction package can also include the authored core
 `ProcessExitPrimitive` and std `NativeProcessExit`. The checker resolves the
 primitive to the exact public declaration in the toolchain core root and checks
-its `satisfies` member, reach, result and termination. The named implementation
-owns its member. The supported body makes one call to the resolved primitive,
-passing its own signed parameter. Changing that value or shadowing the primitive
-leaves this forwarding subset. The v1 package installs neither a provider nor
+its `satisfies` member, reach, result and termination. A map can select that
+existing declaration by naming its exact trait and slot, or supply an inline
+machine that forwards its own signed parameter. Selecting an ordinary forwarder
+also checks its own signature and body. The v1 package installs neither a provider nor
 a process domain. Calling the requirement, primitive or wrapper still refuses.
 [Provider checker](resolution/providers.epsilon) ·
 [Standard provider](../../../source/library/system/process_exit.omg)
@@ -822,28 +1358,25 @@ type. [Published no-return](../../../wiki/spec/language/state_contracts.md#publi
 A source-ordered machine-clause ledger retains exact
 non-generic `satisfies Trait::requirement` bindings and nonempty `reaches`
 ceilings over comma- or plus-separated service identifiers. It also retains
-the cause or empty spelling of each unguarded crash clause. A satisfying clause
+the modality and single named cause of each unguarded crash clause. A satisfying clause
 may additionally own the exact `via`, `Binding`, and `CompilerIntrinsic` spans
 for the payload-free closed external binding. That form terminates one bodyless
 external-leaf machine with its canonical empty implicit entry. The ledger also
-retains the private ranking witness `terminates by <path> -> <View::Path>;` as
-separate source-ordered subject and view paths plus exact `by` and arrow spans;
-it does not confuse that form with bare `terminates;`, which authors the public
-eventual-terminal guarantee. Tuple or non-path subjects, an omitted or
-argumented view, ranking ranges, the bare guarantee on ordinary machines,
+retains the private ranking witness `terminates by <path>` with its authored
+subject and exact `by` span. An explicit `-> View::Path` adds the view's
+members and arrow span. Tuple and non-path subjects, argumented views, rank ranges,
 generic satisfies arguments, aliases, other external binding cases, and empty or
 installation-bound reach rows remain incomplete. The parameter list
-retains canonical optional `const` and leading
-`mutable`, consuming or borrowed `self`, and shared/mutable/write-only
+retains optional `const`, leading `mutable`, and shared/mutable/write-only
 binding-reference forms. Omega writes these as `@T`, `@mutable T` and
 `@write T`. Borrow expressions use the same `@` marker. Binary `&`
 computes bitwise AND.
-Non-receiver parameters retain `name: Type`. Non-receiver parameter types, data
+Machine parameters retain `name: Type`. The parser rejects the retired `self` receiver. Parameter types, data
 fields, case-payload fields, and immediate machine return types share one engine
 for bare named/Self/Unit, outer references, unqualified domains, inclusive
 literal ranges, and nested fixed arrays and slices. References may retain an
-exact explicit lifetime, and general `Self` uses the same `SelfType` base as
-receivers. Every parameter row records its canonical const/mutable/self flags;
+exact explicit lifetime. The type `Self` retains its own syntax node. Every
+parameter row records its const and mutability flags;
 the owning implicit or explicit state owns the optional return node.
 
 The retained nonempty-body slices include ordinary semicolon-terminated call
@@ -853,7 +1386,7 @@ plus a restricted canonical transition core.
 Each call owns a flattened receiver-member span, an exact target
 member, and a contiguous span of argument expression handles. Its current
 value arguments are exact name/self paths, booleans, nonnegative
-decimal integers, or string tokens represented by tagged expression nodes;
+integer literals, decimal float literals, or string tokens represented by tagged expression nodes;
 the same lane accepts shallow named struct literals over those primary field
 values. Zero arguments and trailing commas are supported. Calls may also own a
 separate nonempty `::<...>` list of path-only static operands. Each call keeps
@@ -869,7 +1402,10 @@ self-member paths, qualified-name paths, booleans, nonnegative
 integer literals, or strings. Integer
 nodes retain the complete source span and the start of any explicit carrier suffix;
 strings retain the exact token span and scanner-proven decoded byte length
-without a decoded-byte mirror. Assignment values, local initializers, ordinary
+without a decoded-byte mirror. Float nodes retain the decimal spelling and its optional
+`f32` or `f64` suffix. An empty exponent or unknown float suffix is a syntax
+rejection. Floating-point value checking and emission are still incomplete.
+Assignment values, local initializers, ordinary
 call arguments, and transition subjects share one bounded precedence reducer
 over `||`, `&&`, equality, comparison, single-domain contextual `in`, `|`, `^`,
 `&`, `<<`, `>>`, `+`, `-`, `*`, `/`, and `%`. Every ordinary operator
@@ -1032,7 +1568,7 @@ an outer Reference points backward to its complete referee tree and retains
 shared/mutable/write-only access plus an optional exact lifetime span.
 FixedArray and Slice nodes point backward to their element; FixedArray also
 retains the exact length span. SelfType and Unit need no payload.
-The constrained type node owns the entire single-name domain span. Array lengths
+The constrained type node owns the domain spelling through its final member, including a file-qualified carrier. Array lengths
 retain exact spans without interpreting their values. Data predicates retain source-ordered
 ordinary expression roots and clause spans; each data row owns its exact
 requirement span, including an empty span for a declaration with no predicates.
@@ -1042,14 +1578,16 @@ brace to the data-header parser. These are retained syntax, not an assertion
 that D already proves the data's default-domain obligations. Scalar range type
 suffixes are syntax failures at their opening bracket. Bracket syntax
 uses a bounded invocation-local frame stack and emits named, array, and slice
-nodes in postorder, so every child index points backward.
+nodes in postorder, so every child index points backward. A borrowed element
+uses the same nested type context as an application argument. Each reference
+keeps its own access and lifetime, including both levels of an argument vector
+written as `@[@[u8]]`.
 Compact kind/index ledgers reach the use/data/machine rows and field/case child
-spans instead of duplicating coordinates. Qualified, indexed, intersected,
-combined, exclusive, expression-bound, or multiple constraints; constrained
-slice elements, the `Slice<T>` spelling, generic type arguments, rich array elements or
-lengths; numbered identities;
-field relevance; other public roots; and every other unimplemented valid form
-stop as implementation-incomplete rather than becoming false Omega rejections.
+spans instead of duplicating coordinates. The checker reports incomplete for indexed or intersected
+domains, combined or exclusive constraints, and expression-bound constraints.
+Other pending forms include constrained slice elements, the `Slice<T>`
+spelling, rich array elements and lengths, numbered identities and field
+relevance.
 
 The provisional backing tables hold 4,096 root/use/data/machine/state rows and
 16,384 path-member/data-member/direct-field/payload-field/case/machine-parameter/
@@ -1237,10 +1775,12 @@ same unit and coordinate at packed byte 37,217, observation
 `000200000061910000`. Each nine-byte output contains the refusal coordinate.
 
 
-The target token is lowercase `copy`, which the Omega lexer classifies as
-a keyword. Line 612 declares `machine copy(...)` inside the same enclosing
-machine. D's terminal target parser accepts an identifier or a boolean
-result, and its nested machine name parser accepts an identifier. The
+At that revision, D classified lowercase `copy` as a keyword. The current
+scanner emits an identifier, and the data-property grammar recognizes `[copy]`.
+The Windows filesystem provider can import `copy.omg` and call through `|copy|::`.
+Line 612 of the historical input declares `machine copy(...)` inside the same enclosing
+machine. At the time, D's terminal target parser accepted an identifier or a
+boolean result, and its nested machine name parser accepted an identifier. The
 [terminal-call rule](../../../wiki/spec/language/state_contracts.md#terminal-calls-in-transition-arms)
 resolves a called target as a machine and applies ordinary argument and
 completion rules.
@@ -1346,7 +1886,7 @@ and [initializer order](../../../tests/bootstrap/conformance/omega/payload_field
 
 ### Nested expression call controls
 
-`python3 tests/bootstrap/independent/nested_calls.py CONSTRUCTOR NEW_DIRECTORY`
+`python3 tests/bootstrap/independent/compiler_cases.py tests/fixtures/bootstrap/compiler_cases/nested_calls CONSTRUCTOR NEW_DIRECTORY`
 runs a supplied source-built Epsilon constructor on closed-source-set requests.
 The positive cases execute the emitted tapes on the audited Alpha seed; twins
 exercise signatures, lexical visibility, runtime capture, entry requirements,
@@ -1366,8 +1906,9 @@ diagnostics.
 `OmegaScalarCompiler::prepare_construction` now retains memberless
 `boundary trait` services and `reaches`, `blocks?`, `blocks false`, and
 `terminates?` clauses in per-file tables (`construction.active == 1`), storing
-resolved service reaches in compact per-machine ranges that survive per-file
-syntax resets. When a single unit exceeds the pooled 16,384-slot arena,
+resolved service identities per machine and nested machine across per-file
+syntax resets. Each authored ceiling is checked against direct boundary operations
+and reach propagated along incoming calls and transfers. When a single unit exceeds the pooled 16,384-slot arena,
 `prepare_construction` streams it to surface lexical or syntax errors and
 reports `Incomplete` at the first unsupported construct instead of falling back
 into a false pooled `PathMembers` overflow. The parser also accepts `blocks?`
@@ -1381,6 +1922,18 @@ multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /
 `terminates?` / `blocks? |h|::w()` with positive and negative twins on a
 seed-built Alpha Epsilon evaluator.
 
+An inline assembly statement retains its mnemonic and operands in source order.
+The checker selects the instruction contract before assigning a destination.
+An unknown mnemonic reports incomplete coverage. A modeled instruction with
+the wrong arity, lane shape or destination reports a source error.
+
+The hosted CLI uses `vpcmpeqb` for sixteen byte comparisons and `vpmovmskb`
+to pack their high bits into a `u32`. The compiler also lowers `vpaddb` as
+sixteen wrapping byte additions. Alpha computes the result into temporary
+storage so either input can alias the output. All three use the same
+destination checks as source assignment. The [packed-byte test suite](../../../tests/fixtures/bootstrap/compiler_cases/packed_bytes)
+executes the emitted tapes and checks operand refusals.
+
 ### Top-level scalar constants and `Console` / `ProcessExit` entry lowering
 
 The bootstrap Omega compiler now parses, validates, evaluates, and lowers
@@ -1393,13 +1946,17 @@ overflow/underflow rejection) and boolean operators (`!`, `&&`, `||`), and
 uses evaluated constants in expressions, fixed-array lengths (`[T; CAP]` and
 `[T; |alias|::CAP]`), data field bounds, machine `requires` bounds, and
 `transition` guards while respecting local/parameter shadowing, visibility,
-collision, and cycle checks. Unsupported non-scalar or type-scoped constants
-(`const T::X`) report `Incomplete` rather than a false rejection.
+collision, and cycle checks. A record or sum can own a scalar constant in
+its declaring file. `Size::VALUE` and `Cost::VALUE` have distinct declaration
+identities. `|sizes|::Size::VALUE` checks the visibility of both the carrier
+and the constant. A sum case and a constant cannot share a member name on
+the same carrier. Aggregate-valued initializers still report `Incomplete`.
+[Scoped constant coverage](../../../tests/fixtures/bootstrap/compiler_cases/attached_constants)
 
 For standalone process entry lowering (`source/application/construction/main.omg::entry_start`),
 `resolution/services.epsilon`, `resolution/providers.epsilon`, `construction/build.epsilon`,
 `construction/units.epsilon`, and `scalar_compilation.epsilon` now:
-- accept `#7584` default `crashes none` / `terminates` omission on `ProcessExit`
+- accept the crash-free and terminating defaults on `ProcessExit`
   declarations and providers and allow optional `terminates?` on trait/boundary
   requirement headers, `"blocks"` after `requires` expressions, and proper
   nested-state header dispatch (`resume_machine_header()`) after parameterized

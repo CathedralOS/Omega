@@ -178,6 +178,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrayvec"
+version = "0.7.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
+
+[[package]]
 name = "artifacts"
 version = "0.1.0"
 
@@ -193,6 +199,19 @@ name = "bitflags"
 version = "2.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da"
+
+[[package]]
+name = "blake3"
+version = "1.8.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d9e454fc11f76977dc803893aff6304ed33d6a26efae8696573bea74baa27ae"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures 0.3.1",
+]
 
 [[package]]
 name = "block-buffer"
@@ -370,12 +389,12 @@ dependencies = [
 name = "build-program-launch"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "bounded-process",
  "libc",
  "platform-custody",
  "serde",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -383,12 +402,12 @@ name = "build-providers"
 version = "0.1.0"
 dependencies = [
  "application-identity",
+ "blake3",
  "component-description",
  "language-core",
  "record-storage",
  "semantic-vocabulary",
  "service-surface",
- "sha2",
  "target",
  "terminal-psi",
  "wire",
@@ -434,6 +453,12 @@ dependencies = [
  "language-core",
  "source-provenance",
 ]
+
+[[package]]
+name = "bytes"
+version = "1.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "calling-conventions"
@@ -644,10 +669,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "constant_time_eq"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "cpufeatures"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
 ]
@@ -767,6 +807,7 @@ dependencies = [
  "isa-aarch64",
  "isa-x86_64",
  "machine-code",
+ "optimization-core",
  "optimization-selections",
  "post-allocation-machine",
  "rayon",
@@ -952,6 +993,7 @@ name = "image"
 version = "0.1.0"
 dependencies = [
  "arena",
+ "bytes",
  "calling-conventions",
  "diagnostics",
  "image",
@@ -982,6 +1024,7 @@ version = "0.1.0"
 dependencies = [
  "abstract-operations",
  "arena",
+ "blake3",
  "calling-conventions",
  "diagnostics",
  "entry-planning",
@@ -1012,7 +1055,6 @@ dependencies = [
  "runtime-abi",
  "selected-instructions",
  "semantic-vocabulary",
- "sha2",
  "target",
  "target-aarch64",
  "target-vocabulary",
@@ -1410,6 +1452,7 @@ dependencies = [
 name = "native-artifact"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "boundary-applications",
  "build-providers",
  "calling-conventions",
@@ -1442,7 +1485,6 @@ dependencies = [
  "runtime-abi",
  "selected-instructions",
  "semantic-vocabulary",
- "sha2",
  "target",
  "target-aarch64",
  "target-bound-program",
@@ -1482,6 +1524,7 @@ dependencies = [
  "calling-conventions",
  "layout",
  "runtime-abi",
+ "schema-reflection",
  "semantic-vocabulary",
  "service-surface",
  "target",
@@ -1650,10 +1693,10 @@ dependencies = [
 name = "native-intrinsics"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "language-core",
  "numerics",
  "semantic-vocabulary",
- "sha2",
  "terminal-psi",
 ]
 
@@ -1676,6 +1719,7 @@ dependencies = [
 name = "native-provider-runtime"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "bounded-process",
  "calling-conventions",
  "image-emission",
@@ -1685,7 +1729,6 @@ dependencies = [
  "platform-custody",
  "runtime-abi",
  "rustix-linux-procfs",
- "sha2",
  "target",
  "windows-sys 0.61.2",
  "wire",
@@ -1837,6 +1880,7 @@ name = "omega"
 version = "0.1.0"
 dependencies = [
  "artifacts",
+ "blake3",
  "build-declarations",
  "build-execution",
  "build-model",
@@ -1862,7 +1906,6 @@ dependencies = [
  "retained-image-runtime",
  "runtime-abi",
  "semantic-vocabulary",
- "sha2",
  "source-acquisition",
  "target",
  "terminal-codec",
@@ -1982,6 +2025,7 @@ version = "0.1.0"
 dependencies = [
  "arena",
  "artifacts",
+ "blake3",
  "build-consent",
  "build-declarations",
  "build-model",
@@ -2002,7 +2046,6 @@ dependencies = [
  "record-storage",
  "retained-product-selections",
  "semantic-vocabulary",
- "sha2",
  "source-acquisition",
  "source-admission",
  "source-compiler",
@@ -2021,6 +2064,7 @@ name = "package-manager"
 version = "0.1.0"
 dependencies = [
  "artifacts",
+ "blake3",
  "build-declarations",
  "build-evaluation-result",
  "build-execution",
@@ -2041,7 +2085,6 @@ dependencies = [
  "record-storage",
  "review-evidence",
  "semantic-vocabulary",
- "sha2",
  "source-acquisition",
  "source-completion-accounting",
  "source-syntax",
@@ -2107,10 +2150,10 @@ version = "0.1.0"
 name = "platform-custody"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "cap-fs-ext",
  "cap-primitives",
  "cap-std",
- "sha2",
 ]
 
 [[package]]
@@ -2800,7 +2843,7 @@ dependencies = [
 name = "register-model"
 version = "0.1.0"
 dependencies = [
- "sha2",
+ "blake3",
  "target",
  "wire",
 ]
@@ -2882,8 +2925,8 @@ name = "runtime-abi"
 version = "0.1.0"
 dependencies = [
  "arena",
+ "blake3",
  "semantic-vocabulary",
- "sha2",
  "target",
 ]
 
@@ -3021,6 +3064,7 @@ name = "selected-instructions"
 version = "0.1.0"
 dependencies = [
  "arena",
+ "blake3",
  "calling-conventions",
  "function-identity",
  "operation-evidence",
@@ -3029,7 +3073,6 @@ dependencies = [
  "register-model",
  "runtime-abi",
  "semantic-vocabulary",
- "sha2",
  "target",
  "target-vocabulary",
  "terminal-psi",
@@ -3043,6 +3086,7 @@ dependencies = [
  "allocated-body",
  "allocated-body-issuer",
  "operation-evidence",
+ "operation-operands",
  "optimization-core",
  "physical-program",
  "rayon",
@@ -3067,6 +3111,7 @@ dependencies = [
  "operation-operands",
  "optimization-core",
  "physical-program",
+ "rayon",
  "register-environment",
  "register-homes",
  "register-model",
@@ -3079,6 +3124,7 @@ dependencies = [
  "target",
  "target-vocabulary",
  "terminal-psi",
+ "worker-budget",
 ]
 
 [[package]]
@@ -3163,7 +3209,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.2.17",
  "digest",
 ]
 
@@ -3184,7 +3230,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.2.17",
  "digest",
 ]
 
@@ -3198,6 +3244,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "source-acquisition"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "bounded-process",
  "cap-fs-ext",
  "cap-primitives",
@@ -3352,7 +3399,6 @@ dependencies = [
  "source-files",
  "source-lexer",
  "source-text",
- "symbols",
  "syntax-trees",
  "tokens",
 ]
@@ -3361,8 +3407,8 @@ dependencies = [
 name = "source-provenance"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "record-storage",
- "sha2",
 ]
 
 [[package]]
@@ -3558,12 +3604,12 @@ dependencies = [
 name = "target"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "diagnostics",
  "language-core",
  "layout-plans",
  "record-storage",
  "semantic-vocabulary",
- "sha2",
  "source-provenance",
  "wire",
 ]
@@ -3899,6 +3945,8 @@ version = "0.1.0"
 dependencies = [
  "access-vocabulary",
  "application-identity",
+ "blake3",
+ "bounded-process",
  "build-model",
  "calling-conventions",
  "component-description",
@@ -4041,6 +4089,7 @@ dependencies = [
  "application-identity",
  "arena",
  "bignum",
+ "blake3",
  "bundled-declarations",
  "diagnostics",
  "language-core",
@@ -4052,7 +4101,6 @@ dependencies = [
  "schema-reflection",
  "semantic-vocabulary",
  "service-surface",
- "sha2",
  "source-admission",
  "source-declarations",
  "source-provenance",
@@ -4340,7 +4388,7 @@ dependencies = [
 name = "wire"
 version = "0.1.0"
 dependencies = [
- "sha2",
+ "blake3",
 ]
 
 [[package]]

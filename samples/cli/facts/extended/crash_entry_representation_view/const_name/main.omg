@@ -4,10 +4,11 @@ machine maybe_zero(value: i64) -> i64
 crashes? Trap value == 0
 {
     transition value == 0 { true -> bad(), false -> (value) }
-    machine bad() -> i64 { crash Trap; }
+    machine bad() -> i64 crashes Trap { crash Trap; }
 }
 public const SEVEN: u64 = 7;
 public machine read_bits(value: u64) -> i64
+crashes? Trap
 requires value == SEVEN
 {
     let view: @i64 = @value as @i64;
@@ -17,5 +18,5 @@ requires value == SEVEN
 machine main() crashes? Trap {
     let observed: i64 = read_bits(SEVEN);
     transition observed == 7 { true -> done(), _ -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }

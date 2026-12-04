@@ -279,6 +279,7 @@ pub enum TerminalAccessorKind {
     Read,
     Take,
     Write,
+    Swap,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,8 +294,16 @@ pub struct AccessRamFieldCorrespondence {
     pub source_field: semantic_vocabulary::StructuralFieldId,
     pub byte_offset: u64,
     pub transfer_width_bits: u16,
-    pub logical_scalar: semantic_vocabulary::ScalarType,
-    pub stored_scalar: semantic_vocabulary::ScalarType,
+    pub codec: AccessRamFieldCodec,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessRamFieldCodec {
+    Scalar {
+        logical: semantic_vocabulary::ScalarType,
+        stored: semantic_vocabulary::ScalarType,
+    },
+    Structural(semantic_vocabulary::StructuralTypeId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -304,6 +313,12 @@ pub struct AccessRamCorrespondence {
     pub source_byte_length: u64,
     pub required_base: access_admission::BaseCongruence,
     pub fields: Vec<AccessRamFieldCorrespondence>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessorValue {
+    Scalar(semantic_vocabulary::ScalarType),
+    Structural(semantic_vocabulary::StructuralTypeId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,9 +332,15 @@ pub struct AccessorScalarBoundaryDemand {
     pub placement_commitment: [u8; 32],
     pub operation: TerminalAccessorKind,
     pub access: crate::StructuralAccess,
-    pub scalar: semantic_vocabulary::ScalarType,
+    pub value: AccessorValue,
     pub byte_offset: u64,
     pub transfer_width_bits: u16,
     pub placement_byte_extent: u64,
     pub observation: access_vocabulary::ObservationModel,
+}
+
+impl AccessorScalarBoundaryDemand {
+    pub fn uses_stable_observation(&self) -> bool {
+        self.observation == access_vocabulary::ObservationModel::Stable
+    }
 }

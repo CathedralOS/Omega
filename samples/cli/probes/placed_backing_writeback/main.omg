@@ -60,11 +60,11 @@ machine exercise(first: bool) crashes? Trap {
         true -> check(observed == 41 && left.transmit == 9 && right.transmit == 5),
         _ -> check(observed == 73 && left.transmit == 3 && right.transmit == 9)
     }
-    machine check(correct: bool) {
+    machine check(correct: bool) crashes? Trap {
         transition correct { true -> done(), _ -> wrong() }
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {
@@ -78,5 +78,5 @@ machine main() crashes? Trap {
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

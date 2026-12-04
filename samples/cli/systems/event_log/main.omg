@@ -55,7 +55,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine apply(main: @mutable Main, event: Event) {
+machine apply(main: @mutable Main, event: Event) terminates? {
     main.log.event_count = main.log.event_count + 1;
     transition event {
         Event::Deposit { amount } -> do_deposit(main, amount),
@@ -64,24 +64,24 @@ machine apply(main: @mutable Main, event: Event) {
         _ -> done()
     }
 
-    machine do_deposit(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) {
+    machine do_deposit(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) terminates? {
         main.log.stats.balance = main.log.stats.balance + amount;
         main.log.stats.deposits = main.log.stats.deposits + 1;
     }
 
-    machine do_withdraw(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) {
+    machine do_withdraw(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) terminates? {
         main.log.stats.balance = main.log.stats.balance - amount;
         main.log.stats.withdrawals = main.log.stats.withdrawals + 1;
     }
 
-    machine do_reset(main: @mutable Main) {
+    machine do_reset(main: @mutable Main) terminates? {
         main.log.stats.balance = 0 as + |numeric_policy|::Saturating;
     }
 
-    machine done() {}
+    machine done() terminates? {}
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("event_log: case-payload events folding deposits/withdrawals into nested stats");
     apply(main, Event::Deposit { amount: 100 as + |numeric_policy|::Saturating });
     apply(main, Event::Deposit { amount: 50 as + |numeric_policy|::Saturating });
@@ -95,56 +95,56 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? bad_balance(main)
     }
 
-    machine bad_balance(main: @mutable Main) blocks? {
+    machine bad_balance(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: wrong final balance (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine check_deposits(main: @mutable Main) blocks? {
+    machine check_deposits(main: @mutable Main) blocks? terminates? {
         transition main.log.stats.deposits == 3 {
             true -> blocks? check_withdrawals(main),
             _ -> blocks? bad_deposits(main)
         }
     }
 
-    machine bad_deposits(main: @mutable Main) blocks? {
+    machine bad_deposits(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: wrong deposit count (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine check_withdrawals(main: @mutable Main) blocks? {
+    machine check_withdrawals(main: @mutable Main) blocks? terminates? {
         transition main.log.stats.withdrawals == 2 {
             true -> blocks? check_count(main),
             _ -> blocks? bad_withdrawals(main)
         }
     }
 
-    machine bad_withdrawals(main: @mutable Main) blocks? {
+    machine bad_withdrawals(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: wrong withdrawal count (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
-    machine check_count(main: @mutable Main) blocks? {
+    machine check_count(main: @mutable Main) blocks? terminates? {
         transition main.log.event_count == 5 {
             true -> blocks? good(main),
             _ -> blocks? bad_count(main)
         }
     }
 
-    machine bad_count(main: @mutable Main) blocks? {
+    machine bad_count(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: wrong event count (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("PASS: balance=70, deposits=3, withdrawals=2, events=5 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -153,7 +153,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

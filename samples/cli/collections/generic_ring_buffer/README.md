@@ -32,6 +32,13 @@ pop       -> returns 40, head=3, size=3
 Final: `head=3`, `tail=6`, `size=3`.  
 Remaining elements: `slots[3]+slots[4]+slots[5] = 50+5+15 = 70`.
 
+## Capacity and wraparound check
+
+After checking the sum, the program fills a fresh ring with 1 through 8,
+pops 1, and pushes 9 into the freed slot. It drains the ring in FIFO order
+and checks that the coincident head and tail have size 8 when full and size
+0 when empty. A failed check exits 74.
+
 ## Expected exit code
 
 **70** — size==3, popped values 20/30/40, and remaining element sum==70 all verify correct.

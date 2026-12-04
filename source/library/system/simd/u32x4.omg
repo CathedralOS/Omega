@@ -127,3 +127,33 @@ public machine bit_or(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4
     asm { vpor_u32x4 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
+
+public machine from_le_bytes(source: @[u8; 16]) -> |simd|::Lanes<u32, 4> {
+    let mutable values: [u32; 4];
+    asm { vload_le_u32x4 values, source }
+    |simd|::Lanes { values: values }
+}
+
+public machine unpack_low_u32(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
+    let mutable values: [u32; 4];
+    asm { vpunpckldq_u32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine unpack_high_u32(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
+    let mutable values: [u32; 4];
+    asm { vpunpckhdq_u32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine unpack_low_u64(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
+    let mutable values: [u32; 4];
+    asm { vpunpcklqdq_u32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine unpack_high_u64(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
+    let mutable values: [u32; 4];
+    asm { vpunpckhqdq_u32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}

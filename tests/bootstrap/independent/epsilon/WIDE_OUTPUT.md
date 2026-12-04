@@ -26,7 +26,7 @@ The published Delta producer returned status 2 at the source envelope. The reade
 | Published 4 MiB source envelope | 4 | 1 | 12 | 4,194,304 | 29,616,382 |
 | 64 MiB source envelope | 1 | 7 | 5,214,811 | 114,294,752 | 114,294,800 |
 
-The complete program has 7,501 top-level forms, 871,252 lists and 1,860,002 atoms. Delta's parser charges eight pairs per list, five per atom, one for the program root and 40 bytes per pair. A full parse would charge 650,801,080 bytes before grammar work. [Syntax storage contract](../../../../bootstrap/delta/LANGUAGE.md) and [boundary test](../../../../_recycling/tests/delta/resource-boundary/syntax_storage.py).
+The complete program has 7,501 top-level forms, 871,252 lists and 1,860,002 atoms. Delta's parser charges eight pairs per list, five per atom, one for the program root and 40 bytes per pair. A full parse would charge 650,801,080 bytes before grammar work. [Syntax storage contract](../../../../bootstrap/delta/LANGUAGE.md) and [boundary test](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/resource-boundary/syntax_storage.py).
 
 ## What changes at the two boundaries
 

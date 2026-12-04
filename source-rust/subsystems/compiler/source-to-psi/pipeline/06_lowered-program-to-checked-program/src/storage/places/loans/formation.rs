@@ -10,7 +10,7 @@ pub(super) struct Formation {
     pub(super) lineage: LoanRegion,
     pub(super) expected_lender: Option<Lender>,
     pub(super) parent: Option<ReferenceAccess>,
-    pub(super) from: Option<DescriptorLocation>,
+    pub(super) from: Option<terminal_semantics::descriptor_results::DescriptorContentsQuery>,
     pub(super) permitted: bool,
 }
 
@@ -347,7 +347,7 @@ impl<'a> Storage<'a> {
         let mut exact = origin.exact && origin.sources.len() == 1;
         for (at, source) in origin.observed_sources() {
             exact &= terminal_semantics::runtime_structural_path_tip(
-                self.types.iter(),
+                self.type_index,
                 self.root_type(source.place, concerns)?,
                 &source.path,
             )

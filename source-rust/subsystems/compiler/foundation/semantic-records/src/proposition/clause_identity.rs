@@ -1,0 +1,274 @@
+//! Typed values on either side of a source Identity. Applications refer to
+//! the selected declaration and, for a requirement, its supplying record.
+use crate::{
+    FloatMeaningClauseValue, IeeeFloatFormat, PlaceId, ScalarReadProjection, ScalarTerm,
+    ScalarType, StructuralCaseSubject, StructuralTypeId,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum ClauseCarrier {
+    Parameter(u32),
+    Scalar(ScalarType),
+    Structural(StructuralTypeId),
+    /// The meaning of an IEEE value of this format, kept distinct from raw
+    /// representation identity and from IEEE comparison.
+    FloatMeaning(IeeeFloatFormat),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum ClauseDeclaration {
+    /// A member and, for an abstract requirement, its supplier in the source arena.
+    Source {
+        supplier: Option<(u32, u32)>,
+        member: (u32, u32),
+    },
+    /// A closed conformance's public member and its selected implementation.
+    /// Psi resolves this commitment against the declarations carried by the module.
+    Selected([u8; 32]),
+}
+
+impl ClauseDeclaration {
+    pub fn selected(supplier: &str, requirement: &str, realization: &str) -> Self {
+        let mut identity = wire::digest_encoder::DomainDigestEncoder::new(
+            b"omega.psi.selected-clause-operation.v1\0",
+        );
+        identity.string(supplier);
+        identity.string(requirement);
+        identity.string(realization);
+        Self::Selected(identity.finish())
+    }
+}
+
+/// A structural argument in the caller's coordinates. An index is a term in
+/// that caller, so forwarding the borrow must preserve both root and selector.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ProjectedClauseInput {
+    pub root: PlaceId,
+    pub path: Vec<ScalarReadProjection>,
+}
+
+impl ProjectedClauseInput {
+    pub fn operand(self) -> ClauseOperand {
+        match self.static_subject() {
+            Some(subject) => ClauseOperand::Input(subject),
+            None => ClauseOperand::ProjectedInput(self),
+        }
+    }
+
+    pub fn indices(&self) -> impl DoubleEndedIterator<Item = &ScalarTerm> {
+        self.path.iter().filter_map(|projection| match projection {
+            ScalarReadProjection::Index(term) => Some(term.as_ref()),
+            _ => None,
+        })
+    }
+
+    pub fn static_subject(&self) -> Option<StructuralCaseSubject> {
+        let path = self
+            .path
+            .iter()
+            .map(ScalarReadProjection::static_segment)
+            .collect::<Option<_>>()?;
+        Some(StructuralCaseSubject::new(self.root, path))
+    }
+}
+
+impl From<StructuralCaseSubject> for ProjectedClauseInput {
+    fn from(subject: StructuralCaseSubject) -> Self {
+        Self {
+            root: subject.root(),
+            path: subject.path().iter().copied().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum ClauseOperand {
+    Scalar(ScalarTerm),
+    Input(StructuralCaseSubject),
+    /// The exact element passed to an opaque binder relation while checking
+    /// its generic body. Closed callbacks substitute their ordinary guarantees.
+    ProjectedInput(ProjectedClauseInput),
+    Formal(u32),
+    Application {
+        declaration: ClauseDeclaration,
+        arguments: Vec<u32>,
+    },
+    /// A mathematical function at the checking instance selected by its
+    /// static type arguments. The lowered-form checker consumes its proof;
+    /// this operand has no executable meaning.
+    MathematicalApplication {
+        machine: crate::MachineId,
+        arguments: Vec<u32>,
+    },
+    /// A meaning projection of a float, or a float-semantics catalog
+    /// application whose meaning operands name earlier values.
+    FloatMeaning(FloatMeaningClauseValue),
+}
+
+impl ClauseOperand {
+    /// Scalar computations that contribute to this operand, including the
+    /// selectors of structural arguments. Float meanings have their own walk.
+    pub fn scalar_inputs_mut(&mut self) -> impl Iterator<Item = &mut ScalarTerm> {
+        let (term, path): (_, &mut [ScalarReadProjection]) = match self {
+            Self::Scalar(term) => (Some(term), &mut []),
+            Self::ProjectedInput(subject) => (None, &mut subject.path),
+            _ => (None, &mut []),
+        };
+        term.into_iter()
+            .chain(path.iter_mut().filter_map(|step| match step {
+                ScalarReadProjection::Index(index) => Some(index.as_mut()),
+                _ => None,
+            }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ClauseValue {
+    pub carrier: ClauseCarrier,
+    pub operand: ClauseOperand,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ClauseIdentity {
+    pub values: Vec<ClauseValue>,
+    pub left: u32,
+    pub right: u32,
+}
+
+impl ClauseIdentity {
+    /// Whether a Psi module may publish this Identity: a whole input, or a
+    /// field of one, at its data type, a scalar term at its scalar type, and a
+    /// float meaning.
+    /// A selected application carries its concrete conformance member and
+    /// implementation. The module checker also verifies its callable signature.
+    pub fn is_portable(&self) -> bool {
+        self.values.iter().all(|value| {
+            matches!(
+                (value.carrier, &value.operand),
+                (ClauseCarrier::Structural(_), ClauseOperand::Input(_))
+                    | (
+                        ClauseCarrier::Scalar(_) | ClauseCarrier::Structural(_),
+                        ClauseOperand::Application {
+                            declaration: ClauseDeclaration::Selected(_),
+                            ..
+                        }
+                    )
+                    | (ClauseCarrier::Scalar(_), ClauseOperand::Scalar(_))
+                    | (
+                        ClauseCarrier::FloatMeaning(_),
+                        ClauseOperand::FloatMeaning(_)
+                    )
+            )
+        })
+    }
+
+    /// The original integer type and subjects of a portable computational
+    /// identity. An address and its same-width unsigned integer have separate
+    /// meanings, so address comparison supplies no integer identity law.
+    pub fn integer_subjects(&self) -> Option<(crate::IntegerType, &ScalarTerm, &ScalarTerm)> {
+        let scalar = |index: u32| match self.values.get(index as usize)? {
+            ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::Integer(ty)),
+                operand: ClauseOperand::Scalar(term),
+            } if term.scalar_type() == ScalarType::Integer(*ty) => Some((*ty, term)),
+            _ => None,
+        };
+        let (ty, left) = scalar(self.left)?;
+        let (right_ty, right) = scalar(self.right)?;
+        (ty == right_ty && !ty.is_address() && self.is_portable()).then_some((ty, left, right))
+    }
+
+    /// The true builtin comparison that a checked same-type identity can
+    /// supply, or that a certificate must prove to establish this identity.
+    pub fn true_integer_comparison(&self) -> Option<crate::Proposition> {
+        let (ty, left, right) = self.integer_subjects()?;
+        let compared = ScalarTerm::integer_equal(ty, left.clone(), right.clone()).ok()?;
+        Some(crate::Proposition::Equal(
+            compared,
+            ScalarTerm::Boolean(true),
+        ))
+    }
+
+    /// Whether the two sides are identical, for an Identity whose sides are
+    /// both float literals at one raw IEEE carrier. Raw float identity is
+    /// equality of the exact same-format representation: one NaN encoding is
+    /// identical to itself, NaNs with different payloads or signs are not, and
+    /// neither are positive and negative zero (wiki/spec/terminal-psi/mathematical_values.md,
+    /// "Float equality and source identity": "Raw float identity compares
+    /// exact same-format representations, preserving all bits observable by
+    /// a legal bit operation").
+    pub fn raw_float_literal_identity(&self) -> Option<bool> {
+        let literal = |index: u32| match self.values.get(index as usize)? {
+            ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::IeeeFloat(format)),
+                operand: ClauseOperand::Scalar(ScalarTerm::IeeeFloatLiteral(value)),
+            } if value.format() == *format => Some(*value),
+            _ => None,
+        };
+        let (left, right) = (literal(self.left)?, literal(self.right)?);
+        (left.format() == right.format()).then_some(left == right)
+    }
+
+    pub fn validate(&self) -> Result<(), crate::PropositionError> {
+        let invalid = || crate::PropositionError::InvalidClauseIdentity;
+        // A FloatMeaning Identity is entirely float meanings, under their own
+        // catalog, ordering and connectivity rules.
+        if self.is_float_meaning() {
+            return self
+                .validate_float_meaning()
+                .map_err(crate::PropositionError::InvalidFloatMeaningClause);
+        }
+        if self.values.iter().any(|value| {
+            matches!(value.carrier, ClauseCarrier::FloatMeaning(_))
+                || matches!(value.operand, ClauseOperand::FloatMeaning(_))
+        }) {
+            return Err(invalid());
+        }
+        let left = self.values.get(self.left as usize).ok_or_else(invalid)?;
+        let right = self.values.get(self.right as usize).ok_or_else(invalid)?;
+        if left.carrier != right.carrier {
+            return Err(invalid());
+        }
+        for (position, value) in self.values.iter().enumerate() {
+            match &value.operand {
+                ClauseOperand::ProjectedInput(subject) => {
+                    if !matches!(value.carrier, ClauseCarrier::Structural(_))
+                        || !subject
+                            .path
+                            .iter()
+                            .any(|step| matches!(step, ScalarReadProjection::Index(_)))
+                        || subject.path.iter().any(|step| {
+                            matches!(
+                                step,
+                                ScalarReadProjection::Extent | ScalarReadProjection::Alignment
+                            )
+                        })
+                    {
+                        return Err(invalid());
+                    }
+                    for index in subject.indices() {
+                        index.validate()?;
+                        if !matches!(index.scalar_type(), ScalarType::Integer(ty) if !ty.is_address())
+                        {
+                            return Err(invalid());
+                        }
+                    }
+                }
+                ClauseOperand::Scalar(term) => {
+                    term.validate()?;
+                    if value.carrier != ClauseCarrier::Scalar(term.scalar_type()) {
+                        return Err(invalid());
+                    }
+                }
+                ClauseOperand::Application { arguments, .. }
+                | ClauseOperand::MathematicalApplication { arguments, .. }
+                    if arguments.iter().any(|&arg| arg as usize >= position) =>
+                {
+                    return Err(invalid());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}

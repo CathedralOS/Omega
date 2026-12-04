@@ -39,7 +39,9 @@ impl CaseValue {
                 fields: fields
                     .iter()
                     .map(|field| {
-                        let RecordFieldValue::Scalar { value, .. } = field.value else {
+                        let (RecordFieldValue::Scalar { value, .. }
+                        | RecordFieldValue::PendingScalar { value }) = field.value
+                        else {
                             return None;
                         };
                         Some((field.field, word(value)?))

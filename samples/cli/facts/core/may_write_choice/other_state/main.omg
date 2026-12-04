@@ -27,7 +27,7 @@ machine main() crashes? Trap {
     let marker: u64 in |numeric_policy|::Wrapping = add(overwrite(choose(@mutable chosen, @mutable other, true)), zero);
     transition { _ -> read(items, other, chosen, marker) }
     machine read(items: [u8; 4], index: u64, chosen: u64, marker: u64 in |numeric_policy|::Wrapping)
-    requires index < 4
+    crashes? Trap requires index < 4
     {
         transition (marker as - |numeric_policy|::Wrapping) == 1 && chosen == 9 && items[index] == 7 {
             true -> done(),

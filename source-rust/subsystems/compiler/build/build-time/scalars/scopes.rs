@@ -1,5 +1,5 @@
 //! Prepare and extend scalar work for a published program using the target inputs that produced each receipt.
-use crate::scalars::execution::TargetImportRealizations;
+use crate::scalars::TargetImportRealizations;
 use crate::scalars::receipts::CanonicalScalarEvaluationReceipt;
 use psi_scalar_applications::{ScalarApplicationClosure, ScalarApplicationObservations};
 use semantic_vocabulary::ScalarApplicationId;
@@ -63,7 +63,7 @@ impl ScalarApplicationCompletion {
                     .is_some_and(|selected| selected.target() == target)
             })
         }) {
-            return Err("scalar completion extension names another authored target".into());
+            return Err("internal compiler error: scalar completion extension names a different source target".into());
         }
         let mut scopes = self.scopes.into_iter().map(Some).collect::<Vec<_>>();
         let mut records = Vec::new();
@@ -157,7 +157,10 @@ fn complete_scopes(
         let scope = scope.as_deref();
         let selected = select(scope)?;
         if selected.targets.as_ref().map(|targets| targets.target()) != scope {
-            return Err("scalar evaluation selected a different authored scope".into());
+            return Err(
+                "internal compiler error: scalar evaluation selected a different source scope"
+                    .into(),
+            );
         }
         let mut observations = ScalarApplicationObservations::new(
             artifact.view(),
@@ -177,7 +180,7 @@ fn complete_scopes(
             &selected.providers,
             selected.carrier_layout,
         )?;
-        let (conditions, executions) = crate::scalars::execution::evaluate_accounted_scope(
+        let (conditions, executions) = crate::scalars::evaluate_accounted_scope(
             &mut observations,
             primary,
             demand,

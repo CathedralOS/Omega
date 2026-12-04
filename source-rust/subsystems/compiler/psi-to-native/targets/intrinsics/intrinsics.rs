@@ -47,6 +47,7 @@ pub enum CompilerAccessorScalarOperation {
     Read,
     Take,
     Write,
+    Swap,
 }
 
 impl From<numerics::intrinsics::NumericIntrinsic> for CompilerIntrinsicExecutionIdentity {
@@ -165,16 +166,16 @@ pub fn compiler_accessor_scalar_contract_identity(
     access_slot: u32,
     operation: CompilerAccessorScalarOperation,
 ) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    let mut hash = Sha256::new();
+    let mut hash = blake3::Hasher::new();
     hash.update(b"omega.sealed-placed-scalar-catalog.v1\0");
     hash.update(schema.as_bytes());
-    hash.update(placement_commitment);
-    hash.update(access_slot.to_be_bytes());
-    hash.update([match operation {
+    hash.update(&placement_commitment);
+    hash.update(&access_slot.to_be_bytes());
+    hash.update(&[match operation {
         CompilerAccessorScalarOperation::Read => 0,
         CompilerAccessorScalarOperation::Take => 1,
         CompilerAccessorScalarOperation::Write => 2,
+        CompilerAccessorScalarOperation::Swap => 3,
     }]);
     hash.finalize().into()
 }
@@ -279,6 +280,7 @@ pub fn compiler_intrinsic_execution_identity_bytes(
                 CompilerAccessorScalarOperation::Read => 0,
                 CompilerAccessorScalarOperation::Take => 1,
                 CompilerAccessorScalarOperation::Write => 2,
+                CompilerAccessorScalarOperation::Swap => 3,
             };
             bytes.extend_from_slice(&contract);
             bytes.extend_from_slice(&placement_commitment);

@@ -40,7 +40,15 @@ impl Prover<'_> {
         goal: &Proposition,
     ) -> Option<ProofNode> {
         let math_goal = proof_admission::lift_fixed_integer_relation(goal)?;
-        let math_proof = self.prove_direct_subgoal(&math_goal).ok()?;
+        // A fixed-width comparison has the same order in mathematical integers.
+        // In floor-only mode carry its bounds across without opening a second
+        // search for a symbolic identity.
+        let math_proof = if self.floor_only() {
+            let (strict, left, right) = ordering::premise_order::math_order(&math_goal)?;
+            self.mathematical_bound_order(left, right, strict)?
+        } else {
+            self.prove_direct_subgoal(&math_goal).ok()?
+        };
         Some(proof_admission::restate_integer_relation(
             goal.clone(),
             math_proof,

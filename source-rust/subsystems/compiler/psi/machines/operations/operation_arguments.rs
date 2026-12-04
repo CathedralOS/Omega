@@ -14,6 +14,22 @@ impl OperationKind {
         }
     }
 
+    pub fn constructor_fields(
+        &self,
+    ) -> Option<(
+        Option<semantic_vocabulary::StructuralCaseId>,
+        &[crate::RecordFieldInitializer],
+    )> {
+        match self {
+            Self::EstablishRecord { fields } => Some((None, fields)),
+            Self::EstablishStructuralCase {
+                result_case,
+                fields,
+            } => Some((Some(*result_case), fields)),
+            _ => None,
+        }
+    }
+
     pub fn constructor_arguments(&self) -> impl Iterator<Item = &StructuralArgument> {
         let (elements, fields): (&[StructuralArgument], &[crate::RecordFieldInitializer]) =
             match self {
@@ -27,7 +43,9 @@ impl OperationKind {
             .iter()
             .chain(fields.iter().filter_map(|field| match &field.value {
                 crate::RecordFieldValue::Structural(argument) => Some(argument),
-                crate::RecordFieldValue::Scalar { .. } => None,
+                crate::RecordFieldValue::Uninitialized
+                | crate::RecordFieldValue::Scalar { .. }
+                | crate::RecordFieldValue::PendingScalar { .. } => None,
             }))
     }
 
@@ -81,14 +99,18 @@ impl OperationKind {
             }
             Self::EstablishStructuralCase { fields, .. } => {
                 for field in fields {
-                    if let crate::RecordFieldValue::Scalar { value, .. } = &mut field.value {
+                    if let crate::RecordFieldValue::Scalar { value, .. }
+                    | crate::RecordFieldValue::PendingScalar { value } = &mut field.value
+                    {
                         *value = map(*value);
                     }
                 }
             }
             Self::EstablishRecord { fields } => {
                 for field in fields {
-                    if let crate::RecordFieldValue::Scalar { value, .. } = &mut field.value {
+                    if let crate::RecordFieldValue::Scalar { value, .. }
+                    | crate::RecordFieldValue::PendingScalar { value } = &mut field.value
+                    {
                         *value = map(*value);
                     }
                 }

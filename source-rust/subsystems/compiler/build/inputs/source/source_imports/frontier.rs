@@ -118,7 +118,7 @@ impl SourceStorage {
         let root = super::bundled_core_root()?;
         if capture.canonical_live_root() != root {
             return Err(vec![
-                Diagnostic::error("toolchain capture is not the admitted core root")
+                Diagnostic::error("internal compiler error: toolchain source does not match the core library root")
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]);
         }
@@ -139,7 +139,7 @@ impl SourceStorage {
         {
             let relative = file.path.strip_prefix(&root).map_err(|_| {
                 vec![
-                    Diagnostic::error("core source escaped its admitted root")
+                    Diagnostic::error("internal compiler error: core library source path escaped its root directory")
                         .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
                 ]
             })?;
@@ -150,7 +150,7 @@ impl SourceStorage {
             {
                 return Err(vec![
                     Diagnostic::error(
-                        "already parsed core source differs from its admitted toolchain capture",
+                        "internal compiler error: parsed core source differs from the toolchain source",
                     )
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
                 ]);
@@ -745,7 +745,7 @@ impl SourceStorage {
                 .any(|package| package.identity.is_some() && overlaps(&package.root))
         {
             return Err(refuse(
-                "installed source root overlaps an authored package owner".to_owned(),
+                "installed source root overlaps a declared package root".to_owned(),
             ));
         }
         if let Some((existing, registered)) = self.installed_roots.source_for(root) {
@@ -1200,7 +1200,7 @@ mod tests {
                     diagnostics
                         .iter()
                         .any(|diagnostic| diagnostic.message.contains(
-                            "already parsed core source differs from its admitted toolchain capture"
+                            "internal compiler error: parsed core source differs from the toolchain source"
                         )),
                     "{diagnostics:?}"
                 );

@@ -25,7 +25,7 @@ worker and run a queued job on the branch that leaves the loop. The checker
 tests whether the poll can exit, then follows that branch to see which job
 actually completes. When progress remains unproved,
 the diagnostic points to the call. A known permanently blocked call receives
-a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/storage/synchronization.rs)
+a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/storage/synchronization/synchronization.rs)
 
 Time the synchronization judgment with
 `mbx test --release -p lowered-program-to-checked-program --lib finite_branch_timing -- --ignored --nocapture`.
@@ -36,7 +36,7 @@ Formation builds the control-flow graph and value-type context once for each mac
 
 ## Find the code
 
-Start at [`judge_compilation`](src/verdict.rs) to follow the checks in order. [Publication](src/publication.rs) issues the checked program after acceptance.
+Start at [`judge_compilation`](src/verdict/verdict.rs) to follow the checks in order. [Publication](src/publication/publication.rs) issues the checked program after acceptance.
 
 - [Obligations](src/obligations/) identifies what operations owe and prepares machines for judgment.
 - [Control flow](src/control_flow/) follows edges, joins, and termination rankings.
@@ -76,7 +76,7 @@ bridge is two signature declarations over it: a proof that `x == y` is true
 gives `Id T x y`, and `x == x` is true for every `x`. Before the goal is
 searched, each comparison a premise or the goal names is tried for a true
 outcome; one that is proved adds the subjects' identity
-([equality.rs](src/proofs/equality.rs), `integer_bridges`). So a law whose
+([equality.rs](src/proofs/equality/equality.rs), `integer_bridges`). So a law whose
 comparison ensures `result == (left.value == right.value)` proves the record's
 identity from that comparison, and the identity proves the comparison true.
 Mixed types, addresses and other relations get no bridge. A goal that is
@@ -96,13 +96,13 @@ the same entry contract after publication.
 A law over data that contains itself is judged apart from every machine.
 Stage 05 hands this crate one
 [mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature)
-for the compilation. [laws.rs](src/proofs/laws.rs) has the kernel check its
+for the compilation. [laws.rs](src/proofs/laws/laws.rs) has the kernel check its
 declarations once, then proves each law against the entries before that law's
 own statement. For a law that dispatches on a formal it proves one equality
 per case, over an arbitrary value of that case, and assembles the cases into
 one induction. A case is proved by normalizing both sides with the kernel and
 rewriting with the laws the case cites and with the law itself at a field of
-the case ([equality.rs](src/proofs/equality.rs), `prove_under`). The kernel checks
+the case ([equality.rs](src/proofs/equality/equality.rs), `prove_under`). The kernel checks
 the assembled term against the law's statement. An open element type in that
 signature supplies a type with no constructors, instances or equality axioms.
 The checker can use the surrounding list's induction principle while its
@@ -314,15 +314,15 @@ authored branch rows and associates its requirement role and first carried-proof
 offer once. These are inputs, not accepted facts; proof transport and kernel
 admission still run for each actual obligation. [minted.rs](src/obligations/minted.rs)
 checks that the rows to decide are the ones the lowered form owes;
-[graph.rs](src/control_flow/graph.rs) answers dominance between program points;
-[places.rs](src/storage/places.rs) says what a place holds when a field read observes
-it, from the stores [places/log.rs](src/storage/places/log.rs) derives from the
-operations; [prove.rs](src/proofs/prove.rs) is the one prover.
+[graph.rs](src/control_flow/graph/graph.rs) answers dominance between program points;
+[places.rs](src/storage/places/places.rs) says what a place holds when a field read observes
+it, from the stores [places/log.rs](src/storage/places/log/log.rs) derives from the
+operations; [prove.rs](src/proofs/prove/prove.rs) is the one prover.
 [branch_warnings.rs](src/reports/branch_warnings.rs) reports impossible authored arms
 from refutations the kernel accepted and the premises they cite. It shares
 results only within one machine's read-only analysis, never retries with a
 subset of the assumptions, and decides no obligation.
-[joins.rs](src/control_flow/joins.rs) infers and checks join predicates;
+[joins.rs](src/control_flow/joins/joins.rs) infers and checks join predicates;
 [crashes.rs](src/effects/crashes.rs) states crash-site coverage;
 [arrivals.rs](src/control_flow/arrivals.rs) admits a loop head's declared invariant.
 [rankings.rs](src/control_flow/rankings.rs) admits a loop's ranking and states its
@@ -335,7 +335,7 @@ rules could not have decided
 
 A contract clause justifies other code only once it is well defined:
 `a / b > 0` means nothing where `b` may be zero.
-[formation.rs](src/obligations/formation.rs) checks every partial scalar term with the
+[formation.rs](src/obligations/formation/formation.rs) checks every partial scalar term with the
 same safety goal, prover and proof kernel as an operation. Only clauses
 formed on their own supply premises. A pending clause can use a clause formed
 later in authored order, but a clause that depends on itself, or a cycle,
@@ -512,6 +512,18 @@ clause. Callers read it as `CalleeGuarantee` knowledge with no rule of their
 own, and a private helper's inferred input condition (`entry_inputs.rs`,
 which runs next) is described from facts that include it.
 
+The same machines can also get a content conservation law from their bodies.
+[content_summaries.rs](src/calls/content_summaries.rs) runs at the start of
+`prepare_replay`, before structural qualifications are validated, because a
+summarized body that rebuilds its pieces casts them under that law. For each
+content projection the machine states no law over, it proposes one equation:
+its owned inputs that carry the projection against the places of its result
+that carry it. The semantic checker proves the proposal against the body as it
+proves an authored law (`checked_returns`), and only a proved proposal is
+published, through the same `publish` as a result summary. A nested state that
+hands its inputs on or rebuilds them therefore conserves content for the
+machine that enters it.
+
 Summaries run once more after input inference. A helper that omits
 `requires` is first summarized under no input, which is already what its
 caller's later arrivals need when the body returns it whatever it is given;
@@ -538,6 +550,13 @@ requirement, a selected implementation, a Build selection and a machine stage
 04 generated. Nothing is assumed around a call cycle, because a summary is in
 no contract before it is proved.
 
+Input inference also states the case a sum input holds. A nested state
+that reads a payload of its `Slot` input needs `chosen in Slot::Present` the
+way it needs a scalar's bound, and no scalar name carries a case. Each
+arrival states a case of a formal when the caller's storage decides it and
+the callee's entry names it (`held_cases` in `entry_inputs.rs`); an arrival
+that passes another case then fails the joined requirement.
+
 Not served: a result that is not a scalar; what a helper stores through a
 borrowed formal; a fact that names `result` inside a term
 (`result + 1 <= n`), which a return's guarantee does not substitute; and one
@@ -558,6 +577,36 @@ the witness requirement to the checked root body, including its source
 declaration, fixed entry premises and promised results. A witness that needs
 to preserve a fact about a sibling field can be retried with the concrete
 helper body and its checked field writes.
+
+## Crash-route summaries
+
+A nested state or private helper may write `crashes? Trap` while its body
+crashes only under a condition its caller can rule out. A nested `step(value)
+crashes? Trap` whose body calls `maybe_zero(value)` (route `value == 0`) crashes
+only when `value == 0`, so a caller holding `value != 0` owes no crash route.
+[Guarded crashes](../../../../../../wiki/spec/language/effects.md#guarded-crashes):
+"Only a body in the same fingerprinted verification unit may supply a local
+summary; otherwise use the published ceiling."
+
+`crashes::infer` ([crashes.rs](src/effects/crashes.rs)) runs after result and
+input inference, callees first. For each cause a machine publishes as `Truth`,
+it builds the narrower route from the machine's crash sites: a site the prover
+disproves adds nothing, a call adds its callee's guarded route, and a `crash`
+adds the path decisions before it when they are stated over the entry. The
+proposal is kept only when every crash site of the body is proved within it.
+How the result reaches callers depends on the clause (`Narrowing`):
+
+- A machine that omitted `crashes` (`Narrowing::Contract`) had each reached
+  cause published as `Truth` by stage 05. The proved routes replace them in its
+  contract, and each caller's crash continuations are substituted again.
+- A machine that wrote a ceiling and is in `Elaboration::local_results`
+  (`Narrowing::Summary`) keeps the ceiling as its published contract, because
+  Psi admission requires authored and published routes to agree. The proved
+  routes go to `MachineTables::crash_summaries` of the machine and of each
+  caller. A call site reads its callee's summary in place of the ceiling, and
+  a summary without the cause disproves the call's route. The machine's own
+  crash sites are checked against its summary at discharge, which re-proves
+  it. A bare `crashes Cause` promises the crash and is never summarized.
 
 ## The rows are checked against the lowered form
 
@@ -598,7 +647,7 @@ A call's claim transfers must also be the claims the machine holds at that
 call. The ownership walk reconstructs those claims
 (`MachineAffine::verify_claims` in Psi semantics). In a judged closure it
 runs once per machine, after inference has finished editing the module.
-`examine` ([verdict.rs](src/verdict.rs)) builds one `ModuleAnalyses` over the
+`examine` ([verdict.rs](src/verdict/verdict.rs)) builds one `ModuleAnalyses` over the
 settled module. The affine check (`affine_plan`) plans reference ends only for
 machines with last-use candidates. It verifies every machine’s cleanup schedule
 and claim rows with `verify_with_claims`. The machine checks share
@@ -629,7 +678,7 @@ proved without touching an obligation row. None of what storage holds is
 taken on elaboration's word.
 
 **The write log is derived.** The walk reads only the log
-[places/log.rs](src/storage/places/log.rs) derives from the operation that makes
+[places/log.rs](src/storage/places/log/log.rs) derives from the operation that makes
 each store (`Storage::stores`), and, for cleanup actions, the writes
 `owned_cleanup::writes` derives from each action's effect:
 
@@ -674,7 +723,7 @@ formal, with that leaf's declared type
 (`Storage::entry_contents_are_of_formals`). Since the lowered form declares
 none of them, nothing in it says which identity belongs to which leaf, so
 they must be in the order of their leaves (`entry_contents` in
-[places.rs](src/storage/places.rs)): two rows of one type that exchange their
+[places.rs](src/storage/places/places.rs)): two rows of one type that exchange their
 leaves are refused, and so is a second value for one leaf.
 
 ## What a place holds
@@ -682,7 +731,7 @@ leaves are refused, and so is a second value for one leaf.
 A read, a whole copy, a dispatch's payload parameters and the two structural
 judgments all ask what a place holds on every path to a point: which value a
 scalar leaf holds, or which case a sum is established as.
-[places.rs](src/storage/places.rs) answers both with one walk (`Storage::reaching`)
+[places.rs](src/storage/places/places.rs) answers both with one walk (`Storage::reaching`)
 over the tables and the lowered form. The two questions differ only in which
 rows end a path and in what an edge can establish:
 
@@ -788,6 +837,15 @@ refused at `take(g)`, because `g.b` is still the zero `1 <= b` fails on. A
 read of a leaf a store wrote observes that store, not zeroed storage, and is
 established as before.
 
+A mutable literal can also initialize a record or selected case in stages.
+An omitted field with no zero value starts vacant. The checker follows that
+field across branches and requires an establishing store before a read,
+borrow, return or scope cleanup can consume it. A direct assignment places
+the same obligation on the assigned storage. The checker verifies which
+constructor supplied that store and which fields received synthesized
+defaults. Ordinary nested literals prove their own clauses when constructed.
+[Explicit field omission](../../../../../../wiki/spec/language/data_and_literals.md#explicit-field-omission)
+
 A scalar local declared without an initializer is zero-constructed by the
 same rule: elaboration logs the zero constant on its home at
 `EstablishPrimitiveLocal`, so `let mutable x: u32; f(x)` reads a value that is
@@ -864,8 +922,10 @@ s.low = 12; s.high = 20; width(s)` is valid: the first store breaks
   that owns the clause (`s` for `Span`, `w.span` for a `Span` inside a
   `Wrap`, each enclosing type separately), for that one clause. The
   obligation is the window's identity; its verdict is `Discharged::Window`,
-  which keeps why the clause was not proved there. A construction makes a
-  value and opens nothing: its unproved clause is still `Unproved`.
+  which keeps why the clause was not proved there. A mutable literal with
+  omitted fields can open an initial window on its destination. Its generated
+  defaults carry their own pending clauses into their exact fields. An
+  immediately consumed literal must prove its clauses at construction.
   A call that lends a place exclusively (`@mutable` or `@write`) is a store
   into every value above that place: the callee may write anything beneath
   it, so `bump(@mutable s.low)` owes `Span`'s clauses for `s` and opens a window
@@ -984,6 +1044,12 @@ lies in, stated on the read's fresh value and justified by the read
   not stated. A clause that relates two fields is no premise on one read.
 
 A clause that cannot be stated adds no row; nothing is assumed in its place.
+A clause that calls a one-expression machine, such as `requires
+bounded(self.value)`, arrives as `parameter == argument` implying the
+machine's body. On the observed value that premise is `value == value`, so
+the row states the body outright (`without_reflexive_premises` in
+[substitution.rs](src/discharge/substitution.rs)); float terms keep the
+implication, because float equality is not reflexive.
 A payload parameter of a dispatch edge gets the same rows, stated on the
 parameter ([What a dispatch binds](#what-a-dispatch-binds)).
 
@@ -1138,7 +1204,7 @@ called yet.
 A call that passes a place to a borrowed formal lends it for the call
 ([prepared-typed-trees-to-lowered-program](../05_prepared-typed-trees-to-lowered-program/README.md#references)):
 the structural argument names the place with the loan's access, and one
-`Loan` row stands for it. [places/loans.rs](src/storage/places/loans.rs) recomputes
+`Loan` row stands for it. [places/loans.rs](src/storage/places/loans/loans.rs) recomputes
 the rows from the lowered form, as for every other row
 ([The rows are checked against the lowered form](#the-rows-are-checked-against-the-lowered-form)).
 There is one per borrowed structural argument of each call, created at the
@@ -1398,6 +1464,12 @@ exact cast into a polynomial whose every coefficient is divisible by that
 divisor (`multiple_remainder_bound`), resting on the provisional kernel rule
 `IntegerMultipleRemainder`.
 
+A bitwise and or or with a nonnegative literal takes a bound from both bounds
+of its operand together (`bitwise_within_prefix`): values between two
+nonnegative literals share their high bits and the operation keeps them, so
+`112 <= raw <= 127` gives `48 <= raw & 63 <= 63`. This rests on the
+provisional kernel rule `IntegerBitwiseLiteralWithinPrefix`.
+
 `verify_obligation` then decides the whole certificate against the reconstructed
 goal, assumptions and axioms. Search alone supplies no acceptance: a certificate
 the kernel refuses remains an unproved obligation.
@@ -1415,8 +1487,8 @@ defined by an operation the rules give no exact interval is unproved whether
 or not the program is right, so its cause is `NoRuleForGoalForm` and the
 route's verdict is `Incomplete`: the second and third items below, and any
 goal on an exclusive or, a bitwise and, or or not, a wrapping or saturating
-operation, or a quotient, remainder or right shift whose divisor or count no
-literal or earlier equation fixes. The dependence is read from the result
+operation, or a quotient or remainder whose divisor bounds do not establish
+a usable range. The dependence is read from the result
 equations of the values the goal names, never from how a search ended, and
 it follows an inferred input or result across a call (`Unreached`): a formal
 whose inferred condition describes such an actual, and the result of a
@@ -1431,8 +1503,7 @@ One case of the second kind is proved instead: a remainder by a divisor
 whose own bounds fix it to one literal (`divisor >= 16 && divisor <= 16`)
 takes the kernel's bound of the remainder by that literal spelled in place,
 carried onto the result through its equation and the proved `divisor == 16`
-(`remainder_by_fixed_divisor`). The kernel has no in-place form for a
-quotient or a right shift, so those stay unreached.
+(`remainder_by_fixed_divisor`).
 
 - *A contradiction between two order facts when neither is a taken guard.*
   Two bare facts `low <= high` and `high < low` (two `requires`, or a
@@ -1456,11 +1527,15 @@ quotient or a right shift, so those stay unreached.
 - *A relation through a multiply.* `value * value >= value` for
   `value >= 1`; beyond the floor, which propagates ranges only
   (`pass/arithmetic/nonlinear_square_positive_operand_exit`).
-- *A quotient or right shift by an operand fixed by its bounds.* The
-  endpoint chain lands a divisor or count only on an earlier result
-  equation `value == literal`, so a quotient or right shift by
-  `divisor >= 3 && divisor <= 3` is unreached. Transport lands such an
-  operand (below), but the chain does not consult it.
+An exact remainder by a divisor of known nonzero sign takes both operands'
+bounds. The kernel intersects the limits from the dividend's sign and
+magnitude with the greatest divisor magnitude minus one. It refuses intervals
+that include zero or allow the signed minimum with a divisor of `-1`.
+
+A shift by a runtime count takes its image from the value and count bounds.
+The kernel chooses the count that gives the weakest bound for the requested
+direction. The result equation carries the checked bound to the value it
+defines. A signed right shift extends the sign bit.
 
 A value whose two literal bounds meet is that literal ("An operand's bounds
 are the tightest literal bounds order reasoning gives it"), and transport
@@ -1592,7 +1667,7 @@ directly.
 `Discharge::operation_seals` turns each discharged `OperationSafety`
 obligation into a `terminal_codec::ObligationEvidenceSeal`: the obligation's
 machine and identity, its goal, the hypotheses and the certificate, and a
-SHA-256 fingerprint over their canonical encoding. Only that kind becomes an
+BLAKE3 fingerprint over their canonical encoding. Only that kind becomes an
 accepted fact in Omega 00. The caller hands the seals to Omega 00 with
 `lower_module_with_evidence`, the only way to attach them.
 
@@ -1614,7 +1689,7 @@ certificate and checks each seal's fingerprint and goal against its module.
 An obligation the prover cannot discharge is a compile error for the program,
 never a slower guarded form
 ([route one](../../../../../../wiki/drafts/designs/check_on_lowered_form.md#route-one-before-anything-else-is-built-on-it)).
-`judge` ([verdict.rs](src/verdict.rs)) is the one function callers take the
+`judge` ([verdict.rs](src/verdict/verdict.rs)) is the one function callers take the
 decision from. It discharges an elaborated closure and returns:
 
 - `Accepted`: every obligation of every machine was discharged by a
@@ -1800,7 +1875,7 @@ The public compiler checks the lowered Product selected by its authored Build.
 Use `omega --check path/to/main.omg`. Stage fixtures exercise the checker
 directly on its lowered input. The retired `route_probe` supplied a synthetic
 entry and provider choices through V1's removed `CompilationSession`. Its
-measurement code lives in `_recycling/source-rust/compiler/v1-probes`.
+measurement code is available in Git history.
 
 ## Reusing a saved proof (experiment)
 
@@ -2039,7 +2114,7 @@ tables, which only this route reads.
 body when it checks `relay<T>`. Each declaration also gets its own check
 without choosing a concrete `T`. The caller must prove the helper's
 requirements, and the helper must prove its return promise
-(`examine_generic_forms`, [verdict.rs](src/verdict.rs)).
+(`examine_generic_forms`, [verdict.rs](src/verdict/verdict.rs)).
 
 Recursive applications use the ordinary call and termination rules. A machine
 that promises to terminate needs a valid ranking for a cycle it reaches.
@@ -2204,7 +2279,7 @@ total < 3`, the false edge says only that the `||` join's Boolean parameter
 `p` is `false`, which alone tells a use nothing about `total <= 9000`. The
 specification's answer is a block predicate checked on every arrival before
 it justifies anything downstream (`fact_validity.md`, "Premise
-availability"; `control_flow.md`, "Equality relations"). [joins.rs](src/control_flow/joins.rs)
+availability"; `control_flow.md`, "Equality relations"). [joins.rs](src/control_flow/joins/joins.rs)
 builds one per join, so no shape of join is special:
 
 - Lowering mints an `ArrivalInvariant` obligation per edge into a block with
@@ -2226,7 +2301,30 @@ builds one per join, so no shape of join is special:
   false` transports through it (`ValueEqualityTransport`, the existing rule)
   into `total <= 9000`.
 
+A local written on only some arrivals is described the same way. A scalar
+read at the top of the join, before the block writes storage, has no single
+reaching value, so each arrival states the value its edge leaves in the
+read's place, and the read's result is in the predicate's scope like `p`.
+An arrival whose facts contradict each other is impossible
+(`state_contracts.md`, "Unreachable branches") and contributes `Falsehood`,
+so the other arrivals alone describe the join. After
+`let first = ready && bump(@mutable counter);` under `requires ready == false`,
+the arrival from `bump` is impossible and the read of `counter` is the 0 the
+skipping arrival left. A read in a later block, or after a write in the join
+block, is not described.
+
 The prover's transport takes any proved definition of a Boolean value, not
 only an operation's result equation, and a goal whose transported denotation
 is `Truth` or a known fact closes by the same rule. A join on a cycle gets
 no predicate: cyclic cuts need induction, which this checker does not do.
+
+A callee guarantee `result == expression` over the call's own result is a
+definition of that result, like an operation's result equation
+(`is_definition` in [knowledge_index.rs](src/discharge/knowledge_index.rs)).
+The prover receives it with the operation equations, so two calls with the
+same guarantee and the same arguments return values it knows are equal, and a
+bound on one is a bound on the other. A domain's operators are such calls:
+`a + b >= 0 && a + b < 200` over `Wrapping` values calls the comparison
+machines in different blocks, and the `&&` join restates each result through
+its guarantee when the result itself is out of the join's scope. A result the
+join can still name keeps its own name.

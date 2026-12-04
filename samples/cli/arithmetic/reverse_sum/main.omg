@@ -29,7 +29,7 @@ requires self.i >= -1 && self.i <= 4
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("reverse_sum: sums an array by walking it backward from the top index");
     main.nums[0] = 5i32 as + |numeric_policy|::Wrapping;
     main.nums[1] = 10i32 as + |numeric_policy|::Wrapping;
@@ -44,7 +44,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // Loop head: walk down until every element has been added.
-    machine scan(main: @mutable Main) blocks? {
+    machine scan(main: @mutable Main) terminates? blocks? {
         transition main.i >= 0 {
             true -> blocks? add(main),
             _ -> blocks? done(main)
@@ -52,7 +52,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // Add the current element, then step the index down by one.
-    machine add(main: @mutable Main) blocks? {
+    machine add(main: @mutable Main) terminates? blocks? {
         main.acc = main.acc + main.nums[main.i];
         main.i = main.i - 1;
         transition {
@@ -60,7 +60,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine done(main: @mutable Main) blocks? {
+    machine done(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: reverse sum computed, 75 for this data (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -69,7 +69,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

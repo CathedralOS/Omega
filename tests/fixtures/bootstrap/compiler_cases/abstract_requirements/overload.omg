@@ -1,0 +1,6 @@
+boundary trait Device {
+    machine send(value: u8) reaches none;
+    machine send(value: u16) reaches none;
+}
+
+machine main() -> u8 { 42 }

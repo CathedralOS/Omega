@@ -3,7 +3,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 Mechanism (Notes Last Updated: 2026-12-01)
 
 Zero-heap `[copy]` arbitrary-precision numerics (`omega_bignum`) matching
-`source-rust/foundation/bignum/src/lib.rs`:
+`source-rust/foundation/bignum/bignum.rs`:
   - `BigInt` (136 B): 16-limb (1024-bit) little-endian sign-magnitude integer.
     Exceeding 16 limbs sets `overflow = 1` fail-closed (never silently wraps).
   - `BigRational` (276 B): gcd-reduced exact rational `num / den` (`den > 0`),
@@ -215,14 +215,16 @@ machine bi_normalize(a: @mutable BigInt) terminates? {
     };
 
     machine trim(a: @mutable BigInt, n: u64) -> u64
-    requires n <= 16 terminates? {
+    requires n <= 16
+    ensures result <= 16 terminates? {
         transition n == 0 {
             true -> 0,
             _ -> check_top(a, n)
         }
     }
     machine check_top(a: @mutable BigInt, n: u64) -> u64
-    requires n >= 1, n <= 16 terminates? {
+    requires n >= 1, n <= 16
+    ensures result <= 16 terminates? {
         transition a.limbs[n - 1] != 0 {
             true -> n,
             _ -> trim(a, n - 1)

@@ -186,6 +186,11 @@ fn for_each_owned_child(
         StructuralTypeShape::Mixed {
             fields: members,
             cases,
+        }
+        | StructuralTypeShape::TargetSum {
+            fields: members,
+            cases,
+            ..
         } => {
             fields(members)?;
             for case in cases {

@@ -1,0 +1,673 @@
+/*
+    Explicit `ProofNode` certificate traversal, local rule verification,
+    trust-closure recording (`CertificateAcceptance`), and mathematical-core
+    re-decision.
+
+    We walk bounded certificates in scoped postorder on an explicit work stack,
+    verify propositional, equality, integer-order, and integer-bound rules
+    against their cited premises, and require agreement from the common
+    mathematical core on every covered certificate.
+*/
+
+use std::collections::BTreeSet;
+pub use terminal_psi::{ProofNode, ProofRule};
+
+use semantic_vocabulary::{
+    IntegerMathTerm, PlaceId, Proposition, PropositionContext, ScalarTerm, ScalarType,
+    StructuralCaseId, ValueId,
+};
+
+use crate::bounded_denotation::{
+    BoundedDenotationError, DataSubject, verify_bounded_certificate_over_data,
+    verify_bounded_certificate_with_machine_parameters,
+};
+use crate::{
+    IntegerAffineBoundConversionError, IntegerAffineWitnessError, IntegerCastBoundConversionError,
+    IntegerCastChainWitnessError, IntegerCorrelatedForbiddenRootConversionError,
+    IntegerCorrelatedForbiddenRootWitnessError, KernelError,
+};
+use equality_rules::{check_equality_symmetry, check_equality_transitivity};
+use integer_order_rules::{
+    check_integer_add_order, check_integer_order_weakening, check_integer_subtract_order,
+};
+use mathematical_kernel::Budget;
+use propositional_rules::{check_assumption, check_conjunction_introduction, check_semantic_axiom};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AcceptedProofRule {
+    Primitive,
+    SemanticAxiom,
+    Assumption,
+    ConjunctionIntroduction,
+    ConjunctionElimination,
+    DisjunctionIntroduction,
+    DisjunctionElimination,
+    ImplicationIntroduction,
+    ImplicationElimination,
+    EqualityTransitivity,
+    EqualitySymmetry,
+    PredicateDenotation,
+    ValueEqualityTransport,
+    IntegerOrderWeakening,
+    IntegerOrderDiscreteness,
+    IntegerSubtractOrder,
+    IntegerAddOrder,
+    IntegerSubtractAntitone,
+    IntegerLessOrEqualTransitivity,
+    IntegerStrictOrderTransitivity,
+    IntegerOrderSubstitution,
+    IntegerMathOrderTranslation,
+    IntegerOrderAntisymmetry,
+    IntegerAffineBound,
+    /// The `IntegerAffineBound` form that bounds a remainder by its dividend.
+    /// It is a row of its own because it is provisional
+    /// (`AcceptedProofRule::is_provisional`).
+    IntegerRemainderWithinDividend,
+    /// The `IntegerAffineBound` form that relates a quotient to its
+    /// dividend; provisional, like the row above.
+    IntegerQuotientAtMostDividend,
+    /// The `IntegerAffineBound` form that bounds a bitwise AND or OR with a
+    /// nonnegative literal from both bounds of its operand; provisional.
+    IntegerBitwiseLiteralWithinPrefix,
+    /// The `IntegerAffineBound` form that bounds an exact remainder of a
+    /// polynomial multiple of its literal divisor at zero; provisional.
+    IntegerMultipleRemainder,
+    IntegerExactAddDefinitionBound,
+    IntegerExactSubtractDefinitionBound,
+    IntegerCastBound,
+    IntegerCorrelatedForbiddenRoots,
+    /// `c <= k |- 2^c <= 2^k`; provisional (`power_of_two_order`).
+    IntegerPowerOfTwoOrder,
+    /// Positive IEEE order composition; provisional until derived in the
+    /// mathematical core (foundation.md, kernel-rule-admission).
+    IeeeFloatOrderChain,
+    /// Congruence and exact widening reversal of float meanings; provisional.
+    FloatMeaningNormalization,
+    /// Checked finite-nonzero IEEE transport for exact conversion; provisional.
+    FloatIntegerConversion,
+    IntegerFloatExact,
+    /// A sum input is in one of its cases, derived through its recursor.
+    StructuralCaseExhaustion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedPremise {
+    pub index: usize,
+    pub proposition: Proposition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertificateAcceptance {
+    pub rules: Vec<AcceptedProofRule>,
+    pub assumptions: Vec<AcceptedPremise>,
+    pub semantic_axioms: Vec<AcceptedPremise>,
+    pub mathematical_core: MathematicalCoreDecision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MathematicalCoreDecision {
+    Judged(MathematicalJudgmentReceipt),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MathematicalJudgmentReceipt {
+    pub declarations: u32,
+    pub assumption_closure: u32,
+    pub context_depth: u32,
+    pub arena_slots: u32,
+}
+
+#[derive(Default)]
+struct AcceptanceBuilder {
+    ambient_assumption_count: usize,
+    rules: std::collections::BTreeSet<AcceptedProofRule>,
+    assumptions: PremiseRoster,
+    semantic_axioms: PremiseRoster,
+}
+
+impl AcceptanceBuilder {
+    fn record_assumption(&mut self, index: usize, proposition: &Proposition) {
+        if index < self.ambient_assumption_count {
+            self.assumptions.record(index, proposition);
+        }
+    }
+
+    fn record_semantic_axiom(&mut self, index: usize, proposition: &Proposition) {
+        self.semantic_axioms.record(index, proposition);
+    }
+
+    fn finish(self, mathematical_core: MathematicalCoreDecision) -> CertificateAcceptance {
+        CertificateAcceptance {
+            rules: self.rules.into_iter().collect(),
+            assumptions: self.assumptions.premises,
+            semantic_axioms: self.semantic_axioms.premises,
+            mathematical_core,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct PremiseRoster {
+    pub(crate) premises: Vec<AcceptedPremise>,
+    positions: std::collections::BTreeMap<usize, Vec<usize>>,
+}
+
+impl PremiseRoster {
+    pub(crate) fn record(&mut self, index: usize, proposition: &Proposition) {
+        if let Some(recorded) = self.positions.get(&index)
+            && recorded
+                .iter()
+                .any(|position| self.premises[*position].proposition == *proposition)
+        {
+            return;
+        }
+        let position = self.premises.len();
+        self.premises.push(AcceptedPremise {
+            index,
+            proposition: proposition.clone(),
+        });
+        self.positions.entry(index).or_default().push(position);
+    }
+}
+
+pub fn check_certificate(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    proof: &ProofNode,
+) -> Result<(), ProofError> {
+    accept_certificate(context, goal, assumptions, semantic_axioms, proof).map(|_| ())
+}
+
+pub fn accept_certificate(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    proof: &ProofNode,
+) -> Result<CertificateAcceptance, ProofError> {
+    accept_certificate_with_machine_parameters(
+        context,
+        goal,
+        assumptions,
+        semantic_axioms,
+        &BTreeSet::new(),
+        proof,
+    )
+}
+
+/// A closed derivation over a theorem's subjects, its sum inputs bound to
+/// their declarations: a case exhaustion is checked only here.
+pub fn accept_certificate_over_data(
+    context: &PropositionContext,
+    goal: &Proposition,
+    data_subjects: &[DataSubject],
+    proof: &ProofNode,
+) -> Result<CertificateAcceptance, ProofError> {
+    #[cfg(test)]
+    crate::bounded_observations::record_admission();
+    context
+        .validate(goal)
+        .map_err(ProofError::MalformedProposition)?;
+    let mut acceptance = AcceptanceBuilder::default();
+    check_node(context, &[], &[], &BTreeSet::new(), proof, &mut acceptance)?;
+    if &proof.conclusion != goal {
+        return Err(ProofError::CertificateConclusionMismatch(
+            crate::StatementMismatch::between(goal, &proof.conclusion),
+        ));
+    }
+    let denoted = verify_bounded_certificate_over_data(
+        context,
+        goal,
+        data_subjects,
+        proof,
+        &mut Budget::default(),
+    )
+    .map_err(|error| ProofError::MathematicalCore(Box::new(error)))?;
+    Ok(acceptance.finish(MathematicalCoreDecision::Judged(denoted.receipt())))
+}
+
+pub fn accept_certificate_with_machine_parameters(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    machine_parameter_values: &BTreeSet<ValueId>,
+    proof: &ProofNode,
+) -> Result<CertificateAcceptance, ProofError> {
+    #[cfg(test)]
+    crate::bounded_observations::record_admission();
+    context
+        .validate(goal)
+        .map_err(ProofError::MalformedProposition)?;
+    for assumption in assumptions {
+        context
+            .validate(assumption)
+            .map_err(ProofError::MalformedProposition)?;
+    }
+    for axiom in semantic_axioms {
+        context
+            .validate(axiom)
+            .map_err(ProofError::MalformedProposition)?;
+    }
+    let mut acceptance = AcceptanceBuilder {
+        ambient_assumption_count: assumptions.len(),
+        ..AcceptanceBuilder::default()
+    };
+    check_node(
+        context,
+        assumptions,
+        semantic_axioms,
+        machine_parameter_values,
+        proof,
+        &mut acceptance,
+    )?;
+    if &proof.conclusion != goal {
+        return Err(ProofError::CertificateConclusionMismatch(
+            crate::StatementMismatch::between(goal, &proof.conclusion),
+        ));
+    }
+    let mathematical_core = re_decide_in_mathematical_core(
+        context,
+        goal,
+        assumptions,
+        semantic_axioms,
+        machine_parameter_values,
+        proof,
+    )?;
+    Ok(acceptance.finish(mathematical_core))
+}
+
+fn re_decide_in_mathematical_core(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    machine_parameter_values: &BTreeSet<ValueId>,
+    proof: &ProofNode,
+) -> Result<MathematicalCoreDecision, ProofError> {
+    verify_bounded_certificate_with_machine_parameters(
+        context,
+        goal,
+        assumptions,
+        semantic_axioms,
+        machine_parameter_values,
+        proof,
+        &mut Budget::default(),
+    )
+    .map(|denoted| MathematicalCoreDecision::Judged(denoted.receipt()))
+    .map_err(|error| ProofError::MathematicalCore(Box::new(error)))
+}
+
+#[path = "integer_order/add.rs"]
+pub(crate) mod add_order;
+pub(crate) mod equality_rules;
+pub(crate) mod integer_bound_rules;
+pub(crate) mod integer_math_normalization;
+#[path = "integer_order/integer_order.rs"]
+pub(crate) mod integer_order_rules;
+#[path = "integer_order/discreteness.rs"]
+pub(crate) mod order_discreteness;
+mod propositional_rules;
+/*
+`c <= k |- 2^c <= 2^k` for a nonnegative literal `c`, stated with `2^x` as
+`1 << x`. A parameter width's range endpoints are powers of two of the width
+(`wiki/spec/language/numeric_values.md`, "Width-indexed integers"), and the
+width's declared lower bound orders them: from `1 <= N`, `2 <= 2^N`, so
+positive one inhabits `u<N>`; nothing orders `2^(N-1)` above one, so it need
+not inhabit `i<N>`. With `c` nonnegative, `k` is too, and both powers are
+the ordinary ones. The premise may be a scalar order, cited in its
+mathematical reading.
+
+The mathematical core does not derive this row; it is admitted provisionally
+(`AcceptedProofRule::is_provisional`), tested against computed powers.
+*/
+#[path = "integer_order/power_of_two.rs"]
+pub(crate) mod power_of_two_order;
+#[path = "integer_order/strict_transitivity.rs"]
+pub(crate) mod strict_order_transitivity;
+#[path = "integer_order/subtract_antitone.rs"]
+pub(crate) mod subtract_antitone;
+#[path = "integer_order/subtract.rs"]
+pub(crate) mod subtract_order;
+/// The caller validates every premise before adding it to these rosters.
+/// Reusing that formation check does not establish the premise: the citation
+/// rule still checks its index and records it. Different spellings, including
+/// normalized citations, retain their own complete validation.
+pub(crate) fn cites_validated_premise(
+    proof: &ProofNode,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+) -> bool {
+    let retained = match &proof.rule {
+        ProofRule::Assumption { index } => assumptions.get(*index),
+        ProofRule::SemanticAxiom { index } => semantic_axioms.get(*index),
+        _ => None,
+    };
+    retained.is_some_and(|retained| *retained == proof.conclusion)
+}
+
+mod traversal;
+
+pub use integer_math_normalization::{
+    lift_exact_integer_order, lift_fixed_integer_relation, lower_integer_math_literal,
+    lower_integer_math_relation,
+};
+use traversal::check_node;
+
+macro_rules! dispatched_rule {
+    ($proof:expr, $acceptance:expr, $pattern:pat => $accepted:ident) => {
+        let $pattern = &$proof.rule else {
+            unreachable!(concat!("dispatched ", stringify!($accepted)))
+        };
+        $acceptance.rules.insert(AcceptedProofRule::$accepted);
+    };
+}
+pub(crate) use dispatched_rule;
+
+#[derive(Clone, Copy)]
+struct RuleScope<'a> {
+    context: &'a PropositionContext,
+    assumptions: &'a [Proposition],
+    semantic_axioms: &'a [Proposition],
+    machine_parameter_values: &'a BTreeSet<ValueId>,
+}
+
+/// The two possible values of one Boolean, in either order.
+pub(super) fn boolean_case_exhaustion(goal: &Proposition) -> bool {
+    let Proposition::Disjunction(cases) = goal else {
+        return false;
+    };
+    let [first, second] = cases.as_slice() else {
+        return false;
+    };
+    fn test(case: &Proposition) -> Option<(&ScalarTerm, bool)> {
+        match case {
+            Proposition::Equal(subject, ScalarTerm::Boolean(value))
+            | Proposition::Equal(ScalarTerm::Boolean(value), subject)
+                if subject.scalar_type() == ScalarType::Boolean =>
+            {
+                Some((subject, *value))
+            }
+            _ => None,
+        }
+    }
+    matches!((test(first), test(second)), (Some((a, x)), Some((b, y))) if a == b && x != y)
+}
+
+/// The subject and the case each disjunct of a case exhaustion tests: one
+/// whole input, each case named once. Whether these are all of its cases is
+/// the kernel's to decide, from the sum's declaration.
+pub fn case_exhaustion_cases(
+    conclusion: &Proposition,
+) -> Result<(PlaceId, Vec<StructuralCaseId>), ProofError> {
+    const MISMATCH: ProofError = ProofError::RuleConclusionMismatch("structural case exhaustion");
+    let disjuncts = match conclusion {
+        Proposition::Disjunction(disjuncts) => disjuncts.as_slice(),
+        membership => std::slice::from_ref(membership),
+    };
+    let mut root = None;
+    let mut cases = Vec::with_capacity(disjuncts.len());
+    for disjunct in disjuncts {
+        let Proposition::StructuralCaseMembership { subject, case } = disjunct else {
+            return Err(MISMATCH);
+        };
+        if !subject.path().is_empty()
+            || *root.get_or_insert(subject.root()) != subject.root()
+            || cases.contains(case)
+        {
+            return Err(MISMATCH);
+        }
+        cases.push(*case);
+    }
+    Ok((root.ok_or(MISMATCH)?, cases))
+}
+
+fn check_node_locally(
+    context: &PropositionContext,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    machine_parameter_values: &BTreeSet<ValueId>,
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    let scope = RuleScope {
+        context,
+        assumptions,
+        semantic_axioms,
+        machine_parameter_values,
+    };
+    match &proof.rule {
+        ProofRule::StructuralCaseExhaustion => {
+            if !boolean_case_exhaustion(&proof.conclusion) {
+                case_exhaustion_cases(&proof.conclusion)?;
+            }
+            acceptance
+                .rules
+                .insert(AcceptedProofRule::StructuralCaseExhaustion);
+            Ok(())
+        }
+        ProofRule::IntegerFloatExact => {
+            crate::check_integer_float_exact(context, &proof.conclusion)
+                .map_err(|error| ProofError::FloatIntegerConversion(Box::new(error)))?;
+            acceptance
+                .rules
+                .insert(AcceptedProofRule::IntegerFloatExact);
+            Ok(())
+        }
+        ProofRule::FloatIntegerConversion { premise, computed } => {
+            crate::check_float_integer_conversion(
+                context,
+                &proof.conclusion,
+                &premise.conclusion,
+                computed.as_ref().map(|proof| &proof.conclusion),
+            )
+            .map_err(|error| ProofError::FloatIntegerConversion(Box::new(error)))?;
+            acceptance
+                .rules
+                .insert(AcceptedProofRule::FloatIntegerConversion);
+            Ok(())
+        }
+        ProofRule::FloatMeaningNormalization(premises) => {
+            crate::check_float_meaning_normalization(
+                &proof.conclusion,
+                premises.iter().map(|premise| &premise.conclusion),
+            )
+            .map_err(|error| ProofError::FloatMeaningNormalization(Box::new(error)))?;
+            acceptance
+                .rules
+                .insert(AcceptedProofRule::FloatMeaningNormalization);
+            Ok(())
+        }
+        ProofRule::IeeeFloatOrderChain(premises) => {
+            crate::ieee_float_rules::check_chain(
+                &proof.conclusion,
+                premises.iter().map(|premise| &premise.conclusion),
+            )?;
+            acceptance
+                .rules
+                .insert(AcceptedProofRule::IeeeFloatOrderChain);
+            Ok(())
+        }
+        ProofRule::Primitive(_) => propositional_rules::check_primitive(&scope, proof, acceptance),
+        ProofRule::SemanticAxiom { .. } => check_semantic_axiom(&scope, proof, acceptance),
+        ProofRule::Assumption { .. } => check_assumption(&scope, proof, acceptance),
+        ProofRule::ConjunctionIntroduction(_) => check_conjunction_introduction(proof, acceptance),
+        ProofRule::ConjunctionElimination { .. } => {
+            propositional_rules::check_conjunction_elimination(proof, acceptance)
+        }
+        ProofRule::DisjunctionIntroduction { .. } => {
+            propositional_rules::check_disjunction_introduction(proof, acceptance)
+        }
+        ProofRule::DisjunctionElimination { .. } => {
+            propositional_rules::check_disjunction_elimination(proof, acceptance)
+        }
+        ProofRule::ImplicationIntroduction { .. } => {
+            propositional_rules::check_implication_introduction(proof, acceptance)
+        }
+        ProofRule::ImplicationElimination { .. } => {
+            propositional_rules::check_implication_elimination(proof, acceptance)
+        }
+        ProofRule::EqualitySymmetry { .. } => check_equality_symmetry(proof, acceptance),
+        ProofRule::PredicateDenotation { .. } => {
+            equality_rules::check_predicate_denotation(&scope, proof, acceptance)
+        }
+        ProofRule::ValueEqualityTransport { .. } => {
+            equality_rules::check_value_equality_transport(&scope, proof, acceptance)
+        }
+        ProofRule::EqualityTransitivity { .. } => check_equality_transitivity(proof, acceptance),
+        ProofRule::IntegerSubtractOrder { .. } => check_integer_subtract_order(proof, acceptance),
+        ProofRule::IntegerAddOrder { .. } => check_integer_add_order(proof, acceptance),
+        ProofRule::IntegerSubtractAntitone { .. } => {
+            integer_order_rules::check_integer_subtract_antitone(proof, acceptance)
+        }
+        ProofRule::IntegerOrderDiscreteness { .. } => {
+            integer_order_rules::check_integer_order_discreteness(proof, acceptance)
+        }
+        ProofRule::IntegerOrderWeakening { .. } => check_integer_order_weakening(proof, acceptance),
+        ProofRule::IntegerLessOrEqualTransitivity { .. } => {
+            integer_order_rules::check_integer_less_or_equal_transitivity(proof, acceptance)
+        }
+        ProofRule::IntegerStrictOrderTransitivity { .. } => {
+            integer_order_rules::check_integer_strict_order_transitivity(proof, acceptance)
+        }
+        ProofRule::IntegerOrderSubstitution { .. } => {
+            integer_order_rules::check_integer_order_substitution(proof, acceptance)
+        }
+        ProofRule::IntegerOrderAntisymmetry { .. } => {
+            integer_order_rules::check_integer_order_antisymmetry(proof, acceptance)
+        }
+        ProofRule::IntegerMathOrderTranslation { .. } => {
+            integer_order_rules::check_integer_math_order_translation(proof, acceptance)
+        }
+        ProofRule::IntegerAffineBound { .. } | ProofRule::IntegerCastBound { .. } => {
+            integer_bound_rules::check_integer_cited_bound(&scope, proof, acceptance)
+        }
+        ProofRule::IntegerExactAddDefinitionBound { .. }
+        | ProofRule::IntegerExactSubtractDefinitionBound { .. } => {
+            integer_bound_rules::check_integer_exact_definition_bound(&scope, proof, acceptance)
+        }
+        ProofRule::IntegerCorrelatedForbiddenRoots { .. } => {
+            integer_bound_rules::check_integer_correlated_forbidden_roots(&scope, proof, acceptance)
+        }
+        ProofRule::IntegerPowerOfTwoOrder { order } => {
+            acceptance
+                .rules
+                .insert(AcceptedProofRule::IntegerPowerOfTwoOrder);
+            power_of_two_order::check(&order.conclusion, &proof.conclusion)
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProofError {
+    MalformedProposition(semantic_vocabulary::PropositionError),
+    PrimitiveJudgment(KernelError),
+    UnknownSemanticAxiom(usize),
+    SemanticAxiomConclusionMismatch(usize, Box<crate::StatementMismatch>),
+    UnknownAssumption(usize),
+    AssumptionConclusionMismatch(usize, Box<crate::StatementMismatch>),
+    UnknownConjunct(usize),
+    UnknownDisjunct(usize),
+    ConjunctionArityMismatch,
+    ConjunctConclusionMismatch,
+    DisjunctConclusionMismatch,
+    DisjunctionArityMismatch,
+    DisjunctionBranchConclusionMismatch,
+    ImplicationPremiseMismatch,
+    ImplicationConclusionMismatch,
+    EqualityMiddleMismatch,
+    EqualityAlgebraMismatch,
+    EqualityConclusionMismatch,
+    PredicateDenotation(Box<crate::PredicateDenotationError>),
+    IntegerOrderMiddleMismatch,
+    IntegerOrderConclusionMismatch,
+    IeeeFloatOrderMismatch(&'static str),
+    FloatMeaningNormalization(Box<crate::FloatMeaningNormalizationError>),
+    FloatIntegerConversion(Box<crate::FloatIntegerError>),
+    UnknownIntegerOrderEndpoint(usize),
+    IntegerOrderUnchangedEndpointMismatch,
+    IntegerOrderSubstitutionMismatch,
+    IntegerAffineWitness(IntegerAffineWitnessError),
+    IntegerAffineBoundConversion(IntegerAffineBoundConversionError),
+    IntegerCastChainWitness(IntegerCastChainWitnessError),
+    IntegerCastBoundConversion(IntegerCastBoundConversionError),
+    IntegerCorrelatedForbiddenRootDefinitionBoundary,
+    IntegerCorrelatedForbiddenRootRequirementBoundary,
+    IntegerCorrelatedForbiddenRootWitness(IntegerCorrelatedForbiddenRootWitnessError),
+    IntegerCorrelatedForbiddenRootConversion(IntegerCorrelatedForbiddenRootConversionError),
+    CertificateConclusionMismatch(Box<crate::StatementMismatch>),
+    RuleConclusionMismatch(&'static str),
+    RulePremiseMismatch(&'static str),
+    MathematicalCore(Box<BoundedDenotationError>),
+}
+
+impl std::fmt::Display for ProofError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CertificateConclusionMismatch(detail) => write!(
+                f,
+                "requested {}; certificate proves {}",
+                detail.required, detail.supplied
+            ),
+            Self::AssumptionConclusionMismatch(index, detail) => write!(
+                f,
+                "assumption {index}: proof requires {}; supplied {}",
+                detail.required, detail.supplied
+            ),
+            Self::SemanticAxiomConclusionMismatch(index, detail) => write!(
+                f,
+                "semantic axiom {index}: proof requires {}; supplied {}",
+                detail.required, detail.supplied
+            ),
+            _ => write!(f, "{self:?}"),
+        }
+    }
+}
+
+impl std::error::Error for ProofError {}
+
+#[cfg(test)]
+pub(crate) fn assumption_proof(conclusion: Proposition, index: usize) -> ProofNode {
+    ProofNode {
+        conclusion,
+        rule: ProofRule::Assumption { index },
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn semantic_axiom_proof(conclusion: Proposition, index: usize) -> ProofNode {
+    ProofNode {
+        conclusion,
+        rule: ProofRule::SemanticAxiom { index },
+    }
+}
+
+pub(crate) fn scalar_order(proposition: &Proposition) -> Option<(bool, &ScalarTerm, &ScalarTerm)> {
+    match proposition {
+        Proposition::LessThan(left, right) => Some((true, left, right)),
+        Proposition::LessOrEqual(left, right) => Some((false, left, right)),
+        _ => None,
+    }
+}
+
+pub(crate) fn mathematical_order(
+    proposition: &Proposition,
+) -> Option<(bool, &IntegerMathTerm, &IntegerMathTerm)> {
+    match proposition {
+        Proposition::IntegerMathLessThan(left, right) => Some((true, left, right)),
+        Proposition::IntegerMathLessOrEqual(left, right) => Some((false, left, right)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod disjunction_elimination;
+
+#[cfg(test)]
+#[path = "integer_order/substitution_tests.rs"]
+mod order_substitution_tests;
+
+#[cfg(test)]
+mod tests;

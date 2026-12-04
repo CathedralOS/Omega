@@ -16,7 +16,7 @@ it runs on an explicit validator request and in tests.
 */
 
 /*
-- `legalization.rs` coordinates preparation and validation.
+- `legalization/legalization.rs` coordinates preparation and validation.
 - `legalization/instruction.rs` and `legalization/control.rs` prepare the plan from retained target rows.
 - `legalization/source.rs` and `legalization/scalar_graph.rs` hold retained row projectors and boundary checks.
 - `installed_interrupts.rs` and `interrupt_installation.rs` join the target program to its admitted interrupt installations.
@@ -36,6 +36,7 @@ pub use crate::target_replay::BoundaryOriginFacts;
 
 pub(crate) mod installed_interrupts;
 pub(crate) mod interrupt_installation;
+#[path = "legalization/legalization.rs"]
 mod legalization;
 
 pub(crate) use legalization::LegalizationError;

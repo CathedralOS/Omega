@@ -33,11 +33,15 @@ own.
 
 */
 
+#[path = "arguments/arguments.rs"]
 mod arguments;
 mod commands;
 mod diagnostic_output;
+#[path = "execution/execution.rs"]
 mod execution;
+#[path = "inspection/inspection.rs"]
 mod inspection;
+#[path = "saved_program/saved_program.rs"]
 mod saved_program;
 
 use arguments::{InspectTerminalArguments, Invocation};
@@ -98,7 +102,7 @@ fn run_on_execution_budget(
     };
     budget.run(move || match invocation {
         Invocation::Compile(request) => commands::compile::run(request, output),
-        Invocation::Run(request) => commands::run::run(request),
+        Invocation::Run(request) => commands::run::run(request, output),
         Invocation::InspectTerminal(request @ InspectTerminalArguments::Source { .. }) => {
             commands::inspect::run(request, output);
         }

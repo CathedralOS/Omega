@@ -1,3 +1,6 @@
+use {omega}/build/dependency.omg;
+
 machine build(builder: @mutable BuildPlan) {
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../matrix_layout" }));
     builder.product = BuildProduct::Application { name: "nf01_invalid_control" };
 }

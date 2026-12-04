@@ -1069,7 +1069,7 @@ The decoder rejects their tags.
 | 4 | FloatMeaning | one clause row, below |
 | 5 | SelectedApplication | 32-byte selection commitment and counted `u32` positions of earlier arguments |
 
-A selected application's commitment is SHA-256 over the domain
+A selected application's commitment is BLAKE3 over the domain
 `omega.psi.selected-clause-operation.v1\0` followed by the canonical nominal
 identities of the supplying conformance, original public requirement and
 selected realization in that order. Each identity has its UTF-8 byte length
@@ -1196,7 +1196,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 47 | ScalarStructuralField | source place id + scalar field carrier path + field id |
 | 50 | CallStructuralWithScalarArguments | callee machine id + counted value ids + scalar term list + proof term list + counted structural arguments + counted claim transfers + obligation id list + crash routes |
 | 55 | retired | whole-place ByteSequenceLength payload is rejected |
-| 56 | ByteSequenceRead | source place id + index value id + length value id + obligation id |
+| 56 | retired | whole-place ByteSequenceRead payload is rejected |
 | 57 | retired | whole-place ByteSequenceSubslice payload is rejected |
 | 58 | StructuralByteSequenceFieldStore | destination place id + structural path + field id + source place id + length value id + obligation id |
 | 59 | StructuralByteSequenceFieldLength | source place id + structural path + field id |
@@ -1204,11 +1204,11 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 61 | retired | former primitive establishment without receiving evidence |
 | 117 | EstablishPrimitiveLocal | value id, optional receiving obligation id |
 | 62 | PrimitiveScalarRead | source place id; root-only form |
-| 63 | ByteSequenceWrite | destination place id + index value id + value id + length value id + obligation id |
+| 63 | retired | whole-place ByteSequenceWrite payload is rejected |
 | 64 | EstablishScalarArray | counted value ids |
 | 65 | IeeeFloatCompare | IEEE float relation + left value id + right value id |
 | 66 | StructuralCaseMembership | source place id + structural path + case id |
-| 68 | EstablishRecord | counted fields (field id + `u8` operand tag: 1 + value id + optional obligation id; 2 + structural argument) |
+| 68 | EstablishRecord | counted fields (field id + [record field operand](#record-field-operands)) |
 | 69 | EstablishReference | structural argument |
 | 70 | ReleaseReference | place id |
 | 75 | StructuralScalarFieldStore | destination place id + structural path + field id + value id + obligation id; range-checked form |
@@ -1220,7 +1220,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 80 | retired | rejected; old whole-place element-length payload |
 | 81 | ElementViewRead | element descriptor source + index value id + length value id + obligation id |
 | 82 | retired | whole-place ElementViewSubslice payload is rejected |
-| 83 | EstablishStructuralCase | structural case id + counted fields (field id + `u8` operand tag: 1 + value id + optional obligation id; 2 + structural argument) |
+| 83 | EstablishStructuralCase | structural case id + counted fields (field id + [record field operand](#record-field-operands)) |
 | 84 | StructuralLeafCopy | source place id + structural path |
 | 85 | StructuralCaseLeafCopy | canonical structural field (source place id + canonical path whose `Case` steps name the case the authorizing edge selected) |
 | 86 | StructuralByteSequenceFieldRead | source place id + structural path + field id + index value id + length value id + obligation id |
@@ -1278,9 +1278,11 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 145 | BorrowAt | address value id; affine shared or mutable reference result specifies referent type and access |
 | 146 | UpgradeMutability | structural argument selecting the input shared reference or typed view; the affine mutable result preserves its referent or exact view geometry, extent and lifetime |
 | 147 | FixedArrayLength | shared structural argument naming the fixed array |
-| 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4), left and right structural arguments |
-| 149 | PackedFloatTernary | selector byte (0 FmaF32x4), a, b, and c structural arguments |
+| 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4, 3 Dot1F32x8), left and right structural arguments |
+| 149 | PackedFloatTernary | selector byte (0 FmaF32x4, 1 Dot1F32x64, 2 Dot4F32x1024x2048), a, b, and c structural arguments |
 | 150 | MachineAddress | machine id |
+| 151 | ByteSequenceRead | source place id + structural access + structural path + index value id + length value id + obligation id |
+| 152 | ByteSequenceWrite | destination place id + structural access + structural path + index value id + value id + length value id + obligation id |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),
@@ -1298,7 +1300,10 @@ narrowing of two `i16x8` inputs to `u8x16` (21), byte equality mask over 16
 bytes (22), signed byte greater-than mask over 16 bytes (23), bitwise
 128-bit and over 16 bytes (24), bitwise 128-bit and over `u32x4` (25),
 bitwise 128-bit and-not (`!mask & value`) over `u32x4` (26), bitwise 128-bit
-xor over `u32x4` (27), or bitwise 128-bit or over `u32x4` (28).
+xor over `u32x4` (27), bitwise 128-bit or over `u32x4` (28), interleave low
+32-bit lanes over `u32x4` (29), interleave high 32-bit lanes over `u32x4`
+(30), interleave low 64-bit halves over `u32x4` (31), or interleave high
+64-bit halves over `u32x4` (32).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
@@ -1314,8 +1319,9 @@ SoA-to-AoS interleave (13), 4-byte widening with horizontal duplication to
 count byte from 0 through 31), low 4-word widening of `i16x8` to `i32x4` (16),
 high 4-word widening of `i16x8` to `i32x4` (17), 4-channel 8-lane SoA-to-AoS
 interleave (18), 16-byte sign-bit movemask to `[u32; 1]` (19), logical left
-shift of `u32x4` (20, followed by a count byte from 0 through 31), or logical
-right shift of `u32x4` (21, followed by a count byte from 0 through 31).
+shift of `u32x4` (20, followed by a count byte from 0 through 31), logical
+right shift of `u32x4` (21, followed by a count byte from 0 through 31), or
+16-byte little-endian load to `u32x4` (22).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces
@@ -1364,7 +1370,7 @@ source evidence term id + instantiated proposition id + target parameter
 place id + caller result place id).
 
 The result byte in the operation row header and the operand bytes nested in
-tag-68 and tag-41 rows are their own closed `u8` spaces:
+tag-68, tag-83 and tag-41 rows each use the corresponding table below.
 
 <!-- operation-result-tags -->
 | Tag | Operation result | Fields after the tag |
@@ -1373,11 +1379,15 @@ tag-68 and tag-41 rows are their own closed `u8` spaces:
 | 1 | Scalar | value declaration |
 | 2 | Structural | structural operation result |
 
+<a id="record-field-operands"></a>
+
 <!-- record-field-value-tags -->
 | Tag | Record field operand | Fields after the tag |
 | --- | --- | --- |
 | 1 | Scalar | value id + optional obligation id |
 | 2 | Structural | structural argument |
+| 3 | Uninitialized | — |
+| 4 | PendingScalar | unqualified zero value id |
 
 <!-- outcome-result-substitution-tags -->
 | Tag | Outcome result substitution | Fields after the tag |
@@ -1571,6 +1581,17 @@ as its result type, independently projected exact nominal owner and callable
 identity. Receiving joins that coordinate to both identities; matching a
 profile's shape does not identify its issuer. Source proof/admission authenticates
 the projection itself; these consistency joins do not replace it.
+
+Section 15 field plans encode each accessor as a boundary id and a `u8`
+operation (0 read, 1 take, 2 write, 3 swap). The validated placement's
+Stable scalar field (tag 1) carries its `u16` transfer width, two operation
+bytes and exposure. Bit 0 of the first byte grants read and bit 1 grants
+take. Bit 0 of the second grants write and bit 1 grants swap. A repeated
+region (tag 5) keeps separate read and take Booleans followed by that same
+write/swap byte. Higher bits reject. Only Stable regions admit swap, and
+External regions cannot grant both read and take. Existing scalar read/write
+and region read/take/write decisions retain their original bytes.
+
 Lifecycle plans retain every represented schema field in normalized access-slot
 order, including inaccessible fields. Erased and zero-byte children stay in
 semantic custody but have no image entry; field-view accessors are not the
@@ -1829,10 +1850,10 @@ alternative roster with identical target facts, extent and alignment.
 
 The report stores its `u64` Schema fingerprint, counted entries, optional counted
 `u64` offsets, optional `u64` size and `u64` alignment. Entries carry a field
-identity string, optional `u64` member identity, and a placement tag: `0` is
-`At(offset)`, `1` is `IntegerAt(offset, stored_width, interpretation)`, and `2`
-is `Bits(container, container_width, destination_lsb, source_lsb, width)`; numeric
-payloads are `u64`, and interpretation is `0` signed or `1` unsigned.
+identity string, optional `u64` member identity, and a placement tag. Tag `0`
+encodes `At(offset)` and tag `2` encodes `Bits(container, container_width,
+destination_lsb, source_lsb, width)`. Numeric payloads are `u64`. Tag `1` is
+retired and receiving rejects it.
 
 Each private demand retains the complete portable selected application, slot,
 layout-owner and callback-requirement identity strings, plus a counted list of
@@ -2180,20 +2201,34 @@ Marker 266 and older artifacts cannot be reinterpreted as this nested record
 encoding; marker 266's float conversion carrier and marker 265's field observation
 identities remain part of the current schema.
 
-A layout application encodes its `u32` id, record and schema type ids, policy
-identity string, ordinary checked policy callable, and `u16` Schema ABI version. Its counted
-Schema fields each carry record-field and schema-field ids, `u64` key, optional
-`u64` identity, `u64` byte size and alignment, and a kind byte (`0` scalar,
-`1` nested). Counted alternatives follow: deployment string, implementation machine id,
-`u64` record size and alignment, then counted field ids with non-absent authored
-field storage. The codec requires the complete declared alternative roster and validates
-every alternative against the retained invariant Schema argument. This is
-representation validation; semantic checking remains the producer's obligation.
-Deployment selection consumes one retained alternative without changing the
-canonical portable artifact or inferring default storage for an unresolved row.
-Target-dependent geometry remains supported, but its policy
-applications must name ordinary checked implementations and join target-keyed
-Build rows, not require target-prefixed source bodies.
+A target layout application carries its nonzero `u32` id, represented and
+semantic type ids, policy and plan identity indices, a counted list of target
+inputs, and a counted list of matching realizations. Each input records the
+target name, pointer size and alignment, case-tag size and alignment, and byte
+order. Each realization repeats those target facts and carries the schema ABI,
+common field arguments, retired numbers, storage size and alignment, and the
+placements identified by represented field id. Each field argument retains the
+represented and semantic field ids, key, optional stable number, size,
+alignment, kind and layout source.
+
+ABI 6 appends a counted list of pairs to a record realization. Each pair
+contains the represented field ID followed by its overlay group as a `u64`.
+A group applies only within this realization. Membership permits intersection
+with another member's placed bits and supplies no value or access evidence.
+
+ABI 4 describes records. ABI 5 appends the tag byte offset and width as
+`u64`s and the counted cases. Each case row gives its represented and semantic
+case ids, key, optional stable number, declaration ordinal, physical tag value,
+payload field arguments and retired payload numbers. Numbered cases appear in
+stable-number order. The ordinal joins each row to its declaration. A payload
+field number belongs to its own case. Payloads in different cases can share
+bytes. The receiver checks each field against its owner, verifies tag coverage,
+range and uniqueness, and rejects overlap between simultaneously live regions.
+
+Structural shape tag `22` names a pending sum. It carries its `u32`
+application id, common fields and cases. Tag `23` adds nonempty `requires`
+clauses after the cases. Deployment selects the exact realization for its
+target. Only that step gives executable storage the corresponding tag mapping.
 
 The machine roster is strictly
 ordered by machine id. A machine row is its machine id followed, in order, by
@@ -2379,10 +2414,9 @@ commitments and the resulting finite rows. Runtime callable ceilings stay finite
 an installed root cannot retain unresolved static projections.
 
 Canonical identities include these distinctions. An old empty bound cannot be
-reinterpreted as an open one. The [migration](../../../../../../wiki/drafts/designs/deferred_callback_reach.md#implementation)
-must update the reach schema, wire-field tables, commitments and codecs together,
-with exact round-trip and refusal coverage. Source omission alone cannot recover
-an absent dependency from a previously published interface.
+reinterpreted as an open one. Schema, wire-field tables, commitments and codecs
+move together, with exact round-trip and refusal coverage. Source omission alone
+cannot recover an absent dependency from a previously published interface.
 
 ### Generic operational contracts
 
@@ -2461,9 +2495,10 @@ A present domain access policy carries the complete runtime schema image,
 optional issuance callers, counted reader and writer rules, observations and
 service reach. Each rule retains its exact schema region and optional structural
 path. A caller retains its required flag, three description byte strings and
-establishment route. An observation retains its presence, model (stable,
-external or atomic), full read/take/write/atomic permissions and exported or
-binding-private exposure. These saved rules participate in the same canonical
+establishment route. An observation retains its presence, model, permissions
+and exported or binding-private exposure. Domain tags 0 and 3 both denote
+Stable. Tag 3 also grants swap. The following read, take and write bytes remain
+Booleans in this record. Tags 1 and 2 denote External and Atomic respectively. These saved rules participate in the same canonical
 domain encoding for artifact transport and downstream identity checks; receiving
 cannot replace a missing rule or source identity with permission.
 
@@ -2513,6 +2548,8 @@ bound strictly ordered.
 | 18 | Sum with requires | tag 3's fields + nonempty counted propositions |
 | 19 | Opaque | — |
 | 21 | BorrowingOpaque | Nonzero `u32` count of declared lifetime parameters. An owned occurrence retains the loans it receives from its producer; it exposes neither a reference field nor a concrete address. |
+| 22 | Sum (target layout) | `u32` layout application + counted common structural fields + counted structural cases |
+| 23 | Sum (target layout) with requires | tag 22's fields + nonempty counted propositions |
 
 Tags 9 and 11 are retired: a decoder rejects them rather than reinterpreting
 them. Checking rejects a boundary trait in every runtime value position, so no

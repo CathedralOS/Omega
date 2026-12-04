@@ -27,7 +27,7 @@ data Main {
     value: i32;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("parse_number: reading the two-digit text 25 back into an integer");
     main.text = "25" as +Utf8;
 
@@ -39,7 +39,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     transition { _ -> blocks? done(main) }
 
-    machine done(main: @mutable Main) blocks? {
+    machine done(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("result: the parsed value, 25 for this text (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -48,7 +48,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main = Main { text: [0u8, 0u8] as +Utf8, .. };
     blocks? main(@mutable entry_storage);
 }

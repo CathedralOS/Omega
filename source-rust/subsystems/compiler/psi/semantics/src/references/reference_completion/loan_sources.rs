@@ -56,19 +56,53 @@ pub(super) fn borrowed_descriptor_shape(
         .then_some(shape)
 }
 
+fn borrowed_query_descriptor_shape(
+    module: &terminal_psi::TerminalModule,
+    root_type: StructuralTypeId,
+    query: &crate::descriptor_results::DescriptorContentsQuery,
+) -> Option<StructuralTypeShape> {
+    if let Some(location) = query.exact_location() {
+        return borrowed_descriptor_shape(module, root_type, &location.path);
+    }
+    let types = &module.types.structural_types;
+    let shape = match query.selected_type(types, root_type)? {
+        Some(tip) => match &terminal_psi::find_structural_type(types, tip)?.shape {
+            StructuralTypeShape::ByteSequence(carrier) => {
+                StructuralTypeShape::ByteSequence(*carrier)
+            }
+            StructuralTypeShape::ElementView { element, access } => {
+                StructuralTypeShape::ElementView {
+                    element: *element,
+                    access: *access,
+                }
+            }
+            _ => return None,
+        },
+        None => {
+            let carrier = query.access_byte_carrier(types, root_type)??;
+            StructuralTypeShape::ByteSequence(carrier)
+        }
+    };
+    (shape.is_borrowed_byte_carrier() || matches!(shape, StructuralTypeShape::ElementView { .. }))
+        .then_some(shape)
+}
+
 /// Different slices may borrow the same input value. Every possible source
-/// must name that same input or field. Address and length checks keep
-/// all slice and capture information.
-pub fn incoming_view_occurrence(
+/// must name that same input, field, or element-indexed view field. Address
+/// and length checks keep all slice and capture information.
+pub fn incoming_view_query(
     module: &terminal_psi::TerminalModule,
     machine: &terminal_psi::TerminalMachine,
     origins: &[crate::descriptor_results::DescriptorSourceOrigin],
-) -> Result<crate::descriptor_lifetimes::DescriptorLocation, &'static str> {
+) -> Result<crate::descriptor_results::DescriptorContentsQuery, &'static str> {
     use crate::descriptor_lifetimes::{descriptor_location, descriptor_path};
-    use crate::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
-    let mut original = None;
+    use crate::descriptor_results::{
+        DescriptorCallOrigin, DescriptorContentsQuery, DescriptorContentsStep,
+        DescriptorSourceOrigin,
+    };
+    let mut original: Option<DescriptorContentsQuery> = None;
     for origin in origins {
-        let location = match origin {
+        let query = match origin {
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
                 source,
                 projection,
@@ -81,14 +115,15 @@ pub fn incoming_view_occurrence(
                 let path = projection
                     .original_descriptor_path()
                     .ok_or("the view's original borrowed field cannot be identified")?;
-                descriptor_location(
+                let location = descriptor_location(
                     &module.types.structural_types,
                     *source,
                     parameter.structural_type,
                     path,
                     None,
                 )
-                .ok_or("the view's original borrowed field cannot be identified")?
+                .ok_or("the view's original borrowed field cannot be identified")?;
+                DescriptorContentsQuery::from_location(&location)
             }
             DescriptorSourceOrigin::OwnerBacking(held)
                 if held.worker_result.is_none()
@@ -98,68 +133,101 @@ pub fn incoming_view_occurrence(
                         .original_descriptor_path()
                         .is_some_and(|path| path.is_empty()) =>
             {
-                held.owner_query()
+                let location = held
+                    .owner_query()
                     .and_then(|query| query.exact_location())
-                    .ok_or("the returning step has no exact incoming owner")?
+                    .ok_or("the returning step has no exact incoming owner")?;
+                DescriptorContentsQuery::from_location(&location)
             }
-            DescriptorSourceOrigin::IncomingSlot(location) => location.clone(),
+            DescriptorSourceOrigin::IncomingSlot(location) => {
+                DescriptorContentsQuery::from_location(location)
+            }
             DescriptorSourceOrigin::IncomingContents { query, projection }
                 if !projection.indirect
                     && projection
                         .original_descriptor_path()
                         .is_some_and(|path| path.is_empty()) =>
             {
-                query
-                    .exact_location()
-                    .ok_or("the view's original borrowed field cannot be identified")?
+                query.clone()
             }
             _ => return Err("the view's original borrow cannot be identified"),
         };
         let parameter =
             crate::exactly_one::exactly_one(machine.structural_parameters.iter(), |parameter| {
-                parameter.place == location.root
+                parameter.place == query.root
             })
             .ok_or("the view's original incoming borrow cannot be identified")?;
-        let path = descriptor_path(
-            &module.types.structural_types,
-            parameter.structural_type,
-            &location.path,
-        )
-        .ok_or("the view's original borrowed field cannot be identified")?;
-        if !crate::projection_stays_in_inline_storage(
-            module.types.structural_types.iter(),
-            parameter.structural_type,
-            &path,
-        ) {
-            return Err("the view's original borrowed field cannot be identified");
-        }
-        // Only a checked step can release the slice held inside this owner.
-        // A general opaque value does not imply an incoming view.
-        let valid = match origin {
-            DescriptorSourceOrigin::OwnerBacking(_) => crate::runtime_structural_path_tip(
+        let valid = if let Some(location) = query.exact_location() {
+            let path = descriptor_path(
+                &module.types.structural_types,
+                parameter.structural_type,
+                &location.path,
+            )
+            .ok_or("the view's original borrowed field cannot be identified")?;
+            if !crate::projection_stays_in_inline_storage(
                 module.types.structural_types.iter(),
                 parameter.structural_type,
                 &path,
-            )
-            .is_some_and(|ty| {
-                ty.owns_linear_claim
-                    && matches!(ty.shape, StructuralTypeShape::BorrowingOpaque { .. })
-            }),
-            _ => borrowed_descriptor_shape(module, parameter.structural_type, &location.path)
-                .is_some(),
+            ) {
+                return Err("the view's original borrowed field cannot be identified");
+            }
+            // Only a checked step can release the slice held inside this owner.
+            // A general opaque value does not imply an incoming view.
+            match origin {
+                DescriptorSourceOrigin::OwnerBacking(_) => crate::runtime_structural_path_tip(
+                    module.types.structural_types.iter(),
+                    parameter.structural_type,
+                    &path,
+                )
+                .is_some_and(|ty| {
+                    ty.owns_linear_claim
+                        && matches!(ty.shape, StructuralTypeShape::BorrowingOpaque { .. })
+                }),
+                _ => borrowed_descriptor_shape(module, parameter.structural_type, &location.path)
+                    .is_some(),
+            }
+        } else {
+            query
+                .validate(&module.types.structural_types, parameter.structural_type)
+                .ok_or("the view's original borrowed field cannot be identified")?;
+            let inline = query
+                .inline_steps(&module.types.structural_types, parameter.structural_type)
+                .ok_or("the view's original borrowed field cannot be identified")?;
+            let address_steps_inline =
+                query
+                    .steps
+                    .iter()
+                    .zip(inline)
+                    .all(|(step, is_inline)| match step {
+                        DescriptorContentsStep::Address(_) => is_inline,
+                        DescriptorContentsStep::Element { .. } => true,
+                    });
+            address_steps_inline
+                && borrowed_query_descriptor_shape(module, parameter.structural_type, &query)
+                    .is_some()
         };
         if !valid {
             return Err("the view's original borrowed field cannot be identified");
         }
-        if original
-            .as_ref()
-            .is_some_and(|previous| *previous != location)
-        {
+        if original.as_ref().is_some_and(|previous| *previous != query) {
             return Err("the view can name different incoming borrows or fields");
         }
-        original = Some(location);
+        original = Some(query);
     }
     original.ok_or("the view's original borrow cannot be identified")
+}
+
+/// Different slices may borrow the same input value. Every possible source
+/// must name that same input or field. Address and length checks keep
+/// all slice and capture information.
+pub fn incoming_view_occurrence(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    origins: &[crate::descriptor_results::DescriptorSourceOrigin],
+) -> Result<crate::descriptor_lifetimes::DescriptorLocation, &'static str> {
+    incoming_view_query(module, machine, origins)?
+        .exact_location()
+        .ok_or("the view's original borrowed field cannot be identified")
 }
 
 /// A shared reference whose arrivals each bring a different live loan
@@ -759,8 +827,8 @@ pub fn borrowed_loan_sources<'a>(
     }
     // A fixed-array reference to an incoming view's whole window borrows
     // that view's own payload, as the view does.
-    if view || incoming_view_occurrence(module, machine, &origins).is_ok() {
-        incoming_view_occurrence(module, machine, &origins)?;
+    if view || incoming_view_query(module, machine, &origins).is_ok() {
+        incoming_view_query(module, machine, &origins)?;
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming));
     }
     if let Some((referent, access, family)) =
@@ -799,10 +867,145 @@ pub fn borrowed_loan_sources<'a>(
     {
         return Ok(BorrowedLoanSources::Incoming(family));
     }
+    verify_incoming_descriptor_origins(module, machine, view, &origins)?;
+    // None denotes this verified caller-owned resource, not a failed
+    // lookup. No local Loan identity is invented for an incoming leaf.
+    Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming))
+}
+
+/// Authenticate the resources carried by a borrowed descriptor selected
+/// through an arbitrary descriptor contents query, including element-indexed
+/// collection entries.
+pub fn borrowed_contents_loan_sources<'a>(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    at: crate::descriptor_lifetimes::DescriptorPosition,
+    query: &crate::descriptor_results::DescriptorContentsQuery,
+    candidates: impl Iterator<
+        Item = (
+            semantic_vocabulary::ObligationId,
+            &'a crate::descriptor_lifetimes::DescriptorLifetime,
+        ),
+    >,
+) -> Result<BorrowedLoanSources, &'static str> {
+    use crate::descriptor_results::{
+        DescriptorCallOrigin, DescriptorPayloadTarget, DescriptorSourceOrigin,
+    };
+    if let Some(descriptor) = query.exact_location() {
+        return borrowed_loan_sources(module, machine, analysis, at, &descriptor, candidates);
+    }
+    let candidates: Vec<_> = candidates.collect();
+    let targets = analysis
+        .payload_targets(machine.id, at, query)
+        .filter(|targets| !targets.is_empty())
+        .ok_or("reference descriptor has no complete original loan correspondence")?;
+    if targets.iter().all(|target| {
+        matches!(
+            target,
+            DescriptorPayloadTarget::Storage {
+                completed: None,
+                ..
+            }
+        )
+    }) {
+        if let [DescriptorPayloadTarget::Storage { location, .. }] = targets.as_slice() {
+            return borrowed_loan_sources(
+                module,
+                machine,
+                analysis,
+                at,
+                location,
+                candidates.into_iter(),
+            );
+        }
+        let mut agreed: Option<BorrowedLoanSource> = None;
+        for target in &targets {
+            let DescriptorPayloadTarget::Storage { location, .. } = target else {
+                unreachable!()
+            };
+            let source = borrowed_loan_sources(
+                module,
+                machine,
+                analysis,
+                at,
+                location,
+                candidates.iter().copied(),
+            )?
+            .single()?;
+            if agreed.is_some_and(|previous| previous != source) {
+                return Err("reference descriptor has ambiguous immediate loan occurrences");
+            }
+            agreed = Some(source);
+        }
+        return agreed
+            .map(BorrowedLoanSources::Single)
+            .ok_or("reference descriptor has no complete original loan correspondence");
+    }
+    if !targets
+        .iter()
+        .all(|target| matches!(target, DescriptorPayloadTarget::Incoming(_)))
+    {
+        return Err("reference descriptor has no complete original loan correspondence");
+    }
+    let view_shape = machine
+        .structural_place_type(query.root)
+        .and_then(|ty| borrowed_query_descriptor_shape(module, ty, query));
+    let view = view_shape.is_some();
+    let origins = analysis
+        .symbolic_contents_origins(machine.id, at, query)
+        .ok_or("reference descriptor has no complete original loan correspondence")?;
+    if view_shape.as_ref().is_some_and(|shape| {
+        shape.is_shared_readable_byte_view()
+            || matches!(
+                shape,
+                StructuralTypeShape::ElementView {
+                    access: None | Some(StructuralAccess::SharedBorrow),
+                    ..
+                }
+            )
+    }) && !origins.is_empty()
+        && origins.iter().all(|origin| match origin {
+            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty) => true,
+            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
+                machine: owner,
+                place,
+            }) => module
+                .machine(*owner)
+                .and_then(|machine| machine.structural_place(*place))
+                .is_some_and(|place| {
+                    matches!(
+                        place.kind,
+                        semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
+                            structural_type,
+                            ..
+                        } if module
+                            .structural_type(structural_type)
+                            .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
+                    )
+                }),
+            _ => false,
+        })
+    {
+        return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Owner));
+    }
+    if view && incoming_view_query(module, machine, &origins).is_ok() {
+        return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming));
+    }
+    verify_incoming_descriptor_origins(module, machine, view, &origins)?;
+    Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming))
+}
+
+fn verify_incoming_descriptor_origins(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    view: bool,
+    origins: &[crate::descriptor_results::DescriptorSourceOrigin],
+) -> Result<(), &'static str> {
     if origins.is_empty() {
         return Err("reference descriptor has no authenticated formation or incoming loan");
     }
-    for origin in &origins {
+    for origin in origins {
         if let crate::descriptor_results::DescriptorSourceOrigin::IncomingContents {
             query,
             projection,
@@ -822,6 +1025,12 @@ pub fn borrowed_loan_sources<'a>(
             query
                 .validate(&module.types.structural_types, parameter.structural_type)
                 .ok_or("incoming reference occurrence has no exact declared path")?;
+            let valid_view = view
+                && borrowed_query_descriptor_shape(module, parameter.structural_type, query)
+                    .is_some();
+            if valid_view {
+                continue;
+            }
             let selected = query
                 .selected_type(&module.types.structural_types, parameter.structural_type)
                 .flatten()
@@ -874,7 +1083,5 @@ pub fn borrowed_loan_sources<'a>(
             return Err("incoming reference parent is not an original contained reference leaf");
         }
     }
-    // None denotes this verified caller-owned resource, not a failed
-    // lookup. No local Loan identity is invented for an incoming leaf.
-    Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming))
+    Ok(())
 }

@@ -340,7 +340,7 @@ fn lower_machine_contents(
         .machine_trait_conformances(machine.satisfies);
     if conformances.len() > 1 {
         return Err(Diagnostic::error(format!(
-            "machine `{}` declares more than one requirement; keep the machine plain and bind it to each requirement with a selection row or `(machine satisfies Trait::requirement)`",
+            "machine `{}` declares multiple requirements; bind each one separately with `satisfies`",
             machine.name,
         ))
         .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
@@ -354,8 +354,7 @@ fn lower_machine_contents(
                 .is_some_and(|trait_definition| !trait_definition.is_public)
         {
             return Err(Diagnostic::error(format!(
-                "public machine `{}` cannot declare `satisfies {}` because `{}` is private; \
-                 a declared conformer cannot be more visible than the requirement it satisfies",
+                "public machine `{}` cannot declare `satisfies {}` because `{}` is private",
                 machine.name, conformance.name, conformance.name,
             ))
             .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
@@ -710,23 +709,6 @@ fn lower_machine_implementation(
     {
         witness.ranking_view = view;
     }
-    crate::lowerer::progress::settle_machine_ranking_default(
-        &lowerer.typed_trees,
-        &lowerer.source_trees.symbols,
-        typed_machine,
-    );
-    if machine.ranking_view.is_empty()
-        && let Some(witness) = &typed_machine.termination_plan.implementation_witness
-        && witness.ranking_view != semantic_vocabulary::RankingViewId::NULL
-        && let Some(position) = lowerer
-            .typed_trees
-            .ranking_expression_custody
-            .iter()
-            .position(|custody| custody.machine == machine.symbol)
-    {
-        lowerer.typed_trees.ranking_expression_custody[position].view =
-            source_declarations::RankingViewSelection::CanonicalDefault(witness.ranking_view);
-    }
     typed_machine.body_status = typed::machine::MachineBodyStatus::Complete;
     Ok(())
 }
@@ -796,7 +778,7 @@ pub(crate) fn settle_satisfied_declarations_from(
                 )
                 .map_err(|error| {
                     Diagnostic::error(format!(
-                    "failed to retain authored machine `satisfies` requirement selection: {error:?}"
+                    "internal compiler error: failed to record machine `satisfies` requirement selection: {error:?}"
                 ))
                 .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
                 .with_source_span(source_span)

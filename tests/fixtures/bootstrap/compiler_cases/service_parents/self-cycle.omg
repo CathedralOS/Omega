@@ -1,0 +1,1 @@
+boundary trait B:B {} machine main()->u8{42}

@@ -197,11 +197,14 @@ impl EvaluatedBindingReceipt {
         locator_identity_digest: ForeignLocatorIdentityDigest,
     ) -> Result<Self, String> {
         if producer_callable_identity.is_empty() {
-            return Err("evaluated binding receipt requires an exact producer identity".to_owned());
+            return Err(
+                "internal compiler error: evaluated binding record requires an exact producer ID"
+                    .to_owned(),
+            );
         }
         if evaluator_semantics_marker == 0 || materializer_schema_version == 0 {
             return Err(
-                "evaluated binding receipt requires nonzero evaluator and materializer identities"
+                "internal compiler error: evaluated binding record requires nonzero evaluator and constant-builder IDs"
                     .to_owned(),
             );
         }
@@ -239,11 +242,11 @@ impl EvaluatedBindingReceipt {
         let requirement = origin.validate(identities)?;
         if self.build_origin.is_some() || self.producer_package.is_none() {
             return Err(
-                "native Build receipt has duplicate origin or no immutable supplier".into(),
+                "internal compiler error: native Build record has a duplicate origin or no immutable supplier".into(),
             );
         }
         let mut digest = wire::digest_encoder::DomainDigestEncoder::new(
-            b"omega.build-native-binding-receipt.sha256.v1\0",
+            b"omega.build-native-binding-receipt.blake3.v1\0",
         );
         digest.raw(&self.identity);
         origin.feed(requirement, &mut digest);
@@ -331,7 +334,7 @@ fn receipt_identity_digest(
     locator_identity_digest: ForeignLocatorIdentityDigest,
 ) -> [u8; 32] {
     let mut digest = wire::digest_encoder::DomainDigestEncoder::new(
-        b"omega.evaluated-binding-receipt.sha256.v1\0",
+        b"omega.evaluated-binding-receipt.blake3.v1\0",
     );
     match producer_package {
         Some(package) => {
@@ -379,7 +382,7 @@ impl EvaluatedForeignImport {
     ) -> Result<Self, String> {
         if receipt.locator_identity_digest() != locator.identity_digest() {
             return Err(
-                "evaluated binding receipt does not commit to the supplied normalized locator"
+                "internal compiler error: evaluated binding record does not match the normalized locator"
                     .to_owned(),
             );
         }
@@ -421,7 +424,7 @@ impl EvaluatedForeignSyscall {
         let identity_digest = evaluated_syscall_identity_digest(target, number);
         if receipt.locator_identity_digest() != identity_digest {
             return Err(
-                "evaluated binding receipt does not commit to the supplied normalized syscall"
+                "internal compiler error: evaluated binding record does not match the normalized syscall"
                     .to_owned(),
             );
         }
@@ -485,7 +488,7 @@ impl EvaluatedFunctionField {
         receipt: EvaluatedBindingReceipt,
     ) -> Result<Self, String> {
         if receipt.locator_identity_digest() != Self::identity_for(target, &selector) {
-            return Err("function table selector or target differs from its Build receipt".into());
+            return Err("internal compiler error: function table selector or target does not match its Build record".into());
         }
         Ok(Self {
             target,

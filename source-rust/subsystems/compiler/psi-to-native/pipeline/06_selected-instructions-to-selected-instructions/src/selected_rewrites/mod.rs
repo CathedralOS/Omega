@@ -1,11 +1,11 @@
 /*
 We optimize selected machine instructions between target instruction selection
 and physical register home assignment. Our entry point,
-`optimize_selected_instructions` in `selected_optimization.rs`, stages liveness
+`optimize_selected_instructions` in `../../optimize_selected_instructions.rs`, stages liveness
 and live-range facts over the incoming selected control-flow graph (`CFG`).
 When no executed optimization rule is selected that is the whole result; when
 one is, it stages allocation legality and runs the selected catalog slice from
-`rewrites.rs` (`run_selected_lowering_optimizations` or
+`rewrites/rewrites.rs` (`run_selected_lowering_optimizations` or
 `run_pre_allocation_optimizations`). Either way register allocation receives one
 `SelectedBody` (the current program, its analyses and its
 `SelectedOptimizationRecord`). The driver retains the optional replay output separately.
@@ -27,17 +27,17 @@ and explicitly requested validators.
 /*
 - Native stage 05 (`target-operations-to-selected-instructions`) supplies `SelectedOptimizationInput`.
 - Native stage 07 (`selected-instructions-to-register-homes`) consumes `SelectedBody`. The driver forwards `SelectedOptimizationReplay` only to requested verification.
-- Flat module layout:
-  - `selected_optimization.rs`: stage admission, catalog phase dispatch, restaging the rewritten program for allocation, `SelectedInstructionOptimizationOutput` and the opt-in `SelectedOptimizationReplay` validator.
-  - `rewrites.rs`: stage rule catalog, shared condition-state/place-storage/window-hazard helpers, and the pre-allocation fixed-point driver.
-  - `address_and_load_rewrites.rs`: displacement address folding and byte-exact stored-load forwarding.
-  - `copy_and_extension_rewrites.rs`: direct-call copied operand folding, same-block copy removal, and redundant carrier-extension removal.
-  - `branch_and_compare_rewrites.rs`: compile-time constant boolean materialization, constant branch folding, and dead/redundant/equivalent compare elimination.
-  - `literal_fold_rewrites.rs`: selected-lowering rule catalog and incoming literal folding.
-  - `structural_rewrites.rs`: the selected-lowering whole-program rewrites that run before the
+- Module map:
+  - `../../optimize_selected_instructions.rs`: stage admission, catalog phase dispatch, restaging the rewritten program for allocation, `SelectedInstructionOptimizationOutput` and the opt-in `SelectedOptimizationReplay` validator.
+  - `rewrites/rewrites.rs`: stage rule catalog, shared condition-state/place-storage/window-hazard helpers, and the pre-allocation fixed-point driver.
+  - `address_and_load_rewrites/mod.rs`: displacement address folding and byte-exact stored-load forwarding.
+  - `copy_and_extension_rewrites/mod.rs`: direct-call copied operand folding, same-block copy removal, and redundant carrier-extension removal.
+  - `branch_and_compare_rewrites/mod.rs`: compile-time constant boolean materialization, constant branch folding, and dead/redundant/equivalent compare elimination.
+  - `literal_fold_rewrites/mod.rs`: selected-lowering rule catalog and incoming literal folding.
+  - `structural_rewrites/structural_rewrites.rs`: the selected-lowering whole-program rewrites that run before the
     pair rules, their kept run and its validator.
-  - `call_inlining.rs`: `SelectedAcyclicCallInliningV1`, acyclic internal-call inlining.
-  - `vector_promotion.rs`: `SelectedPackedVectorPromotionV1`, packed register promotion.
+  - `call_inlining/call_inlining.rs`: `SelectedAcyclicCallInlining`, acyclic internal-call inlining.
+  - `vector_promotion/vector_promotion.rs`: `SelectedPackedVectorPromotion`, packed register promotion.
 */
 
 use selected_instruction_analyses as analyses;
@@ -47,25 +47,24 @@ mod selected_input;
 pub use selected_instruction_analyses::SelectedProgramView;
 pub use selected_instruction_analyses::ValidatedSelectedAnalysis;
 #[macro_use]
+#[path = "rewrites/rewrites.rs"]
 mod rewrites;
 mod address_and_load_rewrites;
 mod branch_and_compare_rewrites;
+#[path = "call_inlining/call_inlining.rs"]
 mod call_inlining;
+#[cfg(test)]
+pub(crate) use call_inlining::tests::{CallerAndCallee, caller_and_callee};
 mod copy_and_extension_rewrites;
 mod literal_fold_rewrites;
-mod selected_optimization;
-mod structural_rewrites;
+#[path = "structural_rewrites/structural_rewrites.rs"]
+pub(crate) mod structural_rewrites;
+#[path = "vector_promotion/vector_promotion.rs"]
 mod vector_promotion;
 
 pub use structural_rewrites::{StructuralRewriteError, StructuralRewriteValidationError};
 
-pub use selected_optimization::optimization_output::{
-    SelectedInstructionOptimizationError, SelectedInstructionOptimizationOutput,
-    SelectedOptimizationReplay,
-};
-
 pub use selected_instruction_analyses::SelectedOptimizationInput;
-pub use selected_optimization::optimize_selected_instructions;
 
 pub use analyses::{
     AllocationLegalityError, LiveRangeError, LivenessError, MachineEffectStageError,

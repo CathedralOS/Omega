@@ -5,6 +5,7 @@ contracts (`structural_unit_input`) shared by target legalization and
 instruction selection.
 */
 
+#[path = "structural_inputs/structural_reference_input/structural_reference_input.rs"]
 pub mod structural_reference_input;
 pub mod structural_unit_input;
 

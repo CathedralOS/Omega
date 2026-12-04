@@ -32,5 +32,5 @@ machine result() -> i32 {
 machine main() crashes? Trap {
     transition result() == 7 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

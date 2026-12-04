@@ -22,6 +22,7 @@ PARSER_FILES = [
     "bootstrap/omega/compiler/parser.epsilon",
     "bootstrap/omega/compiler/source_set.epsilon",
     "bootstrap/omega/compiler/parser/file_imports.epsilon",
+    "bootstrap/omega/compiler/parser/type_operands.epsilon",
 ]
 
 PRODUCT_UNITS = [

@@ -1,0 +1,1559 @@
+//! Equality transport (carrying facts across proved equalities) at one
+//! program point, shared by proof search and private-input description. A
+//! taken Boolean comparison can expose another Boolean's value, including a
+//! join parameter: `(b == true) == true` establishes `b == true` before a
+//! predicate about `b` crosses a call.
+//!
+//! Every derived form keeps its transport evidence and original premises.
+//! Definitions precede branch literals; a derived literal only fills an
+//! undefined value. Dense value users revisit affected predicates,
+//! and each value gains at most one definition. This computes no new domain,
+//! authority or assumption; final obligation discharge still checks the
+//! evidence with the kernel.
+
+mod normalization;
+mod value_rows;
+pub(crate) use normalization::{BranchPreparation, NormalizedPremises};
+use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::sync::{Arc, OnceLock};
+pub(crate) use value_rows::{ValueFamily, ValueRows};
+
+use arena::IdTable;
+use proof_admission::{
+    ProofNode, ProofRule, check_value_equality_denotation, check_value_equality_substitution,
+};
+use semantic_vocabulary::{
+    IntegerMathTerm, Proposition, PropositionContext, ScalarApplicationId, ScalarTerm, ScalarType,
+    ValueId,
+};
+use terminal_check_tables::values::{ValueOrigin, ValueRow};
+use terminal_psi::PrimitiveJudgment;
+
+/// Declaration terms have logical inputs even when they have no executable
+/// producer. The prover borrows their types from the owner supplying them.
+pub(crate) trait ProofValues {
+    fn count(&self) -> usize;
+    fn identity(&self, position: usize) -> Option<ValueId>;
+    fn scalar_type(&self, value: ValueId) -> Option<ScalarType>;
+
+    fn is_scalar_input(&self, _: ValueId) -> bool {
+        false
+    }
+
+    // Declaration-only values have no storage origin.
+    fn is_storage_content(&self, _: ValueId) -> bool {
+        false
+    }
+
+    fn is_block_parameter(&self, _: ValueId) -> bool {
+        false
+    }
+
+    // Declaration-only values have no incoming storage.
+    fn is_entry_storage_content(&self, _: ValueId) -> bool {
+        false
+    }
+}
+
+impl ProofValues for terminal_check_tables::MachineValues {
+    fn is_scalar_input(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            row.rigid.is_none() && matches!(row.origin, ValueOrigin::MachineParameter { .. })
+        })
+    }
+
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn identity(&self, position: usize) -> Option<ValueId> {
+        self.identity_at(position)
+    }
+
+    fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
+        self.get(value).map(|row| row.scalar_type)
+    }
+
+    fn is_storage_content(&self, value: ValueId) -> bool {
+        self.get(value)
+            .is_some_and(|row| row.origin.is_storage_observation())
+    }
+
+    fn is_block_parameter(&self, value: ValueId) -> bool {
+        self.get(value)
+            .is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
+    }
+
+    fn is_entry_storage_content(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            matches!(
+                row.origin,
+                ValueOrigin::StorageContent { after: None, .. }
+                    | ValueOrigin::StorageCase { after: None, .. }
+            )
+        })
+    }
+}
+
+impl ProofValues for IdTable<ValueId, ValueRow> {
+    fn is_scalar_input(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            row.rigid.is_none() && matches!(row.origin, ValueOrigin::MachineParameter { .. })
+        })
+    }
+
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn identity(&self, position: usize) -> Option<ValueId> {
+        self.identity_at(position)
+    }
+
+    fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
+        self.get(value).map(|row| row.scalar_type)
+    }
+
+    fn is_storage_content(&self, value: ValueId) -> bool {
+        self.get(value)
+            .is_some_and(|row| row.origin.is_storage_observation())
+    }
+
+    fn is_block_parameter(&self, value: ValueId) -> bool {
+        self.get(value)
+            .is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
+    }
+
+    fn is_entry_storage_content(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            matches!(
+                row.origin,
+                ValueOrigin::StorageContent { after: None, .. }
+                    | ValueOrigin::StorageCase { after: None, .. }
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+/// A recipe for an ordinary certificate, owned by this preparation only.
+/// Equations and derived facts cite fact positions instead of copying trees.
+#[derive(Debug)]
+enum Origin {
+    Assumption(usize),
+    SemanticAxiom(usize),
+    PendingConjunct,
+    Conjunction {
+        parent: usize,
+        conjunct: usize,
+    },
+    IntegerEquality {
+        premise: usize,
+    },
+    TypedIntegerIdentity {
+        premise: usize,
+    },
+    EqualitySymmetry {
+        premise: usize,
+    },
+    ImplicationElimination {
+        implication: usize,
+        premise: usize,
+    },
+    /// Equalities of a term with itself, which hold by reflexivity alone.
+    Reflexivity,
+    Transport {
+        premise: usize,
+        equalities: Vec<usize>,
+    },
+}
+
+/// One hypothesis or conjunct, with enough origin to reconstruct its proof.
+#[derive(Debug)]
+pub(crate) struct Fact<'source> {
+    proposition: Cow<'source, Proposition>,
+    origin: Origin,
+    /// Conjuncts, derived transport chains, and inherited branch facts share
+    /// one cached `Arc<ProofNode>` cell so proof materialization stays linear.
+    cached_proof: Arc<OnceLock<Arc<ProofNode>>>,
+    /// The index of a whole semantic axiom, cited by definition-bound rules.
+    pub(crate) axiom: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DisjunctionOrigin {
+    Assumption { index: usize, conjuncts: Vec<usize> },
+    SemanticAxiom { index: usize, conjuncts: Vec<usize> },
+}
+
+/// Work owned by one fact-tree construction, never shared implicitly.
+#[derive(Debug, Default)]
+pub(crate) struct FactProofWork {
+    #[cfg(test)]
+    pub(crate) nodes: usize,
+}
+
+impl FactProofWork {
+    fn record_node(&mut self) {
+        #[cfg(test)]
+        {
+            self.nodes = self.nodes.saturating_add(1);
+        }
+    }
+}
+
+impl Fact<'_> {
+    pub(crate) fn proposition(&self) -> &Proposition {
+        &self.proposition
+    }
+
+    pub(super) fn share_cache_with(&mut self, parent: &Fact<'_>) {
+        self.cached_proof = Arc::clone(&parent.cached_proof);
+    }
+
+    pub(super) fn shares_cache_with(&self, parent: &Fact<'_>) -> bool {
+        Arc::ptr_eq(&self.cached_proof, &parent.cached_proof)
+    }
+
+    /// The same premise can have several transported disjunctions. A branch
+    /// already selects one alternative of that premise, regardless of its
+    /// current value names. Authored sibling conjuncts remain separate cuts.
+    pub(crate) fn disjunction_origin(&self, facts: &[Fact]) -> Option<DisjunctionOrigin> {
+        let mut selected = self;
+        let mut conjuncts = Vec::new();
+        let mut crossed_conjunction = false;
+        for _ in 0..=facts.len() {
+            match &selected.origin {
+                Origin::Assumption(index) => {
+                    conjuncts.reverse();
+                    return Some(DisjunctionOrigin::Assumption {
+                        index: *index,
+                        conjuncts,
+                    });
+                }
+                Origin::SemanticAxiom(index) => {
+                    conjuncts.reverse();
+                    return Some(DisjunctionOrigin::SemanticAxiom {
+                        index: *index,
+                        conjuncts,
+                    });
+                }
+                Origin::Conjunction { parent, conjunct } => {
+                    conjuncts.push(*conjunct);
+                    crossed_conjunction = true;
+                    selected = facts.get(*parent)?;
+                }
+                Origin::Transport { premise, .. } => {
+                    let original = facts.get(*premise)?;
+                    // Denotation sorts and flattens conjunctions. A child of
+                    // the transformed conjunction has no authored ordinal.
+                    if crossed_conjunction
+                        || !matches!(selected.proposition(), Proposition::Disjunction(_))
+                        || !matches!(original.proposition(), Proposition::Disjunction(_))
+                    {
+                        return None;
+                    }
+                    selected = original;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Whether this fact originates from an assumption at or after `start`
+    /// (for example, a local premise introduced after `assumptions.original`).
+    pub(crate) fn derives_from_assumption_at_or_after(&self, facts: &[Fact], start: usize) -> bool {
+        let mut selected = self;
+        for _ in 0..=facts.len() {
+            match &selected.origin {
+                Origin::Assumption(index) => return *index >= start,
+                Origin::Conjunction { parent, .. } => {
+                    let Some(parent) = facts.get(*parent) else {
+                        return false;
+                    };
+                    selected = parent;
+                }
+                Origin::IntegerEquality { premise }
+                | Origin::TypedIntegerIdentity { premise }
+                | Origin::EqualitySymmetry { premise }
+                | Origin::Transport { premise, .. } => {
+                    let Some(parent) = facts.get(*premise) else {
+                        return false;
+                    };
+                    selected = parent;
+                }
+                Origin::ImplicationElimination {
+                    implication,
+                    premise,
+                } => {
+                    return facts.get(*implication).is_some_and(|parent| {
+                        parent.derives_from_assumption_at_or_after(facts, start)
+                    }) || facts.get(*premise).is_some_and(|parent| {
+                        parent.derives_from_assumption_at_or_after(facts, start)
+                    });
+                }
+                Origin::SemanticAxiom(_) | Origin::PendingConjunct | Origin::Reflexivity => {
+                    return false;
+                }
+            }
+        }
+        false
+    }
+
+    /// Expand a selected derivation. Shared conjunction and transport origins
+    /// reuse one cached `Arc<ProofNode>` per fact so chains stay linear.
+    pub(crate) fn proof(&self, facts: &[Fact]) -> ProofNode {
+        self.proof_arc(facts).as_ref().clone()
+    }
+
+    pub(crate) fn proof_arc(&self, facts: &[Fact]) -> Arc<ProofNode> {
+        self.proof_arc_with_work(facts, &mut FactProofWork::default())
+    }
+
+    pub(crate) fn proof_arc_with_work(
+        &self,
+        facts: &[Fact],
+        work: &mut FactProofWork,
+    ) -> Arc<ProofNode> {
+        self.cached_proof
+            .get_or_init(|| Arc::new(self.proof_with_work(facts, work)))
+            .clone()
+    }
+
+    pub(crate) fn proof_with_work(&self, facts: &[Fact], work: &mut FactProofWork) -> ProofNode {
+        let rule = match &self.origin {
+            Origin::Assumption(index) => ProofRule::Assumption { index: *index },
+            Origin::SemanticAxiom(index) => ProofRule::SemanticAxiom { index: *index },
+            Origin::PendingConjunct => {
+                unreachable!("conjunction construction is complete before proof selection")
+            }
+            Origin::Conjunction { parent, conjunct } => ProofRule::ConjunctionElimination {
+                conjunction: facts[*parent].proof_arc_with_work(facts, work),
+                conjunct: *conjunct,
+            },
+            Origin::TypedIntegerIdentity { premise } => {
+                let identity = &facts[*premise];
+                let Proposition::DeclarationIdentity(clause) = identity.proposition() else {
+                    unreachable!("the derived equality cites its typed identity");
+                };
+                let comparison = clause
+                    .true_integer_comparison()
+                    .expect("checked integer identity");
+                work.record_node();
+                ProofRule::PredicateDenotation {
+                    premise: Box::new(ProofNode {
+                        conclusion: comparison,
+                        rule: ProofRule::PredicateDenotation {
+                            premise: Box::new(identity.proof_with_work(facts, work)),
+                        },
+                    }),
+                }
+            }
+            Origin::IntegerEquality { premise } => {
+                let Proposition::Equal(_, right) = facts[*premise].proposition() else {
+                    unreachable!("integer equality originates in a scalar equality");
+                };
+                work.record_node();
+                ProofRule::EqualityTransitivity {
+                    left_equals_middle: Box::new(facts[*premise].proof_with_work(facts, work)),
+                    middle_equals_right: Box::new(ProofNode {
+                        conclusion: Proposition::Equal(right.clone(), right.clone()),
+                        rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+                    }),
+                }
+            }
+            Origin::EqualitySymmetry { premise } => ProofRule::EqualitySymmetry {
+                equality: Box::new(facts[*premise].proof_with_work(facts, work)),
+            },
+            Origin::Reflexivity => {
+                let reflexive = ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality);
+                match self.proposition() {
+                    Proposition::Conjunction(parts) => ProofRule::ConjunctionIntroduction(
+                        parts
+                            .iter()
+                            .map(|part| {
+                                work.record_node();
+                                ProofNode {
+                                    conclusion: part.clone(),
+                                    rule: reflexive.clone(),
+                                }
+                            })
+                            .collect(),
+                    ),
+                    _ => reflexive,
+                }
+            }
+            Origin::ImplicationElimination {
+                implication,
+                premise,
+            } => ProofRule::ImplicationElimination {
+                implication: Box::new(facts[*implication].proof_with_work(facts, work)),
+                premise: Box::new(facts[*premise].proof_with_work(facts, work)),
+            },
+            Origin::Transport {
+                premise,
+                equalities,
+            } => ProofRule::ValueEqualityTransport {
+                premise: facts[*premise].proof_arc_with_work(facts, work),
+                equalities: equalities
+                    .iter()
+                    .map(|&index| facts[index].proof_arc_with_work(facts, work))
+                    .collect(),
+            },
+        };
+        work.record_node();
+        ProofNode {
+            conclusion: self.proposition().clone(),
+            rule,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Known<'source> {
+    #[cfg(test)]
+    pub(crate) normalization_checks: usize,
+    pub(crate) facts: Vec<Fact<'source>>,
+    /// Fact positions, in the original selected equation order.
+    pub(crate) equations: Vec<usize>,
+    /// The first checked definition of each value, retained from normalization
+    /// so proof transport selects the same reachable equation family.
+    pub(crate) definitions: ValueRows<Option<usize>>,
+    /// `equations` followed by each compound integer equality an arrival
+    /// supplied for a value nothing above defines, with `definitions`
+    /// extended to cite them. Normalization never substitutes these: they
+    /// stay premises for bound search. A goal the definitions alone cannot
+    /// transport may still cite one, as `length == count - 0` from a match
+    /// arm that read its window's length. Empty when there is none.
+    pub(crate) arrival_equations: Vec<usize>,
+    pub(crate) arrival_definitions: ValueRows<Option<usize>>,
+}
+
+/// One context's reusable equation traversal. Queries clear only the preceding
+/// reachable family, rather than allocating and zeroing the full roster again.
+pub(crate) struct TransportInputs {
+    used: Vec<bool>,
+    pub(crate) selected: Vec<usize>,
+    matched: bool,
+    pending: Vec<DefinitionSubject>,
+    applications: Vec<(ScalarApplicationId, ScalarType, usize)>,
+    indexed_equations: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DefinitionSubject {
+    Value(ValueId),
+    Application(ScalarApplicationId, ScalarType),
+}
+
+impl DefinitionSubject {
+    fn of(term: &ScalarTerm) -> Option<Self> {
+        match *term {
+            ScalarTerm::Value { id, .. } => Some(Self::Value(id)),
+            ScalarTerm::Application {
+                application,
+                scalar_type,
+            } => Some(Self::Application(application, scalar_type)),
+            _ => None,
+        }
+    }
+}
+
+impl TransportInputs {
+    pub(crate) fn new(equations: usize) -> Self {
+        Self {
+            used: vec![false; equations],
+            selected: Vec::new(),
+            matched: false,
+            pending: Vec::new(),
+            applications: Vec::new(),
+            indexed_equations: 0,
+        }
+    }
+}
+
+fn needs_closed_normalization(proposition: &Proposition) -> bool {
+    let is_int_lit =
+        |term: &ScalarTerm| matches!(term, semantic_vocabulary::scalar_integer_literal!());
+    match proposition {
+        Proposition::Equal(left, right) => {
+            left.scalar_type() == ScalarType::Boolean
+                || left > right
+                || (is_int_lit(left) && is_int_lit(right))
+        }
+        Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
+            is_int_lit(left) && is_int_lit(right)
+        }
+        Proposition::DeclarationIdentity(_) => true,
+        Proposition::Conjunction(children) => {
+            children.len() < 2
+                || children.iter().any(|child| {
+                    matches!(
+                        child,
+                        Proposition::Truth | Proposition::Falsehood | Proposition::Conjunction(_)
+                    ) || needs_closed_normalization(child)
+                })
+                || children.windows(2).any(|pair| pair[0] >= pair[1])
+        }
+        Proposition::Disjunction(children) => {
+            children.len() < 2
+                || children.iter().any(|child| {
+                    matches!(
+                        child,
+                        Proposition::Truth | Proposition::Falsehood | Proposition::Disjunction(_)
+                    ) || needs_closed_normalization(child)
+                })
+                || children.windows(2).any(|pair| pair[0] >= pair[1])
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            (matches!(**conclusion, Proposition::Falsehood)
+                && matches!(**premise, Proposition::ScalarIeeeFloatComparison { .. }))
+                || needs_closed_normalization(premise)
+                || needs_closed_normalization(conclusion)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `proposition` equates each term with itself and states nothing
+/// else, so the kernel's reflexivity judgment proves it with no premise.
+fn holds_by_reflexivity(proposition: &Proposition) -> bool {
+    let reflexive = |proposition: &Proposition| match proposition {
+        Proposition::Equal(left, right) => left == right,
+        Proposition::IntegerMathEqual(left, right) => left == right,
+        _ => false,
+    };
+    match proposition {
+        Proposition::Conjunction(parts) => !parts.is_empty() && parts.iter().all(reflexive),
+        proposition => reflexive(proposition),
+    }
+}
+
+/// Premise rows borrow the input tree. A transport result has a shorter lifetime
+/// and supplies owned propositions for its new derivation.
+fn flatten<'input, 'source>(
+    proposition: &'input Proposition,
+    retain: impl Fn(&'input Proposition) -> Cow<'source, Proposition> + Copy,
+    origin: Origin,
+    axiom: Option<usize>,
+    facts: &mut Vec<Fact<'source>>,
+    conjuncts: &mut Vec<usize>,
+) -> usize {
+    let first = conjuncts.len();
+    if let Proposition::Conjunction(parts) = proposition {
+        for part in parts {
+            let child = flatten(
+                part,
+                retain,
+                Origin::PendingConjunct,
+                None,
+                facts,
+                conjuncts,
+            );
+            conjuncts.push(child);
+        }
+    }
+    let parent = facts.len();
+    facts.push(Fact {
+        cached_proof: Arc::new(OnceLock::new()),
+        proposition: retain(proposition),
+        origin,
+        axiom,
+    });
+    // Keep the original children-before-parent search order. Parent references
+    // point forward until this batch completes; no consumer sees pending
+    // origins. One scratch stack serves all conjunctions, including nesting.
+    for (conjunct, child) in conjuncts.drain(first..).enumerate() {
+        facts[child].origin = Origin::Conjunction { parent, conjunct };
+    }
+    parent
+}
+
+/// Integer equality and equality of its embeddings have the same meaning.
+/// Reuse the kernel's existing equality composition/normalization rule rather
+/// than treating a callee's value equality as a new definition or assumption.
+fn integer_equality(proposition: &Proposition) -> Option<Proposition> {
+    let Proposition::Equal(left, right) = proposition else {
+        return None;
+    };
+    for operand in [left, right] {
+        let integer = operand.scalar_type().as_integer()?;
+        if !integer.is_computational() {
+            return None;
+        }
+    }
+    let mut first = IntegerMathTerm::embed(left.clone())?;
+    let mut second = IntegerMathTerm::embed(right.clone())?;
+    if first > second {
+        std::mem::swap(&mut first, &mut second);
+    }
+    Some(Proposition::IntegerMathEqual(first, second))
+}
+
+pub(crate) fn is_branch_fact(proposition: &Proposition) -> bool {
+    matches!(
+        proposition,
+        Proposition::Equal(
+            ScalarTerm::Value {
+                scalar_type: ScalarType::Boolean,
+                ..
+            },
+            ScalarTerm::Boolean(_),
+        )
+    )
+}
+
+impl<'source> Known<'source> {
+    #[cfg(test)]
+    pub(crate) fn new(
+        context: &PropositionContext,
+        assumptions: impl IntoIterator<Item = &'source Proposition>,
+        axioms: impl IntoIterator<Item = &'source Proposition>,
+        values: &dyn ProofValues,
+    ) -> Self {
+        Self::prepare(context, assumptions.into_iter(), axioms, values, None)
+    }
+
+    pub(crate) fn prepare(
+        context: &PropositionContext,
+        assumptions: impl Iterator<Item = &'source Proposition>,
+        axioms: impl IntoIterator<Item = &'source Proposition>,
+        values: &dyn ProofValues,
+        branch: Option<&mut BranchPreparation<'_>>,
+    ) -> Self {
+        let mut facts = Vec::new();
+        let mut conjuncts = Vec::new();
+        for (index, assumption) in assumptions.enumerate() {
+            flatten(
+                assumption,
+                Cow::Borrowed,
+                Origin::Assumption(index),
+                None,
+                &mut facts,
+                &mut conjuncts,
+            );
+        }
+        let assumption_count = facts.len();
+        for (index, axiom) in axioms.into_iter().enumerate() {
+            flatten(
+                axiom,
+                Cow::Borrowed,
+                Origin::SemanticAxiom(index),
+                Some(index),
+                &mut facts,
+                &mut conjuncts,
+            );
+        }
+        Self::finish(context, facts, assumption_count, conjuncts, values, branch)
+    }
+
+    /// The machine arena has already split conjunctions in declaration order.
+    pub(crate) fn from_leaves(
+        context: &PropositionContext,
+        assumptions: Vec<Proposition>,
+        axioms: Vec<Proposition>,
+        values: &dyn ProofValues,
+    ) -> Self {
+        let assumption_count = assumptions.len();
+        let mut facts = Vec::with_capacity(assumption_count + axioms.len());
+        for (index, proposition) in assumptions.into_iter().enumerate() {
+            facts.push(Fact {
+                proposition: Cow::Owned(proposition),
+                origin: Origin::Assumption(index),
+                cached_proof: Arc::new(OnceLock::new()),
+                axiom: None,
+            });
+        }
+        for (index, proposition) in axioms.into_iter().enumerate() {
+            facts.push(Fact {
+                proposition: Cow::Owned(proposition),
+                origin: Origin::SemanticAxiom(index),
+                cached_proof: Arc::new(OnceLock::new()),
+                axiom: Some(index),
+            });
+        }
+        Self::finish(context, facts, assumption_count, Vec::new(), values, None)
+    }
+
+    fn finish(
+        context: &PropositionContext,
+        mut facts: Vec<Fact<'source>>,
+        assumption_count: usize,
+        mut conjuncts: Vec<usize>,
+        values: &dyn ProofValues,
+        mut branch: Option<&mut BranchPreparation<'_>>,
+    ) -> Self {
+        // Discharge implications whose premises are already directly known
+        // (such as case-guarded postconditions after a sum dispatch) so their
+        // conclusions flatten into equations, bounds, and order premises.
+        let mut pending_implications: Vec<usize> = facts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, fact)| {
+                matches!(fact.proposition(), Proposition::Implication { .. }).then_some(index)
+            })
+            .collect();
+        if !pending_implications.is_empty() {
+            use std::hash::BuildHasher;
+            let hash_builder = arena::BuildIndexHasher;
+            let mut fact_hashes: std::collections::HashMap<u64, usize, arena::BuildIndexHasher> =
+                std::collections::HashMap::with_capacity_and_hasher(
+                    facts.len(),
+                    arena::BuildIndexHasher,
+                );
+            for (index, fact) in facts.iter().enumerate() {
+                fact_hashes
+                    .entry(hash_builder.hash_one(fact.proposition()))
+                    .or_insert(index);
+            }
+            let mut next_pending = Vec::new();
+            loop {
+                let mut added = false;
+                let mut new_implications = Vec::new();
+                next_pending.clear();
+                for &implication in &pending_implications {
+                    let Proposition::Implication {
+                        premise,
+                        conclusion,
+                    } = facts[implication].proposition()
+                    else {
+                        continue;
+                    };
+                    let premise_hash = hash_builder.hash_one(premise.as_ref());
+                    let premise_index = match fact_hashes.get(&premise_hash).copied() {
+                        Some(index) if facts[index].proposition() == premise.as_ref() => {
+                            Some(index)
+                        }
+                        Some(_) => facts
+                            .iter()
+                            .position(|candidate| candidate.proposition() == premise.as_ref()),
+                        None => None,
+                    };
+                    let conclusion = conclusion.as_ref().clone();
+                    let premise_index = match premise_index {
+                        Some(index) => index,
+                        // A clause that calls a helper machine arrives as
+                        // `argument == argument => result`, so that formation
+                        // visits each argument. That premise holds by
+                        // reflexivity; without it the result never becomes an
+                        // equation, and a fact about a field is lost as soon
+                        // as a second such clause relates it to a new value.
+                        None if holds_by_reflexivity(premise) => {
+                            let index = facts.len();
+                            fact_hashes.entry(premise_hash).or_insert(index);
+                            let proposition = Cow::Owned(premise.as_ref().clone());
+                            facts.push(Fact {
+                                proposition,
+                                origin: Origin::Reflexivity,
+                                cached_proof: Arc::new(OnceLock::new()),
+                                axiom: None,
+                            });
+                            index
+                        }
+                        None => {
+                            next_pending.push(implication);
+                            continue;
+                        }
+                    };
+                    let before = facts.len();
+                    flatten(
+                        &conclusion,
+                        |part| Cow::Owned(part.clone()),
+                        Origin::ImplicationElimination {
+                            implication,
+                            premise: premise_index,
+                        },
+                        None,
+                        &mut facts,
+                        &mut conjuncts,
+                    );
+                    for (index, fact) in facts.iter().enumerate().skip(before) {
+                        fact_hashes
+                            .entry(hash_builder.hash_one(fact.proposition()))
+                            .or_insert(index);
+                        if matches!(fact.proposition(), Proposition::Implication { .. }) {
+                            new_implications.push(index);
+                        }
+                    }
+                    added = true;
+                }
+                next_pending.extend(new_implications);
+                std::mem::swap(&mut pending_implications, &mut next_pending);
+                if !added || pending_implications.is_empty() {
+                    break;
+                }
+            }
+        }
+        let declared_count = facts.len();
+        // Only the exact integer subjects of an identity compare equal.
+        // Keep the original fact so reconstructing this arithmetic premise
+        // must cite the scoped identity proof.
+        for index in 0..declared_count {
+            if let Proposition::DeclarationIdentity(identity) = facts[index].proposition()
+                && let Some((_, left, right)) = identity.integer_subjects()
+            {
+                let equality = Proposition::Equal(left.clone(), right.clone());
+                facts.push(Fact {
+                    proposition: Cow::Owned(equality),
+                    origin: Origin::TypedIntegerIdentity { premise: index },
+                    cached_proof: Arc::new(OnceLock::new()),
+                    axiom: None,
+                });
+            }
+        }
+        // A supplied equality can name the application on either side.
+        // Orient its proved symmetry for substitution; operation equations
+        // keep their original read-to-application direction.
+        for index in 0..facts.len() {
+            let fact = &facts[index];
+            let Proposition::Equal(left, right @ ScalarTerm::Application { .. }) =
+                fact.proposition()
+            else {
+                continue;
+            };
+            if fact.axiom.is_some() || matches!(left, ScalarTerm::Application { .. }) {
+                continue;
+            }
+            facts.push(Fact {
+                cached_proof: Arc::new(OnceLock::new()),
+                proposition: Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
+                origin: Origin::EqualitySymmetry { premise: index },
+                axiom: None,
+            });
+        }
+        let mut deferred_storage_aliases = Vec::new();
+        let equations: Vec<_> = facts
+            .iter()
+            .enumerate()
+            .filter(|(index, fact)| match fact.proposition() {
+                Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition) => {
+                    match definition {
+                        ScalarTerm::Boolean(_) => fact.axiom.is_some(),
+                        semantic_vocabulary::scalar_integer_literal!()
+                        | ScalarTerm::IeeeFloatLiteral(_) => true,
+                        // An exact scalar copy retains its carrier and value,
+                        // including float bits. This is stored-value equality,
+                        // not an IEEE comparison or a numeric conversion. The
+                        // checked equation already names the immutable read;
+                        // join scope is checked against the owning root.
+                        ScalarTerm::Value { id: right, .. } => {
+                            let ScalarTerm::Value { id: left, .. } = subject else {
+                                unreachable!("equation subject matched ScalarTerm::Value");
+                            };
+                            if fact.axiom.is_none()
+                                && left != right
+                                && values.is_storage_content(*left)
+                                && !values.is_storage_content(*right)
+                            {
+                                deferred_storage_aliases.push(*index);
+                                false
+                            } else {
+                                true
+                            }
+                        }
+                        // Exact operation definitions retain their selected
+                        // integer meaning. A compound scalar equality learned
+                        // from an arrival remains a proof premise for bounds.
+                        _ => {
+                            subject.scalar_type() == ScalarType::Boolean
+                                || (fact.axiom.is_some()
+                                    && matches!(subject.scalar_type(), ScalarType::Integer(_)))
+                        }
+                    }
+                }
+                _ => false,
+            })
+            .map(|(index, _)| index)
+            .collect();
+        // An application's equation is selected only after the value
+        // definitions are known, so it cannot close a cycle through them.
+        let application_equations: Vec<_> = facts
+            .iter()
+            .enumerate()
+            .filter(|(_, fact)| {
+                matches!(
+                    fact.proposition(),
+                    Proposition::Equal(subject @ ScalarTerm::Application { .. }, definition)
+                        if subject != definition
+                )
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let mut result = Self {
+            #[cfg(test)]
+            normalization_checks: 0,
+            facts,
+            equations,
+            definitions: ValueRows::default(),
+            arrival_equations: Vec::new(),
+            arrival_definitions: ValueRows::default(),
+        };
+        // Rows for the values these facts name; every other value of the
+        // namespace reads as undefined (`ValueRows`). A branch reuses its
+        // parent's Arc-backed family directly (any newly introduced value falls
+        // through to `ValueRows::overflow`).
+        let mut defined = branch
+            .as_deref()
+            .and_then(BranchPreparation::parent_family)
+            .cloned()
+            .unwrap_or_else(|| {
+                ValueFamily::of(values, result.facts.iter().map(|fact| fact.proposition()))
+            })
+            .rows(None::<usize>);
+        for (index, &fact) in result.equations.iter().enumerate() {
+            let fact = &result.facts[fact];
+            let Proposition::Equal(ScalarTerm::Value { id, .. }, rhs) = fact.proposition() else {
+                continue;
+            };
+            let Some(&existing) = defined.get(*id) else {
+                continue;
+            };
+            let should_set = match existing {
+                Some(previous) => {
+                    let previous = &result.facts[result.equations[previous]];
+                    fact.axiom.is_some()
+                        && previous.axiom.is_none()
+                        && fact.proposition() != previous.proposition()
+                }
+                None => true,
+            };
+            // Symmetric or mutual value equalities (e.g. `a == b` from a loop
+            // entry and `b == a` from a later join) would cycle `defined` and
+            // make `check_value_equality_substitution` reject every fact that
+            // mentions `a` or `b`. Keep `defined` acyclic; the skipped equality
+            // remains in `facts` and both values still normalize to the same root.
+            if should_set
+                && !would_create_cycle(&result.facts, &result.equations, &defined, *id, rhs)
+                && let Some(definition) = defined.get_mut(*id)
+            {
+                *definition = Some(index);
+            }
+        }
+        for index in 0..result.facts.len() {
+            let _ = result.add_literal(index, &mut defined);
+        }
+        // Keep exact stored contents as the root when a join or contract
+        // equates a storage snapshot to an undefined scalar value, while still
+        // unfolding the snapshot when the scalar value has its own definition.
+        for index in deferred_storage_aliases {
+            let Proposition::Equal(
+                left @ ScalarTerm::Value { id: left_id, .. },
+                right @ ScalarTerm::Value { id: right_id, .. },
+            ) = result.facts[index].proposition()
+            else {
+                continue;
+            };
+            let left = left.clone();
+            let right = right.clone();
+            let left_id = *left_id;
+            let right_id = *right_id;
+            if defined.get(right_id) == Some(&None)
+                && !would_create_cycle(&result.facts, &result.equations, &defined, right_id, &left)
+            {
+                let symmetric = result.facts.len();
+                result.facts.push(Fact {
+                    cached_proof: Arc::new(OnceLock::new()),
+                    proposition: Cow::Owned(Proposition::Equal(right, left)),
+                    origin: Origin::EqualitySymmetry { premise: index },
+                    axiom: None,
+                });
+                let equation = result.equations.len();
+                result.equations.push(symmetric);
+                if let Some(slot) = defined.get_mut(right_id) {
+                    *slot = Some(equation);
+                }
+            } else if defined.get(left_id) == Some(&None)
+                && !would_create_cycle(&result.facts, &result.equations, &defined, left_id, &right)
+            {
+                let equation = result.equations.len();
+                result.equations.push(index);
+                if let Some(slot) = defined.get_mut(left_id) {
+                    *slot = Some(equation);
+                }
+            }
+        }
+        // A supplied `v == application` is oriented `application == v` for
+        // substitution. When `v` already unfolds to that application, as a
+        // read the operation itself defines does, the pair would substitute
+        // into each other and no fact naming either could be transported.
+        let mut selected_applications: Vec<(DefinitionSubject, usize)> = Vec::new();
+        for index in application_equations {
+            let Proposition::Equal(subject, definition) = result.facts[index].proposition() else {
+                continue;
+            };
+            let Some(subject) = DefinitionSubject::of(subject) else {
+                continue;
+            };
+            if selected_applications
+                .iter()
+                .all(|(selected, _)| *selected != subject)
+            {
+                if application_would_create_cycle(
+                    &result.facts,
+                    &result.equations,
+                    &defined,
+                    &selected_applications,
+                    subject,
+                    definition,
+                ) {
+                    continue;
+                }
+                selected_applications.push((subject, index));
+            }
+            result.equations.push(index);
+        }
+        result.integer_equalities(0, &defined);
+        if let Some(scope) = branch.as_deref_mut() {
+            scope.begin(assumption_count, declared_count);
+            scope.inherit_declared_proofs(&mut result.facts[..declared_count]);
+        }
+        result.normalize(context, &mut defined, &mut conjuncts, values, branch);
+        result.arrival_definitions(&defined);
+        result.definitions = defined;
+        result
+    }
+
+    /// Prepare `arrival_equations`: a checked premise `v == t`, `t` compound
+    /// and not naming `v`, for an integer `v` with no definition. Each value
+    /// keeps at most one definition, so transport through them terminates
+    /// as it does through `equations`.
+    fn arrival_definitions(&mut self, defined: &ValueRows<Option<usize>>) {
+        let mut extended: Option<ValueRows<Option<usize>>> = None;
+        for (index, fact) in self.facts.iter().enumerate() {
+            let Proposition::Equal(
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(_),
+                },
+                definition,
+            ) = fact.proposition()
+            else {
+                continue;
+            };
+            if fact.axiom.is_some()
+                || matches!(
+                    definition,
+                    ScalarTerm::Value { .. }
+                        | semantic_vocabulary::scalar_integer_literal!()
+                        | ScalarTerm::Boolean(_)
+                )
+                || defined.get(*id) != Some(&None)
+            {
+                continue;
+            }
+            let (current_equations, current_defined) = match &extended {
+                Some(table) => (self.arrival_equations.as_slice(), table),
+                None => (self.equations.as_slice(), defined),
+            };
+            if would_create_cycle(
+                &self.facts,
+                current_equations,
+                current_defined,
+                *id,
+                definition,
+            ) {
+                continue;
+            }
+            let table = extended.get_or_insert_with(|| {
+                self.arrival_equations.clone_from(&self.equations);
+                defined.clone()
+            });
+            if let Some(slot) = table.get_mut(*id)
+                && slot.is_none()
+            {
+                *slot = Some(self.arrival_equations.len());
+                self.arrival_equations.push(index);
+            }
+        }
+        if let Some(table) = extended {
+            self.arrival_definitions = table;
+        }
+    }
+}
+
+/// Returns true when assigning `subject -> definition` in `defined` would form
+/// a directed cycle through existing definitions.
+fn would_create_cycle(
+    facts: &[Fact<'_>],
+    equations: &[usize],
+    defined: &ValueRows<Option<usize>>,
+    subject: ValueId,
+    definition: &ScalarTerm,
+) -> bool {
+    let mut pending = Vec::new();
+    let mut visited = Vec::new();
+    definition.visit_value_ids(|value| {
+        pending.push(value);
+        true
+    });
+    while let Some(value) = pending.pop() {
+        if value == subject {
+            return true;
+        }
+        if visited.contains(&value) {
+            continue;
+        }
+        visited.push(value);
+        if let Some(Some(eq_index)) = defined.get(value)
+            && let Proposition::Equal(_, rhs) = facts[equations[*eq_index]].proposition()
+        {
+            rhs.visit_value_ids(|next| {
+                pending.push(next);
+                true
+            });
+        }
+    }
+    false
+}
+
+/// Returns true when substituting `subject -> definition` would lead back to
+/// `subject` through the value definitions and the application equations
+/// already selected.
+fn application_would_create_cycle(
+    facts: &[Fact<'_>],
+    equations: &[usize],
+    defined: &ValueRows<Option<usize>>,
+    selected: &[(DefinitionSubject, usize)],
+    subject: DefinitionSubject,
+    definition: &ScalarTerm,
+) -> bool {
+    let mut pending = Vec::new();
+    let mut visited = Vec::new();
+    definition.visit_terms(|term| pending.extend(DefinitionSubject::of(term)));
+    while let Some(next) = pending.pop() {
+        if next == subject {
+            return true;
+        }
+        if visited.contains(&next) {
+            continue;
+        }
+        visited.push(next);
+        let fact = match next {
+            DefinitionSubject::Value(value) => defined
+                .get(value)
+                .copied()
+                .flatten()
+                .map(|equation| equations[equation]),
+            DefinitionSubject::Application(..) => selected
+                .iter()
+                .find(|(application, _)| *application == next)
+                .map(|(_, fact)| *fact),
+        };
+        if let Some(fact) = fact
+            && let Proposition::Equal(_, rhs) = facts[fact].proposition()
+        {
+            rhs.visit_terms(|term| pending.extend(DefinitionSubject::of(term)));
+        }
+    }
+    false
+}
+
+impl<'source> Known<'source> {
+    /// Selected definitions already supply their equality through transport.
+    /// Only other integer facts need an embedding view, including guarantees
+    /// nested inside a conjunction or retained as an axiom. Definition lookup
+    /// uses the prepared value index, not a scan or a proof-tree classification.
+    fn integer_equalities(&mut self, first: usize, defined: &ValueRows<Option<usize>>) {
+        let end = self.facts.len();
+        for index in first..end {
+            let fact = &self.facts[index];
+            if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = fact.proposition()
+                && let Some(Some(definition)) = defined.get(*id)
+                && self.facts[self.equations[*definition]].proposition() == fact.proposition()
+            {
+                continue;
+            }
+            if let Some(proposition) = integer_equality(fact.proposition()) {
+                self.facts.push(Fact {
+                    cached_proof: Arc::new(OnceLock::new()),
+                    proposition: Cow::Owned(proposition),
+                    origin: Origin::IntegerEquality { premise: index },
+                    axiom: None,
+                });
+            }
+        }
+    }
+
+    fn add_literal(
+        &mut self,
+        index: usize,
+        defined: &mut ValueRows<Option<usize>>,
+    ) -> Option<ValueId> {
+        let fact = &self.facts[index];
+        if !is_branch_fact(fact.proposition()) {
+            return None;
+        }
+        let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = fact.proposition() else {
+            return None;
+        };
+        let definition = defined.get_mut(*id)?;
+        if definition.is_some() {
+            return None;
+        }
+        *definition = Some(self.equations.len());
+        self.equations.push(index);
+        Some(*id)
+    }
+
+    /// Connect the remaining operands of a transported integer equality.
+    /// They have no definitions left to unfold. Keep exact stored contents
+    /// as the root when a copied or returned value is equal to them.
+    fn add_integer_alias(
+        &mut self,
+        index: usize,
+        defined: &mut ValueRows<Option<usize>>,
+        values: &dyn ProofValues,
+    ) -> Option<ValueId> {
+        let Proposition::Equal(
+            left @ ScalarTerm::Value {
+                id: left_id,
+                scalar_type: ScalarType::Integer(_),
+            },
+            right @ ScalarTerm::Value {
+                id: right_id,
+                scalar_type: ScalarType::Integer(_),
+            },
+        ) = self.facts[index].proposition()
+        else {
+            return None;
+        };
+        if left_id == right_id
+            || defined.get(*left_id) != Some(&None)
+            || defined.get(*right_id) != Some(&None)
+        {
+            return None;
+        }
+        let order = |id| (!values.is_storage_content(id), id);
+        let (id, fact) = if order(*right_id) < order(*left_id) {
+            (*left_id, index)
+        } else {
+            let id = *right_id;
+            let fact = self.facts.len();
+            self.facts.push(Fact {
+                cached_proof: Arc::new(OnceLock::new()),
+                proposition: Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
+                origin: Origin::EqualitySymmetry { premise: index },
+                axiom: None,
+            });
+            (id, fact)
+        };
+        *defined.get_mut(id)? = Some(self.equations.len());
+        self.equations.push(fact);
+        Some(id)
+    }
+
+    /// Use the proof kernel's expansion budget for a shared computation
+    /// graph. If it cannot be expanded, keep the original checked value.
+    pub(crate) fn expand_value(
+        &self,
+        context: &PropositionContext,
+        value: ValueId,
+        scalar_type: ScalarType,
+        transport: &mut TransportInputs,
+    ) -> ScalarTerm {
+        let actual = ScalarTerm::value(value, scalar_type);
+        if self.definitions.get(value).is_none_or(Option::is_none) {
+            return actual;
+        }
+        let identity = Proposition::Equal(actual.clone(), actual.clone());
+        Self::transport_inputs(
+            &self.facts,
+            &self.equations,
+            &identity,
+            &self.definitions,
+            transport,
+        );
+        match check_value_equality_substitution(
+            context,
+            &identity,
+            transport
+                .selected
+                .iter()
+                .map(|&index| self.facts[self.equations[index]].proposition()),
+        ) {
+            Ok(mut substituted) => {
+                if let Proposition::Equal(definition, _) = &mut substituted {
+                    std::mem::replace(definition, ScalarTerm::Boolean(false))
+                } else {
+                    actual
+                }
+            }
+            _ => actual,
+        }
+    }
+
+    /// Compare a read and the contents it denotes at this program point.
+    pub(crate) fn same_denotation(
+        &self,
+        context: &PropositionContext,
+        left: ScalarTerm,
+        right: ScalarTerm,
+        transport: &mut TransportInputs,
+    ) -> bool {
+        if left == right {
+            return true;
+        }
+        let equality = Proposition::Equal(left, right);
+        Self::transport_inputs(
+            &self.facts,
+            &self.equations,
+            &equality,
+            &self.definitions,
+            transport,
+        );
+        match check_value_equality_denotation(
+            context,
+            &equality,
+            transport
+                .selected
+                .iter()
+                .map(|&index| self.facts[self.equations[index]].proposition()),
+        ) {
+            Ok(ref prop) => match prop {
+                Proposition::Equal(left, right) => left == right,
+                Proposition::Truth => true,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Cite the first definition of each value or application the predicate
+    /// actually uses, following definitions transitively. Including every earlier derived
+    /// equality would duplicate unrelated proof trees at every new step.
+    pub(crate) fn transport_inputs(
+        facts: &[Fact],
+        equations: &[usize],
+        proposition: &Proposition,
+        defined: &ValueRows<Option<usize>>,
+        scratch: &mut TransportInputs,
+    ) {
+        let TransportInputs {
+            used,
+            selected: inputs,
+            matched,
+            pending,
+            applications,
+            indexed_equations,
+        } = scratch;
+        // Applications are immutable values with module-owned identities.
+        // Index their checked equations once, including the carrier so a
+        // different typed occurrence cannot borrow the same substitution.
+        // Arrival equations extend the ordinary list. Reusing this lookup
+        // for its shorter prefix must not expose an appended equation.
+        let first_application = applications.len();
+        for index in *indexed_equations..equations.len() {
+            if let Proposition::Equal(
+                ScalarTerm::Application {
+                    application,
+                    scalar_type,
+                },
+                _,
+            ) = facts[equations[index]].proposition()
+            {
+                applications.push((*application, *scalar_type, index));
+            }
+        }
+        *indexed_equations = (*indexed_equations).max(equations.len());
+        if applications.len() != first_application {
+            applications.sort_unstable();
+            applications.dedup_by(|later, earlier| (later.0, later.1) == (earlier.0, earlier.1));
+        }
+        // Reset only the preceding traversal's selected definitions. New
+        // equations append, so the invocation-owned marks only grow.
+        for index in inputs.drain(..) {
+            used[index] = false;
+        }
+        used.resize(equations.len(), false);
+        proposition.visit_scalar_terms(|term| pending.extend(DefinitionSubject::of(term)));
+        while let Some(subject) = pending.pop() {
+            let index = match subject {
+                DefinitionSubject::Value(value) => defined.get(value).copied().flatten(),
+                DefinitionSubject::Application(application, scalar_type) => applications
+                    .binary_search_by_key(&(application, scalar_type), |row| (row.0, row.1))
+                    .ok()
+                    .map(|position| applications[position].2)
+                    .filter(|index| *index < equations.len()),
+            };
+            let Some(index) = index else { continue };
+            if std::mem::replace(&mut used[index], true) {
+                continue;
+            }
+            inputs.push(index);
+            if let Proposition::Equal(_, definition) = facts[equations[index]].proposition() {
+                definition.visit_terms(|term| pending.extend(DefinitionSubject::of(term)));
+            }
+        }
+        inputs.sort_unstable();
+        *matched = !inputs.is_empty();
+        // The transport rule requires an equality even for a closed premise.
+        // Its first original equality suffices; it supplies no new fact.
+        if inputs.is_empty() && !equations.is_empty() {
+            used[0] = true;
+            inputs.push(0);
+        }
+    }
+
+    fn normalize(
+        &mut self,
+        context: &PropositionContext,
+        defined: &mut ValueRows<Option<usize>>,
+        conjuncts: &mut Vec<usize>,
+        values: &dyn ProofValues,
+        mut branch: Option<&mut BranchPreparation<'_>>,
+    ) {
+        if self.equations.is_empty() {
+            return;
+        }
+        // Work items remain original premises. Derived facts retain evidence
+        // but do not start a second traversal of the same predicate.
+        let mut queued: Vec<_> = self.facts.iter().map(|fact| fact.axiom.is_none()).collect();
+        let mut pending: VecDeque<_> = queued
+            .iter()
+            .enumerate()
+            .filter_map(|(index, queued)| queued.then_some(index))
+            .collect();
+        let mut users = defined.like(Vec::new());
+        let mut transport = TransportInputs::new(self.equations.len());
+        while let Some(index) = pending.pop_front() {
+            queued[index] = false;
+            let fact = &self.facts[index];
+            Self::transport_inputs(
+                &self.facts,
+                &self.equations,
+                fact.proposition(),
+                defined,
+                &mut transport,
+            );
+            let inherited = branch.as_ref().and_then(|scope| {
+                scope.inherited(index, &self.facts, &self.equations, &transport.selected)
+            });
+            if inherited.is_none()
+                && !transport.matched
+                && !needs_closed_normalization(fact.proposition())
+            {
+                fact.proposition().visit_value_ids(|id| {
+                    if defined.get(id) == Some(&None)
+                        && let Some(users) = users.get_mut(id)
+                        && users.last() != Some(&index)
+                    {
+                        users.push(index);
+                    }
+                });
+                if let Some(scope) = branch.as_deref_mut() {
+                    scope.record(index, index, &self.equations, &transport.selected);
+                }
+                continue;
+            }
+            let (transported, shared_parent) = match inherited {
+                Some(normalization::Inherited::Unchanged) => {
+                    fact.proposition().visit_value_ids(|id| {
+                        if defined.get(id) == Some(&None)
+                            && let Some(users) = users.get_mut(id)
+                            && users.last() != Some(&index)
+                        {
+                            users.push(index);
+                        }
+                    });
+                    if let Some(scope) = branch.as_deref_mut() {
+                        scope.record(index, index, &self.equations, &transport.selected);
+                    }
+                    continue;
+                }
+                Some(normalization::Inherited::Derived {
+                    proposition,
+                    shared_parent,
+                }) => (Cow::Borrowed(proposition), shared_parent),
+                None => {
+                    #[cfg(test)]
+                    {
+                        self.normalization_checks += 1;
+                    }
+                    let Ok(result) = check_value_equality_denotation(
+                        context,
+                        fact.proposition(),
+                        transport
+                            .selected
+                            .iter()
+                            .map(|&i| self.facts[self.equations[i]].proposition()),
+                    ) else {
+                        continue;
+                    };
+                    (Cow::Owned(result), None)
+                }
+            };
+            // Unfolding has already exposed the dependencies on undefined
+            // values, including those hidden behind operation-result values.
+            transported.visit_value_ids(|id| {
+                if defined.get(id) == Some(&None)
+                    && let Some(users) = users.get_mut(id)
+                    && users.last() != Some(&index)
+                {
+                    users.push(index);
+                }
+            });
+            if transported.as_ref() == fact.proposition() {
+                if let Some(scope) = branch.as_deref_mut() {
+                    scope.record(index, index, &self.equations, &transport.selected);
+                }
+                continue;
+            }
+            // Capture only the equations available before this derivation.
+            // Adding its consequence below cannot make it its own premise.
+            let origin = Origin::Transport {
+                premise: index,
+                equalities: transport
+                    .selected
+                    .iter()
+                    .map(|&index| self.equations[index])
+                    .collect(),
+            };
+            let first = self.facts.len();
+            let result = flatten(
+                &transported,
+                |derived| Cow::Owned(derived.clone()),
+                origin,
+                None,
+                &mut self.facts,
+                conjuncts,
+            );
+            if let Some((parent_facts, parent_result)) = shared_parent {
+                let count = result + 1 - first;
+                if parent_result + 1 >= count {
+                    let parent_first = parent_result + 1 - count;
+                    for offset in 0..count {
+                        let parent_fact = &parent_facts[parent_first + offset];
+                        let child_fact = &mut self.facts[first + offset];
+                        if child_fact.proposition() == parent_fact.proposition() {
+                            child_fact.share_cache_with(parent_fact);
+                        }
+                    }
+                }
+            }
+            if let Some(scope) = branch.as_deref_mut() {
+                scope.record(index, result, &self.equations, &transport.selected);
+            }
+            self.integer_equalities(first, defined);
+            for derived in first..self.facts.len() {
+                if let Some(value) = self
+                    .add_literal(derived, defined)
+                    .or_else(|| self.add_integer_alias(derived, defined, values))
+                    && let Some(users) = users.get_mut(value)
+                {
+                    for user in users.drain(..) {
+                        if !std::mem::replace(&mut queued[user], true) {
+                            pending.push_back(user);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -16,6 +16,7 @@ public data Settings {
 }
 public machine settings(configuration: @mutable Settings) -> bool reaches |process_authority|::StandardInput
 invokes |console|::Console
+terminates?
 blocks?
 crashes? Trap
 {

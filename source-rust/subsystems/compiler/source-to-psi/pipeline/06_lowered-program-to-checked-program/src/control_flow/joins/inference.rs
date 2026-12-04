@@ -17,9 +17,8 @@ use crate::arrivals::{self, block};
 use crate::graph::Graph;
 use crate::{push_knowledge, refusal};
 
-/// The declared and inferred predicates available at block entries. Both
-/// ordinary discharge and private-input inference prepare the same rows;
-/// `check` verifies their arrivals before downstream obligations use them.
+/// Prepares declared and inferred block-entry predicates for both normal checking
+/// and private-input inference; `check` verifies every arrival before downstream use.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare<'a>(
     plan: &JoinPlan,
@@ -80,10 +79,8 @@ pub(super) fn prepare<'a>(
     Ok(declared)
 }
 
-/// Records an inferred scalar join predicate as `BlockInvariant` knowledge
-/// at its entry. `check` must run before any other obligation reads it. A
-/// declared predicate keeps its own scope and gains incoming facts expressed
-/// in that scope.
+/// Records inferred scalar join predicates as `BlockInvariant` knowledge at block
+/// entries. `check` verifies arrivals first; declared predicates keep their scope.
 #[allow(clippy::too_many_arguments)]
 fn infer<'a>(
     plan: &JoinPlan,
@@ -115,9 +112,8 @@ fn infer<'a>(
                 == Some(&Proposition::Truth)
         });
         let dominating_facts = (declared.is_none() || !candidate.cyclic).then_some(graph);
-        // A qualification edge (declaring Truth) with a single forward arrival
-        // binds its supplied values even inside a larger loop, without
-        // republishing dominating facts across declared loop states.
+        // Single-arrival qualification edges (declaring Truth) still bind supplied values
+        // inside outer loops without copying dominating facts across declared loop states.
         let binding_scope = dominating_facts
             .or_else(|| (declared_is_truth && candidate.edges.len() == 1).then_some(graph));
         let skip = candidate.skip;
@@ -127,6 +123,20 @@ fn infer<'a>(
                 .iter()
                 .any(|parameter| matches!(parameter.scalar_type, ScalarType::Integer(_)));
         let incoming = &plan.incoming[candidate.edges.clone()];
+        // Top-of-join reads whose place differs across arrivals have no equation of their own;
+        // each arrival binds what the read sees, just like a block parameter.
+        let mut entry_reads = Vec::new();
+        if !skip && !candidate.cyclic && incoming.len() >= 2 {
+            for read in storage.entry_reads(join)? {
+                if storage
+                    .read_equation(references, tables, &join.operations[read.position])?
+                    .is_none()
+                {
+                    entry_reads.push(read);
+                }
+            }
+        }
+        let entry_read_values: Vec<ValueId> = entry_reads.iter().map(|read| read.value).collect();
         if !skip && !incoming.is_empty() && dom_index.is_none() {
             dom_index = Some(DominanceRowIndex::new(graph, tables)?);
         }
@@ -225,11 +235,10 @@ fn infer<'a>(
             let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
                 .expect("the prepared arrival belongs to this body");
             let at_edge = ProgramPoint::Edge(edge);
-            // A later backedge or dispatch arm discards the whole predicate.
-            // Keep validating the preceding snapshot arrivals even in that case,
-            // without spending work building a disjunct that will be discarded.
+            // Even when a later backedge or dispatch drops the predicate, still validate
+            // snapshot arrivals without building unused disjuncts.
             let mut snapshot_bindings = Vec::new();
-            if !snapshots.is_empty() {
+            if !snapshots.is_empty() || !entry_reads.is_empty() {
                 let concerns = Construct::Edge(edge);
                 let (target, _, structural) = storage.arrival(edge, concerns)?;
                 if target != join.id || arguments.len() != join.parameters.len() {
@@ -265,6 +274,19 @@ fn infer<'a>(
                         Err(crate::Unbound::Refused(refused)) => return Err(refused),
                     }
                 }
+                // Edge cleanup can write after the edge point, invalidating entry-read bindings.
+                if !storage.edge_cleanup_writes(edge) {
+                    for read in &entry_reads {
+                        match inputs.entry_read(read) {
+                            Ok(actual) => snapshot_bindings.push(Proposition::Equal(
+                                ScalarTerm::value(read.value, read.scalar_type),
+                                actual,
+                            )),
+                            Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
+                            Err(crate::Unbound::Refused(refused)) => return Err(refused),
+                        }
+                    }
+                }
             }
             if skip {
                 continue;
@@ -294,6 +316,7 @@ fn infer<'a>(
                 binding_scope,
                 arguments,
                 snapshot_bindings,
+                &entry_read_values,
                 bounds,
             )?);
         }
@@ -306,8 +329,7 @@ fn infer<'a>(
             };
             candidate
         } else {
-            // Qualifications are conclusions at the destination. The arrival
-            // obligation checks them on their actual incoming values.
+            // Append byte predicates as destination conclusions checked on each arrival.
             connective(
                 std::iter::once(joined_predicate(disjuncts))
                     .chain(byte_predicates)
@@ -361,11 +383,9 @@ fn infer<'a>(
     Ok(())
 }
 
-/// Keep only the part of an inferred join predicate that fits within the proof
-/// kernel's predicate evaluation budget alongside any authored `base`
-/// invariant. Nobody authored the inferred conjuncts, so omitting an oversized
-/// disjunction only weakens the inferred invariant; `base` itself is never
-/// altered.
+/// Trims an inferred join predicate to fit the kernel's evaluation budget alongside
+/// any written `base` invariant. Dropping oversized inferred parts only weakens it;
+/// `base` is never changed.
 pub(crate) fn fit_inferred_predicate(
     base: Option<&Proposition>,
     inferred: Proposition,
@@ -375,7 +395,7 @@ pub(crate) fn fit_inferred_predicate(
     }
     let within_budget = |candidate: &Proposition| match base {
         Some(declared) => {
-            // Mirror `connective(vec![previous, fitted], true)` in flattened form.
+            // Match `connective(vec![previous, fitted], true)` in flattened form.
             let combined = connective(vec![declared.clone(), candidate.clone()], true);
             proof_admission::check_predicate_evaluation_size(std::iter::once(&combined)).is_ok()
         }
@@ -404,8 +424,7 @@ pub(crate) fn fit_inferred_predicate(
             _ => common.push(part),
         }
     }
-    // Budget check for a slice of conjuncts plus two sentinel nodes to account
-    // for the outer `Conjunction` wrapper(s).
+    // Include two sentinel nodes for the outer `Conjunction` wrapper(s).
     let slack = [Proposition::Truth, Proposition::Truth];
     let slice_fits = |items: &[Proposition]| {
         proof_admission::check_predicate_evaluation_size(
@@ -413,8 +432,7 @@ pub(crate) fn fit_inferred_predicate(
         )
         .is_ok()
     };
-    // Common non-disjunction facts are shared by every arrival; test them
-    // together first so an oversized disjunction is dropped in one pass.
+    // Test shared non-disjunction facts together first so oversized disjunctions drop cleanly.
     let mut kept = if !common.is_empty() && slice_fits(&common) {
         common
     } else {
@@ -433,7 +451,7 @@ pub(crate) fn fit_inferred_predicate(
             kept.pop();
         }
     }
-    // Verify exact final shape (including depth after wrapping in `Conjunction`).
+    // Verify exact final size and depth after wrapping in `Conjunction`.
     while !kept.is_empty() {
         let candidate = connective(kept.clone(), true);
         if within_budget(&candidate) {
@@ -444,9 +462,7 @@ pub(crate) fn fit_inferred_predicate(
     Proposition::Truth
 }
 
-/// A tail call can change each input while preserving the expression on the
-/// input side of a return guarantee. Propose that equality on the recursive
-/// head. Its initial binding and every recursive arrival must prove it.
+/// Proposes loop-head invariants preserved across tail calls (verified on entry and backedges).
 fn recurrence_input_invariant(
     machine: &TerminalMachine,
     head: &terminal_psi::Block,
@@ -462,17 +478,17 @@ fn recurrence_input_invariant(
         return None;
     }
     let mut candidates = Vec::new();
-    // A loop-invariant scalar parameter (entry passes machine formal `m`, every
-    // other incoming edge forwards the head parameter `p` unchanged) preserves
-    // `p == m`, allowing `ensures` clauses that reference `m` to discharge at
-    // loop exits. Every arrival still proves the equality via the kernel.
+    // A loop-invariant scalar parameter (entry passes `m`, backedges pass `p` or `m`)
+    // preserves `p == m` for loop-exit `ensures` and const-generic extents.
     for (pos, (param, &entry_arg)) in head.parameters.iter().zip(arguments).enumerate() {
         let forwarded_everywhere = machine.blocks.iter().all(|block| match &block.terminator {
             terminal_psi::Terminator::Jump {
                 target: dst,
                 arguments: args,
                 ..
-            } if *dst == head.id && block.id != machine.entry => args.get(pos) == Some(&param.id),
+            } if *dst == head.id && block.id != machine.entry => {
+                args.get(pos) == Some(&param.id) || args.get(pos) == Some(&entry_arg)
+            }
             terminal_psi::Terminator::Conditional {
                 when_true,
                 when_false,
@@ -481,6 +497,7 @@ fn recurrence_input_invariant(
                 succ.target != head.id
                     || block.id == machine.entry
                     || succ.arguments.get(pos) == Some(&param.id)
+                    || succ.arguments.get(pos) == Some(&entry_arg)
             }),
             _ => true,
         });
@@ -492,7 +509,26 @@ fn recurrence_input_invariant(
         }
     }
     for clause in &machine.ensures {
-        let Proposition::Equal(left, right) = &clause.proposition else {
+        // Strip reflexive `a == a` call-argument premises before extracting candidate equalities.
+        let mut candidate = &clause.proposition;
+        while let Proposition::Implication {
+            premise,
+            conclusion,
+        } = candidate
+        {
+            let terms = match premise.as_ref() {
+                Proposition::Conjunction(terms) => terms.as_slice(),
+                term => std::slice::from_ref(term),
+            };
+            if !terms
+                .iter()
+                .all(|term| matches!(term, Proposition::Equal(a, b) if a == b))
+            {
+                break;
+            }
+            candidate = conclusion;
+        }
+        let Proposition::Equal(left, right) = candidate else {
             continue;
         };
         for side in [left, right] {
@@ -540,19 +576,10 @@ fn recurrence_input_invariant(
     (!candidates.is_empty()).then(|| connective(candidates, true))
 }
 
-/// The literal range of each integer argument an arrival passes, stated on
-/// the destination parameter it binds. The parameter's equation keeps the
-/// argument's definition, but a definition the integer rules bound only
-/// through its own result equations, such as `(x & 32) as u8 as u64`, says
-/// nothing once it is unfolded into a block assumption: an assumption is no
-/// operation axiom, so neither the mask's endpoint step nor the cast's bound
-/// transport can cite it. The arrival still has those axioms, so its range is
-/// found there, by the prover the arrival obligation itself is decided with,
-/// and crosses as an inclusive range conjunct ("Inclusive integer ranges are
-/// ordinary conjunction predicates in this same roster", control_flow.md).
-/// Every arrival proves it again with the rest of the predicate. A bound that
-/// is only the carrier's, or an arrival whose hypotheses cannot be read, adds
-/// nothing.
+/// Computes literal integer bounds for each incoming argument and states them on its
+/// join parameter. Unfolding expressions like `(x & 32) as u8 as u64` into block
+/// assumptions loses their operation axioms, so we derive inclusive bounds at the edge
+/// with the same prover (`control_flow.md`) and re-verify them on every arrival.
 #[allow(clippy::too_many_arguments)]
 fn argument_bounds(
     id: MachineId,
@@ -610,9 +637,8 @@ fn argument_bounds(
     bounds
 }
 
-/// The goal of `ArrivalInvariant { edge }`: its destination's predicate with
-/// each parameter replaced by the argument this edge passes. `Truth` when the
-/// destination has no predicate.
+/// Builds the `ArrivalInvariant { edge }` goal by substituting edge arguments into the
+/// destination predicate (or `Truth` if none).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn arrival_goal<'a>(
     lowered: &TerminalMachine,
@@ -689,15 +715,25 @@ pub(crate) fn arrival_goal<'a>(
         .map(|parameter| parameter.id)
         .zip(arguments.iter().copied())
         .collect();
-    let mut bindings = storage.at_join(
-        references,
-        tables,
-        &join.structural_parameters,
-        structural,
-        &renaming,
-        ProgramPoint::Edge(edge),
-        concerns,
-    )?;
+    // Bind any top-of-join read named in the predicate to its edge value unless cleanup writes it.
+    let mut entry_reads = Vec::new();
+    for read in storage.entry_reads(join)? {
+        if predicate.any_value_id(|value| value == read.value) {
+            entry_reads.push(read);
+        }
+    }
+    let observable = !storage.edge_cleanup_writes(edge);
+    let mut bindings = storage
+        .at_join(
+            references,
+            tables,
+            &join.structural_parameters,
+            structural,
+            &renaming,
+            ProgramPoint::Edge(edge),
+            concerns,
+        )?
+        .reading(&entry_reads, observable);
     let explain = |error: crate::Unbound| {
         let mut refused = error.refusal(id, concerns);
         refused.detail = format!(
@@ -717,15 +753,13 @@ pub(crate) fn arrival_goal<'a>(
         };
         crate::substitute_goal(&predicate, &mut with_erased).map_err(explain)?
     };
-    // The original contract remains an arrival goal after its header's
-    // storage observations have been stated over exact logical values.
+    // Keep the original declared invariant as an arrival goal alongside substituted facts.
     let original = invariants
         .iter()
         .find(|row| row.machine == id && row.header == target);
     if let Some(original) = original {
-        // The entry-to-head transfer can forward a whole requirement even
-        // when no scalar read names one of its fields. On any changed input,
-        // the ordinary binders must reestablish the contract at this edge.
+        // Entry-to-head edges can forward an unchanged `requires` directly; changed inputs
+        // must re-prove it through normal bindings.
         let forwarded = if erased_bindings.is_empty()
             && structural.iter().all(|actual| {
                 actual.path.is_empty()

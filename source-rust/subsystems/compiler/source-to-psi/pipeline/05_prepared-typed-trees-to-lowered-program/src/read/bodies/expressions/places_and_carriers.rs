@@ -240,9 +240,23 @@ impl<'t> Program<'t> {
         if access == Access::Borrow
             && (constant || Self::produces_borrow_temporary(self.node(id, target)?))
         {
-            // Each occurrence owns its evaluated value for the lifetime of the loan.
+            // Each occurrence owns its evaluated value for the lifetime of the loan,
+            // except non-constant expressions that already yield a borrowed view or a
+            // reference whose referent is expected.
             let source = SourceOrigin::of(self.typed.expression_table.source_span(target));
             let value = self.expression(id, slots, target, expected)?;
+            let already_borrowed = !constant
+                && match value.result {
+                    Some(actual) => {
+                        self.is_borrowed_view(actual)
+                            || (self.reference_referent(id, actual)?.is_some()
+                                && !expected.is_some_and(|want| self.same_type(Some(actual), want)))
+                    }
+                    None => false,
+                };
+            if already_borrowed {
+                return Ok(value);
+            }
             let scalar_home = value
                 .result
                 .and_then(ValueType::scalar)

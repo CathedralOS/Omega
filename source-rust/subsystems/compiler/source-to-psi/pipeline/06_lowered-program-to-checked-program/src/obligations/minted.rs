@@ -68,8 +68,8 @@ fn index(raw: u64) -> usize {
     usize::try_from(raw - 1).unwrap_or(usize::MAX)
 }
 
-/// Static value binders form a suffix of the authored parameter order. A
-/// structural binder occupies a place and contributes no scalar ValueId.
+/// Static value parameters form a suffix of the authored parameter list;
+/// structural parameters occupy places and have no scalar `ValueId`.
 fn first_static_scalar(machine: &TerminalMachine, value_binders: usize) -> Option<usize> {
     let authored = machine.parameter_order.len().checked_sub(value_binders)?;
     let static_scalars = machine.parameter_order[authored..]
@@ -79,8 +79,8 @@ fn first_static_scalar(machine: &TerminalMachine, value_binders: usize) -> Optio
     machine.parameters.len().checked_sub(static_scalars)
 }
 
-/// Inspect only the selected type family. Parameter extents nested below
-/// literal dimensions or reference fields still belong to the call equation.
+/// Checks whether `root` contains a parameter array extent, including extents
+/// nested inside literal dimensions or reference fields.
 fn contains_parameter_extent(
     module: &terminal_psi::TerminalModule,
     root: StructuralTypeId,
@@ -94,8 +94,8 @@ fn contains_parameter_extent(
             Err(position) => visited.insert(position, id),
         }
         let Some(declaration) = module.structural_type(id) else {
-            // An authenticated abstract referent exposes no storage shape or
-            // extent. A missing declaration without that authority refuses.
+            // An explicit abstract opaque referent has no storage shape or
+            // extent; any other missing declaration causes refusal.
             if module
                 .types
                 .structural_referents
@@ -130,9 +130,9 @@ fn contains_parameter_extent(
     false
 }
 
-/// Checks this question family's complete subjects before input or result
-/// inference can use the module. A question carries no positivity fact: its
-/// goal still goes through the ordinary prover and proof kernel.
+/// Verifies all integer-width and array-extent parameter checks before
+/// inference uses the module. Width goals still go through the prover and
+/// proof kernel.
 pub(crate) fn width_questions_are_minted(
     elaboration: &terminal_check_tables::program::Elaboration,
 ) -> Checked<()> {
@@ -182,8 +182,8 @@ pub(crate) fn width_questions_are_minted(
             ));
         }
     }
-    // A dependent structural input is checked under the scalar actuals at
-    // this exact call. Local type IDs alone cannot establish that equation.
+    // Check dependent structural inputs under the call's concrete scalar
+    // arguments; local type IDs alone cannot verify the extent equality.
     for caller in &elaboration.module.machines {
         for operation in caller.operations() {
             let Some(call) = operation.declared_invocation() else {
@@ -374,9 +374,8 @@ pub(crate) fn width_questions_are_minted(
         .map(|machine| machine.id)
         .collect::<Vec<_>>();
     owners.sort_unstable();
-    // No body outside the actual module may smuggle a question into tables.
-    // This visits only machines with this question family, without allocating
-    // a table up to the largest raw machine identity.
+    // Reject width checks attached to machines outside the module without
+    // allocating a table sized to the largest raw machine ID.
     for (machine, tables) in elaboration.tables.machines.iter() {
         if tables
             .obligations
@@ -395,7 +394,7 @@ pub(crate) fn width_questions_are_minted(
     Ok(())
 }
 
-/// Where each edge of a terminator goes, as the edge table must state it.
+/// Returns the successor edges and destinations a terminator must declare.
 fn successors(terminator: &Terminator) -> Vec<(EdgeId, Destination)> {
     match terminator {
         Terminator::Jump { edge, target, .. } => vec![(*edge, Destination::Block(*target))],
@@ -483,24 +482,23 @@ struct Minted<'a> {
     module: &'a terminal_psi::TerminalModule,
     lowered: &'a TerminalMachine,
     cleanup_catalog: &'a crate::owned_cleanup::Catalog<'a>,
-    /// `None` for an inference replay (`ClaimRows::Deferred`).
+    /// `None` during inference replay (`ClaimRows::Deferred`).
     claims: Option<&'a terminal_semantics::plain_affine::ClaimsPlan>,
     tables: &'a MachineTables,
-    /// Whether the lowered form has claimed each obligation row, by position.
+    /// Tracks which requirement rows the lowered form claimed, by index.
     obligations: Vec<bool>,
-    /// Whether the lowered form has claimed each collection contract row, by position.
+    /// Tracks which collection contract rows the lowered form claimed, by index.
     collection_contracts: Vec<bool>,
-    /// The exact invocation row and claim state, sorted by source site once.
+    /// Invocation rows and claim flags, sorted once by source site.
     invocations: Vec<(InvocationSite, InvocationId, bool)>,
-    /// Owed obligation kinds sorted by key, keeping the first row for duplicates.
+    /// Expected requirement kinds sorted by key, keeping the first row on duplicates.
     owed_index: Vec<(OwedKey, ObligationId)>,
     normal_guarantees: NormalGuarantees,
 }
 
 impl Minted<'_> {
-    /// A row the lowered form owes but does not name: found by its exact
-    /// kind, and claimed at `point`. A second row of the same kind stays
-    /// unclaimed and is refused with the rows nothing owes.
+    /// Finds and claims an unnamed requirement row by exact kind at `point`.
+    /// Duplicate rows remain unclaimed and are rejected later.
     fn owed(
         &mut self,
         kind: ObligationKind,
@@ -518,14 +516,13 @@ impl Minted<'_> {
         self.claim(obligation, kind, point)
     }
 
-    /// The root a place lies beneath, by its parent links.
+    /// Walks parent links to find the root place containing `place`.
     fn root_of(
         &self,
         place: terminal_check_tables::ExactPlaceId,
     ) -> Option<semantic_vocabulary::PlaceId> {
         let mut at = place;
-        // A parent is minted before its projections, so the chain is no
-        // longer than the table.
+        // Parents are created before projections, bounding the walk to table length.
         for _ in 0..=self.tables.places.len() {
             match self.tables.places.get(at)?.origin {
                 terminal_check_tables::bindings::PlaceOrigin::Root(root) => return Some(root),
@@ -546,8 +543,7 @@ impl Minted<'_> {
         )
     }
 
-    /// The row `obligation` must be exactly `kind`, created at `point`, and
-    /// owed by nothing else.
+    /// Verifies that `obligation` has `kind`, sits at `point`, and is claimed once.
     fn claim(
         &mut self,
         obligation: ObligationId,
@@ -556,7 +552,10 @@ impl Minted<'_> {
     ) -> Checked<()> {
         let concerns = Construct::Obligation(obligation);
         let row = self.tables.obligations.get(obligation).ok_or_else(|| {
-            self.foreign(concerns, "the lowered form owes an obligation with no row")
+            self.foreign(
+                concerns,
+                "internal compiler error: lowered program has a proof check with no table entry",
+            )
         })?;
         if row.kind != kind {
             return Err(self.foreign(
@@ -579,7 +578,7 @@ impl Minted<'_> {
                     RefusalReason::ForeignIdentity,
                     machine,
                     concerns,
-                    "the lowered form owes an obligation with no row",
+                    "internal compiler error: lowered program has a proof check with no table entry",
                 )
             })?;
         if std::mem::replace(claimed, true) {
@@ -588,11 +587,10 @@ impl Minted<'_> {
         Ok(())
     }
 
-    /// Claim the unique `CollectionOperationContract` backing one Terminal Psi
-    /// indexing or range obligation (`terminal_obligation == Some(obligation)`),
-    /// and claim every `CollectionRequirement` clause it owes at `point`.
-    /// Refuses with `ForeignIdentity` when no authenticated collection contract
-    /// backs the operation (no independent bounds-only fallback).
+    /// Claims the unique `CollectionOperationContract` backing a Terminal Psi
+    /// indexing or range check (`terminal_obligation == Some(obligation)`) and
+    /// each of its `CollectionRequirement` clauses at `point`. Refuses with
+    /// `ForeignIdentity` if no contract backs the operation.
     fn collection_obligation(
         &mut self,
         obligation: ObligationId,
@@ -651,8 +649,8 @@ impl Minted<'_> {
         Ok(())
     }
 
-    /// Claim a `WholeCollection` array-view contract (`view` / `view_mut`)
-    /// when one attaches to `operation`.
+    /// Claims a `WholeCollection` array-view contract (`view` / `view_mut`) on
+    /// `operation`, if present.
     fn collection_view_contract(
         &mut self,
         operation: semantic_vocabulary::OperationId,
@@ -709,8 +707,7 @@ impl Minted<'_> {
         Ok(())
     }
 
-    /// A call that can crash owes, at `before`, `CrashCoverage` at `crash`
-    /// for each cause among its callee's crash routes.
+    /// Claims a `CrashCoverage` check at `before` for each crash cause the callee can trigger.
     fn call_owing_crashes(
         &mut self,
         site: InvocationSite,
@@ -729,9 +726,8 @@ impl Minted<'_> {
         Ok(())
     }
 
-    /// One call of the lowered form: its invocation row restates the callee
-    /// and the actuals, and it owes one `CallRequirement` per `requires`
-    /// clause of the callee, in clause order, at `before`.
+    /// Verifies that a call's invocation row matches its callee and arguments,
+    /// and claims one `CallRequirement` per callee `requires` clause at `before`.
     fn call(
         &mut self,
         site: InvocationSite,
@@ -759,15 +755,14 @@ impl Minted<'_> {
         if row.callee != inputs.callee || row.required_contract != inputs.required_contract {
             return Err(self.foreign(concerns, "an invocation row names another callee"));
         }
-        // The scalar lane and the record lane, each in argument order.
+        // Check scalar and record arguments in order.
         let mut scalars = inputs.arguments.iter();
         let mut records = inputs.structural_arguments.iter();
         for actual in &row.actuals {
             let restated = match actual {
                 Actual::Value(value) => scalars.next() == Some(value),
-                // An owned record argument is a root, passed whole. A loan
-                // passes a place beneath a root; its full path is checked
-                // against the place where loans are judged (`places::loans`).
+                // Owned record arguments pass a whole root. Borrowed arguments
+                // pass a sub-place; `places::loans` checks the full path.
                 Actual::Place(place) => records.next().is_some_and(|argument| {
                     if argument.access == terminal_psi::StructuralAccess::Owned {
                         if matches!(site, InvocationSite::Cleanup { .. }) {
@@ -810,10 +805,9 @@ impl Minted<'_> {
             row,
             inputs,
         )?;
-        // The receiving walk reconstructs live identities at the exact call
-        // cut. A declaration's original root is not its current storage after
-        // construction, extraction, stores or an owned block arrival.
-        // An inference replay leaves this to the settled module's check.
+        // Reconstruct live claim identities at this exact call site; a root's
+        // current storage changes after construction, extraction, stores, or
+        // block arrival. Inference replay defers this check to the final module.
         if let Some(claims) = self.claims {
             if let Some(frontier) = claims.call_frontier(site) {
                 let held = frontier
@@ -935,8 +929,8 @@ impl Minted<'_> {
                 "call crash continuations differ from its public contract",
             ));
         }
-        // Bodyless declarations keep their routes on the public header.
-        // The same substituted routes still owe coverage at this occurrence.
+        // Bodyless declarations keep crash routes on their header; substituted
+        // routes still require coverage at each call site.
         let clauses = call.contract.requires.len();
         if inputs.requirements.len() != clauses || row.requirements != inputs.requirements {
             return Err(self.foreign(
@@ -957,11 +951,10 @@ impl Minted<'_> {
     }
 }
 
-/// What the claim receiver reads for one machine: the claim rows
-/// `MachineAffine::verify_claims` reconstructs, or the refusal it states.
+/// Claim plan reconstructed by `MachineAffine::verify_claims`, or its refusal.
 pub(crate) type ReceivedClaims = Result<terminal_semantics::plain_affine::ClaimsPlan, Refusal>;
 
-/// The refusal of `machine` that an affine-check error states.
+/// Converts an affine-check error into a `Refusal` for `machine`.
 pub(crate) fn affine_refusal(
     machine: MachineId,
     error: terminal_semantics::plain_affine::Error,
@@ -974,6 +967,10 @@ pub(crate) fn affine_refusal(
     };
     let (reason, detail) = match error {
         Error::Unavailable(unavailable) => (RefusalReason::Unestablished, unavailable.message()),
+        Error::LinearReplacement(_) => (
+            RefusalReason::Violation,
+            Error::linear_replacement_message(),
+        ),
         Error::Unconsumed { at_join, .. } => {
             (RefusalReason::Violation, Error::unconsumed_message(at_join))
         }
@@ -987,22 +984,16 @@ pub(crate) fn affine_refusal(
     refusal(reason, machine, concerns, detail)
 }
 
-/// Where `follow_the_lowered_form` takes a machine's claim rows from.
+/// Selects how `follow_the_lowered_form` obtains a machine's claim rows.
 #[derive(Clone, Copy)]
 pub(crate) enum ClaimRows<'s, 'r, 'm> {
-    /// A machine check of the module these replays were built from: the
-    /// claims its affine check received, else one walk over the module's
-    /// shared analyses.
+    /// Reuse claims from the module's affine check, or walk shared module analyses.
     Module(&'s crate::ModuleReplays<'r, 'm>),
-    /// A preparation of one machine by itself (`crate::prepare`) walks its
-    /// claims alone.
+    /// Walk claims for a single standalone machine (`crate::prepare`).
     #[cfg(any(test, feature = "test-support"))]
     Alone,
-    /// Inference's replay of one machine on a copy of its tables, over a
-    /// module inference is still editing. Inference reads no claim row, and
-    /// `finish_discharge` follows every machine's rows again on the settled
-    /// module with its claims, so the replay walks no claims and leaves each
-    /// call's claim transfers to that check.
+    /// Skip claim walks during inference replay while the module is still
+    /// changing; `finish_discharge` re-checks all claims on the final module.
     Deferred,
 }
 
@@ -1015,8 +1006,7 @@ impl<'s, 'r, 'm> ClaimRows<'s, 'r, 'm> {
     }
 }
 
-/// Refuses `tables` unless its obligation rows, invocation rows and edge
-/// rows are the ones `lowered` itself owes and states.
+/// Refuses `tables` unless its requirement, invocation, and edge rows match `lowered`.
 pub(crate) fn follow_the_lowered_form(
     id: MachineId,
     formed: crate::formation::FormedModule<'_>,
@@ -1068,14 +1058,12 @@ pub(crate) fn follow_the_lowered_form(
             owed_index.push((key, obligation));
         }
     }
-    // Sorting by obligation ID last retains the first matching row. Its
-    // creation point is checked by claim; a duplicate stays unclaimed.
+    // Keep the first row per key; `claim` checks its point and duplicates fail as unclaimed.
     normal_guarantees.rows.sort_unstable();
     normal_guarantees.rows.dedup_by_key(|(key, _)| *key);
     owed_index.sort_by_key(|(key, _)| *key);
     owed_index.dedup_by_key(|(key, _)| *key);
-    // The module's machine check shares one catalog and the claim rows its
-    // affine check already received; any other caller builds its own.
+    // Share one cleanup catalog and claim plan during module checks; build locally otherwise.
     let own_catalog;
     let cleanup_catalog = match replays.and_then(|replays| replays.cleanup_catalog(module)) {
         Some(shared) => shared.as_ref(),
@@ -1098,8 +1086,7 @@ pub(crate) fn follow_the_lowered_form(
         (ClaimRows::Deferred, _) => None,
         (_, Some(received)) => Some(received.as_ref().map_err(Clone::clone)?),
         (_, None) => {
-            // A machine check of this module walks the closure the module's
-            // analyses share; any other caller's walk builds its own.
+            // Reuse shared module analyses when available; build locally otherwise.
             let walks = match replays.and_then(|replays| replays.analyses(module)) {
                 Some(analyses) => analyses.affine(id),
                 None => terminal_semantics::plain_affine::MachineAffine::new(module, id),
@@ -1128,7 +1115,7 @@ pub(crate) fn follow_the_lowered_form(
         normal_guarantees,
     };
 
-    // Each logical use owns every premise exactly once, before its successor.
+    // Claim each theorem premise once on its application edge.
     for application in module
         .proofs
         .theorem_applications
@@ -1160,9 +1147,8 @@ pub(crate) fn follow_the_lowered_form(
         }
     }
 
-    // The whole-module prepass already reconstructed this family's exact
-    // subjects and static-binder custody before inference. Claim those rows
-    // here so the ordinary per-machine site walk cannot move their point.
+    // `width_questions_are_minted` already checked width subjects and static
+    // parameters before inference. Claim those rows here to pin their entry point.
     for (obligation, row) in tables.obligations.iter() {
         if matches!(row.kind, ObligationKind::IntegerWidthPositive { .. }) {
             minted.claim(
@@ -1186,11 +1172,8 @@ pub(crate) fn follow_the_lowered_form(
         }
     }
 
-    // Every edge of a terminator has its own row, which goes where the
-    // terminator does. A row no terminator owns is left alone: it can only
-    // add a way into its destination, which takes dominance away and adds a
-    // path to every backward walk, so nothing is proved or established on
-    // its account.
+    // Verify each terminator edge matches its table row. Extra unowned edges
+    // can only weaken dominance and add backward paths, never prove extra facts.
     let mut edges = vec![false; tables.edges.len()];
     for block in &lowered.blocks {
         let empty_return = returned
@@ -1228,7 +1211,7 @@ pub(crate) fn follow_the_lowered_form(
             ProgramPoint::BlockEntry(lowered.entry),
         )?;
     }
-    // The point before each operation, by `OperationId - 1`.
+    // Program point immediately before each operation, indexed by `OperationId - 1`.
     let mut before_operation: Vec<Option<ProgramPoint>> = Vec::new();
     for block in &lowered.blocks {
         let mut before = ProgramPoint::BlockEntry(block.id);
@@ -1273,7 +1256,7 @@ pub(crate) fn follow_the_lowered_form(
                     ));
                 }
             }
-            // Each proof-bearing part of the operation owes its safety before it.
+            // Claim operation safety checks at the point before each operation.
             let safety = ObligationKind::OperationSafety {
                 site: terminal_check_tables::obligations::ExecutionSite::Operation(operation.id),
             };
@@ -1295,8 +1278,8 @@ pub(crate) fn follow_the_lowered_form(
                     }
                 }
             }
-            // Core collection indexing and ranging owe every `requires` clause
-            // of their selected `core::indexing` contract (no bounds-only bypass).
+            // Core collection indexing and ranging must claim every `requires`
+            // clause of their `core::indexing` contract (no bounds-only bypass).
             if let terminal_psi::OperationKind::ByteSequenceRead { obligation, .. }
             | terminal_psi::OperationKind::StructuralByteSequenceFieldRead {
                 obligation, ..
@@ -1333,8 +1316,7 @@ pub(crate) fn follow_the_lowered_form(
             ) {
                 minted.collection_view_contract(operation.id, before)?;
             }
-            // A trapping primitive owes its own Trap coverage independently
-            // of the same operation's call-contract processing.
+            // Trapping primitives require Trap crash coverage independently of call contracts.
             if matches!(operation.kind, OperationKind::TrappingInteger { .. }) {
                 minted.owed(
                     ObligationKind::CrashCoverage {
@@ -1410,8 +1392,7 @@ pub(crate) fn follow_the_lowered_form(
                 }
             }
         }
-        // A crashing terminator owes coverage at the point before it: its one
-        // cause, or each cause among a no-normal call's continuations.
+        // Crashing terminators require crash coverage at the point before them.
         let site = CrashSite::Block(block.id);
         let concerns = Construct::Block(block.id);
         if let Terminator::Crash { cause, .. } = &block.terminator {
@@ -1421,9 +1402,8 @@ pub(crate) fn follow_the_lowered_form(
             };
             minted.owed(kind, before, concerns)?;
         }
-        // Every argument-passing edge (and every non-dispatch edge entering a
-        // declared scalar block invariant) owes its destination's predicate at
-        // the edge, where the proof can see the selected incoming values.
+        // Argument-passing edges and non-dispatch edges entering a block
+        // invariant require an arrival check at the edge, where incoming values are visible.
         let is_dispatch = matches!(block.terminator, Terminator::StructuralCase { .. });
         for (edge, target) in block.terminator.successor_edges() {
             let has_runtime_args = block
@@ -1453,10 +1433,8 @@ pub(crate) fn follow_the_lowered_form(
         }
     }
 
-    // A ranked cycle owes its shared well-foundedness question and one
-    // comparison on each of its edges (control_flow.md: "a shared
-    // well-foundedness question and comparison obligations for every
-    // internal edge").
+    // Ranked cycles require one shared well-foundedness check and one rank
+    // comparison per internal edge (control_flow.md).
     for (kind, point, concerns) in crate::rankings::owed(lowered) {
         minted.owed(kind, point, concerns)?;
     }
@@ -1498,13 +1476,11 @@ pub(crate) fn follow_the_lowered_form(
                     ));
                 }
             }
-            // The source test is itself a question over the completed operand.
-            // Its row introduces no premise; the nominal judgment checks its
-            // exact place or SSA value at the recorded execution point.
+            // Membership and irrefutable-case checks introduce no premise;
+            // nominal checking validates their place or SSA value directly.
             ObligationKind::ExecutableMembership { .. }
             | ObligationKind::IrrefutableCase { .. } => {}
-            // Kinds the route does not serve are refused where they are
-            // decided (`goal`).
+            // Unsupported kinds are refused when their goals are checked (`goal`).
             ObligationKind::Claim { .. }
             | ObligationKind::Loan { .. }
             | ObligationKind::RestorationWindow { .. }
@@ -1512,9 +1488,8 @@ pub(crate) fn follow_the_lowered_form(
             | ObligationKind::EstablishmentDebt { .. } => {}
         }
     }
-    // An invocation row is where a callee's `ensures` becomes knowledge
-    // after a call, so one that restates no call would be a premise nothing
-    // established.
+    // Invocation rows introduce callee `ensures` facts after calls, so an
+    // unclaimed row would inject an unproven premise.
     if let Some((_, invocation, _)) = minted
         .invocations
         .iter()
@@ -1536,13 +1511,8 @@ pub(crate) fn follow_the_lowered_form(
     Ok(minted.normal_guarantees)
 }
 
-/// Refuses a value table that is not the values the lowered form declares:
-/// each formal, the scalar result, each block parameter and each scalar
-/// operation result, under its own identity, with its declared type and the
-/// origin of what declares it.
-///
-/// The shared logical positions of scalar formals include structural and
-/// erased predecessors; widths and ordinary value validation use this owner.
+/// Computes logical parameter positions (including structural and erased
+/// parameters) for scalar parameters, shared by width and value validation.
 fn scalar_formals_with_origins(
     id: MachineId,
     lowered: &TerminalMachine,
@@ -1558,12 +1528,10 @@ fn scalar_formals_with_origins(
     };
     let mut formals =
         Vec::with_capacity(lowered.parameters.len() + lowered.erased_scalar_formals.len());
-    // A formal's position is its place among all the formals, erased ones
-    // included. An erased scalar formal has no runtime lane, so the lowered
-    // form does not say where among the formals it was written; its row
-    // does. Those positions are accepted only when they strictly increase in
-    // the contract's order and lie among the formals, and the runtime
-    // formals then take the remaining positions in their own order.
+    // Parameter positions span all parameters, including erased ones. Since
+    // erased scalar parameters have no runtime lane, their table rows supply
+    // their positions; verify they strictly increase in bounds, then assign
+    // remaining positions to runtime parameters in order.
     let erased = &lowered.contract.erased_scalar_formals;
     let total = lowered.parameter_order.len() + erased.len();
     let mut erased_positions = Vec::with_capacity(erased.len());
@@ -1609,13 +1577,10 @@ fn scalar_formals_with_origins(
     Ok(formals)
 }
 
-/// The type of a value is what Terminal semantics states an operation's goal
-/// over and what the kernel bounds the value by, and its origin is what the
-/// payload judgment reads to learn which test a condition is the result of.
-/// The one kind of row the lowered form does not declare is the content a
-/// formal's leaf held at entry, which no operation produces; `places` checks
-/// those against the formal's type. A declared value restated as one would
-/// make a read of that leaf equal to it.
+/// Verifies that `tables.values` matches every value `lowered` declares
+/// (parameters, scalar result, block parameters, and scalar operation results)
+/// in ID, type, and origin. Entry storage observations are the only rows not
+/// declared by operations (`places` checks them against parameter types).
 fn values_are_declared(
     id: MachineId,
     lowered: &TerminalMachine,
@@ -1646,8 +1611,7 @@ fn values_are_declared(
             ));
         }
         *word |= mask;
-        // Declaration faults take precedence. Report row faults afterwards in
-        // table order, including undeclared rows before the first mismatch.
+        // Report declaration errors first, then row mismatches in table order.
         if row.scalar_type != value.scalar_type || row.origin != origin {
             first_mismatch = first_mismatch.min(position);
         }
@@ -1700,10 +1664,8 @@ fn values_are_declared(
 }
 
 impl Minted<'_> {
-    /// One normal return owes one `NormalGuarantee` per `ensures` clause, on
-    /// its edge. The lowered form does not name these rows, so each is found
-    /// by its kind; a second row of the same kind stays unclaimed and is
-    /// refused with the rows nothing owes.
+    /// Claims one `NormalGuarantee` per `ensures` clause on return edge `exit`.
+    /// Duplicate rows stay unclaimed and fail later.
     fn returns(&mut self, lowered: &TerminalMachine, block: BlockId, exit: EdgeId) -> Checked<()> {
         for (clause, ensures) in lowered.contract.ensures.iter().enumerate() {
             let clause = crate::position(clause, self.machine)?;

@@ -27,7 +27,7 @@ requires
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("array_sum: overflow-safe reduction -- i32 elements widened to an i64 accumulator");
     main.nums[0] = 0x7735_9400;
     main.nums[1] = 0x0BEB_C200;
@@ -38,14 +38,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? step(main)
     }
 
-    machine step(main: @mutable Main) blocks? {
+    machine step(main: @mutable Main) terminates? blocks? {
         transition main.i < 2 {
             true -> blocks? add(main),
             _ -> blocks? done(main)
         }
     }
 
-    machine add(main: @mutable Main) blocks? {
+    machine add(main: @mutable Main) terminates? blocks? {
         main.sum =
             main.sum
             + (|numeric_conversion|::widen_i32_to_i64(main.nums[main.i]) as i64 + |numeric_policy|::Wrapping);
@@ -55,21 +55,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine done(main: @mutable Main) blocks? {
+    machine done(main: @mutable Main) terminates? blocks? {
         transition main.sum == 0x8321_5600 {
             true -> blocks? good(main),
             _ -> blocks? bad(main)
         }
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: sum == 2200000000 -- past i32 max, correct in i64 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: sum != 2200000000 -- widening reduction wrong (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -78,7 +78,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

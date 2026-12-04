@@ -13,4 +13,4 @@ The customer also adds two stamped tickets. The operator in `operations`
 reads a field, establishes `Stamped` on a fresh ticket, writes a field, and
 returns its value. The CLI test restricts each permission in turn and checks
 that the refusal names this operator. Removing `public` from `Distance::add`
-produces a separate refusal at the caller’s `+`. [CLI test](../../../../../../../application/tests/qualified_operator_home.rs)
+produces a separate refusal at the caller’s `+`. [CLI test](../../../../../../../application/tests/language/conformances/qualified_operator_home.rs)

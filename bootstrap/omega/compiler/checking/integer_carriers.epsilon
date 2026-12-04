@@ -1,0 +1,51 @@
+// A checked carrier ID also distinguishes bool, Unit and qualified words.
+// The subword tag keeps every unsigned width distinct from those existing IDs.
+machine omega_unsigned_width(kind: i32) -> i32 {
+    transition (kind > 1024) && (kind < 1056) {
+        true -> return kind - 1024
+        _ -> ordinary()
+    }
+    machine ordinary() {
+        transition (kind == 8) || (kind == 32) || (kind == 64) { true -> return kind _ -> return 0 }
+    }
+}
+
+machine omega_subword_ceiling(bits: i32) -> i32 {
+    transition (bits > 0) && (bits <= 31) { true -> return 2147483647 >> (31 - bits) _ -> return -1 }
+}
+
+machine omega_integer_policy_carrier(kind: i32) -> i32 {
+    transition (kind == 288) || (kind == 320) || (kind == 576) {
+        true -> return kind % 256
+        _ -> return kind
+    }
+}
+
+// Type names and literal suffixes resolve through the same canonical spelling.
+machine OmegaScalarCompiler::integer_carrier(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    transition (end >= start + 2) && (end <= start + 3) && (source[start] == 'u') {
+        true -> first(source[start + 1])
+        _ -> signed()
+    }
+    machine signed() {
+        transition self.span_equals(source, start, end, "i32") { 1 -> return 33 _ -> return 0 }
+    }
+    machine first(byte: i32) {
+        transition (byte >= '1') && (byte <= '9') {
+            true -> digits(byte - '0')
+            _ -> return 0
+        }
+    }
+    machine digits(value: i32) {
+        transition end == start + 2 { true -> width(value) _ -> last(value, source[start + 2]) }
+    }
+    machine last(value: i32, byte: i32) {
+        transition (byte >= '0') && (byte <= '9') { true -> width(value * 10 + byte - '0') _ -> return 0 }
+    }
+    machine width(bits: i32) {
+        transition (bits == 8) || (bits == 32) || (bits == 64) { true -> return bits _ -> subword(bits) }
+    }
+    machine subword(bits: i32) {
+        transition bits <= 31 { true -> return 1024 + bits _ -> return 0 }
+    }
+}

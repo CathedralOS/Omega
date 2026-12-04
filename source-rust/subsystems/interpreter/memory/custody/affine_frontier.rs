@@ -126,6 +126,49 @@ pub(crate) fn exclude_linear_regions<'a>(
     Ok(())
 }
 
+/// The constructor has a storage slot for each member. Only occupied slots
+/// enter the cleanup frontier, including when the fresh value initializes
+/// a field of an existing aggregate.
+pub(crate) fn exclude_uninitialized_fields(
+    types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    owner: &StructuralAffineDiscard,
+    constructor: (
+        Option<semantic_vocabulary::StructuralCaseId>,
+        &[terminal_psi::RecordFieldInitializer],
+    ),
+    case_at: &impl Fn(&StructuralAffineDiscard) -> Option<semantic_vocabulary::StructuralCaseId>,
+) -> Result<(), TerminalInterpretError> {
+    let (case, bindings) = constructor;
+    let shape = &types.declaration(&owner.structural_type)?.shape;
+    let mut declarations =
+        terminal_psi::structural_initializer_declarations(shape, case).ok_or(malformed())?;
+    for entry in bindings {
+        let (member_case, declaration) = declarations.next().ok_or(malformed())?;
+        if entry.value != terminal_psi::RecordFieldValue::Uninitialized {
+            continue;
+        }
+        if declaration.id != entry.field {
+            return Err(malformed());
+        }
+        if cleanup_field_type(types, declaration)?.is_none() {
+            continue;
+        }
+        let mut path = owner.path.clone();
+        path.extend(member_case.map(StructuralPathSegment::Case));
+        path.push(StructuralPathSegment::Field(declaration.identity));
+        if let Some(containing) = frontier
+            .iter()
+            .find(|entry| entry.place == owner.place && path.starts_with(&entry.path))
+            .cloned()
+        {
+            frontier.remove(&containing);
+            split_affine_frontier_at_projection(types, frontier, containing, &path, case_at)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) trait StructuralHomes {
     fn home(&self, place: PlaceId) -> Option<&TerminalStructuralValue>;
 
@@ -501,7 +544,7 @@ pub(crate) fn split_affine_frontier_at_projection(
             }
             selected
         }
-        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+        terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
             let active_case = case_membership(&current).ok_or(malformed())?;
             let selected_case = find_structural_case(cases, active_case).ok_or(malformed())?;
             let mut selected = None;

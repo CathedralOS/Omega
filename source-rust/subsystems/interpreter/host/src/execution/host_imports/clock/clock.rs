@@ -1,0 +1,543 @@
+/*
+We model explicit snapshot or live host time for admitted Darwin, Linux, and
+Windows clock and sleep calls.
+
+Admission selects a complete locator or target/syscall pair and validates the
+retained declaration and evaluated ABI. Checked calibration, wait splitting, and
+retries stay in guest code. All selected slots share one supplied clock;
+snapshot reads do not advance it and finite waits advance its elapsed and Unix
+time, whereas live supply reads the executing OS and finite waits consume real
+time. `HostWithin` also refuses any wait past its granted ceiling. Signed and
+unsigned 32-bit clock IDs share native word interpretation without changing
+either declaration or admitting other widths; negative signed IDs retain their
+bits so Linux descriptor-backed clocks still require their unavailable custody
+model. Native placement and authenticated loans select timespec storage rather
+than record names or host pointers, and read-only requests receive no
+writeback.
+
+CPU accounting, signals, and descriptor readiness remain unsupported because a
+private snapshot cannot establish native latency or interruption equivalence.
+Darwin nanosleep uses this same signal-free timespec wait, and its invalid
+request path rejects rather than borrowing Linux's raw error convention because
+it depends on libc errno state. Windows kernel32 time reads one 64-bit word
+through a scalar loan (performance counter in modeled nanoseconds with its
+matching frequency, or FILETIME 100-nanosecond intervals since 1601), and
+Sleep waits finite milliseconds while rejecting INFINITE.
+*/
+
+use std::sync::{Arc, Mutex};
+
+use runtime_abi::NativeBorrowedStorageLayout;
+use semantic_vocabulary::{ClosedIntegerType, IntegerValue, ScalarType};
+use target_vocabulary::NormalizedForeignCallBinding;
+use terminal_interpreter::{
+    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
+    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
+    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+};
+use terminal_psi::BoundaryMachineDeclaration;
+
+use super::TerminalRuntimeError;
+use native_provider_runtime::read_host_clock_nanoseconds;
+
+mod admission;
+mod timespec;
+mod windows;
+
+#[derive(Clone, Copy)]
+pub struct TerminalClockSnapshot {
+    pub monotonic_nanoseconds: u64,
+    pub unix_nanoseconds: u64,
+}
+
+#[derive(Clone, Copy)]
+pub enum TerminalClockEnvironment {
+    Snapshot(TerminalClockSnapshot),
+    Host,
+    /// Live host time whose waits together may last at most the granted
+    /// nanoseconds. A wait past what remains is refused before it starts,
+    /// so a guest admitted without producer trust holds its thread no
+    /// longer than the host allowed.
+    HostWithin {
+        remaining_wait_nanoseconds: u64,
+    },
+}
+
+impl From<TerminalClockSnapshot> for TerminalClockEnvironment {
+    fn from(snapshot: TerminalClockSnapshot) -> Self {
+        Self::Snapshot(snapshot)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ClockNamespace {
+    Darwin,
+    Linux,
+    Windows,
+}
+
+impl ClockNamespace {
+    fn validate_selector(self, selector: u128) -> Result<(), TerminalEffectRejection> {
+        match (self, selector) {
+            (_, 0)
+            | (Self::Darwin, 4 | 5 | 6 | 8 | 9)
+            | (Self::Linux, 1 | 4 | 7)
+            | (Self::Windows, windows::MONOTONIC) => Ok(()),
+            _ => Err(TerminalEffectRejection::new(
+                "clock selector requires an unavailable clock environment",
+            )),
+        }
+    }
+}
+
+impl TerminalClockSnapshot {
+    fn reading(
+        &self,
+        namespace: ClockNamespace,
+        selector: u128,
+    ) -> Result<u64, TerminalEffectRejection> {
+        namespace.validate_selector(selector)?;
+        Ok(if selector == 0 {
+            self.unix_nanoseconds
+        } else {
+            self.monotonic_nanoseconds
+        })
+    }
+
+    fn advanced(&self, nanoseconds: u64) -> Result<Self, TerminalEffectRejection> {
+        Ok(Self {
+            monotonic_nanoseconds: self
+                .monotonic_nanoseconds
+                .checked_add(nanoseconds)
+                .ok_or_else(|| TerminalEffectRejection::new("monotonic clock overflow"))?,
+            unix_nanoseconds: self
+                .unix_nanoseconds
+                .checked_add(nanoseconds)
+                .ok_or_else(|| TerminalEffectRejection::new("Unix clock overflow"))?,
+        })
+    }
+}
+
+impl TerminalClockEnvironment {
+    fn reading(
+        &self,
+        namespace: ClockNamespace,
+        selector: u128,
+    ) -> Result<u64, TerminalEffectRejection> {
+        match self {
+            Self::Snapshot(snapshot) => snapshot.reading(namespace, selector),
+            Self::Host | Self::HostWithin { .. } => {
+                namespace.validate_selector(selector)?;
+                read_host_clock_nanoseconds(selector as u32).map_err(|error| {
+                    TerminalEffectRejection::new(format!("host clock observation: {error}"))
+                })
+            }
+        }
+    }
+
+    fn wait(&mut self, nanoseconds: u64) -> Result<(), TerminalEffectRejection> {
+        match self {
+            Self::Snapshot(snapshot) => *snapshot = snapshot.advanced(nanoseconds)?,
+            Self::Host => std::thread::sleep(std::time::Duration::from_nanos(nanoseconds)),
+            Self::HostWithin {
+                remaining_wait_nanoseconds,
+            } => {
+                *remaining_wait_nanoseconds = remaining_wait_nanoseconds
+                    .checked_sub(nanoseconds)
+                    .ok_or_else(|| {
+                    TerminalEffectRejection::new("wait exceeds the granted live wait ceiling")
+                })?;
+                std::thread::sleep(std::time::Duration::from_nanos(nanoseconds));
+            }
+        }
+        Ok(())
+    }
+
+    const fn is_live(&self) -> bool {
+        matches!(self, Self::Host | Self::HostWithin { .. })
+    }
+
+    const fn serves_contained_execution(&self) -> bool {
+        matches!(self, Self::Snapshot(_) | Self::HostWithin { .. })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ClockImplementation {
+    Read,
+    ReadTimespec,
+    Poll,
+    Nanosleep,
+    WindowsWord(windows::WindowsWord),
+    WindowsSleep,
+}
+
+enum ClockOperation {
+    Read,
+    ReadTimespec(NativeBorrowedStorageLayout),
+    Poll,
+    Nanosleep(NativeBorrowedStorageLayout),
+    WindowsWord(windows::WindowsWord),
+    WindowsSleep,
+}
+
+pub(super) struct ClockImport {
+    signature: TerminalImportSignature,
+    namespace: ClockNamespace,
+    operation: ClockOperation,
+    clock: Arc<Mutex<TerminalClockEnvironment>>,
+}
+
+impl ClockImport {
+    pub(super) fn admit(
+        program: &TerminalProgram,
+        declaration: &BoundaryMachineDeclaration,
+        binding: &NormalizedForeignCallBinding,
+        storage_layouts: &[NativeBorrowedStorageLayout],
+        clock: Option<Arc<Mutex<TerminalClockEnvironment>>>,
+    ) -> Result<Option<Self>, TerminalRuntimeError> {
+        let Some((namespace, implementation)) = admission::select(binding)? else {
+            return Ok(None);
+        };
+        let signature = TerminalImportSignature::from(declaration);
+        let operation = admission::validate(
+            program,
+            declaration,
+            binding,
+            &signature,
+            implementation,
+            namespace,
+            storage_layouts,
+        )?;
+        let clock = clock.ok_or_else(|| {
+            TerminalRuntimeError::missing(
+                "runtime-clock",
+                "no isolated clock snapshot was supplied",
+            )
+        })?;
+        let selected_target = binding
+            .foreign_import_locator()
+            .map(|locator| locator.target())
+            .or_else(|| binding.system_call().map(|call| call.target));
+        let host_target = target::TargetProfile::host_if_supported();
+        if clock
+            .lock()
+            .map_err(|_| {
+                TerminalRuntimeError::InvalidProvision("clock environment lock is poisoned")
+            })?
+            .is_live()
+            && (host_target.is_none() || selected_target != host_target)
+        {
+            return Err(TerminalRuntimeError::missing(
+                "runtime-clock",
+                "live clock supply requires the exact executing host target",
+            ));
+        }
+        Ok(Some(Self {
+            signature,
+            namespace,
+            operation,
+            clock,
+        }))
+    }
+}
+
+fn selector(
+    arguments: &[TerminalScalarValue],
+    signature: &TerminalImportSignature,
+) -> Result<u128, TerminalEffectRejection> {
+    let invalid =
+        super::refusal("internal compiler error: clock selector does not match its installed type");
+    let [TerminalScalarValue::Integer { scalar_type, value }] = arguments else {
+        return Err(invalid());
+    };
+    let closed = ClosedIntegerType::try_from(*scalar_type).map_err(|_| invalid())?;
+    if signature.scalar_parameters.as_slice() != [ScalarType::Integer(*scalar_type)]
+        || closed.bits() != 32
+        || closed.is_address()
+        || !scalar_type.admits(*value)
+    {
+        return Err(invalid());
+    }
+    let bits = match value {
+        IntegerValue::Signed(value) => *value as u128,
+        IntegerValue::Unsigned(value) => *value,
+    };
+    Ok(bits & u128::from(u32::MAX))
+}
+
+fn status_result(
+    signature: &TerminalImportSignature,
+    status: i128,
+) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+    if signature.result.is_unit() {
+        return Ok(TerminalEffectResult::Unit);
+    }
+    let Some(ScalarType::Integer(scalar_type)) = signature.result.scalar() else {
+        return Err(TerminalEffectRejection::new(
+            "clock status has no integer carrier",
+        ));
+    };
+    let value = IntegerValue::Signed(status);
+    if !scalar_type.admits(value) {
+        return Err(TerminalEffectRejection::new(
+            "clock status exceeds its declared carrier",
+        ));
+    }
+    Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+        scalar_type,
+        value,
+    }))
+}
+
+fn wait(
+    clock: &Arc<Mutex<TerminalClockEnvironment>>,
+    signature: &TerminalImportSignature,
+    nanoseconds: u64,
+) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+    let mut clock = clock
+        .lock()
+        .map_err(|_| TerminalEffectRejection::new("clock snapshot lock is poisoned"))?;
+    let result = status_result(signature, 0)?;
+    clock.wait(nanoseconds)?;
+    Ok(result)
+}
+
+// A snapshot is private modeled time. Live time serves contained execution
+// only under a wait ceiling the host granted.
+import_signature_via_clone!(ClockImport, contained: |adapter| adapter
+    .clock
+    .lock()
+    .is_ok_and(|clock| clock.serves_contained_execution()));
+
+impl TerminalEffectHandler for ClockImport {
+    fn storage_requirements(
+        &self,
+        _boundary: semantic_vocabulary::BoundaryMachineId,
+        _arguments: &[terminal_interpreter::TerminalScalarValue],
+    ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
+        terminal_interpreter::TerminalCallStorageRequirements {
+            original: false,
+            arguments: match self.operation {
+                ClockOperation::ReadTimespec(_) | ClockOperation::Nanosleep(_) => &[0],
+                _ => &[],
+            },
+        }
+    }
+
+    fn handle_effect_with_buffers(
+        &mut self,
+        effect: &TerminalEffect,
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        if !byte_buffers.is_empty() {
+            return Err(TerminalEffectRejection::new(
+                "clock imports do not accept byte-view arguments",
+            ));
+        }
+        match &self.operation {
+            ClockOperation::ReadTimespec(layout) => timespec::read(
+                effect,
+                storage_buffers,
+                &self.signature,
+                layout,
+                &self.clock,
+                self.namespace,
+            ),
+            ClockOperation::Nanosleep(layout) => timespec::sleep(
+                effect,
+                storage_buffers,
+                &self.signature,
+                layout,
+                &self.clock,
+                self.namespace,
+            ),
+            ClockOperation::WindowsWord(word) => {
+                windows::write_word(effect, storage_buffers, &self.signature, &self.clock, *word)
+            }
+            _ if storage_buffers.is_empty() => self.handle_effect_result(effect),
+            _ => Err(TerminalEffectRejection::new(
+                "scalar clock imports do not accept borrowed storage",
+            )),
+        }
+    }
+
+    handle_effect_requires_dispatch!("clock imports require result-aware dispatch");
+
+    fn handle_effect_result(
+        &mut self,
+        effect: &TerminalEffect,
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let invalid = super::refusal("clock operands differ from the installed contract");
+        let call = super::call_operands(effect, invalid)?;
+        if !call.structural_arguments.is_empty()
+            || call.arguments.len() != self.signature.scalar_parameters.len()
+            || !call.arguments.iter().zip(&self.signature.scalar_parameters).all(|(value, expected)| {
+                value.scalar_type() == *expected && matches!(value,
+                    TerminalScalarValue::Integer { scalar_type, value } if scalar_type.admits(*value))
+            })
+        {
+            return Err(invalid());
+        }
+        match &self.operation {
+            ClockOperation::Read => {
+                let selector = selector(call.arguments, &self.signature)?;
+                let reading = self
+                    .clock
+                    .lock()
+                    .map_err(|_| TerminalEffectRejection::new("clock snapshot lock is poisoned"))?
+                    .reading(self.namespace, selector)?;
+                let Some(ScalarType::Integer(scalar_type)) = self.signature.result.scalar() else {
+                    return Err(invalid());
+                };
+                Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                    scalar_type,
+                    value: IntegerValue::Unsigned(u128::from(reading)),
+                }))
+            }
+            ClockOperation::ReadTimespec(_)
+            | ClockOperation::Nanosleep(_)
+            | ClockOperation::WindowsWord(_) => Err(TerminalEffectRejection::new(
+                "clock storage operations require authenticated borrowed storage",
+            )),
+            ClockOperation::WindowsSleep => {
+                let [
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Unsigned(milliseconds),
+                        ..
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                wait(
+                    &self.clock,
+                    &self.signature,
+                    windows::sleep_nanoseconds(*milliseconds)?,
+                )
+            }
+            ClockOperation::Poll => {
+                let [
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Unsigned(_),
+                        ..
+                    },
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Unsigned(count),
+                        ..
+                    },
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(milliseconds),
+                        ..
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                if *count & u128::from(u32::MAX) != 0 || *milliseconds < 0 {
+                    return Err(TerminalEffectRejection::new(
+                        "poll requires descriptor custody or an indefinite-wait model",
+                    ));
+                }
+                let nanoseconds = u64::try_from(*milliseconds)
+                    .ok()
+                    .and_then(|milliseconds| milliseconds.checked_mul(1_000_000))
+                    .ok_or_else(|| {
+                        TerminalEffectRejection::new("poll duration exceeds modeled nanoseconds")
+                    })?;
+                wait(&self.clock, &self.signature, nanoseconds)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ValueId, WidthParameter};
+    use terminal_psi::{BoundaryCompletion, BoundaryMachineResult};
+
+    fn signature(integer: IntegerType) -> TerminalImportSignature {
+        TerminalImportSignature {
+            completion: BoundaryCompletion::NormalReturn,
+            scalar_parameters: vec![ScalarType::Integer(integer)],
+            structural_parameters: vec![],
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: vec![],
+            result_lifetimes: None,
+            normal_qualifications: vec![],
+        }
+    }
+
+    #[test]
+    fn clock_selector_requires_a_closed_exact_32_bit_carrier() {
+        let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let unsigned = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        for (scalar_type, value, expected) in [
+            (signed, IntegerValue::Signed(-1), u128::from(u32::MAX)),
+            (unsigned, IntegerValue::Unsigned(7), 7),
+        ] {
+            assert_eq!(
+                selector(
+                    &[TerminalScalarValue::Integer { scalar_type, value }],
+                    &signature(scalar_type)
+                ),
+                Ok(expected)
+            );
+        }
+        for scalar_type in [
+            IntegerType::parameterized(
+                IntegerSign::Signed,
+                WidthParameter {
+                    owner: MachineId::new(7).unwrap(),
+                    value: ValueId::new(11).unwrap(),
+                },
+            ),
+            IntegerType::new(IntegerSign::Signed, 16).unwrap(),
+            IntegerType::address(64).unwrap(),
+        ] {
+            assert!(
+                selector(
+                    &[TerminalScalarValue::Integer {
+                        scalar_type,
+                        value: match scalar_type.sign() {
+                            semantic_vocabulary::IntegerSign::Signed => IntegerValue::Signed(0),
+                            semantic_vocabulary::IntegerSign::Unsigned => IntegerValue::Unsigned(0),
+                        },
+                    }],
+                    &signature(scalar_type)
+                )
+                .is_err()
+            );
+        }
+    }
+
+    // Waits under a ceiling draw it down and a wait past what remains is
+    // refused before it sleeps; only a ceilinged live clock or a snapshot
+    // serves a contained guest.
+    #[test]
+    fn a_live_wait_ceiling_refuses_waits_past_what_remains() {
+        let mut clock = TerminalClockEnvironment::HostWithin {
+            remaining_wait_nanoseconds: 1_000,
+        };
+        assert!(clock.serves_contained_execution() && clock.is_live());
+        clock.wait(600).unwrap();
+        clock.wait(400).unwrap();
+        assert!(clock.wait(1).is_err());
+        assert!(matches!(
+            clock,
+            TerminalClockEnvironment::HostWithin {
+                remaining_wait_nanoseconds: 0
+            }
+        ));
+        assert!(!TerminalClockEnvironment::Host.serves_contained_execution());
+        assert!(
+            TerminalClockEnvironment::Snapshot(TerminalClockSnapshot {
+                monotonic_nanoseconds: 0,
+                unix_nanoseconds: 0,
+            })
+            .serves_contained_execution()
+        );
+    }
+}

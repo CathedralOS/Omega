@@ -1,0 +1,2 @@
+machine operate(n:u32)->u32 {match n<1 {true->0,_->n-1}}
+        machine main()->u8 {match operate(43)==42u32 {true->42,_->7}}

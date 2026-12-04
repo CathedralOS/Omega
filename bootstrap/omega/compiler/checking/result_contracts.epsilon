@@ -1,0 +1,126 @@
+// Entry predicates describe what a caller supplies. Exit predicates must be
+// proved about the checked return value before this body can be emitted.
+machine OmegaScalarCompiler::check_result_contract(
+    @mutable self, source: @[u8], state_index: i32, result_expression: i32, statement_offset: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+    transition true { true -> next(body.first_requirement, body.first_requirement + body.requirement_count, statement_offset) }
+    machine next(index: i32, end: i32, before: i32) {
+        transition index < end {
+            true -> predicate(index, end, before, self.parser.requirements[index])
+            _ -> return 1
+        }
+    }
+    machine predicate(index: i32, end: i32, before: i32, row: OmegaRequirementSyntax) {
+        transition row.direction {
+            OmegaPredicateDirection::Exit -> discharge(index, end, before, row)
+            _ -> next(index + 1, end, before)
+        }
+    }
+    machine discharge(index: i32, end: i32, before: i32, row: OmegaRequirementSyntax) {
+        self.diagnostic_offset = row.start;
+        transition result_expression >= 0 {
+            true -> checked_result(index, end, before, row)
+            _ -> missing_result()
+        }
+    }
+    machine missing_result() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    machine checked_result(index: i32, end: i32, before: i32, row: OmegaRequirementSyntax) {
+        transition self.prove_result_predicate(source, state_index, before, result_expression, row.expression) {
+            1 -> next(index + 1, end, before)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_result_predicate(
+    @mutable self, source: @[u8], state_index: i32, before: i32, result_expression: i32, expression: i32
+) -> i32 {
+    let predicate: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition predicate.kind {
+        OmegaExpressionKind::Binary -> operator(self.parser.binary_expressions[predicate.payload0])
+        _ -> unsupported()
+    }
+    machine operator(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conjunction(row)
+            _ -> result_place(row)
+        }
+    }
+    machine conjunction(row: OmegaBinaryExpressionSyntax) {
+        return (self.prove_result_predicate(source, state_index, before, result_expression, row.left) == 1) &&
+            (self.prove_result_predicate(source, state_index, before, result_expression, row.right) == 1);
+    }
+    machine result_place(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_result_binding(source, row.left) {
+            1 -> bound(row, self.parser.expressions[row.right], self.state_types[state_index])
+            _ -> unsupported()
+        }
+    }
+    machine bound(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32) {
+        transition (kind == 8) || (kind == 32) || (kind == 64) {
+            true -> literal(row, right, kind)
+            _ -> unsupported()
+        }
+    }
+    machine literal(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32) {
+        transition right.kind {
+            OmegaExpressionKind::Integer -> scan(row, right, kind)
+            _ -> unsupported()
+        }
+    }
+    machine scan(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32) {
+        self.scan_integer(source, right, kind);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) {
+            true -> interval(row.operator, self.literal_value)
+            _ -> unsupported()
+        }
+    }
+    machine interval(op: OmegaBinaryOperatorKind, value: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> prove(0, value)
+            OmegaBinaryOperatorKind::GreaterEqual -> prove(value, -1)
+            OmegaBinaryOperatorKind::Equal -> prove(value, value)
+            OmegaBinaryOperatorKind::Less -> below(value)
+            OmegaBinaryOperatorKind::Greater -> above(value)
+            _ -> unsupported()
+        }
+    }
+    machine below(value: i32) {
+        transition value > 0 { true -> prove(0, value - 1) _ -> contradicted() }
+    }
+    machine above(value: i32) {
+        transition value < 2147483647 { true -> prove(value + 1, -1) _ -> unsupported() }
+    }
+    machine prove(minimum: i32, maximum: i32) {
+        transition self.prove_bound(source, state_index, before, result_expression, minimum, maximum, -1, 0) {
+            1 -> return 1
+            _ -> missing_proof()
+        }
+    }
+    machine missing_proof() {
+        transition self.value_kinds[result_expression] {
+            OmegaCheckedValueKind::Literal -> literal_counterexample()
+            _ -> unsupported()
+        }
+    }
+    machine literal_counterexample() {
+        transition self.value_payloads[result_expression] >= 0 { true -> contradicted() _ -> unsupported() }
+    }
+    machine contradicted() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+}
+
+machine OmegaScalarCompiler::is_result_binding(@mutable self, source: @[u8], expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> return 0 }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.path_kind { OmegaPathExpressionKind::Name -> parts(row) _ -> return 0 }
+    }
+    machine parts(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> name(self.parser.members[row.payload0]) _ -> return 0
+        }
+    }
+    machine name(span: OmegaRelativeSpan) { return self.span_equals(source, span.start, span.end, "result"); }
+}

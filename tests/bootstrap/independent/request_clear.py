@@ -37,7 +37,7 @@ machine remember(request: @mutable Request, canary: u8) -> bool {
 }
 """
 
-STAGE_CALLER = b"""machine main() -> u8 crashes Trap {
+STAGE_CALLER = b"""machine main() -> u8 crashes? Trap {
     let mutable request: Request;
     clear(@mutable request);
     request_stage(@mutable request, 42);
@@ -45,7 +45,7 @@ STAGE_CALLER = b"""machine main() -> u8 crashes Trap {
 }
 """
 
-FULL_BUFFER_CALLER = b"""machine main() -> u8 crashes Trap {
+FULL_BUFFER_CALLER = b"""machine main() -> u8 crashes? Trap {
     let mutable request: Request;
     request.length = 65536;
     request.observed = 65536 as +Trapping;
@@ -63,7 +63,7 @@ FULL_BUFFER_CALLER = b"""machine main() -> u8 crashes Trap {
 
 
 def staging_cases(product):
-    encode = runpy.run_path(str(ROOT / "source/application/construction/construct.py"))["encode"]
+    encode = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))["encode"]
     callers = (
         ("stage-first", STAGE_CALLER, 42),
         ("read-past-end", STAGE_CALLER.replace(b"0 as +Trapping", b"1 as +Trapping"), -signal.SIGILL),

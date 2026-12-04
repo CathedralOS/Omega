@@ -335,7 +335,7 @@ machine main() {
     assert!(
         errors.iter().any(|diag| {
             diag.message
-                .contains("contract termination promise over a call cycle")
+                .contains("recursive machine-call cycle has no ordinary termination proof")
                 || diag.message.contains(
                     "termination promise invokes a callable without a termination guarantee",
                 )

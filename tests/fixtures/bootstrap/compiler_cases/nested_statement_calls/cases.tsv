@@ -1,0 +1,17 @@
+production-arena-reset	exit	42
+nested-unit-continuation	exit	42
+discarded-helper-still-runs	exit	42
+discarded-import-still-runs	exit	42
+discard-preserves-unrelated-entry	exit	42
+nested-private-entry	exit	42
+implicit-global-discard	refuse	1
+implicit-nested-discard	refuse	1
+discarded-call-still-invalidates-entry	refuse	2
+wrong-arity	refuse	1
+unproved-private-entry	refuse	2
+unproved-discarded-call	refuse	2
+conflicting-loans	refuse	1
+suspended-cycle	refuse	2
+statement-reach	refuse	1
+discard-reach	refuse	1
+unacknowledged-blocking	refuse	1

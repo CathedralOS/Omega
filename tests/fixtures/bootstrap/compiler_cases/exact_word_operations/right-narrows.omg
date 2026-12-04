@@ -1,0 +1,1 @@
+machine high(x:u17)->u8 { (x >> 9) as u8 } machine main()->u8 { high(131071u17) }

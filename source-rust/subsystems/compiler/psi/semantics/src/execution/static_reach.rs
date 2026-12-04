@@ -234,10 +234,9 @@ fn validate_arguments(
 ) -> Result<()> {
     let mut pending = vec![(owner, arguments)];
     while let Some((owner, arguments)) = pending.pop() {
-        if arguments
-            .windows(2)
-            .any(|pair| pair[0].parameter >= pair[1].parameter)
-        {
+        if arguments.windows(2).any(|pair| {
+            (pair[0].parameter, pair[0].requirement) >= (pair[1].parameter, pair[1].requirement)
+        }) {
             return Err("static callback actuals repeat or reorder a parameter");
         }
         for argument in arguments {
@@ -1151,6 +1150,96 @@ mod tests {
         assert_eq!(
             direct_operational(&negative_module, &negative_machine),
             Err("static reach call has no exact boundary operational contract")
+        );
+    }
+
+    #[test]
+    fn evidence_binder_members_share_parameter_position_with_distinct_requirements() {
+        let owner = MachineId::new(1).unwrap();
+        let member_a = MachineId::new(2).unwrap();
+        let member_b = MachineId::new(3).unwrap();
+        let impl_a = MachineId::new(4).unwrap();
+        let impl_b = MachineId::new(5).unwrap();
+        let machines = [owner, member_a, member_b, impl_a, impl_b];
+        let parameters = [
+            StaticReachParameter {
+                owner,
+                parameter: 0,
+                requirement: member_a,
+            },
+            StaticReachParameter {
+                owner,
+                parameter: 0,
+                requirement: member_b,
+            },
+        ];
+        let ordered = [
+            StaticReachArgument {
+                parameter: 0,
+                requirement: member_a,
+                selected: impl_a,
+                arguments: Vec::new(),
+                conformance: 0,
+            },
+            StaticReachArgument {
+                parameter: 0,
+                requirement: member_b,
+                selected: impl_b,
+                arguments: Vec::new(),
+                conformance: 1,
+            },
+        ];
+        assert_eq!(
+            validate_arguments(&machines, &parameters, owner, &ordered),
+            Ok(())
+        );
+
+        let service_a = ServiceId::new(1).unwrap();
+        let published = |machine| match machine {
+            id if id == impl_a => Some(StaticReachTerm {
+                concrete: vec![service_a],
+                parameters: Vec::new(),
+            }),
+            id if id == impl_b => Some(StaticReachTerm::default()),
+            _ => None,
+        };
+        let impl_a_term = published(impl_a).unwrap();
+        let impl_b_term = published(impl_b).unwrap();
+        let lookup = |machine| match machine {
+            id if id == impl_a => Some(&impl_a_term),
+            id if id == impl_b => Some(&impl_b_term),
+            _ => None,
+        };
+        let calls_only_b = StaticReachTerm {
+            concrete: Vec::new(),
+            parameters: vec![member_b],
+        };
+        let calls_only_a = StaticReachTerm {
+            concrete: Vec::new(),
+            parameters: vec![member_a],
+        };
+        assert_eq!(
+            substitute(&calls_only_b, &ordered, lookup),
+            Ok(StaticReachTerm::default())
+        );
+        assert_eq!(
+            substitute(&calls_only_a, &ordered, lookup),
+            Ok(StaticReachTerm {
+                concrete: vec![service_a],
+                parameters: Vec::new(),
+            })
+        );
+
+        // Negative twin: repeating the same (parameter, requirement) or reversing order rejects.
+        let duplicate = [ordered[0].clone(), ordered[0].clone()];
+        assert_eq!(
+            validate_arguments(&machines, &parameters, owner, &duplicate),
+            Err("static callback actuals repeat or reorder a parameter")
+        );
+        let reversed = [ordered[1].clone(), ordered[0].clone()];
+        assert_eq!(
+            validate_arguments(&machines, &parameters, owner, &reversed),
+            Err("static callback actuals repeat or reorder a parameter")
         );
     }
 }

@@ -88,7 +88,7 @@ pub fn access_ram_plan_correspondence(
         return Err("RAM interpretation requires its exact record schema".to_owned());
     };
     let mut fields = Vec::new();
-    for field in &plan.fields {
+    'fields: for field in &plan.fields {
         let access = plan
             .placement
             .access()
@@ -136,7 +136,38 @@ pub fn access_ram_plan_correspondence(
                         child = *element;
                     }
                     Some(StructuralTypeShape::PrimitiveScalar(_)) => break,
-                    _ => return Err("RAM region source has no scalar array leaf".to_owned()),
+                    Some(StructuralTypeShape::Record { .. } | StructuralTypeShape::Sum { .. })
+                        if region.observation() == access_vocabulary::ObservationModel::Stable =>
+                    {
+                        let leaf = crate::reference_storage_region(
+                            declarations.iter(),
+                            source_schema,
+                            &path,
+                        )
+                        .ok_or_else(|| {
+                            "RAM resident has no contiguous structural storage".to_owned()
+                        })?;
+                        if leaf.byte_length
+                            != crate::reference_storage_layout(declarations.iter(), child)
+                                .ok_or_else(|| {
+                                    "RAM resident has no complete structural value".to_owned()
+                                })?
+                                .0
+                        {
+                            return Err(
+                                "RAM placement changes the resident's representation".to_owned()
+                            );
+                        }
+                        fields.push(AccessRamFieldCorrespondence {
+                            access_slot: field.access_slot,
+                            source_field: source_field.id,
+                            byte_offset: leaf.byte_offset,
+                            transfer_width_bits: region.transfer_width_bits(),
+                            codec: terminal_psi::AccessRamFieldCodec::Structural(child),
+                        });
+                        continue 'fields;
+                    }
+                    _ => return Err("RAM region has no supported resident value".to_owned()),
                 }
             }
         }
@@ -178,8 +209,10 @@ pub fn access_ram_plan_correspondence(
             source_field: source_field.id,
             byte_offset: source.byte_offset,
             transfer_width_bits: source_width,
-            logical_scalar: source.logical_scalar,
-            stored_scalar: source.stored_scalar,
+            codec: terminal_psi::AccessRamFieldCodec::Scalar {
+                logical: source.logical_scalar,
+                stored: source.stored_scalar,
+            },
         });
     }
     let profile = validate_resource_profile(

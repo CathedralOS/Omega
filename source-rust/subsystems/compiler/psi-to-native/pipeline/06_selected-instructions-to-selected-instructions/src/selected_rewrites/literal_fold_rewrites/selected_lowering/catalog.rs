@@ -62,16 +62,16 @@ const fn structural_row(
 /// inlining before promotion, then the pair rules fold to a fixed point.
 pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEntry; 25] = [
     structural_row(
-        Optimization::SelectedAcyclicCallInliningV1,
+        Optimization::SelectedAcyclicCallInlining,
         StructuralRewrite::AcyclicCallInlining,
     ),
     structural_row(
-        Optimization::SelectedPackedVectorPromotionV1,
+        Optimization::SelectedPackedVectorPromotion,
         StructuralRewrite::PackedVectorPromotion,
     ),
     row(
         Optimization::SelectedIncomingU12ExactAddImmediate,
-        LiteralFoldPolicy::EXACT_ADD_V1,
+        LiteralFoldPolicy::EXACT_ADD,
         &[
             SelectedInstructionPairRule::EXACT_ADD_IMMEDIATE_U12,
             SelectedInstructionPairRule::EXACT_ADD_LEFT_IMMEDIATE_U12,
@@ -79,12 +79,12 @@ pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEnt
     ),
     row(
         Optimization::SelectedIncomingU12ExactSubtractImmediate,
-        LiteralFoldPolicy::EXACT_SUBTRACT_V1,
+        LiteralFoldPolicy::EXACT_SUBTRACT,
         &[SelectedInstructionPairRule::EXACT_SUBTRACT_IMMEDIATE_U12],
     ),
     row(
         Optimization::SelectedIncomingU12CompareImmediate,
-        LiteralFoldPolicy::COMPARE_V1,
+        LiteralFoldPolicy::COMPARE,
         &[
             SelectedInstructionPairRule::COMPARE_IMMEDIATE_U12,
             SelectedInstructionPairRule::COMPARE_LEFT_IMMEDIATE_U12,
@@ -94,22 +94,22 @@ pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEnt
     ),
     row(
         Optimization::SelectedIncomingLiteralExtensionElimination,
-        LiteralFoldPolicy::EXTENSION_V1,
+        LiteralFoldPolicy::EXTENSION,
         &SelectedInstructionPairRule::EXTENSION_LITERAL_FOLDS,
     ),
     row(
         Optimization::SelectedIncomingU12Load8IndexedOffset,
-        LiteralFoldPolicy::LOAD8_INDEXED_V1,
+        LiteralFoldPolicy::LOAD8_INDEXED,
         &[SelectedInstructionPairRule::LOAD8_INDEXED_U12],
     ),
     row(
         Optimization::SelectedIncomingLiteralCopyMaterialization,
-        LiteralFoldPolicy::COPY_V1,
+        LiteralFoldPolicy::COPY,
         &[SelectedInstructionPairRule::COPY_LITERAL_FOLD],
     ),
     row(
         Optimization::SelectedIncomingU12ByteViewAddressOffset,
-        LiteralFoldPolicy::BYTE_VIEW_ADDRESS_V1,
+        LiteralFoldPolicy::BYTE_VIEW_ADDRESS,
         &[
             SelectedInstructionPairRule::BYTE_VIEW_ADDRESS_OFFSET_U12,
             SelectedInstructionPairRule::BYTE_VIEW_ADDRESS_BACKING_U12,
@@ -117,82 +117,82 @@ pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEnt
     ),
     row(
         Optimization::SelectedIncomingExactDivideIdentityCopy,
-        LiteralFoldPolicy::EXACT_DIVIDE_V1,
+        LiteralFoldPolicy::EXACT_DIVIDE,
         &[SelectedInstructionPairRule::EXACT_DIVIDE_ONE_COPY],
     ),
     row(
         Optimization::SelectedIncomingWrappingRemainderOneZeroMaterialization,
-        LiteralFoldPolicy::WRAPPING_REMAINDER_V1,
+        LiteralFoldPolicy::WRAPPING_REMAINDER,
         &[SelectedInstructionPairRule::WRAPPING_REMAINDER_ONE_MATERIALIZE],
     ),
     row(
         Optimization::SelectedIncomingBitwiseAndZeroMaterialization,
-        LiteralFoldPolicy::BITWISE_AND_ZERO_V1,
+        LiteralFoldPolicy::BITWISE_AND_ZERO,
         &SelectedInstructionPairRule::BITWISE_AND_ZERO_FOLDS,
     ),
     row(
         Optimization::SelectedIncomingBitwiseXorZeroIdentityCopy,
-        LiteralFoldPolicy::BITWISE_XOR_ZERO_V1,
+        LiteralFoldPolicy::BITWISE_XOR_ZERO,
         &SelectedInstructionPairRule::BITWISE_XOR_ZERO_COPIES,
     ),
     row(
         Optimization::SelectedIncomingWrappingAddZeroIdentityCopy,
-        LiteralFoldPolicy::WRAPPING_ADD_ZERO_V1,
+        LiteralFoldPolicy::WRAPPING_ADD_ZERO,
         &SelectedInstructionPairRule::WRAPPING_ADD_ZERO_COPIES,
     ),
     row(
         Optimization::SelectedIncomingBitwiseAndOnesIdentityCopy,
-        LiteralFoldPolicy::BITWISE_AND_ONES_V1,
+        LiteralFoldPolicy::BITWISE_AND_ONES,
         &SelectedInstructionPairRule::BITWISE_AND_ONES_COPIES,
     ),
     row(
         Optimization::SelectedIncomingWrappingRemainderZeroDividendZeroMaterialization,
-        LiteralFoldPolicy::WRAPPING_REMAINDER_ZERO_V1,
+        LiteralFoldPolicy::WRAPPING_REMAINDER_ZERO,
         &[SelectedInstructionPairRule::WRAPPING_REMAINDER_ZERO_DIVIDEND_MATERIALIZE],
     ),
     row(
         Optimization::SelectedIncomingExactDivideZeroDividendZeroMaterialization,
-        LiteralFoldPolicy::EXACT_DIVIDE_ZERO_V1,
+        LiteralFoldPolicy::EXACT_DIVIDE_ZERO,
         &[SelectedInstructionPairRule::EXACT_DIVIDE_ZERO_DIVIDEND_MATERIALIZE],
     ),
     row(
         Optimization::SelectedIncomingSaturatingAddZeroIdentityCopy,
-        LiteralFoldPolicy::SATURATING_ADD_ZERO_V1,
+        LiteralFoldPolicy::SATURATING_ADD_ZERO,
         &SelectedInstructionPairRule::SATURATING_ADD_ZERO_COPIES,
     ),
     row(
         Optimization::SelectedIncomingSaturatingSubtractZeroIdentityCopy,
-        LiteralFoldPolicy::SATURATING_SUBTRACT_ZERO_V1,
+        LiteralFoldPolicy::SATURATING_SUBTRACT_ZERO,
         &SelectedInstructionPairRule::SATURATING_SUBTRACT_ZERO_COPIES,
     ),
     row(
         Optimization::SelectedIncomingSaturatingDivideOneIdentityCopy,
-        LiteralFoldPolicy::SATURATING_DIVIDE_ONE_V1,
+        LiteralFoldPolicy::SATURATING_DIVIDE_ONE,
         &SelectedInstructionPairRule::SATURATING_DIVIDE_ONE_COPIES,
     ),
     row(
         Optimization::SelectedIncomingSaturatingDivideZeroDividendZeroMaterialization,
-        LiteralFoldPolicy::SATURATING_DIVIDE_ZERO_V1,
+        LiteralFoldPolicy::SATURATING_DIVIDE_ZERO,
         &SelectedInstructionPairRule::SATURATING_DIVIDE_ZERO_DIVIDEND_MATERIALIZATIONS,
     ),
     row(
         Optimization::SelectedIncomingSaturatingSubtractZeroMinuendZeroMaterialization,
-        LiteralFoldPolicy::SATURATING_SUBTRACT_ZERO_MINUEND_V1,
+        LiteralFoldPolicy::SATURATING_SUBTRACT_ZERO_MINUEND,
         &SelectedInstructionPairRule::SATURATING_SUBTRACT_ZERO_MINUEND_MATERIALIZATIONS,
     ),
     row(
         Optimization::SelectedIncomingSaturatingAddUpperBoundMaterialization,
-        LiteralFoldPolicy::SATURATING_ADD_UPPER_BOUND_V1,
+        LiteralFoldPolicy::SATURATING_ADD_UPPER_BOUND,
         &SelectedInstructionPairRule::SATURATING_ADD_UPPER_BOUND_MATERIALIZATIONS,
     ),
     row(
         Optimization::SelectedIncomingWrappingRemainderMinusOneZeroMaterialization,
-        LiteralFoldPolicy::WRAPPING_REMAINDER_MINUS_ONE_V1,
+        LiteralFoldPolicy::WRAPPING_REMAINDER_MINUS_ONE,
         &[SelectedInstructionPairRule::WRAPPING_REMAINDER_MINUS_ONE_MATERIALIZE],
     ),
     row(
         Optimization::SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization,
-        LiteralFoldPolicy::SATURATING_SUBTRACT_UPPER_BOUND_V1,
+        LiteralFoldPolicy::SATURATING_SUBTRACT_UPPER_BOUND,
         &SelectedInstructionPairRule::SATURATING_SUBTRACT_UPPER_BOUND_MATERIALIZATIONS,
     ),
 ];

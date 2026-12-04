@@ -1,21 +1,19 @@
-//! Keeps the policy's evaluated placements when records enter Terminal Psi.
-//! The semantic schema and represented record have separate identities and
-//! field namespaces; the checker and native emission both use this same
-//! layout application, before the module gets a verdict.
-use crate::read::unavailable;
+//! Publish a selected layout once for its represented type. The source schema
+//! and represented storage have separate identities. The target roster retains
+//! the exact inputs used to produce each realization.
+mod realization;
 
-use crate::source_state::{PlanLaidLayout, PlanLaidRealizations, PlanLaidTargetLayout};
-use semantic_vocabulary::{
-    AuthoredFieldStorage, AuthoredRecordStorage, MachineId, StructuralFieldId,
-};
+use crate::read::unavailable;
+use realization::{field_coordinates, realization};
+
+use crate::source_state::{PlanLaidLayout, PlanLaidRealizations};
+use semantic_vocabulary::{MachineId, StructuralFieldId};
 use symbols::SymbolHandle;
 use terminal_check_tables::{Checked, Construct};
 use terminal_psi::{
     LayoutApplicationId, NativeLayoutCatalog, NativeLayoutFieldIdentity, NativeLayoutRealization,
-    StructuralRecordStorage, StructuralTypeShape, TargetLayoutApplication,
-    TargetLayoutFieldLayoutSource, TargetLayoutFieldStorage, TargetLayoutInput,
-    TargetLayoutRealization, TargetLayoutSchemaArgument, TargetLayoutSchemaField,
-    TargetLayoutSchemaFieldKind, TerminalModule,
+    StructuralRecordStorage, StructuralTypeShape, TargetLayoutApplication, TargetLayoutInput,
+    TargetLayoutRealization, TerminalModule,
 };
 
 use super::{Program, malformed};
@@ -31,7 +29,7 @@ impl Program<'_> {
             && !self
                 .records
                 .iter()
-                .any(|(_, record)| record.authored_layout)
+                .any(|(_, record)| record.authored_layout.is_some())
         {
             return Ok(());
         }
@@ -64,10 +62,18 @@ impl Program<'_> {
         let previous = std::mem::take(&mut module.layouts.native_layouts);
         let mut native = NativeLayoutCatalog::default();
         let mut applications = Vec::new();
-        for old in previous.records() {
+        let sum_records = self
+            .records
+            .iter()
+            .filter(|(_, record)| record.authored_layout.is_some() && !record.cases().is_empty());
+        let candidates = previous
+            .records()
+            .map(|old| (old.record, Some(old)))
+            .chain(sum_records.map(|(id, _)| (id, None)));
+        for (record_id, old) in candidates {
             let source = terminal_check_tables::row(
                 &self.record_sources,
-                old.record,
+                record_id,
                 machine,
                 Construct::Machine,
             )?;
@@ -76,6 +82,9 @@ impl Program<'_> {
                 .as_ref()
                 .and_then(|application| typed.layout_storage_arguments(application.reference));
             let Some(storage) = storage else {
+                let old = old.ok_or_else(|| {
+                    malformed(machine, "authored sum lost its layout application")
+                })?;
                 let data_identity =
                     if old.data_identity.is_absent() && source.declaration.is_valid() {
                         typed
@@ -116,7 +125,7 @@ impl Program<'_> {
                     old_fields.to_vec()
                 };
                 native.insert(
-                    old.record,
+                    record_id,
                     data_identity,
                     old.policy_identity,
                     old.semantic_identity,
@@ -157,7 +166,8 @@ impl Program<'_> {
                 .ok()
                 .map(|position| &typed.plan_laid_layouts[plans[position].1]);
             let data = typed
-                .closed_data_definition(storage.semantic_type)
+                .data_application_definition(storage.semantic_type)
+                .or_else(|| typed.closed_data_definition(storage.semantic_type))
                 .ok_or_else(|| malformed(machine, "layout lost its semantic declaration"))?;
             if data.symbol != source.declaration
                 || selected.is_some_and(|plan| {
@@ -183,7 +193,7 @@ impl Program<'_> {
             }
             let schema = schemas[first].1;
             let record =
-                terminal_check_tables::row(&self.records, old.record, machine, Construct::Machine)?;
+                terminal_check_tables::row(&self.records, record_id, machine, Construct::Machine)?;
             let schema_record =
                 terminal_check_tables::row(&self.records, schema, machine, Construct::Machine)?;
             let schema_source = terminal_check_tables::row(
@@ -213,45 +223,78 @@ impl Program<'_> {
                 .and_then(|index| index.checked_add(1))
                 .ok_or_else(|| malformed(machine, "layout application identity overflows"))?;
             let id = LayoutApplicationId(ordinal);
+            let coordinates = Coordinates {
+                common: ScopeCoordinates {
+                    fields: &fields,
+                    schema_fields: &schema_fields,
+                },
+                represented: record,
+                semantic: schema_record,
+                source,
+                schema_source,
+            };
             let geometry = match selected {
-                Some(plan) => target_geometry(typed, plan, &fields, &schema_fields, machine)?,
+                Some(plan) => target_geometry(typed, plan, &coordinates, machine)?,
                 None => TargetGeometry::default(),
             };
-            let mut nominal = Vec::with_capacity(source.fields.len());
-            for (field, symbol) in record.fields().iter().zip(&source.fields) {
-                let identity = typed
-                    .normalized_hermetic_symbol_identity(*symbol)
-                    .map_err(|reason| unavailable(machine, reason))?;
-                nominal.push(NativeLayoutFieldIdentity {
-                    field: field.id,
-                    declaration_identity: identities.intern(&identity),
-                });
+            if old.is_some() {
+                let mut nominal = Vec::with_capacity(source.fields.len());
+                for (field, symbol) in record.fields().iter().zip(&source.fields) {
+                    let identity = typed
+                        .normalized_hermetic_symbol_identity(*symbol)
+                        .map_err(|reason| unavailable(machine, reason))?;
+                    nominal.push(NativeLayoutFieldIdentity {
+                        field: field.id,
+                        declaration_identity: identities.intern(&identity),
+                    });
+                }
+                native.insert(
+                    record_id,
+                    identities.intern(&data_identity),
+                    policy_identity,
+                    identities.intern(&semantic),
+                    nominal,
+                    geometry.reports,
+                );
             }
-            native.insert(
-                old.record,
-                identities.intern(&data_identity),
-                policy_identity,
-                identities.intern(&semantic),
-                nominal,
-                geometry.reports,
-            );
-            let position = usize::try_from(old.record.get() - 1)
+            let position = usize::try_from(record_id.get() - 1)
                 .map_err(|_| malformed(machine, "record coordinate exceeds host storage"))?;
             let declaration = module
                 .types
                 .structural_types
                 .get_mut(position)
-                .filter(|declaration| declaration.id == old.record)
+                .filter(|declaration| declaration.id == record_id)
                 .ok_or_else(|| {
                     malformed(machine, "layout record is outside its structural owner")
                 })?;
-            let StructuralTypeShape::Record { storage, .. } = &mut declaration.shape else {
-                return Err(malformed(machine, "layout application is not a record"));
-            };
-            *storage = StructuralRecordStorage::TargetLayout(id);
+            match &mut declaration.shape {
+                StructuralTypeShape::Record { storage, .. } => {
+                    *storage = StructuralRecordStorage::TargetLayout(id)
+                }
+                StructuralTypeShape::Sum { cases } => {
+                    declaration.shape = StructuralTypeShape::TargetSum {
+                        storage: terminal_psi::StructuralSumStorage::Target(id),
+                        fields: Vec::new(),
+                        cases: std::mem::take(cases),
+                    };
+                }
+                StructuralTypeShape::Mixed { fields, cases } => {
+                    declaration.shape = StructuralTypeShape::TargetSum {
+                        storage: terminal_psi::StructuralSumStorage::Target(id),
+                        fields: std::mem::take(fields),
+                        cases: std::mem::take(cases),
+                    };
+                }
+                _ => {
+                    return Err(malformed(
+                        machine,
+                        "layout application has no supported declared shape",
+                    ));
+                }
+            }
             applications.push(TargetLayoutApplication {
                 id,
-                record: old.record,
+                record: record_id,
                 schema,
                 policy_identity,
                 plan_identity,
@@ -267,6 +310,20 @@ impl Program<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ScopeCoordinates<'a> {
+    fields: &'a [(SymbolHandle, StructuralFieldId)],
+    schema_fields: &'a [(SymbolHandle, StructuralFieldId)],
+}
+
+struct Coordinates<'a> {
+    common: ScopeCoordinates<'a>,
+    represented: &'a crate::body::RecordType,
+    semantic: &'a crate::body::RecordType,
+    source: &'a crate::read::places::RecordSource,
+    schema_source: &'a crate::read::places::RecordSource,
+}
+
 #[derive(Default)]
 struct TargetGeometry {
     inputs: Vec<TargetLayoutInput>,
@@ -279,8 +336,7 @@ struct TargetGeometry {
 fn target_geometry(
     typed: &crate::source_state::TypedTrees,
     plan: &PlanLaidLayout,
-    fields: &[(SymbolHandle, StructuralFieldId)],
-    schema_fields: &[(SymbolHandle, StructuralFieldId)],
+    coordinates: &Coordinates<'_>,
     machine: MachineId,
 ) -> Checked<TargetGeometry> {
     let PlanLaidRealizations::TargetInputs(span) = plan.realizations else {
@@ -340,175 +396,23 @@ fn target_geometry(
             typed,
             plan,
             member,
-            fields,
-            schema_fields,
+            coordinates,
             input,
             machine,
         )?);
-        reports.push(NativeLayoutRealization {
-            target: Some(input.clone()),
-            report: member.geometry.native_layout_report(),
-        });
+        if coordinates.represented.cases().is_empty() {
+            reports.push(NativeLayoutRealization {
+                target: Some(input.clone()),
+                report: member
+                    .geometry
+                    .native_layout_report()
+                    .map_err(|reason| unavailable(machine, reason))?,
+            });
+        }
     }
     Ok(TargetGeometry {
         inputs,
         realizations,
         reports,
-    })
-}
-
-fn field_coordinates(
-    symbols: &[SymbolHandle],
-    fields: &[crate::body::RecordField],
-    machine: MachineId,
-) -> Checked<Vec<(SymbolHandle, StructuralFieldId)>> {
-    if symbols.len() != fields.len() {
-        return Err(malformed(machine, "layout source and field rosters differ"));
-    }
-    let mut coordinates = symbols
-        .iter()
-        .copied()
-        .zip(fields.iter().map(|field| field.id))
-        .collect::<Vec<_>>();
-    coordinates.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-    if coordinates.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(malformed(machine, "layout source field is duplicated"));
-    }
-    Ok(coordinates)
-}
-
-fn field(
-    coordinates: &[(SymbolHandle, StructuralFieldId)],
-    symbol: SymbolHandle,
-    machine: MachineId,
-) -> Checked<StructuralFieldId> {
-    coordinates
-        .binary_search_by_key(
-            &(symbol.arena_index(), symbol.generation()),
-            |(symbol, _)| (symbol.arena_index(), symbol.generation()),
-        )
-        .ok()
-        .map(|index| coordinates[index].1)
-        .ok_or_else(|| malformed(machine, "layout field has no exact source correspondence"))
-}
-
-fn realization(
-    typed: &crate::source_state::TypedTrees,
-    plan: &PlanLaidLayout,
-    member: &PlanLaidTargetLayout,
-    fields: &[(SymbolHandle, StructuralFieldId)],
-    schema_fields: &[(SymbolHandle, StructuralFieldId)],
-    input: &TargetLayoutInput,
-    machine: MachineId,
-) -> Checked<TargetLayoutRealization> {
-    let schema = member
-        .schema_argument
-        .ok_or_else(|| malformed(machine, "layout target lost its evaluated schema"))?;
-    let source = typed
-        .plan_laid_schema_fields
-        .span(schema.fields)
-        .ok_or_else(|| malformed(machine, "layout schema fields are unavailable"))?;
-    let retired = typed
-        .plan_laid_retired_field_identities
-        .span(schema.retired_field_identities)
-        .ok_or_else(|| malformed(machine, "layout retired identities are unavailable"))?;
-    let offsets = member
-        .geometry
-        .validated_layout
-        .offsets
-        .as_ref()
-        .ok_or_else(|| unavailable(machine, "layout has no complete fixed field placements"))?;
-    if source.len() != fields.len()
-        || offsets.len() != source.len()
-        || plan.field_symbols.len() != source.len()
-        || plan.schema_field_symbols.len() != source.len()
-    {
-        return Err(malformed(
-            machine,
-            "layout placements and semantic fields differ",
-        ));
-    }
-    let mut arguments = Vec::with_capacity(source.len());
-    let mut placements = Vec::with_capacity(source.len());
-    for ((source, offset), (record_symbol, schema_symbol)) in source
-        .iter()
-        .zip(offsets)
-        .zip(plan.field_symbols.iter().zip(&plan.schema_field_symbols))
-    {
-        if source.schema_field != *schema_symbol {
-            return Err(malformed(machine, "layout key changed its schema field"));
-        }
-        let record_field = field(fields, *record_symbol, machine)?;
-        arguments.push(TargetLayoutSchemaField {
-            record_field,
-            schema_field: field(schema_fields, *schema_symbol, machine)?,
-            key: source.key,
-            identity: source.identity,
-            byte_size: source.byte_size,
-            byte_alignment: source.byte_alignment,
-            kind: match source.kind {
-                crate::source_state::PlanLaidSchemaFieldKind::Scalar => {
-                    TargetLayoutSchemaFieldKind::Scalar
-                }
-                crate::source_state::PlanLaidSchemaFieldKind::Nested => {
-                    TargetLayoutSchemaFieldKind::Nested
-                }
-                crate::source_state::PlanLaidSchemaFieldKind::Repeated => {
-                    TargetLayoutSchemaFieldKind::Repeated
-                }
-            },
-            layout_source: match source.layout_source {
-                crate::source_state::PlanLaidFieldLayoutSource::Default => {
-                    TargetLayoutFieldLayoutSource::Default
-                }
-                crate::source_state::PlanLaidFieldLayoutSource::Scalar => {
-                    TargetLayoutFieldLayoutSource::Scalar
-                }
-                crate::source_state::PlanLaidFieldLayoutSource::Explicit => {
-                    TargetLayoutFieldLayoutSource::Explicit
-                }
-            },
-        });
-        placements.push(TargetLayoutFieldStorage {
-            field: record_field,
-            storage: AuthoredFieldStorage::Direct {
-                byte_offset: *offset,
-            },
-        });
-    }
-    placements.sort_unstable_by_key(|placement| placement.field);
-    let mut expected_fields = fields.iter().map(|(_, field)| *field).collect::<Vec<_>>();
-    expected_fields.sort_unstable();
-    if placements
-        .iter()
-        .map(|placement| placement.field)
-        .ne(expected_fields)
-    {
-        return Err(malformed(
-            machine,
-            "layout does not cover the exact represented fields",
-        ));
-    }
-    Ok(TargetLayoutRealization {
-        schema_argument: TargetLayoutSchemaArgument {
-            abi_version: schema.abi_version,
-            fields: arguments,
-            retired_field_identities: retired.iter().map(|field| field.identity).collect(),
-        },
-        target: input.target.clone(),
-        pointer_size: input.pointer_size,
-        pointer_alignment: input.pointer_alignment,
-        case_tag_size: input.case_tag_size,
-        case_tag_alignment: input.case_tag_alignment,
-        little_endian: input.little_endian,
-        storage: AuthoredRecordStorage {
-            byte_size: member
-                .geometry
-                .validated_layout
-                .size
-                .ok_or_else(|| unavailable(machine, "layout has no fixed complete extent"))?,
-            byte_alignment: member.geometry.validated_layout.align,
-        },
-        fields: placements,
     })
 }

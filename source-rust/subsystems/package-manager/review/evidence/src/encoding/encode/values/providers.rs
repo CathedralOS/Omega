@@ -186,6 +186,9 @@ pub(crate) fn encode_compiler_intrinsic_execution(
                     native_intrinsics::CompilerAccessorScalarOperation::Write => {
                         encoder.tag("write", 2)
                     }
+                    native_intrinsics::CompilerAccessorScalarOperation::Swap => {
+                        encoder.tag("swap", 3)
+                    }
                 }
                 Ok(())
             })?;

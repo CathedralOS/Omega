@@ -88,9 +88,10 @@ syntax; a `.ps1` is not itself macOS support. Do not globally change Git config.
    only after preserving its branch/artifacts and verifying completion or that
    its session stopped. Never reset, stash or clean another session's state.
 
-Use optimized dev (`CARGO_PROFILE_DEV_OPT_LEVEL=1`) for active Rust edit/rebuild
-work. Release is useful for repeated execution and final qualification; do not
-change repository profile defaults. Run focused checks before broad suites.
+Default to release (`mbx build --release -p omega`) whenever running the
+compiler on Omega programs; use optimized dev (`CARGO_PROFILE_DEV_OPT_LEVEL=1`)
+only for active Rust crate edit/rebuild iteration. Do not change repository
+profile defaults. Run focused checks before broad suites.
 Build unique compiler edits against their actual source, not a peer's binary.
 
 ### Evidence, not universal presets

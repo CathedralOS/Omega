@@ -1,0 +1,83 @@
+// Computed while each checked call still owns its source-unit operand rows.
+data OmegaRankChange {
+    case Unknown;
+    case Equal;
+    case Strict;
+}
+
+machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], state: i32, clause: i32) -> i32 {
+    let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
+    transition (row.member_count == 1) && (row.view_member_count == 0) &&
+        (self.rank_slots[state] < 0) && (self.state_may_diverge(state) == 0) {
+        true -> subject(self.parser.members[row.first_member])
+        _ -> unsupported()
+    }
+    machine subject(name: OmegaRelativeSpan) {
+        let slot: i32 = self.value_cell(source, state, 0, name.start, name.end);
+        transition (slot >= self.state_first_parameter(state)) &&
+            (slot < self.state_first_parameter(state) + self.state_parameter_count(state)) {
+            true -> carrier(slot)
+            _ -> unsupported()
+        }
+    }
+    // The canonical unsigned view compares the mathematical values of plain
+    // machine integers. A named user view requires separate checked evidence.
+    machine carrier(slot: i32) {
+        transition omega_unsigned_width(self.parameter_type(source, slot)) > 0 {
+            true -> remember(slot)
+            _ -> unsupported()
+        }
+    }
+    machine remember(slot: i32) { self.rank_slots[state] = slot; return 1; }
+    machine unsupported() { self.record_incomplete(4, self.parser.machine_clauses[clause].start); return 0; }
+}
+
+machine OmegaScalarCompiler::terminal_rank_change(@mutable self, caller: i32, target: i32, before: i32, first: i32, count: i32) -> OmegaRankChange {
+    let current: i32 = self.rank_slots[caller];
+    let offset: i32 = self.rank_slots[target] - self.state_first_parameter(target);
+    transition (current >= 0) && (offset >= 0) && (offset < count) &&
+        (self.preserve_entry_place(caller, before, current, 0) == 1) {
+        true -> actual(self.parser.call_arguments[first + offset], current)
+        _ -> return OmegaRankChange::Unknown
+    }
+    machine actual(value: i32, current: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]], current)
+            OmegaCheckedValueKind::Place -> equal(value, current)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine equal(value: i32, current: i32) {
+        transition self.entry_rank_operand(value, current) {
+            1 -> return OmegaRankChange::Equal
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine difference(row: OmegaBinaryExpressionSyntax, current: i32) {
+        transition (self.entry_rank_operand(row.left, current) == 1) && (self.interval_literal(row.right) > 0) {
+            true -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+}
+
+machine OmegaScalarCompiler::same_rank_package(@mutable self, caller: i32, target: i32) -> i32 {
+    transition self.construction.active {
+        1 -> units(self.construction.machines[self.state_owners[caller]].unit,
+            self.construction.machines[self.state_owners[target]].unit)
+        _ -> units(self.parser.sources.unit_at(self.parser.machine_items[self.state_owners[caller]].start),
+            self.parser.sources.unit_at(self.parser.machine_items[self.state_owners[target]].start))
+    }
+    machine units(first: i32, second: i32) {
+        return (first >= 0) && (second >= 0) &&
+            (self.parser.sources.units[first].package == self.parser.sources.units[second].package);
+    }
+}
+
+machine OmegaScalarCompiler::entry_rank_operand(@mutable self, value: i32, current: i32) -> i32 {
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::Place -> return (self.place_roots[value] == current) &&
+            (self.place_fields[value] < 0) && (self.place_offsets[value] == 0)
+        _ -> return 0
+    }
+}

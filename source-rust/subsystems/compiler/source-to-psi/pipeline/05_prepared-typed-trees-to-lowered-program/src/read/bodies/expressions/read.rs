@@ -70,12 +70,13 @@ impl<'t> Program<'t> {
         }))
     }
 
-    pub(super) fn read_expression(
+    pub(in crate::read) fn read_expression(
         &mut self,
         id: MachineId,
         slots: &[Slot],
         handle: ExpressionHandle,
         expected: Option<ValueType>,
+        mutable_destination: bool,
     ) -> Checked<Expression> {
         let typed = self.typed;
         let node = self.node(id, handle)?;
@@ -148,12 +149,9 @@ impl<'t> Program<'t> {
             ExpressionNode::Block(block) => {
                 return self.block_value(id, slots, block, expected, source);
             }
-            // At a parameter width no literal is a value of the carrier
-            // until the checker proves it lands: the literal is formed in
-            // the closed carrier of its sign and converted exactly, which
-            // owes `literal <= 2^N - 1` (`2^(N-1) - 1` signed). "A generic
-            // body admitting `i1` cannot assume that positive one inhabits
-            // its carrier" (`numeric_values.md`, "Width-indexed integers").
+            // For a parameter-width integer, form the literal at 64 bits of the same
+            // sign and cast it so the checker proves it fits (`<= 2^N - 1`, or
+            // `<= 2^(N-1) - 1` signed; see `numeric_values.md`, "Width-indexed integers").
             ExpressionNode::Integer(literal)
                 if expected_scalar
                     .and_then(|scalar| scalar.as_integer())
@@ -196,10 +194,8 @@ impl<'t> Program<'t> {
                 (ExpressionKind::Float(value), ScalarType::IeeeFloat(format))
             }
             ExpressionNode::Integer(literal) => {
-                // A literal landed in another carrier than its context
-                // receives, as `1u16` in a `u8` pattern or argument, is the
-                // program's error at the literal: no implicit scalar
-                // conversion happens at a receiving type.
+                // Reject a suffixed literal whose type differs from its context (such as
+                // `1u16` in a `u8` slot); receiving types never implicitly convert scalars.
                 if literal.landing().is_some()
                     && let Some(expected @ ScalarType::Integer(_)) = expected_scalar
                 {
@@ -224,9 +220,8 @@ impl<'t> Program<'t> {
                     .landing()
                     .and_then(|landing| Policy::of_domain(landing.domain))
                 {
-                    // Constant materialization retains the selected policy on its
-                    // integer landing. Lower the carrier and the policy addition
-                    // separately so the checker can see where qualification changed.
+                    // Lower the base integer and its arithmetic policy separately so the
+                    // checker sees where qualification changes.
                     let operand = Expression {
                         call_context: None,
                         kind,
@@ -265,9 +260,7 @@ impl<'t> Program<'t> {
                     return self.held(id, slots, handle, value, expected, source);
                 }
                 let slot = self.slot_of(id, slots, path)?;
-                // An erased binding supplies no executable value. This
-                // reader does not materialize it; unsupported classification
-                // still prevents artifact acceptance.
+                // Reject runtime reads of erased bindings; they have no executable value.
                 if slots[slot].erased {
                     return Err(crate::reject(
                         id,
@@ -281,13 +274,10 @@ impl<'t> Program<'t> {
                 {
                     return self.borrow_value(id, slots, handle, expected, source);
                 }
-                // A borrowed formal's slot already addresses its referent,
-                // so reading it whole as a scalar where a value type
-                // receives it would be the dereference only `$` may write.
-                // With no receiving type the context may take the place
-                // itself (a join of references, a forwarding call), so the
-                // read goes on; operator operands are checked where they are
-                // read (`require_explicit_operand`).
+                // A borrowed parameter already addresses its referent, so reading it into
+                // a scalar value type would implicitly dereference it (only `$` may). With
+                // no expected type, pass the place through; operator reads check separately
+                // in `require_explicit_operand`.
                 if slots[slot].borrowed.is_some()
                     && let ValueType::Scalar(referent, _) = slots[slot].value_type
                     && expected.is_some()
@@ -351,9 +341,8 @@ impl<'t> Program<'t> {
                     }
                 }
             }
-            // A condition static type propositions decide is that Boolean:
-            // closed type equations, and the fields of the integer carrier
-            // query (`carriers`), whose own body is never run.
+            // Fold static type propositions (closed type equations and `carriers`
+            // fields) directly to Boolean constants.
             ExpressionNode::Binary(_) | ExpressionNode::Member(_)
                 if type_truth == Some(crate::read::types::TypeTruth::Open) =>
             {
@@ -381,10 +370,8 @@ impl<'t> Program<'t> {
                 }
                 (ExpressionKind::Float(value), ScalarType::IeeeFloat(format))
             }
-            // A decimal literal is an exact rational, so `1.0e0` lands in an
-            // integer destination as `1`, like `1`, and `1.5` is refused as a
-            // fractional value (`numeric_values.md`, "Decimal literals and
-            // wholly anonymous arithmetic denote exact rationals").
+            // Decimal literals are exact rationals (`numeric_values.md`): `1.0e0`
+            // lands in an integer type as `1`, while `1.5` is refused as fractional.
             ExpressionNode::Float(literal)
                 if literal.landing().is_none()
                     && matches!(expected_scalar, Some(ScalarType::Integer(_))) =>
@@ -409,16 +396,13 @@ impl<'t> Program<'t> {
                 (kind, ScalarType::Integer(integer))
             }
             ExpressionNode::Binary(binary) => {
-                // A suffixed operator (`+%`, `+|`, `+!`) names its policy at
-                // this one node (`wiki/spec/language/numeric_values.md`,
-                // "Policy operators").
+                // Suffixed operators (`+%`, `+|`, `+!`) set the policy on this node only
+                // (`wiki/spec/language/numeric_values.md`, "Policy operators").
                 let suffix = crate::body::Policy::of_domain(binary.policy);
-                // What an operand expects from outside: an arithmetic or shift
-                // result has its (value) operand's type, `&&`/`||` operands
-                // are Boolean, comparison operands expect nothing. An
-                // wholly anonymous operand lands in its partner's type, so
-                // its partner is read first; reading order is not evaluation
-                // order, which lowering takes from the operand positions.
+                // Propagate expected operand types: arithmetic and shifts inherit the
+                // result type, `&&`/`||` expect bool, comparisons expect none. Read a
+                // typed partner first so an anonymous operand can land in its type;
+                // evaluation order still follows operand position.
                 let hint = match binary.operator {
                     BinaryOperator::And | BinaryOperator::Or => Some(ScalarType::Boolean),
                     BinaryOperator::Add
@@ -439,24 +423,19 @@ impl<'t> Program<'t> {
                     | BinaryOperator::GreaterOrEqual
                     | BinaryOperator::CaseMembership => None,
                 };
-                // Addition permits the address on either side. Its result
-                // cannot choose an operand's carrier before the peer is read.
+                // Address addition allows the address on either side, so wait for the peer type.
                 let hint = hint.filter(|ty| {
                     binary.operator != BinaryOperator::Add
                         || !matches!(ty, ScalarType::Integer(integer) if integer.is_address())
                 });
-                // Membership names a case domain. Value equality instead
-                // reads both operands through the ordinary comparison path,
-                // including when one is a named case value.
+                // Case membership names a case; value equality uses the normal comparison path.
                 if binary.operator == BinaryOperator::CaseMembership
                     && let Some(case) = self.named_case(binary.right)
                 {
                     return self.case_test(id, slots, binary.left, case, source);
                 }
-                // A quoted literal is a byte view whatever its partner is
-                // (data_and_literals.md, "Quoted bytes"), so it is read
-                // with no scalar expected: which operator two such operands
-                // select is decided below, not where the literal lands.
+                // Quoted literals are byte views (`data_and_literals.md`), so read them
+                // without a scalar hint; operator selection happens below.
                 let quoted = (
                     matches!(self.node(id, binary.left)?, ExpressionNode::String(_)),
                     matches!(self.node(id, binary.right)?, ExpressionNode::String(_)),
@@ -464,10 +443,8 @@ impl<'t> Program<'t> {
                 let operand = |quoted: bool, hint: Option<ScalarType>| {
                     hint.filter(|_| !quoted).map(ValueType::plain)
                 };
-                // A shift's count and a comparison's right operand each keep
-                // their own carrier when already typed; only a wholly
-                // anonymous operand lands in its partner's carrier
-                // (`numeric_values.md`, "Integer equality and order").
+                // Typed shift counts and comparison right operands keep their own types;
+                // only anonymous operands adopt their partner's type (`numeric_values.md`).
                 let shift = matches!(
                     binary.operator,
                     BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
@@ -491,12 +468,9 @@ impl<'t> Program<'t> {
                 } else {
                     let left = self.expression(id, slots, binary.left, operand(quoted.0, hint))?;
                     let partner = left.result.and_then(ValueType::scalar);
-                    // A wholly anonymous count (`x << 8`) has no carrier of
-                    // its own, so it lands in the shifted value's carrier
-                    // (numeric_values.md, "Policy operators": "At least one
-                    // operand must already be integer-typed and the other
-                    // lands to that carrier"). The count obligation is still
-                    // judged on the landed value; a typed count keeps its type.
+                    // Anonymous shift counts (`x << 8`) adopt the shifted value's type
+                    // (`numeric_values.md`), and the checker verifies the count bound on
+                    // the landed value. Typed counts keep their own type.
                     let independent_right = shift || comparison;
                     let right_hint = if self.wholly_anonymous(binary.right) {
                         partner
@@ -514,11 +488,9 @@ impl<'t> Program<'t> {
                 };
                 self.require_explicit_operand(id, slots, binary.left, &left)?;
                 self.require_explicit_operand(id, slots, binary.right, &right)?;
-                // Intrinsic storage equality compares byte contents or the
-                // retained case identity of a payload-free sum. Selected
-                // user comparisons are already calls, so they never enter
-                // this raw-operator path (conformances.md, "Core equality
-                // acquisition"). `!=` negates the same selected comparison.
+                // Builtin equality compares raw byte views or payload-free enum tags.
+                // User-selected operators are already calls (conformances.md); `!=`
+                // negates the equality result.
                 if suffix.is_none()
                     && matches!(
                         binary.operator,
@@ -578,9 +550,8 @@ impl<'t> Program<'t> {
             ExpressionNode::Match(matched) => {
                 return self.match_expression(id, slots, handle, matched, expected, source);
             }
-            // The subject of the enclosing `match`, named by the capture
-            // identity stage 03 gave both; any other saved subject is
-            // outside the subset.
+            // Reference the enclosing `match` subject using the capture ID assigned in
+            // stage 03; other saved subjects are unsupported.
             ExpressionNode::SavedSubject(saved) => {
                 match saved.component {
                     language_core::PatternComponent::Fields => {}
@@ -602,9 +573,8 @@ impl<'t> Program<'t> {
                     result: captured.result,
                     source,
                 };
-                // The predicate's own self reads the completed scalar through its
-                // declared carrier. Its membership test already checked all required
-                // qualifications against the same original capture.
+                // Domain predicates read `self` through the declared base type after
+                // the membership test checks the capture's qualifications.
                 let table = &typed.expression_table;
                 let carrier = table.constructed_value_type_reference(handle);
                 if let Some(actual @ ValueType::Scalar(..)) = subject.result
@@ -704,7 +674,14 @@ impl<'t> Program<'t> {
             ExpressionNode::Range(_) => return unserved("range"),
             ExpressionNode::StructLiteral(literal) => {
                 self.expected = expected;
-                return self.record_literal(id, slots, handle, literal, source);
+                return self.record_literal(
+                    id,
+                    slots,
+                    handle,
+                    literal,
+                    source,
+                    mutable_destination,
+                );
             }
             ExpressionNode::String(bytes) => return self.byte_literal(id, bytes, expected, source),
             ExpressionNode::ZeroValue(_) => return unserved("zero value"),

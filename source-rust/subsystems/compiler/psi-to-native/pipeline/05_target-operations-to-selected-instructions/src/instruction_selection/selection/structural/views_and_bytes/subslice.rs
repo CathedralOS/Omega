@@ -195,13 +195,15 @@ pub(crate) fn create(
         },
         builder.constraints.keys.subtract_i64,
         &[end_register, start_register, view_length],
-        SelectedInstructionProvenance {
-            operations: vec![row.operation],
-            values: vec![*start, *end, *length],
-            obligations: vec![*obligation],
-            work: row.work.clone(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![row.operation],
+                values: vec![*start, *end, *length],
+                obligations: vec![*obligation],
+                work: row.work.clone(),
+                ..Default::default()
+            },
+        ),
     )?;
     match stride {
         Some(element_stride) => builder.transport.element_views.push(ElementViewHomes {

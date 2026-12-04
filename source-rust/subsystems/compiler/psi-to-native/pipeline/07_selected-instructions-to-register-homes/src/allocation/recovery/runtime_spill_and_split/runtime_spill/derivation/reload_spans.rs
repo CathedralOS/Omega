@@ -1,0 +1,375 @@
+//! Shared-reload eligibility, unit-write crossing extension, and span-close computation.
+
+use super::super::{RuntimeSpillSpanPolicy, surviving_home_exists};
+use super::constraints::SpillAccessConstraints;
+use super::uses::VictimUses;
+use register_environment::ValidatedTargetRegisterEnvironment;
+use register_model::RegisterUnitId;
+use selected_instructions::SelectedFunction;
+use std::collections::BTreeSet;
+
+pub(super) struct ReloadSpanPlan {
+    pub shared_reload: Vec<bool>,
+    pub span_closes: Vec<Vec<usize>>,
+    pub crossed_unit_write: bool,
+}
+
+pub(super) fn plan_reload_spans(
+    function: &SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    span_policy: RuntimeSpillSpanPolicy,
+    constraints: &SpillAccessConstraints<'_>,
+    scanned: &VictimUses<'_>,
+) -> ReloadSpanPlan {
+    let victim = scanned.victim;
+    let flexible_uses = &scanned.flexible_uses;
+    let use_blocks = &scanned.use_blocks;
+    let structural_uses = &scanned.structural_uses;
+    let use_positions = &scanned.use_positions;
+    let redefinitions = &scanned.redefinitions;
+    let address = constraints.address;
+    let load = constraints.load;
+    let store = constraints.store;
+    let bits_conversion = &constraints.bits_conversion;
+    let allow_shared = span_policy != RuntimeSpillSpanPolicy::PerUse;
+    let any_flexible = allow_shared && flexible_uses.iter().any(|&flexible| flexible);
+    let mut implicit_use_units = BTreeSet::new();
+    let mut pinned_units = BTreeSet::new();
+    let mut base_excluded_mask = 0u128;
+    let mut can_use_unit_mask = false;
+    if any_flexible {
+        let model = environment.physical().model();
+        can_use_unit_mask = model.views.iter().all(|v| {
+            v.units
+                .iter()
+                .chain(&v.write_units)
+                .all(|u| (u.0 as usize) < 128)
+        });
+        let mut units_mask = 0u128;
+        let mut views_mask = 0u128;
+        let mut seen_units = Vec::new();
+        let mut seen_views = Vec::new();
+        let mut mark_unit = |unit: RegisterUnitId| {
+            let idx = usize::from(unit.0);
+            if idx < 128 {
+                units_mask |= 1u128 << idx;
+            } else {
+                if idx >= seen_units.len() {
+                    seen_units.resize(idx + 1, false);
+                }
+                seen_units[idx] = true;
+            }
+        };
+        let mut mark_view = |view: register_model::RegisterViewId| {
+            let idx = usize::from(view.0);
+            if idx < 128 {
+                views_mask |= 1u128 << idx;
+            } else {
+                if idx >= seen_views.len() {
+                    seen_views.resize(idx + 1, false);
+                }
+                seen_views[idx] = true;
+            }
+        };
+        for register in &function.virtual_registers {
+            if let Some(view) = register.entry_fixed_view {
+                mark_view(view);
+            } else if register.id.0 as usize >= 256 {
+                for tail in &function.virtual_registers[register.id.0 as usize..] {
+                    if let Some(view) = tail.entry_fixed_view {
+                        mark_view(view);
+                    }
+                }
+                break;
+            }
+        }
+        let mut block_units_mask = 0u128;
+        let mut block_views_mask = 0u128;
+        for block_index in 0..function.blocks.len() {
+            if let Some((implicit_mask, _, _, fixed_mask, has_high_units, has_high_views)) =
+                function.blocks.block_unit_masks(block_index)
+                && !has_high_units
+                && !has_high_views
+            {
+                block_units_mask |= implicit_mask;
+                block_views_mask |= fixed_mask;
+            } else if let Some((units, views)) = function
+                .blocks
+                .block_implicit_units_and_fixed_views(block_index)
+            {
+                for &unit in units {
+                    mark_unit(unit);
+                }
+                for &view in views {
+                    mark_view(view);
+                }
+            }
+        }
+        for &unit in address
+            .implicit_uses
+            .iter()
+            .chain(&load.implicit_uses)
+            .chain(&store.implicit_uses)
+        {
+            mark_unit(unit);
+        }
+        if let Some(conversion) = &bits_conversion {
+            for &unit in conversion
+                .to_bits
+                .implicit_uses
+                .iter()
+                .chain(&conversion.from_bits.implicit_uses)
+            {
+                mark_unit(unit);
+            }
+        }
+        units_mask |= block_units_mask;
+        views_mask |= block_views_mask;
+        can_use_unit_mask &= seen_units.is_empty();
+        if can_use_unit_mask {
+            let mut pinned_mask = 0u128;
+            let mut vm = views_mask;
+            while vm != 0 {
+                let bit = vm.trailing_zeros() as usize;
+                vm &= vm - 1;
+                if let Some(view) = model.views.get(bit) {
+                    for &u in view.units.iter().chain(&view.write_units) {
+                        pinned_mask |= 1u128 << u.0;
+                    }
+                }
+            }
+            for (idx, &seen) in seen_views.iter().enumerate() {
+                if seen && let Some(view) = model.views.get(idx) {
+                    for &u in view.units.iter().chain(&view.write_units) {
+                        pinned_mask |= 1u128 << u.0;
+                    }
+                }
+            }
+            let mut reserved_mask = 0u128;
+            for &u in environment.reservations().reserved_units() {
+                if (u.0 as usize) < 128 {
+                    reserved_mask |= 1u128 << u.0;
+                }
+            }
+            base_excluded_mask = units_mask | pinned_mask | reserved_mask;
+        } else {
+            let mut um = units_mask;
+            while um != 0 {
+                let bit = um.trailing_zeros() as u16;
+                um &= um - 1;
+                implicit_use_units.insert(RegisterUnitId(bit));
+            }
+            for (idx, &seen) in seen_units.iter().enumerate() {
+                if seen && let Ok(id) = u16::try_from(idx) {
+                    implicit_use_units.insert(RegisterUnitId(id));
+                }
+            }
+            let mut pinned_mask = 0u128;
+            let mut vm = views_mask;
+            while vm != 0 {
+                let bit = vm.trailing_zeros() as usize;
+                vm &= vm - 1;
+                if let Some(view) = model.views.get(bit) {
+                    for &u in view.units.iter().chain(&view.write_units) {
+                        if (u.0 as usize) < 128 {
+                            pinned_mask |= 1u128 << u.0;
+                        } else {
+                            pinned_units.insert(u);
+                        }
+                    }
+                }
+            }
+            while pinned_mask != 0 {
+                let bit = pinned_mask.trailing_zeros() as u16;
+                pinned_mask &= pinned_mask - 1;
+                pinned_units.insert(RegisterUnitId(bit));
+            }
+            for (idx, &seen) in seen_views.iter().enumerate() {
+                if seen && let Some(view) = model.views.get(idx) {
+                    for &u in view.units.iter().chain(&view.write_units) {
+                        pinned_units.insert(u);
+                    }
+                }
+            }
+        }
+    }
+    let surviving_home_exists_mask = |excluded_mask: u128| -> bool {
+        let physical = environment.physical().model();
+        physical
+            .classes
+            .iter()
+            .find(|row| row.id == victim.class)
+            .is_some_and(|row| {
+                row.views.iter().any(|view_id| {
+                    physical
+                        .views
+                        .get(usize::from(view_id.0))
+                        .is_some_and(|view| {
+                            view.id == *view_id
+                                && view.allocatable
+                                && view
+                                    .units
+                                    .iter()
+                                    .chain(&view.write_units)
+                                    .all(|unit| (excluded_mask & (1u128 << unit.0)) == 0)
+                        })
+                })
+            })
+    };
+    let empty_writes = BTreeSet::new();
+    let base_surviving_home = any_flexible
+        && if can_use_unit_mask {
+            surviving_home_exists_mask(base_excluded_mask)
+        } else {
+            surviving_home_exists(
+                environment,
+                victim.class,
+                &implicit_use_units,
+                &pinned_units,
+                &empty_writes,
+            )
+        };
+    let shared_reload: Vec<bool> = flexible_uses
+        .iter()
+        .map(|&flexible| flexible && base_surviving_home)
+        .collect();
+    let mut crossed_unit_writes: Vec<BTreeSet<usize>> =
+        function.blocks.iter().map(|_| BTreeSet::new()).collect();
+    if span_policy == RuntimeSpillSpanPolicy::UnitWriteCrossing {
+        for &block_index in use_blocks {
+            if !shared_reload[block_index] {
+                continue;
+            }
+            let block = &function.blocks[block_index];
+            let has_structural = structural_uses
+                .iter()
+                .any(|pending| pending.block == block_index);
+            let first_unpinned = use_positions[block_index].unpinned.first().copied();
+            let last_unpinned = use_positions[block_index]
+                .unpinned
+                .iter()
+                .next_back()
+                .copied();
+            let mut open = false;
+            let mut written_mask = 0u128;
+            let mut written = BTreeSet::new();
+            if let Some(start_idx) = first_unpinned {
+                for (offset, instruction) in block.instructions[start_idx..].iter().enumerate() {
+                    let index = start_idx + offset;
+                    if !has_structural && last_unpinned.is_none_or(|last| index >= last) {
+                        break;
+                    }
+                    if use_positions[block_index]
+                        .unpinned
+                        .binary_search(&index)
+                        .is_ok()
+                    {
+                        open = true;
+                    }
+                    if redefinitions[block_index].contains(&index) {
+                        open = false;
+                        written_mask = 0;
+                        written.clear();
+                        continue;
+                    }
+                    if instruction.clobbers.is_empty() && instruction.implicit_defs.is_empty()
+                        || !open
+                    {
+                        continue;
+                    }
+                    if can_use_unit_mask
+                        && instruction
+                            .clobbers
+                            .iter()
+                            .chain(&instruction.implicit_defs)
+                            .all(|u| (u.0 as usize) < 128)
+                    {
+                        let mut trial_mask = written_mask;
+                        for &u in instruction
+                            .clobbers
+                            .iter()
+                            .chain(&instruction.implicit_defs)
+                        {
+                            trial_mask |= 1u128 << u.0;
+                        }
+                        if surviving_home_exists_mask(base_excluded_mask | trial_mask) {
+                            written_mask = trial_mask;
+                            crossed_unit_writes[block_index].insert(index);
+                        } else {
+                            open = false;
+                            written_mask = 0;
+                        }
+                    } else {
+                        let mut trial = written.clone();
+                        trial.extend(instruction.clobbers.iter().copied());
+                        trial.extend(instruction.implicit_defs.iter().copied());
+                        if surviving_home_exists(
+                            environment,
+                            victim.class,
+                            &implicit_use_units,
+                            &pinned_units,
+                            &trial,
+                        ) {
+                            written = trial;
+                            crossed_unit_writes[block_index].insert(index);
+                        } else {
+                            open = false;
+                            written.clear();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let crossed_unit_write = crossed_unit_writes.iter().any(|set| !set.is_empty());
+    let mut span_closes: Vec<Vec<usize>> = vec![Vec::new(); function.blocks.len()];
+    for &block_index in use_blocks {
+        if !shared_reload[block_index]
+            && redefinitions[block_index].is_empty()
+            && !structural_uses
+                .iter()
+                .any(|pending| pending.block == block_index)
+        {
+            continue;
+        }
+        if let Some(writers) = function.blocks.block_unit_writer_indices(block_index) {
+            let crossed = &crossed_unit_writes[block_index];
+            if redefinitions[block_index].is_empty() && crossed.is_empty() {
+                span_closes[block_index] = writers.to_vec();
+            } else {
+                let mut closes: Vec<usize> = redefinitions[block_index].iter().copied().collect();
+                if crossed.is_empty() {
+                    closes.extend_from_slice(writers);
+                } else {
+                    for &index in writers {
+                        if !crossed.contains(&index) {
+                            closes.push(index);
+                        }
+                    }
+                }
+                closes.sort_unstable();
+                closes.dedup();
+                span_closes[block_index] = closes;
+            }
+        } else {
+            let block = &function.blocks[block_index];
+            span_closes[block_index] = block
+                .instructions
+                .iter()
+                .enumerate()
+                .filter_map(|(index, instruction)| {
+                    (redefinitions[block_index].contains(&index)
+                        || ((!instruction.clobbers.is_empty()
+                            || !instruction.implicit_defs.is_empty())
+                            && !crossed_unit_writes[block_index].contains(&index)))
+                    .then_some(index)
+                })
+                .collect();
+        }
+    }
+    ReloadSpanPlan {
+        shared_reload,
+        span_closes,
+        crossed_unit_write,
+    }
+}

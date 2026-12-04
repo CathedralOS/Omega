@@ -141,14 +141,14 @@ pub(in crate::planning::package_review) fn prepare(
             {
                 if matched.replace(*supply).is_some() {
                     return Err(unavailable(
-                        "one authored Build decision for the reviewed native requirement",
+                        "a single Build decision for the reviewed native requirement",
                     ));
                 }
                 *represented = true;
             }
         }
-        let supply = matched
-            .ok_or_else(|| unavailable("the native requirement's authored Build decision"))?;
+        let supply =
+            matched.ok_or_else(|| unavailable("the native requirement's Build decision"))?;
         let selection = &supply.selection;
         let producer = binding_producer(product, selection.supplier_package, &selection.producer)?;
         let boundary = module
@@ -159,7 +159,7 @@ pub(in crate::planning::package_review) fn prepare(
             .filter(|(service, signature)| {
                 service.symbol == declaration.slot && signature.symbol == declaration.requirement
             })
-            .ok_or_else(|| unavailable("the native binding's authored requirement"))?;
+            .ok_or_else(|| unavailable("the native binding's declared requirement"))?;
         let canonical = source.trait_requirement_callable_identity_text(service, signature);
         let application = selection
             .application
@@ -249,7 +249,9 @@ pub(in crate::planning::package_review) fn prepare(
             schema,
             input.nominal(template)?,
             input.nominal(service.symbol)?,
+            None,
             declarations,
+            false,
         )?;
         declared.push((rows.len(), method));
         rows.push(NativeDeclaration {
@@ -281,7 +283,7 @@ pub(in crate::planning::package_review) fn prepare(
                 materialization.supplier_package,
                 materialization.source_occurrence_digest,
             ))
-            .ok_or_else(|| unavailable("the unused import's authored Build occurrence"))?;
+            .ok_or_else(|| unavailable("the unused import's Build occurrence"))?;
         let mut matching = matches
             .iter_mut()
             .filter(|(supply, _)| supply.materialization() == *materialization);
@@ -429,9 +431,10 @@ impl PreparedNativeBindings {
             return Err(unavailable("the complete selected native supply custody"));
         }
         for binding in selected {
-            let origin = binding.receipt().build_origin().ok_or_else(|| {
-                unavailable("the selected native binding's retained Build origin")
-            })?;
+            let origin = binding
+                .receipt()
+                .build_origin()
+                .ok_or_else(|| unavailable("the selected native binding's Build origin"))?;
             let requirement = realization
                 .evaluated_binding_identities()
                 .text(origin.requirement_identity)

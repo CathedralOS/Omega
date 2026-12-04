@@ -127,9 +127,12 @@ pub(crate) fn field_shape(
         return None;
     }
     match &field.value {
-        RecordFieldValue::Scalar {
-            range_obligation, ..
-        } => {
+        RecordFieldValue::Uninitialized => source
+            .geometry()
+            .field_storage_shape(expected, parent.structural_type)
+            .ok(),
+        value @ (RecordFieldValue::Scalar { .. } | RecordFieldValue::PendingScalar { .. }) => {
+            let range_obligation = value.range_obligation();
             if terminal_semantics::scalar_field_requires_evidence(operand_type)
                 != range_obligation.is_some()
             {
@@ -146,23 +149,28 @@ pub(crate) fn field_shape(
                         1,
                     ))
                 }
+                // A whole-field placement changes only the offset. Preserve the
+                // integer or floating ABI shape of the declared value.
+                None | Some(semantic_vocabulary::AuthoredFieldStorage::Direct { .. }) => {
+                    calling_conventions::terminal_layout::register_storage_shape(scalar).or_else(
+                        || {
+                            let closed =
+                                semantic_vocabulary::ClosedScalarType::try_from(scalar).ok()?;
+                            let semantic_vocabulary::ClosedScalarType::Integer(int) = closed else {
+                                return None;
+                            };
+                            (int.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+                                && int.bits() > 64)
+                                .then(|| ValueShape::field_integer(int))
+                        },
+                    )
+                }
                 Some(storage) => {
                     let codec = runtime_abi::ScalarStorageCodec::from_scalar(
                         storage.stored_scalar().unwrap_or(scalar),
                     )?;
                     Some(ValueShape::integer(u32::from(codec.byte_size()), 1))
                 }
-                None => calling_conventions::terminal_layout::register_storage_shape(scalar)
-                    .or_else(|| {
-                        let closed =
-                            semantic_vocabulary::ClosedScalarType::try_from(scalar).ok()?;
-                        let semantic_vocabulary::ClosedScalarType::Integer(int) = closed else {
-                            return None;
-                        };
-                        (int.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                            && int.bits() > 64)
-                            .then(|| ValueShape::field_integer(int))
-                    }),
             }
         }
         RecordFieldValue::Structural(argument) => {
@@ -198,9 +206,54 @@ pub(crate) fn structural_operand_shape(
 ) -> Option<ValueShape> {
     let declarations = source.geometry();
     if !argument.path.is_empty() {
+        if argument.place == parent.place {
+            return None;
+        }
+        if let Some(expected) = descriptor_shape(field_type, declarations) {
+            let actual_shape = projected_collection_shape(source, argument)?;
+            let actual_access = terminal_semantics::stored_reference_access(&actual_shape);
+            let readable = match actual_access {
+                Some(terminal_psi::StructuralAccess::SharedBorrow) => true,
+                Some(terminal_psi::StructuralAccess::MutableBorrow) => {
+                    parent.multiplicity == StructuralMultiplicity::Affine
+                        || terminal_semantics::stored_reference_access(&expected)
+                            == Some(terminal_psi::StructuralAccess::SharedBorrow)
+                }
+                _ => false,
+            };
+            if !readable || !descriptor_family(Some(&actual_shape), &expected, actual_access) {
+                return None;
+            }
+            return match field_type {
+                StructuralFieldType::Structural(child) => {
+                    crate::instruction_selection::structural_inputs::structural_reference_input::shape(
+                        *child,
+                        declarations,
+                    )
+                }
+                _ => calling_conventions::terminal_layout::byte_sequence_shape(
+                    field_type.byte_sequence_carrier()?,
+                    parent.structural_type,
+                )
+                .ok(),
+            };
+        }
+        if let Some(carrier @ terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }) =
+            field_type.byte_sequence_carrier()
+        {
+            let actual_shape = projected_collection_shape(source, argument)?;
+            if *actual_shape != StructuralTypeShape::ByteSequence(carrier) {
+                return None;
+            }
+            return calling_conventions::terminal_layout::byte_sequence_shape(
+                carrier,
+                parent.structural_type,
+            )
+            .ok();
+        }
         let expected_type = field_type.as_structural()?;
         let (selected, _) = projected_operand(source, argument)?;
-        if selected != expected_type || argument.place == parent.place {
+        if selected != expected_type {
             return None;
         }
         return crate::instruction_selection::structural_inputs::structural_reference_input::shape(
@@ -379,28 +432,50 @@ fn descriptor_family(
     }
 }
 
-pub(crate) fn projected_operand(
+fn projected_root(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     argument: &terminal_psi::StructuralArgument,
-) -> Option<(semantic_vocabulary::StructuralTypeId, u32)> {
+) -> Option<semantic_vocabulary::StructuralTypeId> {
     if argument.access != terminal_psi::StructuralAccess::Owned || argument.path.is_empty() {
         return None;
     }
     let signature = source.structural.as_ref()?;
     let mut parameters = place_parameters(source, signature, argument.place);
-    let root = if let Some(parameter) = parameters.next() {
+    if let Some(parameter) = parameters.next() {
         if parameters.next().is_some() || parameter.access != terminal_psi::StructuralAccess::Owned
         {
             return None;
         }
-        parameter.structural_type
+        Some(parameter.structural_type)
     } else {
         let (_, result) = crate::instruction_selection::selection::aggregate_result_input::home(
             source,
             argument.place,
         )?;
-        result.structural_type
-    };
+        Some(result.structural_type)
+    }
+}
+
+fn projected_collection_shape<'source>(
+    source: &'source crate::instruction_selection::native_geometry::NativeFunction<'source>,
+    argument: &terminal_psi::StructuralArgument,
+) -> Option<std::borrow::Cow<'source, StructuralTypeShape>> {
+    let root = projected_root(source, argument)?;
+    let (shape, _, elements) =
+        crate::instruction_selection::structural_inputs::structural_reference_input::collection_projection(
+            root,
+            &argument.path,
+            source.geometry(),
+        )?;
+    elements.is_empty().then_some(shape)
+}
+
+pub(crate) fn projected_operand(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    argument: &terminal_psi::StructuralArgument,
+) -> Option<(semantic_vocabulary::StructuralTypeId, u32)> {
+    let signature = source.structural.as_ref()?;
+    let root = projected_root(source, argument)?;
     let (_, selected) = terminal_semantics::canonical_static_projection(
         signature.structural_types.iter(),
         root,

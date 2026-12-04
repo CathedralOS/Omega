@@ -1,67 +1,121 @@
 
-(def epsilon_runtime_projections_equal ((left EpsilonRuntimeProjection)
+; Compare the full checked identity. Member start discriminates most fields in
+; one comparison. Type supplies the unwritten default and is outside the key.
+(def epsilon_runtime_field_order ((left Int) (right Int)) Int
+  (if (lt left right) -1 (if (eq left right) 0 1)))
+
+(def epsilon_runtime_projection_order ((left EpsilonRuntimeProjection)
   (right EpsilonRuntimeProjection)) Int
   (match left
     ((EpsilonRuntimeField ownerStart ownerEnd memberStart memberEnd typeValue)
       (match right
-        ((EpsilonRuntimeField otherOwnerStart otherOwnerEnd otherStart otherEnd
-          otherType)
+        ((EpsilonRuntimeField otherOwnerStart otherOwnerEnd otherStart otherEnd otherType)
           (if (eq memberStart otherStart)
             (if (eq memberEnd otherEnd)
-              (if (eq ownerStart otherOwnerStart) (eq ownerEnd otherOwnerEnd) 0)
-              0)
-            0))
-        ((EpsilonRuntimeIndex index) 0)))
+              (if (eq ownerStart otherOwnerStart)
+                (epsilon_runtime_field_order ownerEnd otherOwnerEnd)
+                (epsilon_runtime_field_order ownerStart otherOwnerStart))
+              (epsilon_runtime_field_order memberEnd otherEnd))
+            (epsilon_runtime_field_order memberStart otherStart)))
+        ((EpsilonRuntimeIndex index) -1)))
     ((EpsilonRuntimeIndex index)
       (match right
-        ((EpsilonRuntimeField ownerStart ownerEnd memberStart memberEnd typeValue) 0)
-        ((EpsilonRuntimeIndex otherIndex) (eq index otherIndex))))))
+        ((EpsilonRuntimeField ownerStart ownerEnd memberStart memberEnd typeValue) 1)
+        ((EpsilonRuntimeIndex otherIndex) (epsilon_runtime_field_order index otherIndex))))))
 
-; The checked field ledger supplies owner/member custody. No source spelling
-; lookup or declaration unpacking occurs during child comparison. Sum cases
-; cannot enter this representation through the checked projection entrance.
+(def epsilon_runtime_projections_equal ((left EpsilonRuntimeProjection)
+  (right EpsilonRuntimeProjection)) Int
+  (eq (epsilon_runtime_projection_order left right) 0))
+
 (def epsilon_runtime_find_field_child ((projection EpsilonRuntimeProjection)
   (children EpsilonRuntimeFieldChildren)) EpsilonRuntimeValueLookup
   (match children
     (NoEpsilonRuntimeFieldChildren NoEpsilonRuntimeValue)
-    ((MoreEpsilonRuntimeFieldChildren current value rest)
-      (if (epsilon_runtime_projections_equal projection current)
-        (SomeEpsilonRuntimeValue value)
-        (epsilon_runtime_find_field_child projection rest)))))
+    ((EpsilonRuntimeFieldNode height current value left right)
+      (let order Int (epsilon_runtime_projection_order projection current)
+        (if (eq order 0) (SomeEpsilonRuntimeValue value)
+          (epsilon_runtime_find_field_child projection (if (lt order 0) left right)))))))
 
 (def epsilon_runtime_read_field_child ((projection EpsilonRuntimeProjection)
-  (children EpsilonRuntimeChildren) (defaultValue EpsilonRuntimeValue))
+  (children EpsilonRuntimeChildren) (fieldType EpsilonType))
   EpsilonRuntimeValueLookup
   (match children
-    (NoEpsilonRuntimeChildren (SomeEpsilonRuntimeValue defaultValue))
+    (NoEpsilonRuntimeChildren (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value fieldType)))
     ((EpsilonRuntimeIndexedChildren extent tree) NoEpsilonRuntimeValue)
     ((EpsilonRuntimeRecordChildren fields)
       (match (epsilon_runtime_find_field_child projection fields)
-        (NoEpsilonRuntimeValue (SomeEpsilonRuntimeValue defaultValue))
+        (NoEpsilonRuntimeValue (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value fieldType)))
         ((SomeEpsilonRuntimeValue storedValue)
           (SomeEpsilonRuntimeValue storedValue))))))
 
-(def epsilon_runtime_reverse_field_children ((input EpsilonRuntimeFieldChildren)
-  (output EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
-  (match input
-    (NoEpsilonRuntimeFieldChildren output)
-    ((MoreEpsilonRuntimeFieldChildren projection value rest)
-      (epsilon_runtime_reverse_field_children rest
-        (MoreEpsilonRuntimeFieldChildren projection value output)))))
+; Updates share every untouched subtree with the prior aggregate snapshot.
+; Each node caches its AVL height. Replacing an existing field retains the
+; height at every ancestor, so only insertion can reach the rotation paths.
+(def epsilon_runtime_field_height ((tree EpsilonRuntimeFieldChildren)) Int
+  (match tree
+    (NoEpsilonRuntimeFieldChildren 0)
+    ((EpsilonRuntimeFieldNode height key value left right) height)))
 
-(def epsilon_runtime_replace_field_child ((projection EpsilonRuntimeProjection)
-  (value EpsilonRuntimeValue) (children EpsilonRuntimeFieldChildren)
-  (prefix EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
-  (match children
+(def epsilon_runtime_field_node ((key EpsilonRuntimeProjection) (value EpsilonRuntimeValue)
+  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
+  (let l Int (epsilon_runtime_field_height left)
+    (let r Int (epsilon_runtime_field_height right)
+      (EpsilonRuntimeFieldNode (+ 1 (if (lt l r) r l)) key value left right))))
+
+(def epsilon_runtime_rotate_field_right ((key EpsilonRuntimeProjection) (value EpsilonRuntimeValue)
+  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
+  (match left
+    (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right))
+    ((EpsilonRuntimeFieldNode height pivot middle outer inner)
+      (epsilon_runtime_field_node pivot middle outer
+        (epsilon_runtime_field_node key value inner right)))))
+
+(def epsilon_runtime_rotate_field_left ((key EpsilonRuntimeProjection) (value EpsilonRuntimeValue)
+  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
+  (match right
+    (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right))
+    ((EpsilonRuntimeFieldNode height pivot middle inner outer)
+      (epsilon_runtime_field_node pivot middle
+        (epsilon_runtime_field_node key value left inner) outer))))
+
+(def epsilon_runtime_balance_fields ((key EpsilonRuntimeProjection) (value EpsilonRuntimeValue)
+  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
+  (let l Int (epsilon_runtime_field_height left)
+    (let r Int (epsilon_runtime_field_height right)
+      (if (lt (+ r 1) l)
+        (match left
+          (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right))
+          ((EpsilonRuntimeFieldNode height pivot middle outer inner)
+            (epsilon_runtime_rotate_field_right key value
+              (if (lt (epsilon_runtime_field_height outer) (epsilon_runtime_field_height inner))
+                (epsilon_runtime_rotate_field_left pivot middle outer inner) left)
+              right)))
+        (if (lt (+ l 1) r)
+          (match right
+            (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right))
+            ((EpsilonRuntimeFieldNode height pivot middle inner outer)
+              (epsilon_runtime_rotate_field_left key value left
+                (if (lt (epsilon_runtime_field_height outer) (epsilon_runtime_field_height inner))
+                  (epsilon_runtime_rotate_field_right pivot middle inner outer) right))))
+          (EpsilonRuntimeFieldNode (+ 1 (if (lt l r) r l)) key value left right))))))
+
+(def epsilon_runtime_put_field ((key EpsilonRuntimeProjection) (value EpsilonRuntimeValue)
+  (tree EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
+  (match tree
     (NoEpsilonRuntimeFieldChildren
-      (epsilon_runtime_reverse_field_children prefix
-        (MoreEpsilonRuntimeFieldChildren projection value NoEpsilonRuntimeFieldChildren)))
-    ((MoreEpsilonRuntimeFieldChildren current previous rest)
-      (if (epsilon_runtime_projections_equal projection current)
-        (epsilon_runtime_reverse_field_children prefix
-          (MoreEpsilonRuntimeFieldChildren current value rest))
-        (epsilon_runtime_replace_field_child projection value rest
-          (MoreEpsilonRuntimeFieldChildren current previous prefix))))))
+      (EpsilonRuntimeFieldNode 1 key value NoEpsilonRuntimeFieldChildren NoEpsilonRuntimeFieldChildren))
+    ((EpsilonRuntimeFieldNode height current previous left right)
+      (let order Int (epsilon_runtime_projection_order key current)
+        (if (eq order 0) (EpsilonRuntimeFieldNode height current value left right)
+          (if (lt order 0)
+            (let changed EpsilonRuntimeFieldChildren (epsilon_runtime_put_field key value left)
+              (if (eq (epsilon_runtime_field_height changed) (epsilon_runtime_field_height left))
+                (EpsilonRuntimeFieldNode height current previous changed right)
+                (epsilon_runtime_balance_fields current previous changed right)))
+            (let changed EpsilonRuntimeFieldChildren (epsilon_runtime_put_field key value right)
+              (if (eq (epsilon_runtime_field_height changed) (epsilon_runtime_field_height right))
+                (EpsilonRuntimeFieldNode height current previous left changed)
+                (epsilon_runtime_balance_fields current previous left changed)))))))))
 
 (def epsilon_runtime_write_field_child ((typeValue EpsilonType)
   (projection EpsilonRuntimeProjection) (value EpsilonRuntimeValue)
@@ -72,11 +126,10 @@
       (SomeEpsilonRuntimeValue
         (EpsilonRuntimeAggregate typeValue
           (EpsilonRuntimeRecordChildren
-            (MoreEpsilonRuntimeFieldChildren projection value NoEpsilonRuntimeFieldChildren)))))
+            (epsilon_runtime_put_field projection value NoEpsilonRuntimeFieldChildren)))))
     ((EpsilonRuntimeIndexedChildren extent tree) NoEpsilonRuntimeValue)
     ((EpsilonRuntimeRecordChildren fields)
       (SomeEpsilonRuntimeValue
         (EpsilonRuntimeAggregate typeValue
           (EpsilonRuntimeRecordChildren
-            (epsilon_runtime_replace_field_child projection value fields
-              NoEpsilonRuntimeFieldChildren)))))))
+            (epsilon_runtime_put_field projection value fields)))))))

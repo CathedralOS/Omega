@@ -29,71 +29,81 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("prime_sieve: sieve of Eratosthenes printing the primes below 50");
     main.line = "                                                ";
     main.pos = 0 as + |numeric_policy|::Wrapping;
     main.i = 2 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? outer(main) }
 
-    machine outer(main: @mutable Main) blocks? {
-        transition main.i >= 2 && main.i < 50 { true -> blocks? read_marked(main), _ -> blocks? write_out(main) }
+    machine outer(main: @mutable Main) terminates? blocks? crashes? Trap {
+        let idx: i32 = main.i as - |numeric_policy|::Wrapping;
+        transition idx >= 2 && idx < 50 { true -> blocks? read_marked(main, idx), _ -> blocks? write_out(main) }
     }
-    machine read_marked(main: @mutable Main) blocks? {
-        main.mi = main.marked[main.i as - |numeric_policy|::Wrapping];
+    machine read_marked(main: @mutable Main, idx: i32)
+    requires idx >= 2 && idx < 50
+    terminates? blocks? crashes? Trap {
+        main.mi = main.marked[idx];
         transition main.mi == 0 { true -> blocks? mark_init(main), _ -> blocks? next_i(main) }
     }
     // i is prime: cross out its multiples starting at i*i
-    machine mark_init(main: @mutable Main) blocks? {
+    machine mark_init(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.j = main.i * main.i;
         transition { _ -> blocks? mark_loop(main) }
     }
-    machine mark_loop(main: @mutable Main) blocks? {
-        transition main.j >= 0 && main.j < 50 { true -> blocks? mark_set(main), _ -> blocks? append(main) }
+    machine mark_loop(main: @mutable Main) terminates? blocks? crashes? Trap {
+        let idx: i32 = main.j as - |numeric_policy|::Wrapping;
+        transition idx >= 0 && idx < 50 { true -> blocks? mark_set(main, idx), _ -> blocks? append(main) }
     }
-    machine mark_set(main: @mutable Main) blocks? {
-        main.marked[main.j as - |numeric_policy|::Wrapping] = 1i32 as + |numeric_policy|::Wrapping;
+    machine mark_set(main: @mutable Main, idx: i32)
+    requires idx >= 0 && idx < 50
+    terminates? blocks? crashes? Trap {
+        main.marked[idx] = 1i32 as + |numeric_policy|::Wrapping;
         main.j = main.j + main.i;
         transition { _ -> blocks? mark_loop(main) }
     }
     // append the prime i to the output line as two space-padded digit chars
-    machine append(main: @mutable Main) blocks? {
+    machine append(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.tens = main.i / 10;
         main.ones = main.i % 10;
         main.oc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.ones + 48) as - |numeric_policy|::Wrapping);
         transition main.tens > 0 { true -> blocks? append_tens(main), _ -> blocks? append_space(main) }
     }
-    machine append_tens(main: @mutable Main) blocks? {
+    machine append_tens(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.tc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.tens + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> blocks? append_write(main) }
     }
-    machine append_space(main: @mutable Main) blocks? {
+    machine append_space(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.tc = 32;
         transition { _ -> blocks? append_write(main) }
     }
-    machine append_write(main: @mutable Main) blocks? {
+    machine append_write(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.p1 = main.pos + 1;
-        transition main.pos >= 0 && main.pos < 48 && main.p1 >= 0 && main.p1 < 48 {
-            true -> blocks? append_store(main),
+        let p0: i32 = main.pos as - |numeric_policy|::Wrapping;
+        let p1: i32 = main.p1 as - |numeric_policy|::Wrapping;
+        transition p0 >= 0 && p0 < 48 && p1 >= 0 && p1 < 48 {
+            true -> blocks? append_store(main, p0, p1),
             _ -> blocks? next_i(main)
         }
     }
-    machine append_store(main: @mutable Main) blocks? {
-        main.line[main.pos as - |numeric_policy|::Wrapping] = main.tc;
-        main.line[main.p1 as - |numeric_policy|::Wrapping] = main.oc;
+    machine append_store(main: @mutable Main, p0: i32, p1: i32)
+    requires p0 >= 0 && p0 < 48 && p1 >= 0 && p1 < 48
+    terminates? blocks? crashes? Trap {
+        main.line[p0] = main.tc;
+        main.line[p1] = main.oc;
         main.pos = main.pos + 3;
         transition { _ -> blocks? next_i(main) }
     }
-    machine next_i(main: @mutable Main) blocks? {
+    machine next_i(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.i = main.i + 1;
         transition { _ -> blocks? outer(main) }
     }
 
-    machine write_out(main: @mutable Main) blocks? {
+    machine write_out(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line(@main.line[..]);
         transition { _ -> blocks? finish(main) }
     }
-    machine finish(main: @mutable Main) blocks? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: primes below 50 printed (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -102,7 +112,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

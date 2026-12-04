@@ -8,8 +8,8 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine number(value: i32 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    |console|::Console::write_byte(((value / 100) % 10 + 48) as i32);
-    |console|::Console::write_byte(((value / 10) % 10 + 48) as i32);
+    |console|::Console::write_byte(((value / 100) % 10 + 48) as - |numeric_policy|::Saturating);
+    |console|::Console::write_byte(((value / 10) % 10 + 48) as - |numeric_policy|::Saturating);
     |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Saturating);
     |console|::Console::write_byte(10);
 }
@@ -17,10 +17,10 @@ invokes |console|::Console
 machine number5(value: i32 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    |console|::Console::write_byte(((value / 10000) % 10 + 48) as i32);
-    |console|::Console::write_byte(((value / 1000) % 10 + 48) as i32);
-    |console|::Console::write_byte(((value / 100) % 10 + 48) as i32);
-    |console|::Console::write_byte(((value / 10) % 10 + 48) as i32);
+    |console|::Console::write_byte(((value / 10000) % 10 + 48) as - |numeric_policy|::Saturating);
+    |console|::Console::write_byte(((value / 1000) % 10 + 48) as - |numeric_policy|::Saturating);
+    |console|::Console::write_byte(((value / 100) % 10 + 48) as - |numeric_policy|::Saturating);
+    |console|::Console::write_byte(((value / 10) % 10 + 48) as - |numeric_policy|::Saturating);
     |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Saturating);
     |console|::Console::write_byte(10);
 }
@@ -29,7 +29,7 @@ public machine report(certificate: @|model|::Certificate) reaches |process_exit|
 invokes |console|::Console
 {
     |console|::Console::write_line("clearance_route_planner: synthetic span-height clearance model");
-    |console|::Console::write_line("explored_words"); number5(10000);
+    |console|::Console::write_line("explored_words"); number5(10000 as + |numeric_policy|::Saturating);
     |console|::Console::write_line("feasible_profiles"); number5(certificate.feasible);
     |console|::Console::write_line("optimal_ties"); number5(certificate.ties);
     transition certificate.ties > 0 {

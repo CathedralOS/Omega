@@ -57,7 +57,7 @@ machine windows_directory_open(path: @[u8] in |paths|::Path) -> i64 in |private_
 
 machine scan(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, count: u64, first_only: bool) -> |win_fs|::WindowsDirectoryCountResult
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
-reaches |authority|::DirectoryEnumeration {
+reaches |authority|::DirectoryEnumeration blocks? terminates? {
     let mutable record: |directory_io|::WindowsNativeDirectoryNameInfo;
     blocks? windows_directory_scan_names(handle, @mutable record, count, first_only)
 }
@@ -76,7 +76,7 @@ machine has_error(result: |win_fs|::WindowsDirectoryCountResult, expected: u32) 
     }
 }
 
-machine main() crashes? Trap {
+machine main() blocks? crashes? Trap terminates? {
     let empty: |win_fs|::WindowsDirectoryCountResult = blocks? scan(1 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 0, true);
     let first: |win_fs|::WindowsDirectoryCountResult = blocks? scan(2 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 0, true);
     let counted: |win_fs|::WindowsDirectoryCountResult = blocks? scan(3 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 9223372036854775807, false);

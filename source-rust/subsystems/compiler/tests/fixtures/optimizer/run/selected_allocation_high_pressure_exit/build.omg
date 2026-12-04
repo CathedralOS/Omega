@@ -12,7 +12,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedIncomingWrappingAddZeroIdentityCopy);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedSameBlockCopyI64RemovalV1);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranchV1);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ActiveResidentImmediateU64MultiUseRematerializationV1);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedSameBlockCopyI64Removal);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ActiveResidentImmediateU64MultiUseRematerialization);
 }

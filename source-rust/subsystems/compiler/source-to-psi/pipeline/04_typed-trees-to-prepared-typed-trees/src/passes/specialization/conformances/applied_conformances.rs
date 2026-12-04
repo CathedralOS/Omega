@@ -1,0 +1,494 @@
+//! Specialize closed applications of generic named implementations (`Impl<Args>`)
+//! into closed `Conformance` declarations so trait arguments, static record operands,
+//! and boundary calling policies read one ordinary closed conformance.
+
+use arena::HandleSpan;
+use symbols::{SymbolHandle, SymbolKind};
+use typed_trees::data_applications;
+use typed_trees::static_operand_binding::{Operand, Served, Stop, unserved};
+
+use crate::source_state::expression::{
+    ExpressionNode, StaticMachineArgument, StaticSymbolApplication,
+};
+use crate::source_state::name::Identifier;
+use crate::source_state::static_applications::StaticMachineBindingValue;
+use crate::source_state::trait_definition::{
+    AppliedTraitScope, Conformance, ImplementationValueIdentity,
+};
+use crate::source_state::type_identity::{IndexIdentityArgument, applied_index_identity};
+use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+use crate::source_state::{
+    CapturedMachineApplication, CapturedMachineDeclaration, CapturedMachineState, TypedTrees,
+};
+
+use super::GeneratedMachines;
+use super::copy::{copied_symbol, copy_declarations};
+use super::substitution::{substitute_widths, substituted_const_aggregate, substituted_const_int};
+
+/// Close every applied generic implementation appearing inside trait requirements
+/// (such as `|calling|::Calling<GenericPolicy<Box<u64>, PolicyWidth>>`),
+/// trait refinements, or conformance trait arguments. Open applications whose
+/// arguments still name enclosing binders are left untouched.
+pub(super) fn close_declared_applications(
+    program: &mut TypedTrees,
+    generated: &mut GeneratedMachines,
+) -> Served<()> {
+    let mut roots = Vec::new();
+    for trait_def in program.traits() {
+        let owner = trait_def.symbol;
+        for requirement in program
+            .trait_requirements(trait_def)
+            .iter()
+            .chain(trait_def.refines.iter())
+        {
+            for &arg in program
+                .type_reference_table
+                .type_reference_handles(requirement.arguments)
+            {
+                roots.push((owner, arg));
+            }
+        }
+    }
+    for conformance in program.conformances() {
+        let owner = conformance.symbol;
+        for &arg in program
+            .type_reference_table
+            .type_reference_handles(conformance.arguments)
+        {
+            roots.push((owner, arg));
+        }
+    }
+    for (owner, reference) in roots {
+        close_type_reference(program, owner, reference, generated)?;
+    }
+    Ok(())
+}
+
+fn close_type_reference(
+    program: &mut TypedTrees,
+    supplying_owner: SymbolHandle,
+    occurrence: TypeReferenceHandle,
+    generated: &mut GeneratedMachines,
+) -> Served<()> {
+    if !program
+        .type_reference_table
+        .contains_type_reference(occurrence)
+    {
+        return Ok(());
+    }
+    let (base_symbol, lifetime_arguments_empty, mut static_args) =
+        match program.type_reference_table.type_reference(occurrence) {
+            TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                let base_symbol = *base_symbol;
+                let lifetime_arguments_empty = lifetime_arguments.is_empty();
+                let arg_handles = program
+                    .type_reference_table
+                    .type_reference_handles(*arguments)
+                    .to_vec();
+                for &arg in &arg_handles {
+                    close_type_reference(program, supplying_owner, arg, generated)?;
+                }
+                let mut converted = Vec::with_capacity(arg_handles.len());
+                for &arg in &arg_handles {
+                    let Ok(static_arg) = program.static_operand_from_type_reference(arg) else {
+                        return Ok(());
+                    };
+                    converted.push(static_arg);
+                }
+                (base_symbol, lifetime_arguments_empty, converted)
+            }
+            TypeReferenceNode::ConstExpression(expression) => {
+                let expression = *expression;
+                if !program.expression_table.expression_is_valid(expression) {
+                    return Ok(());
+                }
+                let ExpressionNode::Name(path) = program.expression_table.expression(expression)
+                else {
+                    return Ok(());
+                };
+                let app_handle = path.static_application;
+                if !app_handle.is_valid() {
+                    return Ok(());
+                }
+                let Some(member_arg) = program.expression_table.static_member(app_handle) else {
+                    return Ok(());
+                };
+                let Some(application) = &member_arg.application else {
+                    return Ok(());
+                };
+                if application.member.is_valid() {
+                    return Ok(());
+                }
+                let base_symbol = if member_arg.symbol.is_valid() {
+                    member_arg.symbol
+                } else {
+                    path.resolved_symbol().unwrap_or_default()
+                };
+                let lifetime_arguments_empty = application.lifetime_arguments.is_empty();
+                let args = application.arguments.to_vec();
+                (base_symbol, lifetime_arguments_empty, args)
+            }
+            _ => return Ok(()),
+        };
+    close_static_arguments(program, &mut static_args, supplying_owner, generated)?;
+    if !base_symbol.is_valid() || !program.symbols.symbols().nodes().is_valid(base_symbol) {
+        return Ok(());
+    }
+    let Some(conformance) = program.conformance_by_symbol(base_symbol).cloned() else {
+        return Ok(());
+    };
+    if conformance.type_parameters.is_empty()
+        || !conformance.lifetime_parameters.is_empty()
+        || !lifetime_arguments_empty
+    {
+        return Ok(());
+    }
+    let parameters = program.conformance_type_parameters(&conformance).to_vec();
+    if parameters.len() != static_args.len() {
+        return Ok(());
+    }
+    let Some(operands) = bind_closed_operands(program, &parameters, &static_args, supplying_owner)?
+    else {
+        return Ok(());
+    };
+    let closed_symbol = specialize_conformance(
+        program,
+        base_symbol,
+        &static_args,
+        &operands,
+        supplying_owner,
+        generated,
+    )?;
+    let replacement = named_type_reference(program, closed_symbol);
+    program
+        .type_reference_table
+        .substitute_from(occurrence, replacement)
+        .map_err(Stop::Defect)?;
+    Ok(())
+}
+
+/// Close any applied generic implementation arguments inside a static call's
+/// argument list (such as `selected::<Base + 4, Selected<Base + 4>>()` once
+/// `Base` has been substituted). Returns `true` if any argument was rewritten.
+pub(super) fn close_static_arguments(
+    program: &mut TypedTrees,
+    arguments: &mut [StaticMachineArgument],
+    supplying_owner: SymbolHandle,
+    generated: &mut GeneratedMachines,
+) -> Served<bool> {
+    let mut changed = false;
+    for argument in arguments {
+        let Some(application) = &mut argument.application else {
+            continue;
+        };
+        if application.member.is_valid() {
+            continue;
+        }
+        if close_static_arguments(
+            program,
+            &mut application.arguments,
+            supplying_owner,
+            generated,
+        )? {
+            changed = true;
+        }
+        if !argument.symbol.is_valid()
+            || !program.symbols.symbols().nodes().is_valid(argument.symbol)
+            || !application.lifetime_arguments.is_empty()
+        {
+            continue;
+        }
+        let Some(conformance) = program.conformance_by_symbol(argument.symbol).cloned() else {
+            continue;
+        };
+        if conformance.type_parameters.is_empty() || !conformance.lifetime_parameters.is_empty() {
+            continue;
+        }
+        let parameters = program.conformance_type_parameters(&conformance).to_vec();
+        if parameters.len() != application.arguments.len() {
+            continue;
+        }
+        let app_args = application.arguments.clone();
+        let Some(operands) =
+            bind_closed_operands(program, &parameters, &app_args, supplying_owner)?
+        else {
+            continue;
+        };
+        let closed_symbol = specialize_conformance(
+            program,
+            conformance.symbol,
+            &app_args,
+            &operands,
+            supplying_owner,
+            generated,
+        )?;
+        argument.symbol = closed_symbol;
+        argument.application = None;
+        argument.type_reference = named_type_reference(program, closed_symbol);
+        changed = true;
+    }
+    Ok(changed)
+}
+
+fn bind_closed_operands(
+    program: &mut TypedTrees,
+    parameters: &[crate::source_state::data::TypeParameter],
+    arguments: &[StaticMachineArgument],
+    supplying_owner: SymbolHandle,
+) -> Served<Option<Vec<Operand>>> {
+    let mut operands = Vec::with_capacity(parameters.len());
+    for (parameter, argument) in parameters.iter().zip(arguments) {
+        match Operand::read_after(program, parameter, argument, supplying_owner, &operands) {
+            Ok(operand) => {
+                if operand.is_open(program) {
+                    return Ok(None);
+                }
+                operands.push(operand);
+            }
+            Err(Stop::Rejected(message)) => return Err(Stop::Rejected(message)),
+            Err(Stop::Defect(message)) => return Err(Stop::Defect(message)),
+            Err(Stop::Unserved(_)) => return Ok(None),
+        }
+    }
+    Ok(Some(operands))
+}
+
+fn specialize_conformance(
+    program: &mut TypedTrees,
+    template_symbol: SymbolHandle,
+    source_arguments: &[StaticMachineArgument],
+    operands: &[Operand],
+    supplying_owner: SymbolHandle,
+    generated: &mut GeneratedMachines,
+) -> Served<SymbolHandle> {
+    let identity_key = operands
+        .iter()
+        .map(|operand| operand.identity.clone())
+        .collect::<Vec<_>>();
+    generated.get_or_generate_conformance(template_symbol, identity_key, || {
+        let template = program
+            .conformance_by_symbol(template_symbol)
+            .cloned()
+            .ok_or(Stop::Defect("applied implementation lost its conformance"))?;
+        let parameters = program.conformance_type_parameters(&template).to_vec();
+        Operand::require_nominal_callbacks(program, &parameters, operands, supplying_owner)?;
+
+        let spelled = operands
+            .iter()
+            .map(|operand| operand.spelled(program))
+            .collect::<Vec<_>>()
+            .join("$");
+        let generated_name = format!(
+            "{}$specialized${spelled}${}",
+            program.symbols.name(template_symbol),
+            program.symbols.symbols().len() + 1,
+        );
+        let closed_symbol = program.symbols.insert_generated_root_from(
+            template_symbol,
+            SymbolKind::Conformance,
+            &generated_name,
+        );
+
+        let substitutions = operands
+            .iter()
+            .filter_map(|operand| match operand.value {
+                StaticMachineBindingValue::Type(reference)
+                | StaticMachineBindingValue::Const(reference)
+                    if reference.is_valid() =>
+                {
+                    Some((operand.parameter, reference))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+
+        let type_start = program.type_reference_table.type_reference_count();
+        let template_args = program
+            .type_reference_table
+            .type_reference_handles(template.arguments)
+            .to_vec();
+        let mut closed_args = Vec::with_capacity(template_args.len());
+        for arg in template_args {
+            let substituted = program
+                .substitute_type_parameters(arg, template_symbol, &substitutions)
+                .map_err(unserved)?;
+            closed_args.push(substituted);
+        }
+        substitute_widths(program, type_start, operands)?;
+        for arg in &mut closed_args {
+            if let TypeReferenceNode::ConstExpression(expr) =
+                *program.type_reference_table.type_reference(*arg)
+            {
+                if let Some(literal) = substituted_const_int(program, expr, operands)? {
+                    let static_arg = StaticMachineArgument {
+                        const_literal: Some(literal),
+                        ..Default::default()
+                    };
+                    *arg = program
+                        .static_operand_type_reference(&static_arg)
+                        .map_err(Stop::Defect)?;
+                } else if let Some(folded) = substituted_const_aggregate(program, expr, operands)? {
+                    *arg = program
+                        .type_reference_table
+                        .insert(TypeReferenceNode::ConstExpression(folded));
+                }
+            }
+        }
+        data_applications::prepare_from(program, type_start).map_err(Stop::Rejected)?;
+        let arguments = program
+            .type_reference_table
+            .insert_type_reference_handles(closed_args);
+
+        let mut copied_members: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)> = Vec::new();
+        let mut captured_declarations = Vec::new();
+        let mut rows = template.rows.clone();
+        for row in &mut rows {
+            if !row.source.owns_realization() {
+                continue;
+            }
+            let (machine, state) = if let Some(&(_, machine, state)) = copied_members
+                .iter()
+                .find(|&&(original, _, _)| original == row.realization_machine)
+            {
+                (machine, state)
+            } else {
+                let copied = copy_declarations(program, row.realization_machine, operands)?;
+                program
+                    .symbols
+                    .record_declaration_owner(copied.machine, closed_symbol)
+                    .map_err(Stop::Defect)?;
+                for (source, state) in &copied.originals {
+                    let normalized_template_identity = program
+                        .machine_callable_identity_text(source)
+                        .ok_or(unserved("captured declaration has no callable identity"))?;
+                    let params = program
+                        .machine_type_parameters(source)
+                        .iter()
+                        .map(|parameter| parameter.symbol)
+                        .chain(source.conformance_bounds.iter().map(|bound| bound.binder))
+                        .map(|parameter| {
+                            Ok((parameter, copied_symbol(&copied.symbols, parameter)?))
+                        })
+                        .collect::<Served<Vec<_>>>()?;
+                    captured_declarations.push(CapturedMachineDeclaration {
+                        template: source.symbol,
+                        instance: copied_symbol(&copied.symbols, source.symbol)?,
+                        normalized_template_identity,
+                        states: program.captured_machine_states.insert_many([
+                            CapturedMachineState {
+                                template: state.symbol,
+                                instance: copied_symbol(&copied.symbols, state.symbol)?,
+                            },
+                        ]),
+                        parameters: params,
+                    });
+                }
+                copied_members.push((row.realization_machine, copied.machine, copied.state));
+                (copied.machine, copied.state)
+            };
+            row.realization_machine = machine;
+            row.realization_state = state;
+        }
+
+        let mut closed = Conformance {
+            symbol: closed_symbol,
+            is_public: template.is_public,
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            trait_name: template.trait_name,
+            trait_symbol: template.trait_symbol,
+            trait_lifetime_arguments: template.trait_lifetime_arguments,
+            arguments,
+            alias: None,
+            rows,
+            value_identity: ImplementationValueIdentity::default(),
+        };
+        closed.value_identity = program.implementation_value_identity(&closed);
+        program.push_conformance(closed);
+        crate::passes::conformance_headers::prepare_for_conformance(program, closed_symbol)
+            .map_err(unserved)?;
+
+        if !captured_declarations.is_empty() {
+            let whole_argument = StaticMachineArgument {
+                symbol: template_symbol,
+                path: Box::from([Identifier::generated(program.symbols.name(template_symbol))]),
+                application: Some(Box::new(StaticSymbolApplication {
+                    member: arena::Handle::invalid(),
+                    lifetime_arguments: Box::default(),
+                    arguments: source_arguments.to_vec().into_boxed_slice(),
+                })),
+                ..Default::default()
+            };
+            let encoding = applied_index_identity(
+                program,
+                IndexIdentityArgument::StaticArgument(&whole_argument),
+                supplying_owner,
+                &[],
+            )
+            .and_then(|identity| program.type_identity_text(identity))
+            .ok_or_else(|| {
+                unserved("applied implementation has no complete application identity")
+            })?;
+            let arg_refs: Vec<TypeReferenceHandle> = substitutions
+                .iter()
+                .map(|(_, reference)| *reference)
+                .collect();
+            let template_conformance = program
+                .conformance_by_symbol(template_symbol)
+                .ok_or(Stop::Defect("applied implementation lost its conformance"))?;
+            let scope_env = AppliedTraitScope::from_conformance_application(
+                program,
+                template_conformance,
+                crate::source_state::trait_definition::TraitApplicationArguments {
+                    lexical_owner: supplying_owner,
+                    enclosing_data_applications: &[],
+                    arguments: &arg_refs,
+                    lifetimes: &[],
+                },
+            )
+            .ok_or(unserved(
+                "applied implementation lost its closed trait scope",
+            ))?
+            .environment();
+            let retained_scope = scope_env.retain(program).map_err(unserved)?;
+            let capture = program.prepare_conformance_application_capture_with_arguments(
+                template_symbol,
+                supplying_owner,
+                retained_scope,
+                source_arguments.to_vec().into_boxed_slice(),
+                encoding,
+            )?;
+            let supplying_application = capture.callable_application;
+            program
+                .expression_table
+                .set_static_machine_application_lifetimes(
+                    supplying_application,
+                    template_symbol,
+                    &[],
+                );
+            program
+                .captured_machine_applications
+                .insert(CapturedMachineApplication {
+                    declarations: captured_declarations,
+                    supplying_application,
+                    supplying_call: Default::default(),
+                    conformance_application: capture,
+                    closed_members: Vec::new(),
+                });
+        }
+
+        Ok(closed_symbol)
+    })
+}
+
+fn named_type_reference(program: &mut TypedTrees, symbol: SymbolHandle) -> TypeReferenceHandle {
+    let name = Identifier::generated(program.symbols.name(symbol));
+    program
+        .type_reference_table
+        .insert(TypeReferenceNode::Named { symbol, name })
+}

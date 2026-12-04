@@ -54,9 +54,8 @@ impl TypeIdentityRequest<'_> {
 #[derive(Clone, Copy)]
 pub struct ExactOwnerTypeIdentityRequest<'a> {
     pub type_reference: TypeReferenceHandle,
-    /// The actual lexical declaration and its retained binder roster let
-    /// unresolved lifetime names use the same exact scope as resolved IDs.
-    /// Absence keeps the existing carrier-only identity request.
+    /// Enclosing declaration and lifetime parameters, used to resolve unnamed
+    /// lifetimes in scope. `None` computes a type-only identity.
     pub lifetime_scope: Option<(SymbolHandle, &'a [(LifetimeParameterIdentity, usize)])>,
     pub binders: &'a [(SymbolHandle, String)],
     pub substitutions: &'a [(SymbolHandle, TypeReferenceHandle)],
@@ -71,8 +70,8 @@ impl TypedTrees {
         self.closed_field_owner(reference).map(|(_, data)| data)
     }
 
-    /// The semantic record application whose fields this value exposes.
-    /// A representation supplies storage geometry for its own semantic type.
+    /// Unwraps constraints and `LayoutStorage` wrappers to find the underlying
+    /// record type and definition whose fields this value exposes.
     pub(crate) fn closed_field_owner(
         &self,
         mut reference: TypeReferenceHandle,
@@ -433,8 +432,7 @@ impl TypedTrees {
         Err("a field declaration has a cyclic specialization origin".to_owned())
     }
 
-    /// Source declarations are owned by a file. The directory namespace is still
-    /// useful for diagnostics while older import spellings are being migrated.
+    /// Prefixes a declaration path with its owning file's logical name.
     pub(super) fn file_declaration_path(
         &self,
         symbol: SymbolHandle,
@@ -447,8 +445,8 @@ impl TypedTrees {
         else {
             return Ok(path);
         };
-        // Only core and closed target contracts use catalog paths. Normal installed
-        // library declarations have the same file identity as package declarations.
+        // Core and toolchain-contract declarations keep catalog paths; installed
+        // libraries use file-based paths like user packages.
         if matches!(
             source.origin,
             source_admission::SourceOrigin::Toolchain
@@ -461,15 +459,14 @@ impl TypedTrees {
         Ok(format!("{filename}::{local}"))
     }
 
-    /// The authored declaration path used by the ABI and package review.
-    /// Core and closed target contracts keep their catalog paths.
+    /// Returns the declaration path used by the ABI and package review.
+    /// Core and toolchain-contract declarations keep catalog paths.
     pub fn authored_declaration_path(&self, symbol: SymbolHandle) -> Result<String, String> {
         if !self.symbols.symbols().nodes().is_valid(symbol) {
             return Err("an authored path contains a stale declaration".to_owned());
         }
         let path = self.file_declaration_path(symbol, self.symbols.display_path(symbol, "::"))?;
-        // Domains with the same name in one file may apply to different carriers.
-        // Review and compilation must identify the same declaration in that case.
+        // Disambiguate same-named domains in one file by their subject type.
         if self.symbols.get(symbol).kind == symbols::SymbolKind::Domain {
             self.domain_declaration_path(symbol, path)
         } else {
@@ -505,9 +502,8 @@ impl TypedTrees {
             return Ok(identity);
         }
         let path = self.authored_declaration_path(symbol)?;
-        // Overloads share a source path but are different declarations. Keep
-        // the existing callable signature with that path, so selecting one
-        // overload cannot name another declaration with different parameters.
+        // Append the callable signature so overloads at the same path get
+        // distinct declaration identities.
         let callable = if self.symbols.get(symbol).kind == symbols::SymbolKind::Machine {
             let machine = self
                 .machine_declaration_for_lexical_scope(symbol)
@@ -527,8 +523,8 @@ impl TypedTrees {
                     &path, &callable,
                 )
             }
-            // A named implementation can share its file member name with a
-            // type or a constant. Preserve the selected declaration's role.
+            // Tag constants and conformances so they do not collide with
+            // same-named types in the same file.
             None if self.symbols.get(symbol).kind == symbols::SymbolKind::Const => {
                 atom(CoordinateTag::Const, &path)
             }
@@ -580,8 +576,8 @@ impl TypedTrees {
         {
             return Err("a callable declaration has an invalid authored source occurrence".into());
         }
-        // Give each written callable type its own location in the owning
-        // package. Publication authenticates the exact file contents separately.
+        // Identify each callable type by its package-relative file path and span;
+        // publication verifies file contents separately.
         let virtual_path = source.path.components().count() == 1
             && source
                 .path
@@ -655,9 +651,8 @@ impl TypedTrees {
             declaration.symbol,
         )
         .map_err(|detail| format!("a domain identity lost its declared subject: {detail}"))?;
-        // One predicate meaning can apply across capacities. Both the source
-        // dictionary and portable domain catalog still name the declaration's
-        // complete subject rather than its shared family display path.
+        // Include the domain's full subject type so declarations sharing a name
+        // across different types stay distinct.
         Ok(compound(
             CoordinateTag::Declaration,
             [
@@ -768,8 +763,8 @@ impl TypedTrees {
                 [atom(Label::Kind, kind), argument],
             ));
         }
-        // Generated roots share a display name. Their declaration identity must
-        // retain the original owner and every applied argument instead.
+        // Closed requirement instances share a display name, so encode the
+        // template, trait application, and local arguments instead.
         Ok(compound(
             CoordinateTag::ClosedRequirement,
             [
@@ -813,9 +808,8 @@ impl TypedTrees {
             .unwrap_or_default()
     }
 
-    /// Projects a retained domain application into the existing canonical
-    /// application grammar. The caller supplies its exact declaration identity;
-    /// the retained telescope supplies every carrier/type/const coordinate.
+    /// Formats a domain application using `declaration_identity` and the
+    /// domain's canonical type and const arguments.
     pub fn domain_application_identity(
         &self,
         declaration: SymbolHandle,
@@ -858,8 +852,8 @@ impl TypedTrees {
         ))
     }
 
-    /// Canonical arguments of the selected domain family in declaration order.
-    /// This includes the implicit carrier and any declared type or value indices.
+    /// Returns a domain instance's canonical arguments in declaration order,
+    /// including the base type and any type or value indices.
     pub fn canonical_domain_arguments(
         &self,
         declaration: SymbolHandle,
@@ -977,11 +971,9 @@ impl TypedTrees {
         Ok(())
     }
 
-    /// A formal's declared qualification already requires this exact domain.
-    /// Typing records that membership as a contract for both states and
-    /// bodyless requirements. It adds no new predicate here: formal type
-    /// checking enforces the domain, and `signature_predicates` supplies its
-    /// value facts. A fact about another value or domain still needs checking.
+    /// Returns true if `fact` merely repeats a domain already written on one of
+    /// `formals`. Parameter type checks and `signature_predicates` already cover
+    /// that domain; facts on other values or domains still need checking.
     pub fn fact_restates_formal_domain(
         &self,
         formals: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
@@ -1036,7 +1028,7 @@ impl TypedTrees {
         let mut reference = formal.type_reference;
         while reference.is_valid() {
             match typed.type_reference_table.type_reference(reference) {
-                // Qualification of a borrowed formal belongs to its referent.
+                // Unwrap references to check domains on the referent type.
                 TypeReferenceNode::Reference { referee, .. } => reference = *referee,
                 TypeReferenceNode::Constrained {
                     base_type,
@@ -1172,8 +1164,8 @@ impl TypedTrees {
         )
     }
 
-    /// The member formed by applying the declaration's own telescope. Its const operands
-    /// retain their source computations even after compile-time execution supplies a value.
+    /// Checks whether `actual` matches `declared` under `substitutions`, comparing
+    /// unevaluated const expressions if their evaluated identities differ.
     pub fn same_formed_member_type(
         &self,
         declared: TypeReferenceHandle,
@@ -1355,8 +1347,8 @@ impl TypedTrees {
         self.exact_applied_owner_type_identity(request, &[])
     }
 
-    /// Normalize an argument written in an applied declaration using the
-    /// enclosing owner's canonical binders and exact nominal source identities.
+    /// Normalizes an applied declaration argument using the enclosing scope's
+    /// binders and exact source-owner identities.
     pub fn exact_applied_owner_type_identity(
         &self,
         request: ExactOwnerTypeIdentityRequest<'_>,
@@ -1518,8 +1510,8 @@ impl TypedTrees {
         }
     }
 
-    /// The service's ordinary operand types use the same static binder positions
-    /// as the callable key. A closed receiver also supplies its trait arguments.
+    /// Normalizes a trait requirement's parameter types with the same binder
+    /// positions as its callable key, applying trait arguments from `scope`.
     pub(crate) fn requirement_operand_type_identities(
         &self,
         scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
@@ -1646,19 +1638,9 @@ impl TypedTrees {
         return_type: TypeReferenceHandle,
     ) -> callable_identity::CallableIdentityParts {
         let binders = callable_type_binders(owner_symbol, type_parameters);
-        // A parameter's callback may capture a region from its own named
-        // machine, trait, or requirement. Bind it before encoding the callback:
-        // asking for that declaration's portable name would re-enter this key.
-        let lifetimes =
-            signature_lifetime_binders(lifetime_owners.iter().map(|&(owner, count)| {
-                let original = self.lifetime_declaration_owner(owner);
-                let count = if original == owner {
-                    count
-                } else {
-                    declaration_lifetime_parameters(self, original).map_or(count, <[_]>::len)
-                };
-                (original, count)
-            }));
+        // Bind enclosing lifetime parameters before encoding callback parameters
+        // to avoid recursively re-entering this callable key.
+        let lifetimes = signature_lifetime_binders(self, lifetime_owners.iter().copied());
         let context = TypeIdentityContext {
             binders: &binders,
             lifetime_binders: &lifetimes,
@@ -1704,13 +1686,20 @@ impl TypedTrees {
 }
 
 pub(super) fn signature_lifetime_binders(
+    program: &TypedTrees,
     owners: impl IntoIterator<Item = (SymbolHandle, usize)>,
 ) -> Vec<(LifetimeParameterIdentity, usize)> {
     owners
         .into_iter()
-        .flat_map(|(declaration, count)| {
+        .flat_map(|(owner, count)| {
+            let original = program.lifetime_declaration_owner(owner);
+            let declared = if original == owner {
+                count
+            } else {
+                declaration_lifetime_parameters(program, original).map_or(count, <[_]>::len)
+            };
             (0..count).map(move |ordinal| LifetimeParameterIdentity {
-                declaration,
+                declaration: if ordinal < declared { original } else { owner },
                 ordinal,
             })
         })

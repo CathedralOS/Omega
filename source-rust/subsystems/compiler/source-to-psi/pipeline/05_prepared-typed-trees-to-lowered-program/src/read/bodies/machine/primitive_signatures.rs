@@ -209,7 +209,13 @@ impl<'t> Program<'t> {
                 .parameters
                 .iter()
                 .all(|param| matches!(param, ValueType::Record(..)));
+        let heterogeneous_inputs = matches!(
+            primitive,
+            language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot1F32x64
+                | language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot4F32x1024x2048
+        );
         let same_inputs = inputs < 2
+            || heterogeneous_inputs
             || signature
                 .parameters
                 .windows(2)
@@ -369,7 +375,13 @@ impl<'t> Program<'t> {
                 && signature.parameters[..inputs]
                     .iter()
                     .all(|param| matches!(param, ValueType::Record(..)));
+            let heterogeneous_inputs = matches!(
+                primitive,
+                language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot1F32x64
+                    | language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot4F32x1024x2048
+            );
             let same_inputs = inputs < 2
+                || heterogeneous_inputs
                 || signature
                     .parameters
                     .windows(2)
@@ -563,65 +575,9 @@ impl<'t> Program<'t> {
         id: MachineId,
         primitive: language_core::sealed_intrinsics::CollectionPrimitive,
     ) -> Checked<SymbolHandle> {
-        use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
-        let unavailable = |detail| refuse_at(id, Unserved::Call(detail));
-        let mut found = None;
-        for machine in self.typed.machines() {
-            // Specialized applications of a generic core indexing declaration
-            // inherit `sealed_callable` from their template but do not carry
-            // the generic template's schema binders.
-            if self
-                .typed
-                .executable_application_template(machine.symbol)
-                .ok()
-                .flatten()
-                .is_some()
-            {
-                continue;
-            }
-            if self.typed.sealed_callable(machine.symbol)
-                != Some(SealedIntrinsic::CompilerPrimitive(
-                    CompilerPrimitive::Collection(primitive),
-                ))
-            {
-                continue;
-            }
-            if self
-                .typed
-                .symbols
-                .symbol_source_span(machine.symbol)
-                .and_then(|span| self.typed.symbols.source_file(span))
-                .is_some_and(|file| file.dependency_scope != self.purpose)
-            {
-                continue;
-            }
-            let Some((CompilerPrimitive::Collection(checked), _)) = self
-                .typed
-                .compiler_primitive_schema(machine.symbol)
-                .map_err(|_| {
-                    unavailable("core indexing declaration has no complete authenticated schema")
-                })?
-            else {
-                return Err(unavailable(
-                    "core indexing declaration lost exact catalog custody",
-                ));
-            };
-            if checked != primitive {
-                return Err(unavailable(
-                    "core indexing declaration schema differs from its primitive",
-                ));
-            }
-            if found.replace(machine.symbol).is_some() {
-                return Err(unavailable(
-                    "core indexing operation has duplicate authenticated declarations",
-                ));
-            }
-        }
-        found.ok_or_else(|| {
-            unavailable(
-                "core indexing operation has no authenticated declaration in core::indexing",
-            )
-        })
+        self.shared
+            .sealed_collection_declaration(self.typed, self.purpose, primitive)
+            .map_err(|detail| refuse_at(id, Unserved::Call(detail)))
     }
 
     /// Read the exact `requires` and `ensures` contract clauses from the

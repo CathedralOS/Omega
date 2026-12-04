@@ -5,6 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [lib]
+path = "src/place_function_text.rs"
 name = "function_layout"
 
 [dependencies]

@@ -712,8 +712,10 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
         abstract_operations::establish_case_or_record_fields_pattern!(fields) => fields
             .iter()
             .filter_map(|initializer| match &initializer.value {
-                terminal_psi::RecordFieldValue::Scalar { value, .. } => Some(*value),
-                terminal_psi::RecordFieldValue::Structural(_) => None,
+                terminal_psi::RecordFieldValue::Scalar { value, .. }
+                | terminal_psi::RecordFieldValue::PendingScalar { value } => Some(*value),
+                terminal_psi::RecordFieldValue::Uninitialized
+                | terminal_psi::RecordFieldValue::Structural(_) => None,
             })
             .collect(),
         O::EstablishStructuralArray { .. } => Vec::new(),
@@ -895,7 +897,9 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
                         terminal_psi::RecordFieldValue::Structural(argument) => {
                             Some(argument.place)
                         }
-                        terminal_psi::RecordFieldValue::Scalar { .. } => None,
+                        terminal_psi::RecordFieldValue::Uninitialized
+                        | terminal_psi::RecordFieldValue::Scalar { .. }
+                        | terminal_psi::RecordFieldValue::PendingScalar { .. } => None,
                     }),
             );
         }
@@ -1009,8 +1013,13 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
             places.insert(result.place);
             places.insert(source.place);
         }
-        O::ElementViewLength { source, .. } | O::ByteSequenceLength { source, .. } => {
+        O::ElementViewLength { source, .. }
+        | O::ByteSequenceLength { source, .. }
+        | O::ByteSequenceRead { source, .. } => {
             places.insert(source.place);
+        }
+        O::ByteSequenceWrite { destination, .. } => {
+            places.insert(destination.place);
         }
         O::DecomposeStructuralValue {
             subject: source, ..
@@ -1037,8 +1046,10 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
             places.insert(*source);
         }
         abstract_operations::primitive_storage_observation_pattern!(source, ..)
-        | O::ByteSequenceRead { source, .. }
-        | abstract_operations::byte_sequence_write_pair_pattern!(destination: source, ..)
+        | O::StructuralByteSequenceFieldByteStore {
+            destination: source,
+            ..
+        }
         | abstract_operations::byte_len_or_field_read_pattern!(source, ..)
         | O::StructuralScalarFieldRead { source, .. }
         | O::ReturnStructural { source, .. } => {

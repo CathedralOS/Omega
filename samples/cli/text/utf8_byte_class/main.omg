@@ -24,7 +24,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("utf8_byte_class: classify a byte by its leading bits using shift/cast guards");
     main.byte = 226 as + |numeric_policy|::Wrapping; // 0xE2 = 11100010, a 3-byte-sequence lead
 
@@ -33,7 +33,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // Every non-ASCII byte has its high bit set: as an i8 it is negative. A CAST
     // in a guard subject confirms the branch we are on before classifying further.
-    machine high_bit_set(main: @mutable Main) blocks? {
+    machine high_bit_set(main: @mutable Main) terminates? blocks? {
         transition |numeric_conversion|::narrow_u8_to_i8_wrapping(main.byte as - |numeric_policy|::Wrapping) < 0 {
             true -> blocks? multibyte(main),
             _ -> blocks? unreachable(main)
@@ -41,53 +41,53 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // 10xxxxxx is a continuation byte; otherwise it is a sequence lead.
-    machine multibyte(main: @mutable Main) blocks? {
+    machine multibyte(main: @mutable Main) terminates? blocks? {
         transition main.byte >> 6 == 2 { true -> blocks? continuation(main), _ -> blocks? lead(main) }
     }
 
     // 1110xxxx leads a 3-byte sequence; otherwise 110xxxxx leads a 2-byte one.
-    machine lead(main: @mutable Main) blocks? {
+    machine lead(main: @mutable Main) terminates? blocks? {
         transition main.byte >> 4 == 14 { true -> blocks? lead3(main), _ -> blocks? lead2(main) }
     }
 
-    machine ascii(main: @mutable Main) blocks? {
+    machine ascii(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("class: ASCII (0xxxxxxx) -- exit 1");
         transition { _ -> blocks? done1(main) }
     }
-    machine continuation(main: @mutable Main) blocks? {
+    machine continuation(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("class: continuation byte (10xxxxxx) -- exit 4");
         transition { _ -> blocks? done4(main) }
     }
-    machine lead2(main: @mutable Main) blocks? {
+    machine lead2(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("class: 2-byte sequence lead (110xxxxx) -- exit 2");
         transition { _ -> blocks? done2(main) }
     }
-    machine lead3(main: @mutable Main) blocks? {
+    machine lead3(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("class: 3-byte sequence lead (1110xxxx) -- exit 3");
         transition { _ -> blocks? done3(main) }
     }
-    machine unreachable(main: @mutable Main) blocks? {
+    machine unreachable(main: @mutable Main) terminates? blocks? {
         // A high-bit-set byte that is non-negative as i8 is impossible; guard the
         // dispatch anyway (no silent fall-through) and report the contradiction.
         |console|::Console::write_line("class: IMPOSSIBLE -- high bit set but non-negative as i8 -- exit 99");
         transition { _ -> blocks? done99(main) }
     }
 
-    machine done1(main: @mutable Main) { transition { _ -> blocks? finish1(main) } }
-    machine done2(main: @mutable Main) { transition { _ -> blocks? finish2(main) } }
-    machine done3(main: @mutable Main) { transition { _ -> blocks? finish3(main) } }
-    machine done4(main: @mutable Main) { transition { _ -> blocks? finish4(main) } }
-    machine done99(main: @mutable Main) { transition { _ -> blocks? finish99(main) } }
+    machine done1(main: @mutable Main) terminates? blocks? { transition { _ -> blocks? finish1(main) } }
+    machine done2(main: @mutable Main) terminates? blocks? { transition { _ -> blocks? finish2(main) } }
+    machine done3(main: @mutable Main) terminates? blocks? { transition { _ -> blocks? finish3(main) } }
+    machine done4(main: @mutable Main) terminates? blocks? { transition { _ -> blocks? finish4(main) } }
+    machine done99(main: @mutable Main) terminates? blocks? { transition { _ -> blocks? finish99(main) } }
 
-    machine finish1(main: @mutable Main) { |console|::Console::write_line("[press Enter to close]"); _ = blocks? |console|::Console::read_line(@mutable main.pause[..]); |process_exit|::ProcessExit::exit_process(1); }
-    machine finish2(main: @mutable Main) { |console|::Console::write_line("[press Enter to close]"); _ = blocks? |console|::Console::read_line(@mutable main.pause[..]); |process_exit|::ProcessExit::exit_process(2); }
-    machine finish3(main: @mutable Main) { |console|::Console::write_line("[press Enter to close]"); _ = blocks? |console|::Console::read_line(@mutable main.pause[..]); |process_exit|::ProcessExit::exit_process(3); }
-    machine finish4(main: @mutable Main) { |console|::Console::write_line("[press Enter to close]"); _ = blocks? |console|::Console::read_line(@mutable main.pause[..]); |process_exit|::ProcessExit::exit_process(4); }
-    machine finish99(main: @mutable Main) { |console|::Console::write_line("[press Enter to close]"); _ = blocks? |console|::Console::read_line(@mutable main.pause[..]); |process_exit|::ProcessExit::exit_process(99); }
+    machine finish1(main: @mutable Main) terminates? blocks? { |console|::Console::write_line("[press Enter to close]"); _ = blocks? |console|::Console::read_line(@mutable main.pause[..]); |process_exit|::ProcessExit::exit_process(1); }
+    machine finish2(main: @mutable Main) terminates? blocks? { |console|::Console::write_line("[press Enter to close]"); _ = blocks? |console|::Console::read_line(@mutable main.pause[..]); |process_exit|::ProcessExit::exit_process(2); }
+    machine finish3(main: @mutable Main) terminates? blocks? { |console|::Console::write_line("[press Enter to close]"); _ = blocks? |console|::Console::read_line(@mutable main.pause[..]); |process_exit|::ProcessExit::exit_process(3); }
+    machine finish4(main: @mutable Main) terminates? blocks? { |console|::Console::write_line("[press Enter to close]"); _ = blocks? |console|::Console::read_line(@mutable main.pause[..]); |process_exit|::ProcessExit::exit_process(4); }
+    machine finish99(main: @mutable Main) terminates? blocks? { |console|::Console::write_line("[press Enter to close]"); _ = blocks? |console|::Console::read_line(@mutable main.pause[..]); |process_exit|::ProcessExit::exit_process(99); }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

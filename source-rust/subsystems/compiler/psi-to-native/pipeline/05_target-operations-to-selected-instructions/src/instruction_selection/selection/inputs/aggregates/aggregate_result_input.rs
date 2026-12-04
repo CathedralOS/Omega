@@ -94,14 +94,27 @@ pub(crate) fn parameter_homes(
                     source, ..
                 }
                 | LegalizedScalarInstructionKind::ElementViewLength { source, .. }
+                | LegalizedScalarInstructionKind::ElementViewRead { source, .. }
+                | LegalizedScalarInstructionKind::ElementViewWrite {
+                    destination: source,
+                    ..
+                }
                 | LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
+                | LegalizedScalarInstructionKind::ByteSequenceRead { source, .. }
+                | LegalizedScalarInstructionKind::ByteSequenceWrite {
+                    destination: source,
+                    ..
+                }
                 | LegalizedScalarInstructionKind::ByteSequenceSubslice { source, .. }
                 | LegalizedScalarInstructionKind::ElementViewSubslice { source, .. } => {
                     mark(source.place)
                 }
                 LegalizedScalarInstructionKind::StructuralCaseMembership {
-                    source, path, ..
-                } if !path.is_empty() => mark(*source),
+                    source,
+                    path,
+                    tag_byte_offset,
+                    ..
+                } if !path.is_empty() || *tag_byte_offset != 0 => mark(*source),
                 LegalizedScalarInstructionKind::ActivateTaskRegister {
                     gdt,
                     task_state,
@@ -121,8 +134,9 @@ pub(crate) fn parameter_homes(
                 LegalizedScalarInstructionKind::ObserveStorageLocation { source, .. }
                 | LegalizedScalarInstructionKind::GlobalDescriptorTable { source, .. }
                 | LegalizedScalarInstructionKind::PrimitiveScalarRead { source, .. }
-                | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. }
-                | LegalizedScalarInstructionKind::ByteSequenceRead { source, .. } => mark(*source),
+                | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. } => {
+                    mark(*source)
+                }
                 LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. } => {
                     mark(source.place)
                 }
@@ -159,9 +173,20 @@ pub(crate) fn parameter_homes(
                 | LegalizedScalarInstructionKind::EstablishElementView { source, .. } => {
                     mark(source.place)
                 }
-                LegalizedScalarInstructionKind::AtomicAccess { location, .. }
-                | LegalizedScalarInstructionKind::AccessorScalarAccess { location, .. } => {
+                LegalizedScalarInstructionKind::AtomicAccess { location, .. } => {
                     mark(location.place)
+                }
+                LegalizedScalarInstructionKind::AccessorScalarAccess {
+                    location, transfer, ..
+                } => {
+                    mark(location.place);
+                    if let target_vocabulary::storage::AccessorTransfer::Structural {
+                        replacement: Some((argument, _)),
+                        ..
+                    } = transfer
+                    {
+                        mark(argument.place);
+                    }
                 }
                 LegalizedScalarInstructionKind::StaticInterrupt { token, .. } => mark(token.place),
                 LegalizedScalarInstructionKind::InstallStaticInterrupt { arguments, .. } => {
@@ -350,7 +375,8 @@ pub(crate) fn call_result<'a>(
         }
         terminal_psi::StructuralTypeShape::Reference { .. }
         | terminal_psi::StructuralTypeShape::Sum { .. }
-        | terminal_psi::StructuralTypeShape::Mixed { .. } => {
+        | terminal_psi::StructuralTypeShape::Mixed { .. }
+        | terminal_psi::StructuralTypeShape::TargetSum { .. } => {
             crate::instruction_selection::structural_inputs::structural_reference_input::shape(
                 result.structural_type,
                 source.geometry(),
@@ -886,11 +912,7 @@ pub(crate) fn fields(
     if declarations.next().is_some() {
         return None;
     }
-    let (common, cases) = match &declaration.shape {
-        terminal_psi::StructuralTypeShape::Sum { cases } => (&[][..], cases),
-        terminal_psi::StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
-        _ => return None,
-    };
+    let (common, cases) = declaration.shape.sum_members()?;
     let common = common
         .iter()
         .filter(|field| !field.relevance.is_erased())

@@ -10,7 +10,7 @@ machine main() crashes? Trap {
     transition identity(pair) {
         (a, b) -> check(!a && b && literal && explicit && inferred && wrapped),
     }
-    machine check(good: bool) { transition good { true -> done(), false -> wrong() } }
+    machine check(good: bool) crashes? Trap { transition good { true -> done(), false -> wrong() } }
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

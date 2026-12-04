@@ -60,6 +60,8 @@ pub(crate) struct ReusableStructuralTypeIndex {
     sparse: Vec<(StructuralTypeId, TypeSlot)>,
     leaf_indices: Vec<usize>,
     slot_inventories: Box<[std::sync::OnceLock<Option<SlotInventoryTemplate>>]>,
+    shared_mutations: Box<[std::sync::OnceLock<crate::SharedMutation>]>,
+    plain_owned_shapes: Box<[std::sync::OnceLock<bool>]>,
 }
 
 /// views in O(1) instead of scanning the full declaration slice on every step.
@@ -72,6 +74,10 @@ pub struct StructuralTypeIndex<'a> {
     /// Lazily populated per-type slot inventory templates keyed by
     /// `position * SLOT_INVENTORY_KEYS_PER_TYPE + key`.
     slot_inventories: Box<[std::sync::OnceLock<Option<SlotInventoryTemplate>>]>,
+    /// Lazily populated per-type `SharedMutation` results keyed by declaration position.
+    shared_mutations: Box<[std::sync::OnceLock<crate::SharedMutation>]>,
+    /// Lazily populated per-type `plain_owned_shape` results keyed by declaration position.
+    plain_owned_shapes: Box<[std::sync::OnceLock<bool>]>,
 }
 
 impl<'a> StructuralTypeIndex<'a> {
@@ -82,6 +88,8 @@ impl<'a> StructuralTypeIndex<'a> {
             sparse: self.sparse,
             leaf_indices: self.leaf_indices,
             slot_inventories: self.slot_inventories,
+            shared_mutations: self.shared_mutations,
+            plain_owned_shapes: self.plain_owned_shapes,
         }
     }
 
@@ -98,6 +106,8 @@ impl<'a> StructuralTypeIndex<'a> {
             sparse: carried.sparse,
             leaf_indices: carried.leaf_indices,
             slot_inventories: carried.slot_inventories,
+            shared_mutations: carried.shared_mutations,
+            plain_owned_shapes: carried.plain_owned_shapes,
         }
     }
 
@@ -116,6 +126,12 @@ impl<'a> StructuralTypeIndex<'a> {
         let slot_inventories = (0..types.len().saturating_mul(SLOT_INVENTORY_KEYS_PER_TYPE))
             .map(|_| std::sync::OnceLock::new())
             .collect();
+        let shared_mutations = (0..types.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect();
+        let plain_owned_shapes = (0..types.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect();
         let dense_limit = types.len().saturating_mul(4).saturating_add(64) as u64;
         if max_id <= dense_limit {
             let mut dense = vec![TypeSlot::Empty; (max_id as usize) + 1];
@@ -128,6 +144,8 @@ impl<'a> StructuralTypeIndex<'a> {
                 sparse: Vec::new(),
                 leaf_indices,
                 slot_inventories,
+                shared_mutations,
+                plain_owned_shapes,
             }
         } else {
             let mut entries: Vec<(StructuralTypeId, usize)> = types
@@ -152,6 +170,8 @@ impl<'a> StructuralTypeIndex<'a> {
                 sparse,
                 leaf_indices,
                 slot_inventories,
+                shared_mutations,
+                plain_owned_shapes,
             }
         }
     }
@@ -193,6 +213,17 @@ impl<'a> StructuralTypeIndex<'a> {
         &self.slot_inventories[position * SLOT_INVENTORY_KEYS_PER_TYPE + key]
     }
 
+    pub(crate) fn shared_mutation_cell(
+        &self,
+        position: usize,
+    ) -> &std::sync::OnceLock<crate::SharedMutation> {
+        &self.shared_mutations[position]
+    }
+
+    pub(crate) fn plain_owned_shape_cell(&self, position: usize) -> &std::sync::OnceLock<bool> {
+        &self.plain_owned_shapes[position]
+    }
+
     pub(crate) fn get(&self, position: usize) -> &'a StructuralTypeDeclaration {
         &self.types[position]
     }
@@ -214,7 +245,7 @@ impl<'a> StructuralTypeIndex<'a> {
         }
     }
 
-    pub(crate) fn find(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+    pub fn find(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         self.slot(id).first().map(|index| &self.types[index])
     }
 
@@ -232,12 +263,20 @@ impl<'a> StructuralTypeIndex<'a> {
         descriptor_location_with(&self, root, root_type, path, final_field)
     }
 
-    pub(crate) fn descriptor_location_type(
+    pub fn descriptor_location_type(
         &self,
         root_type: StructuralTypeId,
         path: &[DescriptorPathSegment],
     ) -> Option<StructuralTypeId> {
         resolved_tip_with(&self, root_type, path, |_, _, _| None)?
+    }
+
+    pub fn descriptor_path(
+        &self,
+        root_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<Vec<StructuralPathSegment>> {
+        Some(resolved_path_with(&self, root_type, path, |_, _, _| None)?.0)
     }
 
     pub(crate) fn resolved_path(

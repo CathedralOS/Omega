@@ -1,0 +1,180 @@
+// Retain each resolved service identity in a compact per-state range that
+// survives per-file syntax resets. Repeated occurrences keep the same identity;
+// an authored empty ceiling records a zero-length range.
+machine OmegaScalarCompiler::check_reach_clause(
+    @mutable self, source: @[u8], state_index: i32, is_public: i32, clause: i32
+) -> i32 {
+    let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
+    // A requirement has no executable state until a provider is selected.
+    transition state_index < 0 { true -> member(row, 0) _ -> owner(row) }
+    machine owner(row: OmegaMachineClauseSyntax) {
+        transition self.reach_clauses[state_index] < 0 {
+            true -> begin_owner(row)
+            _ -> member(row, 0)
+        }
+    }
+    machine begin_owner(row: OmegaMachineClauseSyntax) {
+        self.reach_clauses[state_index] = self.reach_member_count;
+        self.reach_counts[state_index] = 0;
+        transition true { true -> member(row, 0) }
+    }
+    machine member(row: OmegaMachineClauseSyntax, index: i32) {
+        transition index < row.reach_operand_count {
+            true -> operand(row, index, self.parser.reach_operands[row.first_reach_operand + index])
+            _ -> return 1
+        }
+    }
+    machine operand(row: OmegaMachineClauseSyntax, index: i32, service: OmegaReachOperand) {
+        transition service.application < 0 {
+            true -> name(row, index, service.name)
+            _ -> unsupported(service.name.start)
+        }
+    }
+    machine name(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "none") {
+            1 -> empty(row, name)
+            _ -> service_name(row, index, name)
+        }
+    }
+    machine service_name(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan) {
+        // Operational markers have their own axes and cannot name services.
+        transition (self.span_equals(source, name.start, name.end, "Suspend") == 1) ||
+            (self.span_equals(source, name.start, name.end, "Block") == 1) ||
+            (self.span_equals(source, name.start, name.end, "thread_block") == 1) ||
+            (self.span_equals(source, name.start, name.end, "sync_wait") == 1) {
+            true -> rejected(name.start)
+            _ -> resolved(row, index, name,
+                self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service))
+        }
+    }
+    machine empty(row: OmegaMachineClauseSyntax, name: OmegaRelativeSpan) {
+        transition row.reach_operand_count == 1 {
+            true -> return 1
+            _ -> rejected(name.start)
+        }
+    }
+    machine resolved(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
+        transition service >= 0 {
+            true -> visibility(row, index, name, service)
+            _ -> rejected(name.start)
+        }
+    }
+    machine visibility(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
+        transition (is_public == 0) ||
+            (self.declaration_public(OmegaDeclarationKind::Service, service) == 1) {
+            true -> publish(row, index, name, service)
+            _ -> rejected(name.start)
+        }
+    }
+    machine publish(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
+        transition state_index < 0 { true -> member(row, index + 1) _ -> capacity(row, index, name, service) }
+    }
+    machine capacity(row: OmegaMachineClauseSyntax, index: i32, name: OmegaRelativeSpan, service: i32) {
+        transition self.reach_member_count < 16384 {
+            true -> retain(row, index, service)
+            _ -> unsupported(name.start)
+        }
+    }
+    machine retain(row: OmegaMachineClauseSyntax, index: i32, service: i32) {
+        self.reach_members[self.reach_member_count] = service;
+        self.reach_member_count = self.reach_member_count + 1;
+        self.reach_counts[state_index] = self.reach_counts[state_index] + 1;
+        transition true { true -> member(row, index + 1) }
+    }
+    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
+    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+}
+
+// -1 means infer from calls. An authored clause publishes its upper bound
+// even when this implementation uses fewer services.
+machine OmegaScalarCompiler::authored_reach(@mutable self, state_index: i32) -> i32 {
+    let first: i32 = self.reach_clauses[state_index];
+    transition first >= 0 {
+        true -> member(first, first + self.reach_counts[state_index])
+        _ -> return -1
+    }
+    machine member(cursor: i32, limit: i32) {
+        transition cursor < limit {
+            true -> compare(cursor, limit)
+            _ -> return 0
+        }
+    }
+    machine compare(cursor: i32, limit: i32) {
+        transition self.service_parents.contributes(self.reach_members[cursor]) == 1 {
+            true -> return 1
+            _ -> member(cursor + 1, limit)
+        }
+    }
+}
+
+// Propagate each service along actual calls and transfers, including cycles.
+// Every declaration is checked, even when the selected entry never calls it.
+machine OmegaScalarCompiler::check_service_calls(@mutable self) -> i32 {
+    self.service_parents.begin_queries(self.parser.boundary_trait_count);
+    transition true { true -> service(0) }
+    machine service(index: i32) {
+        transition index < self.parser.boundary_trait_count { true -> select(index) _ -> return 1 }
+    }
+    machine select(index: i32) {
+        self.service_parents.select_ancestor(index);
+        transition true { true -> seed(index, 0, 0) }
+    }
+    machine seed(index: i32, state: i32, count: i32) {
+        transition state < self.program_state_count() {
+            true -> bound(index, state, count, self.authored_reach(state))
+            _ -> visit(index, 0, count)
+        }
+    }
+    machine bound(index: i32, state: i32, count: i32, authored: i32) {
+        self.published_reach[state] = authored;
+        transition authored == 1 { true -> seed_work(index, state, count) _ -> direct(index, state, count) }
+    }
+    machine direct(index: i32, state: i32, count: i32) {
+        transition (self.terminal_calls[state] >= 0) && (self.service_parents.contributes(self.exit_service) == 1) {
+            true -> required(index, state, count, self.terminal_calls[state])
+            _ -> input(index, state, count)
+        }
+    }
+    machine input(index: i32, state: i32, count: i32) {
+        transition (self.stdin_calls[state] >= 0) && (self.service_parents.contributes(self.stdin_service) == 1) {
+            true -> required(index, state, count, self.stdin_calls[state])
+            _ -> output(index, state, count)
+        }
+    }
+    machine output(index: i32, state: i32, count: i32) {
+        transition (self.stdout_calls[state] >= 0) && (self.service_parents.contributes(self.stdout_service) == 1) {
+            true -> required(index, state, count, self.stdout_calls[state])
+            _ -> seed(index, state + 1, count)
+        }
+    }
+    machine required(index: i32, state: i32, count: i32, site: i32) {
+        transition self.published_reach[state] == 0 { true -> rejected(site) _ -> seed_work(index, state, count) }
+    }
+    machine seed_work(index: i32, state: i32, count: i32) {
+        self.published_reach[state] = 1;
+        self.effect_work[count] = state;
+        transition true { true -> seed(index, state + 1, count + 1) }
+    }
+    machine visit(index: i32, head: i32, count: i32) {
+        transition head < count {
+            true -> edges(index, head, count, self.state_incoming[self.effect_work[head]])
+            _ -> service(index + 1)
+        }
+    }
+    machine edges(index: i32, head: i32, count: i32, edge: i32) {
+        transition edge >= 0 { true -> caller(index, head, count, self.state_invocations[edge]) _ -> visit(index, head + 1, count) }
+    }
+    machine caller(index: i32, head: i32, count: i32, edge: OmegaStateInvocation) {
+        transition self.published_reach[edge.caller] {
+            0 -> rejected(edge.coordinate)
+            1 -> edges(index, head, count, edge.next)
+            _ -> publish(index, head, count, edge)
+        }
+    }
+    machine publish(index: i32, head: i32, count: i32, edge: OmegaStateInvocation) {
+        self.published_reach[edge.caller] = 1;
+        self.effect_work[count] = edge.caller;
+        transition true { true -> edges(index, head, count + 1, edge.next) }
+    }
+    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+}

@@ -817,20 +817,17 @@ impl Program<'_> {
             if matches!(
                 envelope.termination,
                 TerminalCallableTermination::Terminates { .. }
-            ) && calls
+            ) && let Some(invocation) = calls
                 .get(id)
                 .ok_or_else(|| unavailable(id, "termination subject has no invocations"))?
                 .sites
                 .iter()
-                .any(|invocation| {
+                .find(|invocation| {
                     !call_terminates(self, invocation, &local_termination)
                         && !is_binder_termination_premise(id, invocation)
                 })
             {
-                return Err(unavailable(
-                    id,
-                    "termination promise invokes a callable without a termination guarantee",
-                ));
+                return Err(self.nonterminating_call(id, invocation));
             }
             let complete = *known
                 .get(id)
@@ -887,47 +884,151 @@ fn compute_reaches_unranked_cycle(
     unranked: &IdTable<MachineId, bool>,
     direct_callees: impl Fn(MachineId) -> Vec<MachineId>,
 ) -> IdTable<MachineId, bool> {
-    let in_unranked_cycle = unranked.map(|id, is_unranked| {
-        if !*is_unranked {
-            return false;
-        }
-        let mut visited = Vec::new();
-        let mut stack = direct_callees(id);
-        while let Some(current) = stack.pop() {
-            if current == id {
-                return true;
-            }
-            if visited.contains(&current) {
-                continue;
-            }
-            visited.push(current);
-            for next in direct_callees(current) {
-                if !visited.contains(&next) {
-                    stack.push(next);
+    let n = unranked.len();
+    let mut adj: Vec<Vec<usize>> = Vec::with_capacity(n);
+    let mut is_unranked: Vec<bool> = Vec::with_capacity(n);
+    let mut has_self_loop: Vec<bool> = vec![false; n];
+    for (id, &flag) in unranked.iter() {
+        let u = (id.get() - 1) as usize;
+        is_unranked.push(flag);
+        let mut edges = Vec::new();
+        for callee in direct_callees(id) {
+            if unranked.get(callee).is_some() {
+                let v = (callee.get() - 1) as usize;
+                if v == u {
+                    has_self_loop[u] = true;
+                } else {
+                    edges.push(v);
                 }
             }
         }
-        false
-    });
-    unranked.map(|id, _| {
-        let mut visited = Vec::new();
-        let mut stack = vec![id];
-        while let Some(current) = stack.pop() {
-            if in_unranked_cycle.get(current) == Some(&true) {
-                return true;
-            }
-            if visited.contains(&current) {
-                continue;
-            }
-            visited.push(current);
-            for next in direct_callees(current) {
-                if !visited.contains(&next) {
-                    stack.push(next);
+        edges.sort_unstable();
+        edges.dedup();
+        adj.push(edges);
+    }
+
+    // Iterative Tarjan SCC in O(V + E). Tarjan pops SCCs in reverse topological
+    // order, so every outgoing edge from an SCC points to an already-settled SCC.
+    let mut index = vec![u32::MAX; n];
+    let mut lowlink = vec![0u32; n];
+    let mut on_stack = vec![false; n];
+    let mut tarjan_stack: Vec<usize> = Vec::with_capacity(n);
+    let mut scc_id = vec![u32::MAX; n];
+    let mut scc_reaches: Vec<bool> = Vec::new();
+    let mut next_index: u32 = 0;
+    let mut dfs_stack: Vec<(usize, usize)> = Vec::new();
+
+    for start in 0..n {
+        if index[start] != u32::MAX {
+            continue;
+        }
+        index[start] = next_index;
+        lowlink[start] = next_index;
+        next_index += 1;
+        tarjan_stack.push(start);
+        on_stack[start] = true;
+        dfs_stack.push((start, 0));
+
+        while let Some((u, edge_pos)) = dfs_stack.last_mut() {
+            let u = *u;
+            if *edge_pos < adj[u].len() {
+                let v = adj[u][*edge_pos];
+                *edge_pos += 1;
+                if index[v] == u32::MAX {
+                    index[v] = next_index;
+                    lowlink[v] = next_index;
+                    next_index += 1;
+                    tarjan_stack.push(v);
+                    on_stack[v] = true;
+                    dfs_stack.push((v, 0));
+                } else if on_stack[v] {
+                    lowlink[u] = lowlink[u].min(index[v]);
+                }
+            } else {
+                dfs_stack.pop();
+                if let Some(&(parent, _)) = dfs_stack.last() {
+                    lowlink[parent] = lowlink[parent].min(lowlink[u]);
+                }
+                if lowlink[u] == index[u] {
+                    let c = scc_reaches.len() as u32;
+                    let mut member_start = tarjan_stack.len();
+                    loop {
+                        member_start -= 1;
+                        let w = tarjan_stack[member_start];
+                        on_stack[w] = false;
+                        scc_id[w] = c;
+                        if w == u {
+                            break;
+                        }
+                    }
+                    let members = &tarjan_stack[member_start..];
+                    let multi = members.len() > 1;
+                    let mut reaches = false;
+                    for &member in members {
+                        if is_unranked[member] && (multi || has_self_loop[member]) {
+                            reaches = true;
+                            break;
+                        }
+                        for &v in &adj[member] {
+                            let target_scc = scc_id[v];
+                            if target_scc != c && scc_reaches[target_scc as usize] {
+                                reaches = true;
+                                break;
+                            }
+                        }
+                        if reaches {
+                            break;
+                        }
+                    }
+                    tarjan_stack.truncate(member_start);
+                    scc_reaches.push(reaches);
                 }
             }
         }
-        false
-    })
+    }
+
+    unranked.map(|id, _| scc_reaches[scc_id[(id.get() - 1) as usize] as usize])
+}
+
+impl Program<'_> {
+    /// Names the promising machine and the callee that may not terminate,
+    /// and points at the promising machine, so the author knows which header
+    /// needs `terminates?` (`wiki/spec/language/termination.md`: a callee
+    /// with `terminates?` must be "covered by the caller's `terminates?`").
+    fn nonterminating_call(
+        &self,
+        caller: MachineId,
+        invocation: &Use<'_>,
+    ) -> terminal_check_tables::Refusal {
+        const RULE: &str = "termination promise invokes a callable without a termination guarantee";
+        let name = |machine: MachineId| {
+            self.symbols
+                .get(machine)
+                .copied()
+                .filter(|symbol| symbol.is_valid())
+                .map(|symbol| (symbol, self.typed.symbols.display_path(symbol, "::")))
+        };
+        let Some((symbol, promising)) = name(caller) else {
+            return unavailable(caller, RULE);
+        };
+        let callee = match invocation.target {
+            CallTarget::Machine(machine) => name(*machine).map_or_else(
+                || String::from("a machine"),
+                |(_, callee)| format!("`{callee}`"),
+            ),
+            CallTarget::Selected { .. } => String::from("a selected implementation"),
+            CallTarget::Boundary { .. } => String::from("a boundary service"),
+        };
+        let mut refusal = unavailable(
+            caller,
+            format!(
+                "{RULE}: machine `{promising}` guarantees termination but calls {callee}, \
+                 which does not; declare `terminates?` on `{promising}`"
+            ),
+        );
+        refusal.source_span = self.declared_at(symbol).span();
+        refusal
+    }
 }
 
 #[cfg(test)]

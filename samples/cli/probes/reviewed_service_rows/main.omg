@@ -14,7 +14,7 @@ machine check_reviewed_operations(main: @mutable Main) reaches |operations|::Rea
     let pure: i32 = |operations|::pure_value(39);
     transition read == 17 && pure == 39 { true -> good(), false -> bad() }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

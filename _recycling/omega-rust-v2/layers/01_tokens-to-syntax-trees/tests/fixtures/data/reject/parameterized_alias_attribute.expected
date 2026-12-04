@@ -1,4 +1,0 @@
-error UnexpectedToken at 1:23 bytes 22..23
-  found: (
-  expected: `,` or `]`
-  expected `,` or `]`

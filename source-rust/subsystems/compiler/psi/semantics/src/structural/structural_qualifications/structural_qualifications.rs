@@ -1,0 +1,756 @@
+//! A structural value's domains are part of its declared type, as a scalar's
+//! are (`scalar_qualifications`). Source lowering, the lowered-form checker and
+//! artifact ingress share this one judgment, so a domain named on a record
+//! parameter, result or field is a contract the lowered form must keep, not a
+//! label only the reader checked.
+//!
+//! Every root place declares its whole-value domains and the projected
+//! domains of the fields beneath it (`StructuralPathQualification`). A place
+//! that is not a root has the memberships its root declares beneath its path.
+//! Each typed transfer (a call argument, a call result, a successor argument,
+//! a normal return, a copy or move, a field initializer or store) delivers
+//! exactly the memberships its destination declares
+//! (`wiki/spec/language/domains.md`: "the supplied expression's static type
+//! must carry exactly the domains the destination declares"). Membership
+//! changes only at a `StructuralQualificationChange`: an explicit cast that
+//! strictly adds or strictly erases the domains a value displays (its
+//! whole-value domains, or a reference's domains on its referent), naming
+//! the issuer route of every added routed domain. A cast that adds a domain
+//! with predicates continues in a block whose invariant states them of its
+//! parameter, so the edge into it proves them. No other operation produces
+//! a qualified value, except provisioning that adds only free domains.
+//!
+//! A value keeps a routed domain only while it is unchanged or while the
+//! machine changing it is one the domain's routes name. A store beneath such
+//! a value, or an exclusive loan of part of it, in any other machine is
+//! refused (`DefaultRequirements::unauthorized_routed_write`): otherwise a
+//! field write would keep evidence that only an issuer may establish.
+
+use application_identity::type_identity::TypeIdentityPackageOwnerVisitor;
+use application_identity::type_identity::TypeIdentityVisitError;
+use application_identity::type_identity::visit_static_argument_package_owners;
+use application_identity::type_identity::visit_type_identity_package_owners;
+use application_identity::type_identity::vocabulary::OwnerForm;
+
+use semantic_vocabulary::{
+    BlockId, CanonicalStructuralPathSegment, ContentPlaceVersion, EdgeId, IntegerType, MachineId,
+    OperationId, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralCaseId,
+    StructuralDomainId, StructuralFieldId, StructuralTypeId, ValueId,
+};
+use terminal_psi::{
+    Operation, OperationKind, StructuralArgument, StructuralDomainDeclaration,
+    StructuralEstablishmentRoute, StructuralPathQualification, StructuralPathSegment,
+    StructuralQualificationChange, StructuralTypeDeclaration, StructuralTypeShape,
+    TargetMachineCallable, TerminalMachine, TerminalModule, Terminator,
+};
+
+use crate::descriptors::row_source::DescriptorRowSource;
+use crate::domain_issuance::{DeniedEstablishment, excludes_machine, issuer_route_authorizes};
+
+/// The one rule a lowered structural value breaks, and in which machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructuralQualificationError {
+    pub machine: Option<MachineId>,
+    pub detail: &'static str,
+    pub violation: Option<QualificationViolation>,
+}
+
+/// The originating operation or cast that lacks permission to establish or use a domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QualificationViolation {
+    Establishment(DeniedEstablishment),
+    /// A cast that would introduce content-bearing qualification no
+    /// conservation law of its machine transfers. Every content-bearing
+    /// domain is authority, so only an admitted provider or an installed
+    /// entry parameter can introduce its content.
+    FreshContent(DeniedEstablishment),
+    Conservation {
+        machine: MachineId,
+        obligation: semantic_vocabulary::ObligationId,
+    },
+    Operation {
+        machine: MachineId,
+        operation: OperationId,
+    },
+    Block {
+        machine: MachineId,
+        block: BlockId,
+    },
+}
+
+type Judged<T> = Result<T, StructuralQualificationError>;
+
+fn malformed<T>(machine: Option<MachineId>, detail: &'static str) -> Judged<T> {
+    Err(StructuralQualificationError {
+        violation: None,
+        machine,
+        detail,
+    })
+}
+
+/// The memberships of one place: its whole-value domains and the domains of
+/// the places beneath it, each list sorted and free of repeats.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Memberships {
+    pub whole: Vec<StructuralDomainId>,
+    pub projected: Vec<StructuralPathQualification>,
+}
+
+impl Memberships {
+    fn of(whole: &[StructuralDomainId], projected: &[StructuralPathQualification]) -> Self {
+        let mut result = Self {
+            whole: whole.to_vec(),
+            projected: projected.to_vec(),
+        };
+        result.whole.sort_unstable();
+        result.whole.dedup();
+        result.projected.sort_unstable();
+        result.projected.dedup();
+        result
+    }
+
+    fn is_empty(&self) -> bool {
+        self.whole.is_empty() && self.projected.is_empty()
+    }
+
+    /// The memberships of the place `path` beneath this one: the rows whose
+    /// path is exactly `path` become whole-value domains, the rows beneath it
+    /// keep the rest of their path.
+    pub fn beneath(&self, path: &[StructuralPathSegment]) -> Self {
+        let (whole, projected) =
+            StructuralPathQualification::select(&self.whole, &self.projected, path);
+        Self { whole, projected }
+    }
+}
+
+/// Recognize boundary requirements already expressed by the input types.
+/// This establishes no actual membership: the structural-call judgment must
+/// still require each actual to deliver its formal's exact domains. Normalize
+/// each formal once, then compare complete domain identities at exact paths.
+pub fn formal_domains_cover_requirements(
+    formals: &[terminal_psi::StructuralParameterDeclaration],
+    requirements: &[terminal_psi::StructuralDomainRequirement],
+) -> bool {
+    if requirements.is_empty() {
+        return true;
+    }
+    let memberships = formals
+        .iter()
+        .map(|formal| Memberships::of(&formal.qualifications, &formal.projected_qualifications))
+        .collect::<Vec<_>>();
+    requirements.iter().all(|requirement| {
+        let Ok(position) = usize::try_from(requirement.argument_index) else {
+            return false;
+        };
+        let Some(formal) = formals.get(position) else {
+            return false;
+        };
+        if formal.position != requirement.argument_index {
+            return false;
+        }
+        let declared = &memberships[position];
+        if requirement.path.is_empty() {
+            declared.whole.binary_search(&requirement.domain).is_ok()
+        } else {
+            declared
+                .projected
+                .binary_search_by(|membership| {
+                    membership
+                        .path
+                        .cmp(&requirement.path)
+                        .then_with(|| membership.domain.cmp(&requirement.domain))
+                })
+                .is_ok()
+        }
+    })
+}
+
+struct Declared<'a> {
+    machine: &'a TerminalMachine,
+    partition_casts: std::cell::OnceCell<
+        Result<
+            crate::content_transformations::partition::Casts,
+            crate::content_transformations::ConservationRefusal,
+        >,
+    >,
+    /// Every root place that declares memberships, by place identity.
+    declared: Vec<(PlaceId, StructuralTypeId, Memberships)>,
+}
+
+impl<'a> Declared<'a> {
+    fn new(machine: &'a TerminalMachine) -> Judged<Self> {
+        let mut declared = Vec::new();
+        for parameter in machine.structural_parameters.iter().chain(
+            machine
+                .blocks
+                .iter()
+                .flat_map(|block| &block.structural_parameters),
+        ) {
+            declared.push((
+                parameter.place,
+                parameter.structural_type,
+                Memberships::of(
+                    &parameter.qualifications,
+                    &parameter.projected_qualifications,
+                ),
+            ));
+        }
+        if let Some(result) = machine.result.structural() {
+            declared.push((
+                result.place,
+                result.structural_type,
+                Memberships::of(&result.qualifications, &result.projected_qualifications),
+            ));
+        }
+        for operation in machine.operations() {
+            if let Some(result) = operation.result.structural() {
+                declared.push((
+                    result.place,
+                    result.structural_type,
+                    Memberships::of(&result.qualifications, &result.projected_qualifications),
+                ));
+            }
+        }
+        declared.sort_unstable_by_key(|(place, _, _)| *place);
+        if declared.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return malformed(
+                Some(machine.id),
+                "a structural place declares its memberships twice",
+            );
+        }
+        // Additional physical roots (literal and trivial homes) have no
+        // declaration memberships. Merge sorted actual rows once, without
+        // repeated whole-machine place lookup or sparse-ID allocation.
+        let mut extra = machine
+            .structural_places
+            .iter()
+            .filter_map(|row| row.kind.produced_structural_type().map(|ty| (row.id, ty)))
+            .collect::<Vec<_>>();
+        extra.sort_unstable_by_key(|(place, _)| *place);
+        if extra.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return malformed(
+                Some(machine.id),
+                "a physical structural root is declared twice",
+            );
+        }
+        let mut merged = Vec::with_capacity(declared.len() + extra.len());
+        let mut existing = declared.into_iter().peekable();
+        let mut extra = extra.into_iter().peekable();
+        while existing.peek().is_some() || extra.peek().is_some() {
+            match (existing.peek(), extra.peek()) {
+                (Some((left, _, _)), Some((right, _))) if left == right => {
+                    let row = existing.next().expect("declared row");
+                    let physical = extra.next().expect("physical row");
+                    if row.1 != physical.1 {
+                        return malformed(
+                            Some(machine.id),
+                            "a physical root has a different declared carrier",
+                        );
+                    }
+                    merged.push(row);
+                }
+                (Some((left, _, _)), Some((right, _))) if left < right => {
+                    merged.push(existing.next().expect("declared row"));
+                }
+                (Some(_), None) => merged.push(existing.next().expect("declared row")),
+                _ => {
+                    let (place, ty) = extra.next().expect("physical row");
+                    merged.push((place, ty, Memberships::default()));
+                }
+            }
+        }
+        Ok(Self {
+            partition_casts: std::cell::OnceCell::new(),
+            machine,
+            declared: merged,
+        })
+    }
+
+    /// What `place` declares. A root no declaration covers (a literal, an
+    /// attachment, a trivial local) holds no membership.
+    fn root(&self, place: PlaceId) -> Memberships {
+        self.declared
+            .binary_search_by_key(&place, |(id, _, _)| *id)
+            .map(|index| self.declared[index].2.clone())
+            .unwrap_or_default()
+    }
+
+    fn row(&self, place: PlaceId) -> Option<&(PlaceId, StructuralTypeId, Memberships)> {
+        self.declared
+            .binary_search_by_key(&place, |(id, _, _)| *id)
+            .ok()
+            .map(|index| &self.declared[index])
+    }
+
+    fn at(&self, place: PlaceId, path: &[StructuralPathSegment]) -> Memberships {
+        self.root(place).beneath(path)
+    }
+
+    fn argument(&self, argument: &StructuralArgument) -> Memberships {
+        self.at(argument.place, &argument.path)
+    }
+
+    fn machine(&self) -> Option<MachineId> {
+        Some(self.machine.id)
+    }
+}
+
+/// One declaration-owned clause at one actual storage occurrence. This is a
+/// reconstructed query result, not additional terminal evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultRequirement {
+    pub root: PlaceId,
+    pub path: Vec<StructuralPathSegment>,
+    pub carrier: StructuralTypeId,
+    origin: DefaultClause,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DefaultClause {
+    Type(usize),
+    Domain(StructuralDomainId),
+}
+
+impl DefaultRequirement {
+    /// Compare declaration-owned clauses independently of their source alias.
+    /// Consumers must separately compare resolved actual storage.
+    pub fn same_clause(&self, other: &Self) -> bool {
+        self.carrier == other.carrier && self.origin == other.origin
+    }
+
+    /// The named domain whose predicate this clause owes, or `None` when the
+    /// clause belongs to the data type's own default `requires`.
+    pub fn domain(&self) -> Option<StructuralDomainId> {
+        match self.origin {
+            DefaultClause::Domain(domain) => Some(domain),
+            DefaultClause::Type(_) => None,
+        }
+    }
+}
+
+/// A routed domain declared on a value that an operation changes in part.
+/// The value at `path` beneath `root` keeps its declared domain across the
+/// operation, so the operation's machine must be one the domain's routes
+/// name (`wiki/spec/language/domains.md`: "Mutation invalidates
+/// subject-bound facts unless preserved or re-established").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutedOwner {
+    pub root: PlaceId,
+    pub path: Vec<StructuralPathSegment>,
+    pub domain: StructuralDomainId,
+}
+
+/// Existing storage one operation changes, as each possible lender holds it.
+enum Changed<'path> {
+    /// Every value that contains `path` beneath `root` changes with it.
+    Containing {
+        root: PlaceId,
+        path: Vec<StructuralPathSegment>,
+    },
+    /// The value at `path` beneath `root` is replaced through a display that
+    /// may show fewer domains than its lender declares.
+    Replaced {
+        displayed_root: PlaceId,
+        displayed_path: &'path [StructuralPathSegment],
+        root: PlaceId,
+        path: Vec<StructuralPathSegment>,
+        call_argument: Option<usize>,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum WindowWrite<'a> {
+    Store(&'a [StructuralPathSegment]),
+    ExclusiveCall(StructuralTypeId),
+}
+
+/// Construction owes its clauses immediately. Writes and exclusive calls
+/// can instead open a restoration window on existing storage.
+pub fn operation_writes_default_storage(kind: &OperationKind) -> bool {
+    kind.storage_uses()
+        .iter()
+        .any(|(_, effect)| writes_default_storage(*effect))
+        || kind.structural_arguments().iter().any(|argument| {
+            matches!(
+                argument.access,
+                terminal_psi::StructuralAccess::MutableBorrow
+                    | terminal_psi::StructuralAccess::WriteOnlyBorrow
+            )
+        })
+}
+
+fn writes_default_storage(effect: Option<access_vocabulary::AccessOperation>) -> bool {
+    effect.is_some_and(|effect| {
+        matches!(
+            effect,
+            access_vocabulary::AccessOperation::Write
+                | access_vocabulary::AccessOperation::Atomic(_)
+        ) && effect.reads_and_writes().1
+    })
+}
+
+/// The default clauses of actual declared storage. Additional entry facts and
+/// the result placeholder are not storage declarations. Named memberships only
+/// select what must be proved; they never supply predicate truth.
+pub struct DefaultRequirements<'a> {
+    types: &'a [StructuralTypeDeclaration],
+    domains: &'a [StructuralDomainDeclaration],
+    machine: &'a TerminalMachine,
+    declared: Declared<'a>,
+    type_defaults: Vec<bool>,
+    /// Whether any domain restricts who may establish it.
+    routed: bool,
+}
+
+type SnapshotIndices<'a> = dyn Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>> + 'a;
+
+#[derive(Clone, Copy)]
+enum DefaultDemand<'a> {
+    Snapshot(&'a SnapshotIndices<'a>),
+    Restoration,
+}
+
+mod access_policies;
+mod caller_matching;
+mod default_bindings;
+mod default_operations;
+mod default_requirements;
+mod machine_validation;
+// Access rules follow the value and its live storage. Check every possible
+// backing and carry each exact argument relationship through its callers.
+#[path = "operation_permissions/operation_permissions.rs"]
+mod operation_permissions;
+
+use access_policies::validate_access_policies;
+pub use access_policies::{
+    same_access_policy, validate_access_policy, validate_scalar_access_policy,
+};
+pub use caller_matching::caller_matches_machine;
+use caller_matching::{MachineCallerDescription, read_machine_caller_declaration};
+pub(crate) use default_bindings::default_domain_clause;
+use default_bindings::{
+    Rerooted, displayed, domain, field_segments, judged_elsewhere, require_exact,
+    type_has_defaults, validate_declared, zero_active_path, zero_admits, zero_defaults_supported,
+};
+use default_requirements::{call_restored_domains, push_routed};
+use machine_validation::{byte_change_judgment, validate_machine};
+
+/// Check the exact membership transfers, domain theories and issuer routes.
+/// Byte predicate truth is a separate establishment judgment at each cast edge.
+pub fn validate_shape(module: &TerminalModule) -> Judged<()> {
+    validate_shape_from(&DescriptorRowSource::new(module))
+}
+
+fn validate_shape_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
+    let bodies = rows
+        .module()
+        .machines
+        .iter()
+        .map(|machine| machine.id)
+        .collect::<Vec<_>>();
+    validate_shape_for_bodies_from(rows, &bodies)
+}
+
+/// Check the complete vocabulary and prove returned memberships for the exact
+/// checked bodies. Artifact ingress uses every module body through validate_shape.
+pub fn validate_shape_for_bodies(module: &TerminalModule, bodies: &[MachineId]) -> Judged<()> {
+    validate_shape_for_bodies_from(&DescriptorRowSource::new(module), bodies)
+}
+
+fn validate_shape_for_bodies_from(
+    rows: &DescriptorRowSource<'_, '_>,
+    bodies: &[MachineId],
+) -> Judged<()> {
+    validate_access_policies(rows.module())?;
+    let facts = crate::membership_facts::analyze_bodies_from(rows, bodies).map_err(|error| {
+        StructuralQualificationError {
+            violation: None,
+            machine: error.machine(),
+            detail: error.detail,
+        }
+    })?;
+    validate_shape_from_facts(rows, &facts, &[])
+}
+
+/// `validate_shape_for_bodies` over the bodies whose memberships the scalar
+/// check of this module already proved
+/// (`scalar_qualifications::validate_for_bodies_keeping_memberships`).
+/// Proving them is a function of the module and bodies alone, so these are
+/// the facts the structural check would prove again.
+pub fn validate_shape_with_memberships(
+    memberships: &crate::membership_facts::BodyMemberships<'_>,
+) -> Judged<()> {
+    validate_generic_shape_with_memberships(memberships, &[])
+}
+
+/// In a generic body, bind an abstract callback to its originating parameter
+/// before judging which of the caller's storage it could reach.
+pub fn validate_generic_shape_with_memberships(
+    memberships: &crate::membership_facts::BodyMemberships<'_>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+) -> Judged<()> {
+    let module = memberships.module();
+    validate_access_policies(module)?;
+    validate_shape_from_facts(
+        &DescriptorRowSource::new(module),
+        memberships.facts(),
+        static_parameters,
+    )
+}
+
+fn validate_shape_from_facts(
+    rows: &DescriptorRowSource<'_, '_>,
+    facts: &crate::membership_facts::MembershipFacts,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+) -> Judged<()> {
+    let module = rows.module();
+    for machine in &module.machines {
+        validate_machine(rows, machine, facts, None)?;
+    }
+    operation_permissions::validate(rows, static_parameters)?;
+    validate_change_owners(module)
+}
+
+fn validate_change_owners(module: &TerminalModule) -> Judged<()> {
+    if module
+        .types
+        .structural_qualification_changes
+        .iter()
+        .any(|change| module.machine(change.machine).is_none())
+    {
+        return malformed(
+            None,
+            "a structural qualification change names an absent machine",
+        );
+    }
+    Ok(())
+}
+
+/// Judge primitive byte casts from their actual arguments, reusing the
+/// checker's prepared descriptor and storage history. False is reported as
+/// unestablished; artifact ingress requires every result to be true.
+pub fn byte_qualification_change_judgments_in(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+) -> Judged<Vec<(EdgeId, bool)>> {
+    let places = Declared::new(machine)?;
+    let mut changes = std::collections::BTreeMap::new();
+    for change in module
+        .types
+        .structural_qualification_changes
+        .iter()
+        .filter(|change| change.machine == machine.id)
+    {
+        if changes
+            .insert((change.edge, change.argument_ordinal), change)
+            .is_some()
+        {
+            return malformed(
+                Some(machine.id),
+                "byte qualification change repeats an exact successor argument",
+            );
+        }
+    }
+    let mut used = std::collections::BTreeSet::new();
+    let mut judgments = Vec::new();
+    for block in &machine.blocks {
+        let position =
+            u32::try_from(block.operations.len()).map_err(|_| StructuralQualificationError {
+                violation: None,
+                machine: Some(machine.id),
+                detail: "byte qualification cut exceeds descriptor coordinates",
+            })?;
+        let edges = block.terminator.successor_edges();
+        let arguments = block.terminator.successor_block_arguments();
+        if edges.len() != arguments.len() {
+            return malformed(
+                Some(machine.id),
+                "byte qualification successor lost its edge",
+            );
+        }
+        for ((edge, target), arguments) in edges.into_iter().zip(arguments) {
+            let target = machine.block(&target).ok_or(StructuralQualificationError {
+                violation: None,
+                machine: Some(machine.id),
+                detail: "byte qualification successor names an absent block",
+            })?;
+            for (ordinal, source) in arguments.iter().enumerate() {
+                let ordinal = u32::try_from(ordinal).map_err(|_| StructuralQualificationError {
+                    violation: None,
+                    machine: Some(machine.id),
+                    detail: "byte qualification argument ordinal overflow",
+                })?;
+                let Some(change) = changes.get(&(edge, ordinal)) else {
+                    continue;
+                };
+                let parameter = target
+                    .structural_parameters
+                    .get(ordinal as usize)
+                    .filter(|parameter| parameter.place == change.destination)
+                    .ok_or(StructuralQualificationError {
+                        violation: None,
+                        machine: Some(machine.id),
+                        detail: "byte qualification change names another destination",
+                    })?;
+                used.insert((edge, ordinal));
+                if let Some(established) = byte_change_judgment(
+                    module,
+                    &places,
+                    change,
+                    source,
+                    &Memberships::of(
+                        &parameter.qualifications,
+                        &parameter.projected_qualifications,
+                    ),
+                    Some((&mut *analysis, (block.id, position))),
+                )? {
+                    judgments.push((edge, established));
+                }
+            }
+        }
+    }
+    if used.len() != changes.len() {
+        return malformed(
+            Some(machine.id),
+            "byte qualification change names no successor argument",
+        );
+    }
+    Ok(judgments)
+}
+
+/// The complete structural membership judgment required at artifact ingress.
+///
+/// Its membership, cast, routed-write and access-rule checks read their
+/// descriptor closures from one bundle built for this call.
+pub fn validate(module: &TerminalModule) -> Judged<()> {
+    validate_from(&DescriptorRowSource::new(module))
+}
+
+/// `validate`, reading descriptor rows from the module's shared analyses.
+pub fn validate_in(analyses: &crate::ModuleAnalyses<'_>) -> Judged<()> {
+    validate_from(&DescriptorRowSource::of(analyses))
+}
+
+fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
+    let module = rows.module();
+    validate_access_policies(module)?;
+    let facts = crate::membership_facts::analyze_from(rows).map_err(|error| {
+        StructuralQualificationError {
+            violation: None,
+            machine: error.machine(),
+            detail: error.detail,
+        }
+    })?;
+    // Prepare one shared closure for actual cast roots. An unsupported body
+    // remains absent and cannot add evidence; it must not erase independent
+    // supported rows. Modules without casts need no descriptor preparation.
+    let graph = if module.types.structural_qualification_changes.is_empty() {
+        crate::module_analyses::DescriptorRows::Owned(Vec::new())
+    } else {
+        rows.successful_rows(
+            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+            module
+                .types
+                .structural_qualification_changes
+                .iter()
+                .map(|change| change.machine),
+        )
+    };
+    let mut analysis = crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+        &module.types.structural_types,
+        &graph,
+    );
+    for machine in &module.machines {
+        if validate_machine(rows, machine, &facts, Some(&mut analysis))?
+            .iter()
+            .any(|(_, established)| !established)
+        {
+            return malformed(
+                Some(machine.id),
+                "a byte transfer's source does not establish its primitive byte-domain qualifications",
+            );
+        }
+    }
+    validate_routed_writes(rows)?;
+    operation_permissions::validate(rows, &[])?;
+    validate_change_owners(module)
+}
+
+/// A stored module gets the judgment the lowered-form checker gives a source
+/// program: no machine outside a domain's routes changes part of a value
+/// that carries the domain. The borrowed-storage graph is the one source
+/// lowering builds for default restoration, so a module this compiler
+/// published has it.
+fn validate_routed_writes(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
+    let module = rows.module();
+    if !module
+        .types
+        .structural_domains
+        .iter()
+        .any(|domain| domain.establishment_routes.is_some())
+    {
+        return Ok(());
+    }
+    let defaults = module
+        .machines
+        .iter()
+        .map(|machine| {
+            DefaultRequirements::new(
+                &module.types.structural_types,
+                &module.types.structural_domains,
+                machine,
+            )
+        })
+        .collect::<Judged<Vec<_>>>()?;
+    let roots = module
+        .machines
+        .iter()
+        .zip(&defaults)
+        .filter(|(_, required)| required.needs_borrowed_storage())
+        .map(|(machine, _)| machine.id);
+    let graph = rows
+        .closure(
+            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+            roots,
+        )
+        .map_err(|error| StructuralQualificationError {
+            violation: None,
+            machine: Some(error.machine()),
+            detail: "a routed write has no complete borrowed-storage graph",
+        })?;
+    let mut references = crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+        &module.types.structural_types,
+        &graph,
+    );
+    for (machine, required) in module.machines.iter().zip(&defaults) {
+        for block in &machine.blocks {
+            for (position, operation) in block.operations.iter().enumerate() {
+                let position =
+                    u32::try_from(position).map_err(|_| StructuralQualificationError {
+                        violation: None,
+                        machine: Some(machine.id),
+                        detail: "a routed write position exceeds the descriptor graph",
+                    })?;
+                if required
+                    .unauthorized_routed_write(
+                        module,
+                        operation,
+                        (block.id, position),
+                        &mut references,
+                    )?
+                    .is_some()
+                {
+                    return malformed(
+                        Some(machine.id),
+                        "a write keeps a routed domain on a value its machine may not establish",
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod default_requirement_tests;

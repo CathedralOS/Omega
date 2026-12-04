@@ -12,6 +12,7 @@ macro_rules! failed_display {
 
 pub(crate) use legalized_operations::{native_geometry, structural_inputs};
 mod register_constraints;
+#[path = "selection/selection.rs"]
 mod selection;
 
 #[cfg(test)]

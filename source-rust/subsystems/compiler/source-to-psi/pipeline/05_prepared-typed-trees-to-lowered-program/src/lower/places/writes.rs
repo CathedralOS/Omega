@@ -255,6 +255,18 @@ impl<'a> Lowering<'a> {
                         value: StructuralArgument::whole(constructed, StructuralAccess::Owned),
                     },
                 };
+                // Only the literal written directly into this destination transfers its
+                // initial debt. Assigning another local consumes that local as a value.
+                if value.mutable_omission() {
+                    let Some((StructuralPlaceKind::OperationResult { producer, .. }, _)) =
+                        self.roots.get(constructed)
+                    else {
+                        return Err(self.internal("mutable literal has no constructor operation"));
+                    };
+                    self.tables
+                        .mutable_omission_stores
+                        .push((*producer, operation));
+                }
                 self.emit(operation, None, kind)?;
                 self.write(
                     place,
@@ -309,11 +321,23 @@ impl<'a> Lowering<'a> {
             memberships,
             source,
         )?;
-        let suffix = steps[position + 1..].to_vec();
-        for step in &suffix {
+        // The rest of the path now starts at the captured element, so a
+        // later index names its collection beneath that element.
+        let mut suffix = steps[position + 1..].to_vec();
+        for step in &mut suffix {
+            if let Step::Index {
+                collection_place, ..
+            } = step
+            {
+                *collection_place = exact;
+            }
             exact = self.step(exact, *step)?;
         }
-        Ok((captured, suffix, exact))
+        // The captured element can hold another view that the rest of the
+        // path indexes, as `partitions[selected].records[position]` does.
+        // An inner view needs its own captured descriptor, so capture its
+        // element the same way, from the element just captured.
+        self.capture_view_element(captured, suffix, exact, access, source)
     }
 
     /// The jump reborrows the same storage with the permission of the actual
@@ -366,22 +390,18 @@ impl<'a> Lowering<'a> {
         let ValueType::Record(record, _, _) = actual else {
             return Err(self.internal("a byte store has no descriptor type"));
         };
-        if !path.is_empty() {
-            return Err(refuse(
-                self.id,
-                Construct::Machine,
-                Unserved::Statement("byte store through a descriptor stored in a field"),
-            ));
-        }
         let writable = match self.record_type(record)?.shape {
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
                 access: Some(StructuralAccess::MutableBorrow),
             }) => true,
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
                 access: None,
-            }) => self
-                .root_loan_access(root)
-                .is_some_and(|access| StructuralAccess::WriteOnlyBorrow.admits(access)),
+            }) => {
+                path.is_empty()
+                    && self
+                        .root_loan_access(root)
+                        .is_some_and(|access| StructuralAccess::WriteOnlyBorrow.admits(access))
+            }
             _ => false,
         };
         if !writable {
@@ -395,11 +415,17 @@ impl<'a> Lowering<'a> {
                 .expect("u64 is valid"),
         );
         let measurement = self.operation_identity(source);
+        let measured_path =
+            self.storage_path(&path, ExecutionSite::Operation(measurement), source)?;
         let Value::Scalar(length) = self.emit(
             measurement,
             Some(count),
             OperationKind::ByteSequenceLength {
-                source: StructuralArgument::whole(root, StructuralAccess::SharedBorrow),
+                source: StructuralArgument {
+                    place: root,
+                    path: measured_path,
+                    access: StructuralAccess::SharedBorrow,
+                },
             },
         )?
         else {
@@ -407,6 +433,7 @@ impl<'a> Lowering<'a> {
         };
         let operation = self.operation_identity(source);
         let before = self.here()?;
+        let write_path = self.storage_path(&path, ExecutionSite::Operation(operation), source)?;
         let obligation = self
             .collection_requirement(
                 contract.clone(),
@@ -423,7 +450,11 @@ impl<'a> Lowering<'a> {
             operation,
             None,
             OperationKind::ByteSequenceWrite {
-                destination: root,
+                destination: StructuralArgument {
+                    place: root,
+                    path: write_path,
+                    access: StructuralAccess::MutableBorrow,
+                },
                 index: selector,
                 value: replacement,
                 length,
