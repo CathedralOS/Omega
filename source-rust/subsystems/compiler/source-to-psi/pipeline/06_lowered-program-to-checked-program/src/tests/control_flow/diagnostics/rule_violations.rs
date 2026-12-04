@@ -469,3 +469,36 @@ fn an_arm_after_an_unconditional_arm_is_accepted_as_unreachable() {
          _ -> issue(value),\n        _ -> forbidden()\n    }\n}\n",
     );
 }
+
+/// state_contracts.md: a guard that holds is known in the arm it selects. A
+/// conjunction's right operand runs only after its left one held, so what
+/// that operand read and what its callee guarantees are facts of the `true`
+/// arm, whether the other arm is `_` or `false`. The twin's disjunction
+/// reaches the same arm without evaluating the operand.
+#[test]
+fn a_conjunction_guards_right_operand_is_known_in_the_arm_it_selects() {
+    let program = |connective: &str, other: &str| {
+        format!(
+            "public data Gate {{ open: bool; level: u64; }}\n\
+             machine below(value: u64) -> bool ensures result == (value < 3) {{ value < 3 }}\n\
+             machine need(gate: @Gate) -> u64 requires gate.level < 3 {{ gate.level }}\n\
+             public machine choose(gate: @Gate) -> u64 {{\n    \
+             transition gate.open {connective} below(gate.level) {{\n        \
+             true -> need(gate),\n        {other} -> 0\n    }}\n}}\n"
+        )
+    };
+    accepted(&program("&&", "_"));
+    accepted(&program("&&", "false"));
+    for other in ["_", "false"] {
+        let unguarded = program("||", other);
+        match crate::tests::entryless::judged(&unguarded, false) {
+            RouteVerdict::Rejected { unproved, .. } => assert!(
+                unproved.iter().any(|failure| failure
+                    .statement
+                    .contains("cannot prove requires contract for call need from choose")),
+                "{unproved:?}"
+            ),
+            _ => panic!("a disjunction does not establish its right operand: {unguarded}"),
+        }
+    }
+}
