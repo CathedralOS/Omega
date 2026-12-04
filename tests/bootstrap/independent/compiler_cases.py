@@ -27,10 +27,22 @@ def kernel_packet(driver_name, modules):
                   0, b"main", paths=["main.omg", *modules])[0]
 
 
+def fixture_packet(case_directory):
+    main = case_directory / "main.omg"
+    if not main.is_file():
+        raise ValueError(f"{case_directory}: missing main.omg")
+    files = [main, *sorted(path for path in case_directory.iterdir() if path != main)]
+    if any(path.suffix != ".omg" or not path.is_file() for path in files):
+        raise ValueError(f"{case_directory}: expected only Omega source files")
+    return encode([("app", 0)], [], [(0, path.read_bytes()) for path in files],
+                  0, b"main", paths=[path.name for path in files])[0]
+
+
 def fixture_cases(directory):
     """Read each standalone Omega program with its expected Alpha exit or compiler refusal."""
     outcomes = {"exit": [], "refuse": []}
     seen = set()
+    remaining = {path for path in directory.iterdir() if path.is_dir() or path.suffix == ".omg"}
     manifest = directory / "cases.tsv"
     for line_number, row in enumerate(manifest.read_text(encoding="utf-8").splitlines(), 1):
         try:
@@ -41,11 +53,20 @@ def fixture_cases(directory):
         except ValueError as error:
             raise ValueError(f"{manifest}:{line_number}: invalid or duplicate case: {row}") from error
         seen.add(name)
-        source = (directory / (name + ".omg")).read_bytes().decode("utf-8")
+        file = directory / (name + ".omg")
+        folder = directory / name
+        if file in remaining and folder in remaining:
+            raise ValueError(f"{manifest}:{line_number}: both a file and a directory for {name}")
+        if folder in remaining and folder.is_dir():
+            remaining.remove(folder)
+            source = fixture_packet(folder)
+        else:
+            remaining.discard(file)
+            source = file.read_bytes().decode("utf-8")
         outcomes[outcome].append((name, source, code))
     if not seen:
         raise ValueError(f"{manifest}: empty case suite")
-    unlisted = sorted(path.name for path in directory.glob("*.omg") if path.stem not in seen)
+    unlisted = sorted(path.name for path in remaining)
     if unlisted:
         raise ValueError(f"{manifest}: Omega sources without an expected outcome: {unlisted}")
     return outcomes["exit"], outcomes["refuse"]

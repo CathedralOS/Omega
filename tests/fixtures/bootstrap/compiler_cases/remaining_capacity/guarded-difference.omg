@@ -1,0 +1,6 @@
+const LIMIT:u32=43;
+        machine sum(start:u32,i:u32)->u32 requires i < 43 - start {start+i}
+        machine guarded(start:u32,i:u32)->u32 {
+            transition start < LIMIT && i < LIMIT - start {true->sum(start,i),_->0}
+        }
+        machine main()->u8 {match guarded(30,12)==42u32 {true->42,_->7}}

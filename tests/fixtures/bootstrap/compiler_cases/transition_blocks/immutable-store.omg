@@ -1,0 +1,1 @@
+machine main()->u8 {let x:u8=7;transition {_-> {x=42;x}}}

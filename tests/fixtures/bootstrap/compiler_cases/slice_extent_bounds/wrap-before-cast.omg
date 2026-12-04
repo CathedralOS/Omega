@@ -1,0 +1,20 @@
+
+    machine read(view:@[u8],pos:u32,groups:u32,count:u32,member:u32)->u8
+    requires pos<=8, groups<=8, count<=8, member<=8, ((pos +% groups+count+member) as u64) < view.length {
+        let index:u32=pos +% groups+count+member;
+        view[index as u64]
+    }
+    machine route(view:@[u8],other:@[u8],pos:u32,groups:u32,count:u32,member:u32)->u8
+    requires pos<=8, groups<=8, count<=8, member<=8 {
+        transition ((pos +% groups+count+member) as u64) < view.length {
+            true -> selected(view,pos,groups,count,member), _ -> 7
+        }
+        machine selected(here:@[u8],pos:u32,groups:u32,count:u32,member:u32)->u8
+        requires pos<=8, groups<=8, count<=8, member<=8, ((pos +% groups+count+member) as u64) < here.length {
+            read(here,pos,groups,count,member)
+        }
+    }
+    machine main()->u8 {
+        let buf:[u8;5]=[19,19,19,42,42];
+        route(@buf[..],@buf[0..1],1,1,1,1)
+    }

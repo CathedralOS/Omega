@@ -1,0 +1,15 @@
+acyclic-global-transfer	exit	42
+acyclic-with-unrelated-optout	exit	42
+cross-owner-borrow	exit	42
+marked-mutual-component	exit	42
+nested-marked-component	exit	42
+component-in-import	exit	42
+disconnected-alternatives	exit	7
+acyclic-transfer-retains-local	exit	42
+uninhabited-result-cycle	refuse	2
+unrelated-optout	refuse	2
+nested-sibling-optout	refuse	2
+foreign-unit-optout	refuse	2
+partial-member-does-not-cover-peer	refuse	2
+reentry-through-global-transfer	refuse	2
+global-tail-cycle-without-progress	refuse	2

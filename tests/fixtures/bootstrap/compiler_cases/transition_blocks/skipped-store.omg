@@ -1,0 +1,8 @@
+data Cell [copy] {value:u8;}
+        machine edit(cell:@mutable Cell,flag:bool) {transition flag {true->{cell.value=7;},_->{}}}
+        machine main()->u8 {
+            let mutable cell:Cell;
+            cell.value=42;
+            edit(@mutable cell,false);
+            cell.value
+        }

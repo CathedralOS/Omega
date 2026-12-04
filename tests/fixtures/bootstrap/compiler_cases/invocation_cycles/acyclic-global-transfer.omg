@@ -1,0 +1,3 @@
+machine leaf(v:u8)->u8 {v}
+    machine relay(v:u8)->u8 {transition {_->leaf(v)}}
+    machine main()->u8 {relay(42)}

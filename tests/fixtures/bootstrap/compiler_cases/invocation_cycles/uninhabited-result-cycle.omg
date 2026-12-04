@@ -1,0 +1,2 @@
+data Void requires false {}
+        machine forever()->Void {forever();} machine main()->u8 {42}

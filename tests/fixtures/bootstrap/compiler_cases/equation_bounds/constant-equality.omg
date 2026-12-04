@@ -1,0 +1,1 @@
+machine f(x:u32)->u8 requires x==4 {42}machine main()->u8 {f(4)}

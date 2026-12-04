@@ -1,0 +1,21 @@
+
+data Buffer { bytes: [u8;3]; }
+
+machine inspect(bytes:@[u8], index:u32)->u8
+requires (index as u8) < bytes.length {
+    bytes[index as u64]
+}
+
+machine route(bytes:@[u8], index:u32)->u8 {
+    transition (index as u8) < bytes.length {
+        true -> in_bounds(bytes,index), _ -> 7
+    }
+    machine in_bounds(bytes:@[u8], index:u32)->u8
+    requires (index as u8) < bytes.length { inspect(bytes,index) }
+}
+
+machine main()->u8 {
+    let mutable buffer:Buffer;
+    buffer.bytes[0]=7; buffer.bytes[1]=42; buffer.bytes[2]=1;
+    route(@buffer.bytes[..],1)
+}

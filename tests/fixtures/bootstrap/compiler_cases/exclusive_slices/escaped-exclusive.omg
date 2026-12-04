@@ -1,0 +1,1 @@
+machine bad()->@mutable [u8] {let mutable a:[u8;2];@mutable a[..]} machine main()->u8 {42}

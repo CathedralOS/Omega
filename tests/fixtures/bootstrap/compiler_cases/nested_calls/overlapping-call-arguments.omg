@@ -1,0 +1,6 @@
+data C { value: u8; }
+        machine victim(cell: @mutable C) -> u8 {
+            write(cell, cell.value)
+            machine write(cell: @mutable C, value: u8) -> u8 { value }
+        }
+        machine main() -> u8 { let mutable cell: C; victim(@mutable cell) }

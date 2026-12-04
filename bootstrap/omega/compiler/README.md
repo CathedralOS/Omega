@@ -196,7 +196,7 @@ activation. The checker verifies that the receiving state consumes the loan
 before its next terminal transfer. It can still forward unrelated input
 references. Transfers that need the local beyond that point retain the caller’s
 frame, which the bootstrap checker refuses on a recursive cycle.
-[Terminal loan checks](../../../tests/bootstrap/independent/terminal_backing.py)
+[Terminal loan checks](../../../tests/fixtures/bootstrap/compiler_cases/terminal_backing)
 
 An [immutable local slice](../../../tests/bootstrap/independent/local_views.py)
 copies the descriptor and preserves its backing through aliases and returns.
@@ -419,7 +419,7 @@ The producer executes named patterns on copyable sums with copyable results.
 It evaluates the subject once, selects the first matching case, and exposes
 payload bindings only inside that arm. A match needs all cases or a fallback.
 A match requiring ownership transfer still reports Incomplete.
-[Executed cases and refusals](../../../tests/bootstrap/independent/case_matches.py) ·
+[Executed cases and refusals](../../../tests/fixtures/bootstrap/compiler_cases/case_matches) ·
 [Parser checks](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
 
 A selected Boolean match or transition arm can use its predicate for exact
@@ -442,7 +442,7 @@ unsigned term and its inclusive upper limit. A call can discharge the bound
 with constant arguments, a branch guard, or the caller’s bound after argument
 substitution. A write to a participating parameter invalidates the evidence.
 [Literal term ceilings](checking/term_ceilings.epsilon) ·
-[Call and mutation tests](../../../tests/bootstrap/independent/term_ceilings.py)
+[Call and mutation tests](../../../tests/fixtures/bootstrap/compiler_cases/term_ceilings)
 
 Callers can also pass the checked expression as one scalar argument or use it
 as a fixed-array index. If `nm <= 4` and `nc <= 8`, the upper bound of
@@ -462,7 +462,7 @@ immutable. A saved comparison against mutable storage cannot establish its
 current value at the call.
 [Guarded call contracts](../../../tests/fixtures/bootstrap/compiler_cases/guarded_call_contracts)
 
-[Scalar argument and array index cases](../../../tests/bootstrap/independent/argument_ceilings.py)
+[Scalar argument and array index cases](../../../tests/fixtures/bootstrap/compiler_cases/argument_ceilings)
 
 A guard `a <= limit - b` proves `a + b` fits the unsigned carrier of
 `limit` after the subtraction has passed its own check. The universe-level
@@ -548,7 +548,7 @@ uses a returning call and forwards its result. The caller's backing survives the
 terminal chain. The invocation checker refuses this lowering if the lending
 edge lies on a cycle, where preserving another caller on each turn could
 accumulate frames. [Terminal backing](checking/terminal_backing.epsilon) ·
-[Execution and refusal tests](../../../tests/bootstrap/independent/terminal_backing.py)
+[Execution and refusal tests](../../../tests/fixtures/bootstrap/compiler_cases/terminal_backing)
 
 The [invocation checker](checking/invocation_cycles.epsilon) groups states that
 can call or transfer back to each other. A machine with `terminates by n` can
@@ -565,10 +565,10 @@ existing bootstrap rule requires every member to declare `terminates?`.
 Unranked same-owner terminal cycles retain their previous treatment.
 [Natural ranking](checking/natural_ranking.epsilon) ·
 [Ranked cycles](../../../tests/bootstrap/independent/natural_rank_cycles.py) ·
-[Invocation tests](../../../tests/bootstrap/independent/invocation_cycles.py)
+[Invocation tests](../../../tests/fixtures/bootstrap/compiler_cases/invocation_cycles)
 
 The acyclic emission profile uses fixed addresses. The
-[activation frame tests](../../../tests/bootstrap/independent/activation_frames.py)
+[activation frame tests](../../../tests/fixtures/bootstrap/compiler_cases/activation_frames)
 execute recursive aggregate locals, overlapping evaluation of by-value arguments
 and loans through calls and transitions on Alpha.
 No admitted source operation converts these private addresses to numeric values.
@@ -608,15 +608,15 @@ the bootstrap compiler retains the checked arithmetic and the identity of
 the slice. A strict bound permits a read at that index. An inclusive bound
 permits the index to reach the end. A caller can forward either fact across
 source files when the operands and the slice match. See the
-[slice extent checks](../../../tests/bootstrap/independent/slice_extent_bounds.py).
+[slice extent checks](../../../tests/fixtures/bootstrap/compiler_cases/slice_extent_bounds).
 For `u64` slice offsets, `count <= bytes.length - start` and
 `start + count <= bytes.length` describe the same range. A caller must
 establish the bound for the slice it actually passes. Within that range,
 `index < count` proves both that `start + index` fits and that it selects
-an element. See the [remaining slice capacity cases](../../../tests/bootstrap/independent/residual_slice_extent.py).
+an element. See the [remaining slice capacity cases](../../../tests/fixtures/bootstrap/compiler_cases/residual_slice_extent).
 A `u64` count can also equal the length of a specific slice. A call checks
 that equality in both directions. Inside the callee, `index < count` then
-suffices to read the slice. See the [slice length equality cases](../../../tests/bootstrap/independent/slice_length_equality.py).
+suffices to read the slice. See the [slice length equality cases](../../../tests/fixtures/bootstrap/compiler_cases/slice_length_equality).
 The certificate scanner tests a cursor against a shared slice's length before
 passing the indexed byte to a predicate. That guard remains valid across calls
 when both the cursor and descriptor are immutable. Its saturating cursor advance
@@ -825,7 +825,7 @@ A shared slice of records retains the declared element identity across files.
 A range advances by the checked record size. Indexing it as a value requires a
 copyable record and a proof that the index is within the live element count.
 The resulting record can outlive a later write to the source array.
-[Record slice tests](../../../tests/bootstrap/independent/record_slices.py)
+[Record slice tests](../../../tests/fixtures/bootstrap/compiler_cases/record_slices)
 
 An exclusive parameter `view: @mutable [T]` can receive a writable array
 range or a reborrow of another exclusive descriptor. The caller holds the
@@ -834,7 +834,7 @@ the descriptor to a shared reader or assign `view[i] = value` after proving
 `i < view.length`. Copyable records use their complete layout and packed
 bytes retain their neighbors. Two explicit constant endpoints give the
 narrowed descriptor a known length, including zero for an empty range.
-[Exclusive slice tests](../../../tests/bootstrap/independent/exclusive_slices.py)
+[Exclusive slice tests](../../../tests/fixtures/bootstrap/compiler_cases/exclusive_slices)
 
 Exclusive locals and results still need backing-lifetime support. Effectful
 or inclusive endpoints and bounds relating arbitrary dynamic subrange
@@ -1112,7 +1112,7 @@ For a shared slice result, its lifetime selects the matching input. A call
 retains the loan on that argument alone. A result lifetime carried by no
 input can use immutable image bytes. Multiple possible input backings still
 require a broader return relation. The [machine lifetime
-regression](../../../tests/bootstrap/independent/machine_lifetimes.py)
+regression](../../../tests/fixtures/bootstrap/compiler_cases/machine_lifetimes)
 checks selection of the second argument, mutation of the other backing, and refusal
 when a body returns the wrong input.
 A boundary operation's final `requires` or `ensures` expression can end at
@@ -1185,7 +1185,7 @@ or an explicitly imported file. The checker closes each reach over the exact
 parent graph and rejects inheritance cycles. The parser also retains named
 arguments on parent applications. Checking an ordinary applied parent such as
 `Calling<Policy>` or inheriting an operation-bearing service remains incomplete.
-[Boundary parent checks](../../../tests/bootstrap/independent/service_parents.py)
+[Boundary parent checks](../../../tests/fixtures/bootstrap/compiler_cases/service_parents)
 
 An ordinary call contributes its callee's published
 reach. An omitted ceiling infers that reach through every checked call. An
@@ -1210,7 +1210,7 @@ a guarded `true -> {}`) completes a Unit state and returns to its caller.
 A tail `match` inside a Boolean arm can supply the enclosing result. The
 checker follows the join to the enclosing state and checks each leaf against
 its return type and postconditions. A semicolon ends a statement match and
-gives its arms a Unit result. [Nested result cases](../../../tests/bootstrap/independent/nested_block_results.py)
+gives its arms a Unit result. [Nested result cases](../../../tests/fixtures/bootstrap/compiler_cases/nested_block_results)
 
 A braced transition arm can initialize locals, assign to checked places and
 return a final expression. The arm owns its locals. Every arm must satisfy
@@ -1784,7 +1784,7 @@ and [initializer order](../../../tests/bootstrap/conformance/omega/payload_field
 
 ### Nested expression call controls
 
-`python3 tests/bootstrap/independent/nested_calls.py CONSTRUCTOR NEW_DIRECTORY`
+`python3 tests/bootstrap/independent/compiler_cases.py tests/fixtures/bootstrap/compiler_cases/nested_calls CONSTRUCTOR NEW_DIRECTORY`
 runs a supplied source-built Epsilon constructor on closed-source-set requests.
 The positive cases execute the emitted tapes on the audited Alpha seed; twins
 exercise signatures, lexical visibility, runtime capture, entry requirements,
@@ -1829,8 +1829,8 @@ The hosted CLI uses `vpcmpeqb` for sixteen byte comparisons and `vpmovmskb`
 to pack their high bits into a `u32`. The compiler also lowers `vpaddb` as
 sixteen wrapping byte additions. Alpha computes the result into temporary
 storage so either input can alias the output. All three use the same
-destination checks as source assignment. The independent `packed_bytes.py`
-suite executes the emitted tapes and checks operand refusals.
+destination checks as source assignment. The [packed-byte test suite](../../../tests/fixtures/bootstrap/compiler_cases/packed_bytes)
+executes the emitted tapes and checks operand refusals.
 
 ### Top-level scalar constants and `Console` / `ProcessExit` entry lowering
 

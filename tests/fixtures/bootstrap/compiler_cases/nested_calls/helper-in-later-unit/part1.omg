@@ -1,0 +1,1 @@
+public machine later() -> u8 { helper(42) machine helper(value: u8) -> u8 { value } }
