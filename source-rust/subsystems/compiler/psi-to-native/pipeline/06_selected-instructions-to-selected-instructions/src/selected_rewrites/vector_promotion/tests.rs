@@ -4628,6 +4628,187 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
 }
 
 #[test]
+fn late_vzeroupper_placement_inserts_for_fused_avx2_dot_without_vector256_vregs() {
+    use selected_instructions::{SelectedCallTarget, SelectedSuccessor, SelectedSuccessorRole};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let sincdot_key = keys
+        .packed_sincdot2_f32x8
+        .expect("x86-64 packed_sincdot2_f32x8");
+    let vzeroupper_key = keys.vzeroupper.expect("x86-64 vzeroupper");
+    let call_key = keys.call_unit[0];
+    let jump_key = keys.jump;
+    let ret_key = keys.return_unit;
+
+    let sincdot_row = env.constraint(sincdot_key).unwrap();
+    let vzeroupper_row = env.constraint(vzeroupper_key).unwrap();
+    let call_row = env.constraint(call_key).unwrap();
+    let gpr_class = sincdot_row.operands[0].class;
+    let callee = SelectedCallTarget::Machine(MachineId::new(2).unwrap());
+
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              key: register_model::RegisterConstraintKey,
+              row: &RegisterInstructionConstraint,
+              ops: &[VirtualRegisterId]| {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: ops
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| op_from(row, i, v))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    };
+
+    // Function using PackedSincDot2F32x8 (GPR operands only, no VECTOR256 virtual registers):
+    //   - Block 0 (loop body): PackedSincDot2F32x8 -> Jump Block 1
+    //   - Block 1 (exit): CallUnit -> ReturnUnit
+    let mut vregs = Vec::new();
+    for p in 0..4u32 {
+        vregs.push(VirtualRegister {
+            id: VirtualRegisterId(p),
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(u64::from(p + 1)).unwrap(),
+                parameter_index: p as usize,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    }
+    for s in 4..6u32 {
+        vregs.push(VirtualRegister {
+            id: VirtualRegisterId(s),
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: s as u16,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    }
+    let ops = [
+        VirtualRegisterId(0),
+        VirtualRegisterId(1),
+        VirtualRegisterId(2),
+        VirtualRegisterId(3),
+        VirtualRegisterId(4),
+        VirtualRegisterId(5),
+    ];
+    let mut func = base_function(vec![], vregs, vec![], SelectedInstructionId(10), ret_key);
+    func.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![mk(
+                0,
+                SelectedInstructionKind::PackedSincDot2F32x8,
+                sincdot_key,
+                sincdot_row,
+                &ops,
+            )],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: BlockId::new(2).unwrap(),
+                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![mk(
+                2,
+                SelectedInstructionKind::CallUnit { target: callee },
+                call_key,
+                call_row,
+                &[],
+            )],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(2).unwrap(),
+            },
+        },
+    ]
+    .into();
+
+    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+    // Loop body block 0 must contain ZERO VZeroUpper instructions.
+    assert!(
+        !func.blocks[0]
+            .instructions
+            .iter()
+            .any(|i| i.kind == SelectedInstructionKind::VZeroUpper),
+        "loop body must not contain VZeroUpper: {:?}",
+        func.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect::<Vec<_>>()
+    );
+
+    // Exit block 1 must have: VZeroUpper -> CallUnit -> VZeroUpper (before Return).
+    let b1_kinds: Vec<_> = func.blocks[1]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(
+        b1_kinds,
+        vec![
+            SelectedInstructionKind::VZeroUpper,
+            SelectedInstructionKind::CallUnit { target: callee },
+            SelectedInstructionKind::VZeroUpper,
+        ]
+    );
+    for inst in &func.blocks[1].instructions {
+        if inst.kind == SelectedInstructionKind::VZeroUpper {
+            assert_eq!(inst.constraint, vzeroupper_key);
+            assert_eq!(inst.clobbers, vzeroupper_row.clobbers);
+        }
+    }
+}
+
+#[test]
 fn scalar_float_promotion_rebinds_gpr_result_origin_to_float_to_bits() {
     use selected_instructions::{IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation};
     use semantic_vocabulary::IeeeFloatFormat;
