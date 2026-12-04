@@ -15,9 +15,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
-- **INTEGER-MULTIPLY-ORDER.** `IntegerMultiplyOrder` is implemented across the proof certificate model, Psi wire codec, [encoding.md](source-rust/subsystems/compiler/psi/artifact/wire/encoding.md), kernel rule checker, bounded-certificate denotation, and Stage 06 bounded product-order discharge.
-  - Remaining for `samples/cli/probes/invariant_recursion`: discharging `acc + n <= 5050` from `2 * (acc + n) <= 10100` (derived via `2 * n <= n * (n + 1)` and `2 * acc + n * (n + 1) <= 10100`) still requires positive-factor cancellation (`0 < k` and `k * a <= k * b` implying `a <= b`), which no ratified certificate rule provides yet.
-
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
 ## Immediate product closure

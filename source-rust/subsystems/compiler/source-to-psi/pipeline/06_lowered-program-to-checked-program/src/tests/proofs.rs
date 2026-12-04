@@ -27,6 +27,8 @@ pub(super) mod quantified_laws;
 pub(super) mod reach;
 #[path = "proofs/laws/record_law.rs"]
 pub(super) mod record_law;
+#[path = "proofs/algebra/product_order.rs"]
+pub(super) mod product_order;
 #[path = "proofs/algebra/ring_law.rs"]
 pub(super) mod ring_law;
 #[path = "proofs/algebra/ring_law_publication.rs"]
