@@ -5,7 +5,7 @@
 //! implementation's own region, and its body is checked against its
 //! guarantees.
 //!
-//! The spec rules: `wiki/spec/resources/lifetimes.md` ("Lifetime arguments are
+//! The spec rules: `wiki/spec/language/lifetimes.md` ("Lifetime arguments are
 //! erased regions, separate from runtime generic arity, layout and
 //! monomorphization") and `wiki/spec/language/conformances.md`.
 
