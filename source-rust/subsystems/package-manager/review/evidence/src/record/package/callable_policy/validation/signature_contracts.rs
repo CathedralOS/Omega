@@ -35,7 +35,7 @@ fn contract(value: &PackageReviewCallableContract, scope: &Scope<'_>, nesting: u
         result: scope.result && value.kind == PackageReviewContractKind::Ensures,
         ..*scope
     };
-    scoped_fact(&value.fact, &clause, nesting)
+    fact(&value.fact, &clause, nesting)
 }
 
 pub(in crate::record) fn fact(
@@ -43,10 +43,6 @@ pub(in crate::record) fn fact(
     scope: &Scope<'_>,
     nesting: usize,
 ) -> Result {
-    scoped_fact(value, scope, nesting)
-}
-
-fn scoped_fact(value: &PackageReviewContractFact, scope: &Scope<'_>, nesting: usize) -> Result {
     match value {
         PackageReviewContractFact::Expression(value) => expression(value, scope, nesting)?,
         PackageReviewContractFact::Membership {
