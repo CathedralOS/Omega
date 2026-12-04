@@ -317,17 +317,16 @@ impl<'a> Storage<'a> {
             address,
         );
         if origin.expired {
-            if origin.only_expired_storage() {
-                return Err(crate::refusal(
-                    RefusalReason::Violation,
-                    self.machine,
-                    concerns,
-                    "a native borrow cannot use storage owned by a machine that already returned",
-                ));
-            }
-            return Err(self.unsupported(
+            let detail = if origin.only_expired_storage() {
+                "a native borrow cannot use storage owned by a machine that already returned"
+            } else {
+                "a native address may refer to storage owned by a machine that already returned"
+            };
+            return Err(crate::refusal(
+                RefusalReason::Violation,
+                self.machine,
                 concerns,
-                "a native address may refer to storage owned by a machine that already returned",
+                detail,
             ));
         }
         if terminal_semantics::storage::native_borrows::receives_expired_address(
