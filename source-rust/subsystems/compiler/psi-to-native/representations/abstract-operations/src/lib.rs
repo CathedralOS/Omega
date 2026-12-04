@@ -60,6 +60,14 @@ impl AbstractOperationPlan {
     pub fn operations(&self) -> impl Iterator<Item = &AbstractOperation> + '_ {
         self.functions.iter().flat_map(AbstractFunction::operations)
     }
+
+    pub fn operation_count(&self) -> u64 {
+        self.functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .map(|block| block.operations.len() as u64)
+            .sum()
+    }
 }
 
 pub mod ownership;

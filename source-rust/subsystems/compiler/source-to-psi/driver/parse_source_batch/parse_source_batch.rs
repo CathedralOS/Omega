@@ -10,7 +10,7 @@ pub use parsed_files::{
     SourceItems, SourceSyntax,
 };
 
-use artifacts::compile_timings::{CompileTimings, source as stages};
+use artifacts::compile_timings::CompileTimings;
 use batch::Layout;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_files::{LoadedSource, LoadedSources};
@@ -166,9 +166,7 @@ impl SourceInput {
         layout: Layout<'_>,
         timings: &mut CompileTimings,
     ) -> Result<(Vec<SyntaxTrees>, ParsedSources), Vec<Diagnostic>> {
-        timings.record_result(stages::PARSE_FILES, || {
-            batch::parse(self.0, first_page, layout)
-        })
+        batch::parse(self.0, first_page, layout, timings)
     }
 }
 

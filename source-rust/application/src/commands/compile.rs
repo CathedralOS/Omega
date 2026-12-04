@@ -6,7 +6,7 @@
 use crate::arguments::CompileArguments;
 use crate::diagnostic_output::DiagnosticOutput;
 use crate::saved_program::SavedProgramError;
-use artifacts::compile_timings::CompileTimings;
+use artifacts::compile_timings::{CompileTimings, PhaseTiming};
 use compiler::CompilerRequestOutcome;
 use compiler::stage_validators::{NativeValidationError, StageValidator};
 use diagnostics::Diagnostic;
@@ -78,6 +78,9 @@ pub(crate) fn run(arguments: CompileArguments, output: DiagnosticOutput) {
         print_work_counters();
         print_elapsed(started);
     }
+    if arguments.timings_tsv {
+        print_work_counters_tsv(started);
+    }
     if outcome != CompilerRequestOutcome::Complete {
         std::process::exit(i32::from(outcome.halt_value()));
     }
@@ -140,7 +143,12 @@ impl BuildObserver for CliBuildObserver<'_> {
     }
 
     fn on_phase_timings(&mut self, scope: &str, timings: &CompileTimings) {
-        print_phases(scope, timings);
+        if self.arguments.timings {
+            print_phases(scope, timings);
+        }
+        if self.arguments.timings_tsv {
+            print_phases_tsv(scope, timings);
+        }
     }
 
     fn on_target_advisories(&mut self, advisories: &[Diagnostic]) {
@@ -341,9 +349,13 @@ fn compile_project(
         println!("{}", assumption_text(row));
     }
 
+    if arguments.timings_tsv {
+        print_timings_tsv_header();
+    }
+
     let request = project_request(arguments);
     let options = ExecutionOptions {
-        timings: arguments.timings,
+        timings: arguments.timings || arguments.timings_tsv,
         capture_process_evidence: arguments.report_file.is_some(),
         log_check_subjects_to_stderr: true,
     };
@@ -403,13 +415,94 @@ fn build_saved(arguments: CompileArguments) -> Result<CompilerRequestOutcome, Sa
     Ok(batch_outcome(outcomes))
 }
 
+const TIMINGS_TSV_HEADER: &str = "# omega-timings-tsv/1\tscope\tstage\telapsed_us\tmeasurements\tinput_units\tinput_kind\toutput_units\toutput_kind";
+
+fn print_timings_tsv_header() {
+    eprintln!("{TIMINGS_TSV_HEADER}");
+}
+
+fn format_rate(units_per_second: f64) -> String {
+    if units_per_second >= 100_000_000.0 {
+        format!("{:.0}M", units_per_second / 1_000_000.0)
+    } else if units_per_second >= 1_000_000.0 {
+        format!("{:.1}M", units_per_second / 1_000_000.0)
+    } else if units_per_second >= 10_000.0 {
+        format!("{:.0}k", units_per_second / 1_000.0)
+    } else if units_per_second >= 1_000.0 {
+        format!("{:.1}k", units_per_second / 1_000.0)
+    } else {
+        format!("{:.0}", units_per_second)
+    }
+}
+
+fn format_boundary_summary(phase: &PhaseTiming) -> Option<String> {
+    let flow = match (
+        phase.input_units,
+        phase.input_kind,
+        phase.output_units,
+        phase.output_kind,
+    ) {
+        (Some(input), Some(in_kind), Some(output), Some(out_kind)) => {
+            format!("{input} {in_kind} -> {output} {out_kind}")
+        }
+        (Some(input), Some(in_kind), _, _) => format!("{input} {in_kind}"),
+        (_, _, Some(output), Some(out_kind)) => format!("-> {output} {out_kind}"),
+        _ => return None,
+    };
+    if let (Some(input), Some(in_kind)) = (phase.input_units, phase.input_kind)
+        && input > 0
+        && phase.microseconds > 0
+    {
+        let rate = (input as f64) * 1_000_000.0 / (phase.microseconds as f64);
+        Some(format!("{flow}, {} {in_kind}/s", format_rate(rate)))
+    } else {
+        Some(flow)
+    }
+}
+
+fn sanitize_tsv_field(value: &str) -> String {
+    if value.contains(['\t', '\n', '\r']) {
+        value.replace(['\t', '\n', '\r'], " ")
+    } else {
+        value.to_owned()
+    }
+}
+
 fn print_phases(scope: &str, timings: &CompileTimings) {
     for phase in timings.phases() {
+        if let Some(summary) = format_boundary_summary(phase) {
+            eprintln!(
+                "{:>10.3} ms  {scope} / {}  [n={}]  ({summary})",
+                phase.microseconds as f64 / 1_000.0,
+                phase.phase,
+                phase.measurements
+            );
+        } else {
+            eprintln!(
+                "{:>10.3} ms  {scope} / {}  [n={}]",
+                phase.microseconds as f64 / 1_000.0,
+                phase.phase,
+                phase.measurements
+            );
+        }
+    }
+}
+
+fn print_phases_tsv(scope: &str, timings: &CompileTimings) {
+    let scope = sanitize_tsv_field(scope);
+    for phase in timings.phases() {
+        let stage = sanitize_tsv_field(&phase.phase);
+        let input_units = phase
+            .input_units
+            .map_or_else(|| "-".to_owned(), |units| units.to_string());
+        let input_kind = phase.input_kind.unwrap_or("-");
+        let output_units = phase
+            .output_units
+            .map_or_else(|| "-".to_owned(), |units| units.to_string());
+        let output_kind = phase.output_kind.unwrap_or("-");
         eprintln!(
-            "{:>10.3} ms  {scope} / {}  [n={}]",
-            phase.microseconds as f64 / 1_000.0,
-            phase.phase,
-            phase.measurements
+            "{scope}\t{stage}\t{}\t{}\t{input_units}\t{input_kind}\t{output_units}\t{output_kind}",
+            phase.microseconds, phase.measurements
         );
     }
 }
@@ -424,6 +517,20 @@ fn print_work_counters() {
         counts.result_summary_evals,
         counts.compile_time_judgments,
         counts.lowered_machines,
+    );
+}
+
+fn print_work_counters_tsv(started: Instant) {
+    let counts = artifacts::compile_timings::counters::compile_work_counters();
+    eprintln!(
+        "# omega-timings-counters/1\tkernel_verifications={}\tjoin_prepares={}\tjoin_plan_discards={}\tresult_summary_evals={}\tcompile_time_judgments={}\tlowered_machines={}\ttotal_elapsed_us={}",
+        counts.kernel_verifications,
+        counts.join_prepares,
+        counts.join_plan_discards,
+        counts.result_summary_evals,
+        counts.compile_time_judgments,
+        counts.lowered_machines,
+        started.elapsed().as_micros(),
     );
 }
 

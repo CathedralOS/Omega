@@ -194,9 +194,31 @@ pub(crate) fn emit_realization_object(
         .transpose()?;
     let handlers =
         super::callback_thunks::retained_handler_measurements(&physical, &private_bodies)?;
-    let physical = observation.timings.measure(
+    let root_instructions = observation.timings.is_enabled().then(|| {
+        physical
+            .stage
+            .program()
+            .frame
+            .instructions
+            .instruction_count()
+    });
+    let physical = observation.timings.measure_counted(
         artifacts::compile_timings::StageMeta::new("Native binding", "PreparedRoot", "BoundRoot"),
         || physical.bind(&handlers, physical_root),
+        |result| {
+            let input = root_instructions.unwrap_or(0);
+            match result {
+                Ok(bound) => artifacts::compile_timings::BoundaryCounts::new(
+                    input,
+                    "machine_instructions",
+                    bound.stage.program().frame.instructions.instruction_count(),
+                    "machine_instructions",
+                ),
+                Err(_) => {
+                    artifacts::compile_timings::BoundaryCounts::input(input, "machine_instructions")
+                }
+            }
+        },
     )?;
     let private_bodies = private_bodies
         .into_iter()
@@ -250,25 +272,63 @@ pub(crate) fn emit_realization_object(
                 compile_body::encode_physical_body(body, observation).map_err(root_error)?;
             let laid_out =
                 compile_body::layout_encoded_body(encoded, observation).map_err(root_error)?;
-            observation.timings.measure(
+            let text_bytes = observation
+                .timings
+                .is_enabled()
+                .then(|| laid_out.text_byte_count());
+            observation.timings.measure_counted(
                 artifacts::compile_timings::StageMeta::new(
                     "Native 14",
                     "PlacedFunctions",
                     "BodyObjects",
                 ),
                 || compile_body::construct_body_object(laid_out).map_err(root_error),
+                |result| {
+                    let input = text_bytes.unwrap_or(0);
+                    match result {
+                        Ok(object) => artifacts::compile_timings::BoundaryCounts::new(
+                            input,
+                            "emitted_bytes",
+                            object.projection.object().emitted_byte_count(),
+                            "emitted_bytes",
+                        ),
+                        Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                            input,
+                            "emitted_bytes",
+                        ),
+                    }
+                },
             )
         },
         |body| {
             let encoded = body.encode()?;
             let laid_out = encoded.layout()?;
-            observation.timings.measure(
+            let text_bytes = observation
+                .timings
+                .is_enabled()
+                .then(|| laid_out.text_byte_count());
+            observation.timings.measure_counted(
                 artifacts::compile_timings::StageMeta::new(
                     "Native 14",
                     "PlacedFunctions",
                     "BodyObjects",
                 ),
                 || laid_out.construct_object(),
+                |result| {
+                    let input = text_bytes.unwrap_or(0);
+                    match result {
+                        Ok(object) => artifacts::compile_timings::BoundaryCounts::new(
+                            input,
+                            "emitted_bytes",
+                            object.object.body.emitted_byte_count(),
+                            "emitted_bytes",
+                        ),
+                        Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                            input,
+                            "emitted_bytes",
+                        ),
+                    }
+                },
             )
         },
     )?;
@@ -284,7 +344,8 @@ pub(crate) fn emit_realization_object(
     }
     let physical_originals = native_artifact::NativePhysicalOriginals::new(private_originals)
         .map_err(|reason| realization_error("private physical originals", reason))?;
-    let object = observation.timings.measure(
+    let body_object_count = (1 + private_functions.len()) as u64;
+    let object = observation.timings.measure_counted(
         artifacts::compile_timings::StageMeta::new("Native 15", "BodyObjects", "FragmentObject"),
         || {
             publish_fragment_object(
@@ -297,6 +358,17 @@ pub(crate) fn emit_realization_object(
                     private_functions: &private_functions,
                 },
             )
+        },
+        |result| match result {
+            Ok(published) => artifacts::compile_timings::BoundaryCounts::new(
+                body_object_count,
+                "objects",
+                published.object().emitted_byte_count(),
+                "emitted_bytes",
+            ),
+            Err(_) => {
+                artifacts::compile_timings::BoundaryCounts::input(body_object_count, "objects")
+            }
         },
     )?;
     let stage_replay = NativeStageReplay::from_bodies(objects.root.originals, private_replays)
