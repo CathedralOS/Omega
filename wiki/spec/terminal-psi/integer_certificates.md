@@ -101,6 +101,10 @@ Direct saturating addition and subtraction select the same operand endpoints
 as exact arithmetic. The kernel clamps the result to the declared carrier's
 minimum and maximum, including when either endpoint exceeds 128 bits.
 
+Direct wrapping addition and subtraction require both bounds of each operand.
+The kernel computes the smallest and largest results as mathematical integers.
+It uses either endpoint only if both fit the declared carrier.
+
 A direct exact shift witness names the shifted value as its root and the shift
 expression as its target. Its child proves one literal endpoint of the value
 and fixes the count or bounds it within `0 <= count < width`. The kernel

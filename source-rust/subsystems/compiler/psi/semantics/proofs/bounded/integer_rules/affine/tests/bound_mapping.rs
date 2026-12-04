@@ -1498,6 +1498,89 @@ fn bitwise_and_mask_maps_every_root_endpoint_to_the_mask_image() {
 }
 
 #[test]
+fn wide_wrapping_endpoints_require_both_results_to_fit() {
+    let ty = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let left = value(1, ty);
+    let right = value(2, ty);
+    let context = value_context(ScalarType::Integer(ty), 2);
+    let one = bignum::BigInt::from_u64(1);
+    let offset = one.shl_bits(128);
+    let literal = |value| ScalarTerm::integer_literal(ty, value).unwrap();
+    let zero = literal(bignum::BigInt::zero());
+    for subtract in [false, true] {
+        let (edge, safe_edge, unsafe_edge, overflow) = if subtract {
+            let min = ty.minimum_big().unwrap();
+            (
+                min.clone(),
+                min.add(&offset),
+                min.add(&offset).sub(&one),
+                IntegerAffineBoundConversionError::DirectSubtractBoundOverflow,
+            )
+        } else {
+            let max = ty.maximum_big().unwrap();
+            (
+                max.clone(),
+                max.sub(&offset),
+                max.sub(&offset).add(&one),
+                IntegerAffineBoundConversionError::DirectAddBoundOverflow,
+            )
+        };
+        let operation = if subtract {
+            ScalarTerm::wrapping_integer_subtract
+        } else {
+            ScalarTerm::wrapping_integer_add
+        };
+        let target = operation(ty, left.clone(), right.clone()).unwrap();
+        let form = check_integer_affine_witness(
+            &context,
+            &[],
+            &affine_witness(left.clone(), target.clone(), Vec::new(), Vec::new()),
+        )
+        .unwrap();
+        let evidence = |edge, lower: bool| {
+            let [left_lower, left_upper] = if subtract {
+                [literal(edge), zero.clone()]
+            } else {
+                [zero.clone(), literal(edge)]
+            };
+            let mut left_bounds = [
+                Proposition::LessOrEqual(left_lower, left.clone()),
+                Proposition::LessOrEqual(left.clone(), left_upper),
+            ];
+            let mut right_bounds = [
+                Proposition::LessOrEqual(zero.clone(), right.clone()),
+                Proposition::LessOrEqual(right.clone(), literal(offset.clone())),
+            ];
+            if !lower {
+                left_bounds.reverse();
+                right_bounds.reverse();
+            }
+            Proposition::Conjunction(left_bounds.into_iter().chain(right_bounds).collect())
+        };
+        for lower in [true, false] {
+            let bound = if lower == subtract {
+                literal(edge.clone())
+            } else {
+                zero.clone()
+            };
+            let expected = if lower {
+                Proposition::LessOrEqual(bound, target.clone())
+            } else {
+                Proposition::LessOrEqual(target.clone(), bound)
+            };
+            assert_eq!(
+                map_integer_affine_bound(&form, &evidence(safe_edge.clone(), lower)),
+                Ok(expected)
+            );
+            assert_eq!(
+                map_integer_affine_bound(&form, &evidence(unsafe_edge.clone(), lower)),
+                Err(overflow.clone())
+            );
+        }
+    }
+}
+
+#[test]
 fn wide_saturating_endpoints_clamp_at_the_declared_width() {
     let ty = IntegerType::new(IntegerSign::Signed, 257).unwrap();
     let left = value(1, ty);

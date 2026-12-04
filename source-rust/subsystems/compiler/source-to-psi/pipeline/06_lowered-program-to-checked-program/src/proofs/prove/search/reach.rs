@@ -24,10 +24,10 @@ line by the goal's form; this reads the form with each value replaced by the
 operation that defines it, which is what the goal says once its equations
 are substituted.
 
-The reading is by form alone, never by the outcome of a search: an operation
-the rules bound (add, subtract, multiply, a cast, a shift, or a divide by a
-literal) is reached, and a goal that fails on
-those alone stays a rejection.
+An operation the rules bound (add, subtract, multiply, a cast, a shift, or
+a divide by a literal) is reached, and a goal that fails on those alone stays
+a rejection. For a wrapping sum, difference, or product, the interval rule
+first checks whether the operands' full ranges preclude wraparound.
 
 Two kinds of value have no defining operation in the machine that names them
 and can still stand for one the rules do not reach: a formal whose input
@@ -410,104 +410,15 @@ impl Prover<'_> {
         pos || neg
     }
 
-    /// Whether a wrapping add, subtract, or multiply stays completely inside
-    /// its carrier on every corner of its operands' intervals, so the prover's
-    /// four-corner `DirectAdd`/`DirectSubtract`/`DirectMultiply` rule bounds it
-    /// exactly.
+    /// Ask the same interval rule the prover uses whether any input can wrap.
+    /// Either direction checks the entire interval, regardless of the goal.
     fn wrapping_within_carrier(&mut self, definition: &ScalarTerm) -> bool {
-        use semantic_vocabulary::IntegerMathLiteral;
-        let fits = |val: i128, ty: semantic_vocabulary::IntegerType| {
-            let v = if val < 0 {
-                IntegerMathLiteral::new(true, val.unsigned_abs()).ok()?
-            } else {
-                IntegerMathLiteral::new(false, val as u128).ok()?
-            };
-            v.as_integer_value(ty)
-        };
-        let to_i128 = |lit: IntegerMathLiteral| -> Option<i128> {
-            if lit.negative() {
-                if lit.magnitude() == (i128::MAX as u128) + 1 {
-                    Some(i128::MIN)
-                } else {
-                    i128::try_from(lit.magnitude()).ok()?.checked_neg()
-                }
-            } else {
-                i128::try_from(lit.magnitude()).ok()
-            }
-        };
         match definition {
-            ScalarTerm::WrappingIntegerAdd {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let Some((l1, u1)) = self.operand_math_bounds(left, *scalar_type) else {
-                    return false;
-                };
-                let Some((l2, u2)) = self.operand_math_bounds(right, *scalar_type) else {
-                    return false;
-                };
-                let (Some(l1), Some(u1), Some(l2), Some(u2)) =
-                    (to_i128(l1), to_i128(u1), to_i128(l2), to_i128(u2))
-                else {
-                    return false;
-                };
-                l1.checked_add(l2)
-                    .and_then(|v| fits(v, *scalar_type))
-                    .is_some()
-                    && u1
-                        .checked_add(u2)
-                        .and_then(|v| fits(v, *scalar_type))
-                        .is_some()
-            }
-            ScalarTerm::WrappingIntegerSubtract {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let Some((l1, u1)) = self.operand_math_bounds(left, *scalar_type) else {
-                    return false;
-                };
-                let Some((l2, u2)) = self.operand_math_bounds(right, *scalar_type) else {
-                    return false;
-                };
-                let (Some(l1), Some(u1), Some(l2), Some(u2)) =
-                    (to_i128(l1), to_i128(u1), to_i128(l2), to_i128(u2))
-                else {
-                    return false;
-                };
-                l1.checked_sub(u2)
-                    .and_then(|v| fits(v, *scalar_type))
-                    .is_some()
-                    && u1
-                        .checked_sub(l2)
-                        .and_then(|v| fits(v, *scalar_type))
-                        .is_some()
-            }
-            ScalarTerm::WrappingIntegerMultiply {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let Some((l1, u1)) = self.operand_math_bounds(left, *scalar_type) else {
-                    return false;
-                };
-                let Some((l2, u2)) = self.operand_math_bounds(right, *scalar_type) else {
-                    return false;
-                };
-                let (Some(l1), Some(u1), Some(l2), Some(u2)) =
-                    (to_i128(l1), to_i128(u1), to_i128(l2), to_i128(u2))
-                else {
-                    return false;
-                };
-                [(l1, l2), (l1, u2), (u1, l2), (u1, u2)]
-                    .into_iter()
-                    .all(|(a, b)| {
-                        a.checked_mul(b)
-                            .and_then(|v| fits(v, *scalar_type))
-                            .is_some()
-                    })
-            }
+            ScalarTerm::WrappingIntegerAdd { scalar_type, .. }
+            | ScalarTerm::WrappingIntegerSubtract { scalar_type, .. }
+            | ScalarTerm::WrappingIntegerMultiply { scalar_type, .. } => self
+                .direct_policy_or_divide_bound(definition, *scalar_type, Direction::Upper)
+                .is_some(),
             _ => false,
         }
     }

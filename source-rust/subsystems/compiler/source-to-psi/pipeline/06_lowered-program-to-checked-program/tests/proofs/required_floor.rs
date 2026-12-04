@@ -493,6 +493,40 @@ machine main() {{ _ = bounded(1u257, {unit}u257); }}"
 }
 
 #[test]
+fn wide_wrapping_sums_and_differences_keep_bounds_when_they_fit() {
+    let one = bignum::BigInt::from_u64(1);
+    let unit = one.shl_bits(128);
+    let upper = unit.shl_bits(1);
+    for (operator, correct) in [("+%", upper.add(&unit)), ("-%", upper.clone())] {
+        let program = |result| {
+            format!(
+                "machine bounded(x: u257, y: u257) -> u257
+requires {unit}u257 <= x
+requires x <= {upper}u257
+requires y <= {unit}u257
+ensures result <= {result}u257
+{{ x {operator} y }}
+machine main() {{ _ = bounded({unit}u257, {unit}u257); }}"
+            )
+        };
+        let source = program(correct.clone());
+        let verdict = Program::of(&source).judged_floor_only();
+        assert!(
+            matches!(verdict, source::Verdict::Accepted),
+            "{source}\n{verdict:?}"
+        );
+        let refusal = Program::of(&program(correct.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
 fn an_intermediate_sum_keeps_a_bound_above_128_bits() {
     let one = bignum::BigInt::from_u64(1);
     let increment = one.shl_bits(128);
