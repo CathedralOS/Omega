@@ -1073,7 +1073,7 @@ machine lower_contract_leaf(
                 let deref: bool = ins.op == |fir|::OP_DEREF_FIELD_READ || ins.op == |fir|::OP_REBORROW;
                 do_rec_field_chain(src, prog, ts, i + 1, pid, |fir|::strip_domains(prog, rec_ty), ins.arg1, offset, deref, exp_ty, pos, base, ir)
             },
-            (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.imm == |fir|::FIELD_WHOLE) || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_REBORROW) && current && pid > 0 && pid < 128
+            (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE) || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_REBORROW) && current && pid > 0 && pid < 128
                 -> chk_place_field(src, prog, ts, i, ins.arg0, exp_ty, pos, base, ir),
             _ -> err_expr_d(ir, 112, pos)
         }

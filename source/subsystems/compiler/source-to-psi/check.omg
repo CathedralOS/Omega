@@ -2354,8 +2354,10 @@ requires vid < 1024 terminates? {
     }
     machine from_read(ir: @|fir|::FlatIR, cs: @CheckState, read: |fir|::Inst, def: u64, idx: u64, count: u64, fields: @mutable RecordFieldBounds)
     requires def < 1024, count <= 16 terminates? {
-        let whole: bool = read.op == |fir|::OP_READ || read.op == |fir|::OP_DEREF_READ;
-        let projection: bool = read.op == |fir|::OP_FIELD_READ || read.op == |fir|::OP_DEREF_FIELD_READ;
+        let whole: bool = read.op == |fir|::OP_READ || read.op == |fir|::OP_DEREF_READ
+            || (read.op == |fir|::OP_MOVE && read.arg1 == |fir|::FIELD_WHOLE);
+        let projection: bool = read.op == |fir|::OP_FIELD_READ || read.op == |fir|::OP_DEREF_FIELD_READ
+            || (read.op == |fir|::OP_MOVE && read.arg1 != |fir|::FIELD_WHOLE);
         let pid: u64 = read.arg0;
         let first: u64 = match whole { true -> 0, false -> read.arg1 };
         transition (whole || projection) && pid > 0 && pid < 128 && first < 128 && |fir|::observed_place_unchanged(ir, def + 1, idx) {
@@ -2391,6 +2393,16 @@ requires vid < 1024 terminates? {
         fields.hi_neg[k] = match live { true -> cs.place_hi_neg[s], false -> 0 };
         collect(cs, base, count, k + 1, fields)
     }
+}
+
+machine store_scalar_bounds(slot: u64, vid: u64, cs: @mutable CheckState)
+requires slot < 128, vid < 1024 terminates? {
+    cs.place_live[slot] = 1;
+    cs.place_val[slot] = vid;
+    cs.place_lo[slot] = cs.val_lo[vid];
+    cs.place_hi[slot] = cs.val_hi[vid];
+    cs.place_lo_neg[slot] = cs.val_lo_neg[vid];
+    cs.place_hi_neg[slot] = cs.val_hi_neg[vid];
 }
 
 machine write_record_bounds(base: u64, fc: u64, k: u64, fields: @RecordFieldBounds, cs: @mutable CheckState) -> bool
@@ -2477,20 +2489,12 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         let p: |fir|::Place = ir.places[pid];
         let same_type: bool = ir.vals[vid].type_id == p.type_id && cs.read_case[vid].identity != 0 && cs.val_tag_place[vid] == 0;
         cs.place_case[pid] = match same_type { true -> cs.read_case[vid], false -> CaseValue { .. } };
-        let mutable fields: RecordFieldBounds;
-        let bty: u16 = |fir|::strip_domains(prog, p.type_id);
+        let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, p.type_id), false -> p.type_id };
         let decomposed: bool = |fir|::is_data_type(bty) && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0;
-        match decomposed && bty == |fir|::strip_domains(prog, ir.vals[vid].type_id) && !has_sum_cases(prog, bty)
-            && data_rec_leaf_count(prog, bty, 0) == p.field_count {
-            true -> capture_record_fields(ir, cs, vid, idx, p.field_count, @mutable fields),
-            false -> {}
+        match decomposed {
+            true -> {},
+            false -> store_scalar_bounds(slot, vid, cs)
         };
-        cs.place_live[slot] = 1;
-        cs.place_val[slot] = vid;
-        cs.place_lo[slot] = cs.val_lo[vid];
-        cs.place_hi[slot] = cs.val_hi[vid];
-        cs.place_lo_neg[slot] = cs.val_lo_neg[vid];
-        cs.place_hi_neg[slot] = cs.val_hi_neg[vid];
         cs.place_state[pid] = PSTATE_INIT;
         let sub_di: u64 = ir.vals[vid].def_inst;
         let sub_hdr: u64 = match sub_di > 0 && sub_di < 1024 && ir.insts[sub_di].op == |fir|::OP_MAKE_SUBSLICE {
@@ -2503,8 +2507,7 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         let pge_lhs: u64 = find_store_ge_lhs(ir, cs, pid, vid);
         cs.place_ge_val[slot] = (pge_lhs & 65535) as u16;
         invalidate_elem_cache_place(pid, cs);
-        let pbty_s: u16 = match p.type_id > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, p.type_id), _ -> p.type_id };
-        cs.place_init_mask[pid] = match |fir|::is_data_type(pbty_s) && data_rec_leaf_count(prog, pbty_s, 0) > p.field_count {
+        cs.place_init_mask[pid] = match |fir|::is_data_type(bty) && data_rec_leaf_count(prog, bty, 0) > p.field_count {
             true -> U64_MAX,
             _ -> all_m
         };
@@ -2541,10 +2544,21 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         record_match_nz_cg(ir, slot as u8, vid, cs);
         let is_ext_res: bool = cs.extent_res_val == vid && p.field_count == 2 && slot < 127;
         transition {
-            fields.count > 0 -> write_record_bounds(slot, p.field_count, 0, @fields, cs),
-            is_ext_res -> seed_ext_pair(slot, cs),
-            decomposed -> write_record_bounds(slot, p.field_count, 0, @fields, cs),
+            decomposed -> store_record(prog, ir, slot, vid, idx, p.field_count, bty, is_ext_res, cs),
+            is_ext_res && slot < 127 -> seed_ext_pair(slot, cs),
             _ -> true
+        }
+    }
+    machine store_record(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, slot: u64, vid: u64, idx: u64, count: u64, ty: u16, extent: bool, cs: @mutable CheckState) -> bool
+    requires slot < 128, vid < 1024 terminates? {
+        let mutable fields: RecordFieldBounds;
+        match ty == |fir|::strip_domains(prog, ir.vals[vid].type_id) && !has_sum_cases(prog, ty) && data_rec_leaf_count(prog, ty, 0) == count {
+            true -> capture_record_fields(ir, cs, vid, idx, count, @mutable fields),
+            false -> {}
+        };
+        transition extent && fields.count == 0 && slot < 127 {
+            true -> seed_ext_pair(slot, cs),
+            false -> write_record_bounds(slot, count, 0, @fields, cs)
         }
     }
     machine seed_ext_pair(slot: u64, cs: @mutable CheckState) -> bool
@@ -2841,12 +2855,7 @@ machine check_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
                 _ = write_record_bounds(slot, span, 0, @fields, cs);
             },
             false -> {
-                cs.place_live[slot] = 1;
-                cs.place_val[slot] = vid;
-                cs.place_lo[slot] = cs.val_lo[vid];
-                cs.place_hi[slot] = cs.val_hi[vid];
-                cs.place_lo_neg[slot] = cs.val_lo_neg[vid];
-                cs.place_hi_neg[slot] = cs.val_hi_neg[vid];
+                store_scalar_bounds(slot, vid, cs);
                 mark_span_live(slot, span, 1, cs);
             }
         };

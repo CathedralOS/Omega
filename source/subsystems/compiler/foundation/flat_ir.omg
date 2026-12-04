@@ -2101,7 +2101,8 @@ public machine observed_place_unchanged(ir: @FlatIR, first: u64, end: u64) -> bo
     machine check_op(ir: @FlatIR, i: u64, end: u64) -> bool requires i < 1024 terminates? {
         let op: u8 = ir.insts[i].op;
         let reads: bool = op == OP_READ || op == OP_FIELD_READ || op == OP_DEREF_READ || op == OP_DEREF_FIELD_READ
-            || op == OP_BORROW || op == OP_BORROW_FIELD || op == OP_REBORROW;
+            || op == OP_BORROW || op == OP_BORROW_FIELD || op == OP_REBORROW
+            || op == OP_ADMIT_DOMAIN || op == OP_STRIP_DOMAIN || op == OP_ASSUME || op == OP_ASSERT_REQ || op == OP_ASSERT_ENS;
         let scalar: bool = op == OP_CONST_INT || op == OP_CMP_LT || op == OP_CMP_LE || op == OP_CMP_EQ || op == OP_CMP_NEQ
             || op == OP_LOG_AND || op == OP_LOG_OR || op == OP_LOG_NOT || op == OP_CAST
             || op == OP_ADD_TRAP || op == OP_SUB_TRAP || op == OP_MUL_TRAP || op == OP_DIV_TRAP;
