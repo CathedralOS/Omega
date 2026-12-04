@@ -1043,3 +1043,38 @@ fn only_the_public_boundary_contract_supplies_a_layout_value_to_its_caller() {
         }
     }
 }
+
+#[test]
+fn a_dominating_guard_proves_boundary_subtraction_before_target_selection() {
+    let typed = super::boundary_calls::typed(
+        "data Payload { byte: u8; }
+         boundary trait Measurement {
+             machine observed() -> u64 reaches none ensures result == size_of::<Payload>();
+         }
+         Native satisfies Measurement {
+             machine observed() -> u64 ensures result == size_of::<Payload>() {
+                 size_of::<Payload>()
+             }
+         }
+         machine remaining() -> u64 {
+             let observed: u64 = Measurement::observed();
+             match observed >= 5u64 { true -> observed - 5u64, _ -> 0u64 }
+         }",
+    );
+    let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+    let RouteVerdict::Accepted(closure) = verdict else {
+        panic!("the caller's guard establishes the subtraction: {verdict:?}")
+    };
+    assert!(
+        closure
+            .elaboration
+            .module
+            .scalars
+            .scalar_applications
+            .conditions
+            .ranges()
+            .is_empty(),
+        "the guarded subtraction needs no pending target range"
+    );
+}

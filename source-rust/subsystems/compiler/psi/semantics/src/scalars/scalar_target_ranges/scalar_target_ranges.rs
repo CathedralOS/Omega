@@ -200,7 +200,7 @@ fn target_scalar_ranges_from(
                 }
                 CanonicalScalarGoal::ExactShiftLeftRepresentable { .. } => continue,
             };
-            let mut ground = GroundRange {
+            let ground_range = |boundary_results| GroundRange {
                 module,
                 rows,
                 index: &index,
@@ -208,17 +208,31 @@ fn target_scalar_ranges_from(
                 dominators: &dominators,
                 branches: &branches,
                 allow_interval_bounds: true,
+                boundary_results,
                 active: Default::default(),
                 steps: Vec::new(),
                 remaining: 4096,
             };
-            if ground.term(expression, (block.id, position), 0).is_none()
+            let before = (block.id, position);
+            let mut ground = ground_range(BoundaryResults::Available);
+            if ground.term(expression, before, 0).is_none()
                 || !ground.steps.iter().any(|step| {
                     matches!(
                         step,
                         Step::Observation(ScalarRangeObservation::Application(_))
                     )
                 })
+            {
+                continue;
+            }
+            // A target-dependent promise is optional when the caller already
+            // proves its operation using a dominating test or ordinary bounds.
+            if ground.boundary_results == BoundaryResults::Used
+                && ground_range(BoundaryResults::Ignored).proves_fixed_range(
+                    expression,
+                    before,
+                    &requirement,
+                )
             {
                 continue;
             }
@@ -261,6 +275,13 @@ fn target_scalar_ranges_from(
 
 type Point = (BlockId, usize);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundaryResults {
+    Ignored,
+    Available,
+    Used,
+}
+
 struct GroundRange<'a, 'machine, 'm> {
     module: &'machine TerminalModule,
     /// Where the machine's borrowed-storage rows come from when a read
@@ -271,12 +292,31 @@ struct GroundRange<'a, 'machine, 'm> {
     dominators: &'a OnceCell<Option<crate::control_graph::DominatorTree>>,
     branches: &'a OnceCell<Vec<guards::Branch>>,
     allow_interval_bounds: bool,
+    boundary_results: BoundaryResults,
     active: Vec<ValueId>,
     steps: Vec<Step>,
     remaining: usize,
 }
 
 impl<'machine> GroundRange<'_, 'machine, '_> {
+    fn proves_fixed_range(
+        &mut self,
+        expression: &ScalarTerm,
+        before: Point,
+        requirement: &ScalarRangeRequirement,
+    ) -> bool {
+        let ScalarRangeRequirement::Fixed { minimum, maximum } = requirement else {
+            return false;
+        };
+        self.term(expression, before, 0).is_some()
+            && numerics::integer_bounds::evaluate(&self.steps, &mut |observation| match observation
+            {
+                ScalarRangeObservation::Literal(value) => Ok(value.clone()),
+                _ => Err("the ordinary bound still needs target evaluation".into()),
+            })
+            .is_ok_and(|(low, high)| low >= *minimum && high <= *maximum)
+    }
+
     fn visit(&mut self, depth: usize) -> Option<()> {
         self.remaining = self.remaining.checked_sub(1)?;
         (depth < 64).then_some(())
@@ -761,7 +801,9 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                 boundary,
                 arguments,
                 ..
-            } if operation.static_reach_binding.is_none() => {
+            } if operation.static_reach_binding.is_none()
+                && self.boundary_results != BoundaryResults::Ignored =>
+            {
                 let header = self.module.boundary_machine(*boundary)?;
                 self.call_result(
                     header.scalar_contract_result()?,
@@ -771,7 +813,9 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                     ty,
                     before,
                     depth,
-                )
+                )?;
+                self.boundary_results = BoundaryResults::Used;
+                Some(())
             }
             _ if operation.module_invocation().is_some() => {
                 let invocation = operation.module_invocation()?;
