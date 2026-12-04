@@ -60,11 +60,11 @@ pub(in crate::planning::package_review) fn identities(
         .map(|service| {
             let schema = surfaces
                 .get(&service.identity)
-                .ok_or_else(|| unavailable("the published service's complete receiver schema"))?;
+                .ok_or_else(|| unavailable("the exported service's complete receiver schema"))?;
             let application = module
                 .identities
                 .text(service.identity)
-                .ok_or_else(|| unavailable("a service's published application"))?;
+                .ok_or_else(|| unavailable("a service's exported application"))?;
             if schema.surface.root_application_identity() != Some(application) {
                 return Err(unavailable(
                     "the same receiver on the service and its checked schema",
@@ -73,10 +73,10 @@ pub(in crate::planning::package_review) fn identities(
             let key = module
                 .identities
                 .text(schema.declaration)
-                .ok_or_else(|| unavailable("the published service's physical declaration"))?;
+                .ok_or_else(|| unavailable("the exported service's physical declaration"))?;
             let Some([owner]) = declarations.get(key).map(Vec::as_slice) else {
                 return Err(unavailable(
-                    "a unique original declaration of the published service",
+                    "a unique original declaration of the exported service",
                 ));
             };
             let applied =

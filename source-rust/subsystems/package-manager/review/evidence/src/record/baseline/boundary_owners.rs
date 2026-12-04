@@ -62,7 +62,7 @@ pub(super) fn validate_demand(
             .is_some_and(|parameter| matches!(parameter.kind, PackagePolicyTypeParameterKind::Type))
         {
             return Err(
-                "symbolic demand requirement binder is not an exact retained type parameter",
+                "internal compiler error: requirement binder is not an exact saved type parameter",
             );
         }
     }

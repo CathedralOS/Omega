@@ -76,7 +76,7 @@ fn canonicalize_application_sources(
         source_text::SourceSpan::new(source_text::SourceId(index), span.span)
     });
     if missing {
-        return Err("an applied provider choice lost a source coordinate in its map".to_owned());
+        return Err("internal compiler error: applied provider choice is missing a source location in its map".to_owned());
     }
     Ok(Arc::new(crate::source_inputs::SourceMap::from_files(
         retained_files,
@@ -146,7 +146,7 @@ pub(in super::super) fn prepare(
         .for_each_mut(|_, operand| anchor(&mut operand.declaration));
     if foreign {
         return Err(Diagnostic::error(format!(
-            "retained provider choice `{}` is applied to a declaration in a source this program did not load",
+            "internal compiler error: saved provider choice `{}` applies to a declaration in an unloaded source",
             authored_path
         ))
         .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing));
@@ -175,7 +175,7 @@ pub(in super::super) fn prepare(
         })?;
     if here.as_deref() != Some(retained.identity.as_str()) {
         return Err(Diagnostic::error(format!(
-            "retained provider choice `{}` forms `{}` here and was chosen as `{}`",
+            "internal compiler error: saved provider choice `{}` resolves to `{}` here, expected `{}`",
             authored_path,
             here.as_deref().unwrap_or("no application"),
             retained.identity,

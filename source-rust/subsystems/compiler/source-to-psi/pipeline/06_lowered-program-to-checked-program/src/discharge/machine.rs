@@ -971,7 +971,7 @@ fn check_prepared_machine(
                 RefusalReason::ForeignIdentity,
                 id,
                 consumption.at,
-                "a consumption names no window",
+                "internal compiler error: value consumption is missing its borrow scope",
             )
         })?;
         let proved = consumption.goal.and_then(|goal| {

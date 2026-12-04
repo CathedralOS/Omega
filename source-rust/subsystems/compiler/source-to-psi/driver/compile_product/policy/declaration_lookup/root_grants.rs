@@ -49,7 +49,7 @@ fn subject(
                 request,
                 DriverRefusalKind::BuildRequestOperandInvalid,
                 format!(
-                    "root grant subject `{}` must name one visible provider or admitted machine declaration",
+                    "root grant `{}` must name a visible provider or allowed machine declaration",
                     operand.path
                 ),
             )

@@ -45,7 +45,7 @@ pub(in crate::declarations::generic_data::const_evaluation) fn selected_data<'sy
     })?;
     if definitions.next().is_some() {
         return Err(format!(
-            "`{name}` has ambiguous nominal declarations",
+            "`{name}` refers to multiple ambiguous declarations",
             name = name.as_str(syntax)
         ));
     }
@@ -79,7 +79,7 @@ pub(super) fn selected_synthesized_instance<'syntax>(
     })?;
     if candidates.next().is_some() {
         return Err(format!(
-            "`{name}` has ambiguous nominal declarations",
+            "`{name}` refers to multiple ambiguous declarations",
             name = name.as_str(syntax)
         ));
     }
@@ -110,7 +110,7 @@ pub(super) fn selected_constructor<'syntax>(
         (Some(definition), None) => Ok((definition, None)),
         (None, Some((definition, case))) => Ok((definition, Some(case))),
         _ => Err(format!(
-            "`{name}` does not select one declared constructor carrier",
+            "`{name}` does not resolve to a single constructor type",
             name = name.as_str(syntax)
         )),
     }
@@ -279,14 +279,14 @@ pub(super) fn closed_application_argument_labels(
     selection: Option<&ConstantSelection>,
 ) -> Result<Vec<String>, String> {
     if parameters.len() != arguments.len() {
-        return Err("generic const carrier has an incomplete argument tuple".to_owned());
+        return Err("generic constant type is missing type or const arguments".to_owned());
     }
     parameters
         .iter()
         .zip(arguments)
         .map(|(parameter, argument)| {
             closed_parameter_argument_identity(syntax, selection, *argument, &parameter.kind)
-                .ok_or("generic const carrier is not a closed monomorphizable application")?;
+                .ok_or("generic constant type must be fully concrete")?;
             if matches!(parameter.kind, TypeParameterKind::Implementation) {
                 return selected_implementation_label(syntax, *argument, selection);
             }

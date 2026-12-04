@@ -59,7 +59,7 @@ fn authored_owner(
         refusal(
             request,
             DriverRefusalKind::BuildRequestOccurrenceMissing,
-            "Build request has no original authored occurrence",
+            "internal compiler error: Build request has no source location",
         )
     })?;
     if owners.any(|other| other != owner) {

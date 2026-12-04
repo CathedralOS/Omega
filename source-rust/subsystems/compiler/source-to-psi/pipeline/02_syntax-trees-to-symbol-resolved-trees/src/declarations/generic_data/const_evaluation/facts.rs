@@ -437,7 +437,7 @@ fn evaluate_named_const_domain(
     };
     if !index_parameters.is_empty() {
         return Err(format!(
-            "indexed domain `{authored}` requires {} closed index argument(s), but 0 were supplied",
+            "indexed domain `{authored}` requires {} index argument(s), but 0 were given",
             index_parameters.len(),
         ));
     }
@@ -548,7 +548,7 @@ fn evaluate_selected_domain_facts(
         };
         if domain_carrier != carrier {
             return Err(format!(
-                "domain `{domain_key}` has carrier `{domain_carrier}`, but the const value has carrier `{carrier}`",
+                "domain `{domain_key}` applies to `{domain_carrier}`, not `{carrier}`",
             ));
         }
         Some(&subject_binding)
@@ -716,7 +716,7 @@ fn evaluate_indexed_const_domain(
     let arguments = syntax.type_references.type_reference_handles(argument_span);
     if arguments.len() != index_parameters.len() {
         return Err(format!(
-            "indexed domain `{authored}` requires {} closed index argument(s), but {} were supplied",
+            "indexed domain `{authored}` requires {} index argument(s), but {} were given",
             index_parameters.len(),
             arguments.len(),
         ));
@@ -751,7 +751,7 @@ fn evaluate_indexed_const_domain(
             ConstScalarValue::Integer(bound) => {
                 if required == "bool" {
                     return Err(format!(
-                        "index argument for `{authored}::{}` is an integer, expected `bool`",
+                        "index argument for `{authored}::{}` has an integer type, expected `bool`",
                         parameter.name.as_str(syntax),
                     ));
                 }
@@ -780,7 +780,7 @@ fn evaluate_indexed_const_domain(
                     )
                 {
                     return Err(format!(
-                        "index argument for `{authored}::{}` has canonical type `{}`, expected `{required}`",
+                        "index argument for `{authored}::{}` has type `{}`, expected `{required}`",
                         parameter.name.as_str(syntax),
                         integer_type.name(),
                     ));
@@ -793,7 +793,7 @@ fn evaluate_indexed_const_domain(
             }
             ConstScalarValue::Boolean(_) if required != "bool" => {
                 return Err(format!(
-                    "index argument for `{authored}::{}` has canonical type `bool`, expected `{required}`",
+                    "index argument for `{authored}::{}` has type `bool`, expected `{required}`",
                     parameter.name.as_str(syntax),
                 ));
             }
@@ -851,7 +851,7 @@ fn evaluate_domain_index_argument(
                     let required = syntax_type_identity(syntax, parameter_type)?;
                     if atom.type_name != required {
                         return Err(format!(
-                            "index argument for `{family_name}::{parameter_name}` has canonical type `{}`, expected `{required}`",
+                            "index argument for `{family_name}::{parameter_name}` has type `{}`, expected `{required}`",
                             atom.type_name,
                         ));
                     }
@@ -888,7 +888,7 @@ fn evaluate_domain_index_argument(
                 let required = syntax_type_identity(syntax, parameter_type)?;
                 if actual != required {
                     return Err(format!(
-                        "index argument for `{family_name}::{parameter_name}` has carrier `{actual}`, expected `{required}`"
+                        "index argument for `{family_name}::{parameter_name}` has type `{actual}`, expected `{required}`"
                     ));
                 }
                 return Ok(Some(value.clone()));

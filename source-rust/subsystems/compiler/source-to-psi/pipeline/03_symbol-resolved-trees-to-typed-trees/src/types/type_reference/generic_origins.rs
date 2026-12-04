@@ -403,7 +403,7 @@ fn instance_identity_matches(
 
 fn mismatch(name: &DiagnosticName) -> Diagnostic {
     Diagnostic::error(
-        "generated generic application does not match its exact retained instance origin",
+        "internal compiler error: generated generic application does not match its recorded origin",
     )
     .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
     .with_source_span(name.source_span())

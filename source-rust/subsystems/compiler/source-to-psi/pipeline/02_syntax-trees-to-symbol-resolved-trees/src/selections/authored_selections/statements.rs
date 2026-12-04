@@ -200,7 +200,7 @@ pub(super) fn existing_occurrence(
             Target::LateBound(binding) => CandidateTarget::LateBound(binding),
             Target::Intrinsic(intrinsic) => {
                 return Err(Diagnostic::error(format!(
-                    "authored {kind:?} reclassification found an intrinsic selection for the same source token: at {source_span:?}, retained {:?} {intrinsic:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(),
+                    "internal compiler error: {kind:?} reclassification conflicted with intrinsic selection at {source_span:?}: existing {:?} {intrinsic:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(),
                 ))
                 .with_source_span(source_span)
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
@@ -209,7 +209,7 @@ pub(super) fn existing_occurrence(
         reconcile_copy_targets(program, source_span, kind, existing_target, target)?;
         if retained.is_some() {
             return Err(Diagnostic::error(format!(
-                "authored {kind:?} reclassification found duplicate selections for the same source token: at {source_span:?}, earlier {retained:?}, repeated {:?} {:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(), selection.target(),
+                "internal compiler error: duplicate {kind:?} selections at {source_span:?}: earlier {retained:?}, repeated {:?} {:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(), selection.target(),
             ))
             .with_source_span(source_span)
             .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
@@ -275,7 +275,7 @@ fn attach_statement_call_occurrence(
         .get_mut(offset)
     else {
         return Err(Diagnostic::error(
-            "authored call-selection site no longer identifies a statement",
+            "internal compiler error: call-selection site no longer points to a statement",
         )
         .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
     };
@@ -294,7 +294,7 @@ fn attach_statement_call_occurrence(
             };
             let Some(TransitionTarget::Named(target)) = target else {
                 return Err(Diagnostic::error(
-                    "authored call-selection site no longer identifies a named transition",
+                    "internal compiler error: call-selection site no longer points to a named transition",
                 )
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
             };
@@ -302,7 +302,7 @@ fn attach_statement_call_occurrence(
         }
         _ => {
             return Err(Diagnostic::error(
-                "authored call-selection site changed kind during symbol resolution",
+                "internal compiler error: call-selection site changed kind during symbol resolution",
             )
             .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
@@ -357,7 +357,7 @@ pub(in crate::selections) fn finalize_normalized_static_operands(
                 )
                 .map_err(|reason| {
                     Diagnostic::error(format!(
-                        "normalized static selection finalization failed: {reason:?}"
+                        "internal compiler error: failed to finalize static selection: {reason:?}"
                     ))
                     .with_source_span(operand.source)
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
@@ -649,7 +649,7 @@ pub(super) fn finalize_statement_static_argument_selections(
                 program
                     .retain_top_level_static_argument_position(occurrence, *position)
                     .map_err(|error| {
-                        Diagnostic::error(format!("static input position changed: {error:?}"))
+                        Diagnostic::error(format!("internal compiler error: static input position changed during resolution: {error:?}"))
                             .with_refusal_kind(
                                 diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
                             )

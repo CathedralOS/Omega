@@ -592,7 +592,7 @@ pub(super) fn bind_package_openings(
             if opening.symbol.is_valid() {
                 if program.symbols.get(opening.symbol).parent != owner {
                     return Err(Diagnostic::error(
-                        "package witness belongs to a different binding",
+                        "package hidden type belongs to a different binding",
                     )
                     .with_source_span(opening.name.source_span())
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPackageOpening));

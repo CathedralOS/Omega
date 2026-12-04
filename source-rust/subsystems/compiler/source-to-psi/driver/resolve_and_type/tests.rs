@@ -130,7 +130,7 @@ fn resolution_handoff_refuses_cross_paired_completion_and_activation() {
     assert!(
         error.iter().any(|diagnostic| diagnostic
             .message
-            .contains("exact retained resolved predecessor")),
+            .contains("incremental body completion does not match the previous resolved state")),
         "{error:?}"
     );
     let (_, activation) = frontier.activate_sources(sources, Vec::new()).unwrap();
@@ -138,7 +138,7 @@ fn resolution_handoff_refuses_cross_paired_completion_and_activation() {
     assert!(
         error.iter().any(|diagnostic| diagnostic
             .message
-            .contains("exact retained resolved predecessor")),
+            .contains("incremental typing input does not match the recorded resolved predecessor")),
         "{error:?}"
     );
 }

@@ -129,7 +129,7 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             if input.at_keyword(tokens::KeywordKind::Machine) {
                 if !allow_inferred_machine_parameters {
                     return Err(input.error_here(
-                        "a static callable parameter is not admitted in this parameter list",
+                        "static callable parameter is not allowed in this parameter list",
                     ));
                 }
                 let input = input.take_keyword(tokens::KeywordKind::Machine, "machine")?;
@@ -207,7 +207,7 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             return Err(crate::errors::parse_error::ParseError::with_kind(
                 diagnostics::ParseRefusalKind::RetiredSyntax,
                 format!(
-                    "`<{rendered_name} satisfies {rendered_trait}>` is retired; write a typed static parameter instead: `const {rendered_name}: {rendered_trait}`"
+                    "`<{rendered_name} satisfies {rendered_trait}>` was removed; write `const {rendered_name}: {rendered_trait}` instead"
                 ),
                 satisfies_span,
             ));

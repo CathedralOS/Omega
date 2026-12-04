@@ -187,7 +187,7 @@ fn execute_entry(
         .map_err(|error| format!("scalar evaluation execution: {error:?}"))?;
     let TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(value)) = result else {
         return Err(format!(
-            "scalar evaluation did not return a normal scalar: {result:?}"
+            "scalar evaluation did not return a scalar value: {result:?}"
         ));
     };
     let mut captured = Vec::with_capacity(job.results.len());

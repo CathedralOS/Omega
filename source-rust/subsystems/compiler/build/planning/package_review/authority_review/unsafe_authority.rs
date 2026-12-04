@@ -164,7 +164,7 @@ impl PolicySource<'_> {
                 .dependency_max_reach(package, purpose, alias)
                 .ok_or_else(|| {
                     vec![
-                        Diagnostic::error("package audit lost an authored dependency ceiling")
+                        Diagnostic::error("internal compiler error: missing declared dependency limit during package audit")
                             .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
                     ]
                 })?;

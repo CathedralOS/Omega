@@ -33,7 +33,7 @@ fn nested_version_blocks_reject_regardless_of_leading_member() {
     ] {
         let declaration = format!("data Message {{ {members} }}");
         let error = crate::tests::parse_error(&declaration);
-        assert!(error.message.contains("data `version` blocks are retired"));
+        assert!(error.message.contains("data `version` blocks are removed"));
     }
 }
 

@@ -127,7 +127,7 @@ impl AnonymousNumericValue {
             // `as` operand is not an anonymous argument at this layer.
             warnings.push(
                 Diagnostic::error(format!(
-                    "anonymous arithmetic with the exact fractional intermediate `{fractional_value}` cannot land implicitly as integer `{integer}`; cast the complete anonymous expression with `as` to land its exact value, or type an operand if typed integer division was intended"
+                    "untyped arithmetic with fractional intermediate `{fractional_value}` cannot implicitly convert to integer `{integer}`; use `as` or type an operand for integer division"
                 ))
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::FractionalConstLanding)
                 .with_source_span(syntax.expressions.source_span(origin)),

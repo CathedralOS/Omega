@@ -3,12 +3,13 @@
 // caller reads the record.
 // Place: const_name.
 // Expected exit: 0
-machine left(kept: bool) -> bool { false }
+machine left(kept: bool) -> bool ensures result == false { false }
 
-machine right(kept: bool) -> bool { true }
+machine right(kept: bool) -> bool ensures result == true { true }
 
 data BoolStep = machine(kept: bool) -> bool;
 machine pair<const A: BoolStep, const B: BoolStep>(kept: bool) -> bool
+ensures (A::ensures(kept, true) && B::ensures(kept, result)) || (A::ensures(kept, false) && result == false)
 {
     transition A(kept) {
         true -> B(kept),
@@ -17,6 +18,7 @@ machine pair<const A: BoolStep, const B: BoolStep>(kept: bool) -> bool
 }
 
 machine apply<const Observe: BoolStep>(kept: bool) -> bool
+ensures Observe::ensures(kept, result)
 {
     Observe(kept)
 }

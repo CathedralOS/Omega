@@ -570,7 +570,7 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
             return Err(fault(
                 machine.id,
                 Construct::Machine,
-                "published operational contract differs from its declared or inferred envelope",
+                "internal compiler error: exported operational contract differs from its declared or inferred signature",
             ));
         }
         if machine.contract.declared_must_suspend && !must_summaries[position][0] {

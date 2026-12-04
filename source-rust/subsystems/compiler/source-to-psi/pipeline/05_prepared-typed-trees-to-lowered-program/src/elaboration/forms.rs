@@ -451,9 +451,6 @@ pub(crate) struct CalleeSummary {
 pub(crate) struct CalleeSummaries {
     pub(crate) rows: arena::HandleKeyMap<SymbolHandle, Option<CalleeSummary>>,
     pub(crate) mutable_stubs: Option<std::sync::atomic::AtomicBool>,
-    /// Helpers the root checks under the conditions its callers establish.
-    /// A witness that reads such a body infers its inputs the same way.
-    pub(crate) root_private_inputs: arena::HandleKeyMap<SymbolHandle, ()>,
 }
 
 impl CalleeSummaries {
@@ -490,9 +487,6 @@ impl CalleeSummaries {
     }
 
     pub(crate) fn merge(&mut self, other: Self) {
-        for (symbol, ()) in other.root_private_inputs {
-            self.root_private_inputs.insert(symbol, ());
-        }
         for (symbol, entry) in other.rows {
             match entry {
                 Some(summary) => self.insert(symbol, summary),

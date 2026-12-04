@@ -24,7 +24,7 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         parse_generic_parameters(syntax_trees, input, GenericParameterSyntax::TypeAndConst)?;
     if !generic_parameters.lifetime_parameters.is_empty() {
         return Err(input.error_here(
-            "domain families take a carrier type and proof-static const parameters, not lifetime parameters",
+            "domain families take a base type and const parameters, not lifetime parameters",
         ));
     }
     let file_carrier = input.at_punctuation(PunctuationKind::Pipe);
@@ -371,14 +371,11 @@ fn parse_domain_access_policy<'tokens, 'source>(
         }
         if body.at_contextual("operator") || body.at_contextual("boundary") {
             return Err(body.error_here(
-                "domain operators must be ordinary top-level declarations; write \
-                 `machine <token> Type::Domain::operation ...` outside the domain declaration",
+                "domain operators must be top-level declarations; write `machine <token> Type::Domain::operation ...` outside the domain",
             ));
         }
         return Err(body.error_here(
-            "domain predicates must be written in `requires`; issuer restrictions use \
-             `access |layout|::IssuedBy<|reflect|::callable(...)>;` or \
-             `access |layout|::IssuedByAny<N, [...]>;`",
+            "write domain predicates in `requires`; for issuer restrictions use `access |layout|::IssuedBy<|reflect|::callable(...)>;` or `access |layout|::IssuedByAny<N, [...]>;`",
         ));
     }
 

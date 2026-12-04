@@ -36,7 +36,7 @@ impl Datagrams {
                 socket: Mutex::new(None),
             });
             if channel.peer != peer {
-                return Err("one Build activation cannot redirect its admitted UDP peer".into());
+                return Err("Build cannot redirect its allowed UDP peer".into());
             }
             match access {
                 DatagramAccess::Send => channel.send_admitted = true,

@@ -17,12 +17,12 @@ pub const MAX_PROGRAM_TIMEOUT_MS: u64 = 300_000;
 pub fn validate_logical_program_path(path: &str) -> Result<(), String> {
     let Some(tail) = path.strip_prefix('/') else {
         return Err(format!(
-            "invalid logical program path `{path}`: must be a canonical absolute path such as `/tools/packer`"
+            "invalid logical program path `{path}`: must be a normalized absolute path such as `/tools/packer`"
         ));
     };
     if tail.is_empty() || !valid_logical_segments(tail) {
         return Err(format!(
-            "invalid logical program path `{path}`: must be a canonical absolute path such as `/tools/packer`"
+            "invalid logical program path `{path}`: must be a normalized absolute path such as `/tools/packer`"
         ));
     }
     Ok(())
@@ -32,12 +32,12 @@ pub fn validate_logical_program_path(path: &str) -> Result<(), String> {
 pub fn validate_logical_directory_path(path: &str) -> Result<(), String> {
     let Some(tail) = path.strip_prefix('/') else {
         return Err(format!(
-            "invalid logical directory path `{path}`: must be a canonical absolute path"
+            "invalid logical directory path `{path}`: must be a normalized absolute path"
         ));
     };
     if !tail.is_empty() && !valid_logical_segments(tail) {
         return Err(format!(
-            "invalid logical directory path `{path}`: must be a canonical absolute path"
+            "invalid logical directory path `{path}`: must be a normalized absolute path"
         ));
     }
     Ok(())
@@ -111,7 +111,9 @@ impl BuildProgramInvocation {
             return Ok(());
         }
         if !self.allow {
-            return Err("program bindings require the root --allow ProgramLaunch ceiling".into());
+            return Err(
+                "program bindings require the root `--allow ProgramLaunch` permission".into(),
+            );
         }
         for binding in std::mem::take(&mut self.bindings) {
             let grant = ProgramGrant::capture_binding(&binding)?;
@@ -352,7 +354,7 @@ impl BuildProgramBinding {
 
     pub fn add_path(&mut self, value: Vec<u8>, write: bool) -> Result<(), String> {
         if !filesystem_authority::canonical_filesystem_metadata_path_is_canonical(&value, false) {
-            return Err("program resource requires a canonical relative logical file path".into());
+            return Err("program resource path must be a normalized relative path".into());
         }
         let paths = if write {
             &mut self.write

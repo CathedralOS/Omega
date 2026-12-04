@@ -410,7 +410,7 @@ fn lower_statement_node(
     }
     match statement {
         resolved::statement::StatementNode::Assembly(_) => Err(Diagnostic::error(
-            "assembly typing requires its complete enclosing statement window",
+            "internal compiler error: inline assembly typed without its enclosing statement context",
         )
         .with_refusal_kind(TypingRefusalKind::AssemblyLoweringInvalid)),
         resolved::statement::StatementNode::RootBinding(binding) => {

@@ -85,7 +85,7 @@ fn applied_reference(
         })?;
     let (carrier, indices) = if crate::source_state::domain::has_generic_carrier(typed, member) {
         let (carrier, indices) = arguments.split_first().ok_or_else(|| {
-            Diagnostic::error("domain alias member is missing its carrier argument")
+            Diagnostic::error("domain alias member is missing its base type argument")
                 .with_refusal_kind(diagnostics::TypingRefusalKind::DomainAliasInvalid)
         })?;
         (*carrier, indices)

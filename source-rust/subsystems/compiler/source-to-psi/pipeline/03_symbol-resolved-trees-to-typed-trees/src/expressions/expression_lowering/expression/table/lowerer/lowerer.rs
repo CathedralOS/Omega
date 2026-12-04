@@ -317,7 +317,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
             | symbols::SymbolKind::TypeParameter
             | symbols::SymbolKind::Field => {
                 return Err(refuse(format!(
-                    "cannot bind `{}` to a requirement; only a plain machine declaration may be bound (write an adapter machine to re-present a handed selection)",
+                    "cannot bind `{}` to a requirement; only a plain machine can be bound (wrap it in an adapter machine)",
                     self.target_trees.symbols.name(path.symbol),
                 )));
             }
@@ -381,7 +381,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         let entry = program.tables.declarations.machine_states.get(entry_handle);
         if kind == symbols::SymbolKind::State && path.symbol != entry.symbol {
             return Err(refuse(format!(
-                "cannot bind continuation state `{}` to a requirement",
+                "cannot bind non-entry state `{}` to a requirement",
                 self.target_trees.symbols.name(path.symbol),
             )));
         }
@@ -751,7 +751,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
             && !self.admits_policy_operators
         {
             return Err(Diagnostic::error(format!(
-                "the policy operator `{}{}` is supported only in executable machine code, contracts and mathematical definitions; this position cannot use a suffixed operator yet",
+                "operator `{}{}` is only allowed in machine bodies, contracts, and math definitions",
                 binary.operator.display_name(),
                 binary.policy.operator_suffix(),
             ))
@@ -1613,7 +1613,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     program.child_type_reference(*type_reference),
                 ) {
                     return Err(Diagnostic::error(format!(
-                        "`zero_value::<{quotient}>()` cannot observe or choose a retained quotient representative: quotient values are opaque and have no compiler-verified canonical representative; use a named lifted operation with its role-correctness contract"
+                        "`zero_value::<{quotient}>()` cannot construct a quotient value because quotients are opaque and have no default representative; use a named lifted operation instead"
                     ))
                     .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid));
                 }
@@ -1662,12 +1662,10 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
             .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid));
         }
         let operation_name = function.name();
-        let (representative_operation, selected_theorems) = call
-            .machine_arguments
-            .split_first()
-            .ok_or_else(|| {
+        let (representative_operation, selected_theorems) =
+            call.machine_arguments.split_first().ok_or_else(|| {
                 Diagnostic::error(format!(
-                    "`{operation_name}` requires a representative operation and its canonical theorem evidence",
+                    "`{operation_name}` requires a representative operation and its theorem proof",
                 ))
                 .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid)
             })?;
@@ -1678,7 +1676,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     selected_theorems.len()
                 } else {
                     return Err(Diagnostic::error(
-                        "`Quotient::lift` requires `F, Congruence` or `F, Congruence, Transport` in canonical role order",
+                        "`Quotient::lift` requires arguments `F, Congruence` or `F, Congruence, Transport` in order",
                     )
                     .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid));
                 }
@@ -1708,7 +1706,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 || program.symbols.get(selected_theorem.symbol).kind != symbols::SymbolKind::State
             {
                 return Err(Diagnostic::error(format!(
-                    "static theorem argument {} to `{operation_name}` must resolve exactly to one resultless theorem machine entry; conformance or structural proof discovery is not permitted",
+                    "theorem argument {} to `{operation_name}` must name a single resultless theorem machine",
                     position + 2,
                 ))
                 .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid));
@@ -2177,7 +2175,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
         let symbol = match choices.as_slice() {
             [domain] => domain.symbol,
             [first, second, ..] => return Err(Diagnostic::error(format!(
-                "ambiguous domain `{domain_name}` in executable membership: `{}` and `{}` both classify this carrier",
+                "ambiguous domain `{domain_name}`: both `{}` and `{}` apply to this type",
                 program.symbols.display_path(first.symbol, "::"),
                 program.symbols.display_path(second.symbol, "::"),
             ))
@@ -2197,7 +2195,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
             )
             .map_err(|error| {
                 Diagnostic::error(format!(
-                    "cannot retain the selected executable domain: {error:?}",
+                    "internal compiler error: failed to record selected executable domain: {error:?}",
                 ))
                 .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
                 .with_source_span(at)

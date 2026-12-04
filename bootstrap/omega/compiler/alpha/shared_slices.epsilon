@@ -87,10 +87,14 @@ machine OmegaScalarCompiler::emit_slice_range(@mutable self, expression: i32) ->
 machine OmegaScalarCompiler::emit_slice_read(@mutable self, expression: i32) -> i32 {
     let slot: i32 = self.value_payloads[expression];
     let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[self.parser.expressions[expression].payload0];
-    let kind: i32 = self.view_cell_type(slot);
-    return (self.emit_value(row.index) == 1) && (self.emit_slice_offset(0, kind) == 1) &&
+    return (self.emit_slice_address(slot, row.index) == 1) &&
+        (self.emit_slice_element(omega_slice_element(self.view_cell_type(slot))) == 1);
+}
+
+machine OmegaScalarCompiler::emit_slice_address(@mutable self, slot: i32, index: i32) -> i32 {
+    return (self.emit_value(index) == 1) && (self.emit_slice_offset(0, self.view_cell_type(slot)) == 1) &&
         (self.tape.emit_rr(2, 2, 0) == 1) && (self.emit_value_load(slot) == 1) && (self.tape.emit_rr(10, 0, 0) == 1) &&
-        (self.tape.emit_rr(3, 0, 2) == 1) && (self.emit_slice_element(omega_slice_element(kind)) == 1);
+        (self.tape.emit_rr(3, 0, 2) == 1);
 }
 
 // An aggregate value travels by its storage address until copied into its destination.

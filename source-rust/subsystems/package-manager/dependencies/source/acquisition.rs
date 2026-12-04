@@ -359,7 +359,10 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                             existing.capture.normalized(),
                         ) != super::PackageSourceMaterialization::from_local(source.local())
                     {
-                        return Err("Git requests for one source lineage select different immutable content".into());
+                        return Err(
+                            "Git requests for the same source history resolve to different commits"
+                                .into(),
+                        );
                     }
                     let mut acquired = existing.clone();
                     acquired.root_request = PackageRootSourceRequest::Git(request);
@@ -760,7 +763,7 @@ impl AcquiredBuildSource {
         declaration: Option<&build_declarations::BuildDeclaration>,
         requests: impl Iterator<Item = &'request build_declarations::BuildRequest>,
     ) -> Result<DeclaredBuildSource, String> {
-        let declaration = declaration.ok_or("default Build has no authored named source owner")?;
+        let declaration = declaration.ok_or("default Build has no declared named source owner")?;
         let name = match declaration {
             build_declarations::BuildDeclaration::Package(package) => &package.name,
             build_declarations::BuildDeclaration::Application(application) => &application.name,

@@ -46,7 +46,7 @@ impl ProgramInstallation {
                             })
                             .unwrap_or(entry);
                         return Err(vec![Diagnostic::error(format!(
-                            "Build entry `{entry}`: `{caller}` reaches ProgramLaunch and lacks the ProgramLaunch ceiling"
+                            "Build entry `{entry}`: `{caller}` uses `ProgramLaunch` without permission"
                         )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)]);
                     }
                     let boundary = view

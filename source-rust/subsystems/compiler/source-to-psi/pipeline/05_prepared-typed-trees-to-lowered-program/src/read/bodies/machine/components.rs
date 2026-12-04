@@ -188,21 +188,11 @@ impl<'t> Program<'t> {
     /// unserved selection refuses the whole route. Only direct calls remain
     /// for those helpers. A reached dependency need not include every caller,
     /// so its helpers and static requirement implementations keep their envelope.
-    ///
-    /// A conformance witness reads only the implementation and the helpers it
-    /// reaches, so none of them is its subject. `root_private` names the
-    /// helpers the root already found private over the whole program. The
-    /// witness infers their inputs from its own calls, as the root does from
-    /// all of them, and every call the witness contains still proves the
-    /// inferred condition.
     pub(crate) fn private_input_contracts(
         &self,
         entry: Option<MachineId>,
         diagnostic: MachineId,
-        root_private: Option<&arena::HandleKeyMap<SymbolHandle, ()>>,
     ) -> Checked<Vec<MachineId>> {
-        let inherited =
-            |symbol: &SymbolHandle| root_private.is_some_and(|set| set.contains_key(symbol));
         let mut private = Vec::new();
         let mut fixed = self.symbols.map(|_, _| false);
         for id in entry
@@ -235,6 +225,10 @@ impl<'t> Program<'t> {
         // A nested helper can be named only from its declaring machine's
         // scope. An unchecked dependency body can hide a caller there, so
         // mark every lexical scope that still contains a deferred body.
+        let witness_subjects = match &self.local_summary_scope {
+            Some(crate::read::LocalSummaryScope::Witness(subjects)) => Some(subjects.as_slice()),
+            _ => None,
+        };
         let incomplete_scopes = &self.shared.incomplete_scopes;
         for (id, symbol) in self.symbols.iter() {
             if fixed.get(id) == Some(&true) {
@@ -243,7 +237,18 @@ impl<'t> Program<'t> {
             let Some(machine) = self.typed.machine_by_symbol(*symbol) else {
                 continue;
             };
-            if subjects.get(id) != Some(&true) && !inherited(symbol) {
+            let is_subject = subjects.get(id) == Some(&true)
+                || match witness_subjects {
+                    Some(scope_subjects) => crate::source_state::source_subjects::contains(
+                        self.typed,
+                        *symbol,
+                        scope_subjects,
+                        self.purpose,
+                    )
+                    .map_err(|reason| refuse_at(id, Unserved::Declaration(reason)))?,
+                    None => false,
+                };
+            if !is_subject {
                 let scope = self.typed.symbols.get(*symbol).parent;
                 if incomplete_scopes.contains_key(&scope)
                     || self
@@ -297,6 +302,13 @@ impl<'t> Program<'t> {
         if targets.iter().any(|symbol| !symbol.is_valid()) {
             return Err(invalid());
         }
+        // A conformance witness checks only one implementation's refinement of
+        // its requirement; sibling implementations that also call the same
+        // private helper are checked in the main closure (which still enforces
+        // `referenced_outside`) and in their own witnesses.
+        if witness_subjects.is_some() {
+            return Ok(private);
+        }
         let lowered =
             crate::declare::references::LoweredSymbols::new(self.symbols.values().copied())
                 .ok_or_else(invalid)?;
@@ -308,12 +320,9 @@ impl<'t> Program<'t> {
                 .declaration(*id, symbol)
                 .expect("candidate declaration was checked")
                 .1;
-            // The root decided an inherited helper against every use in the
-            // program; the callers this witness leaves out are among them.
-            inherited(&symbol)
-                || [symbol, state.symbol]
-                    .iter()
-                    .all(|symbol| !references.referenced_outside(*symbol, &lowered))
+            [symbol, state.symbol]
+                .iter()
+                .all(|symbol| !references.referenced_outside(*symbol, &lowered))
         });
         Ok(private)
     }

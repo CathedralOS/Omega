@@ -47,14 +47,14 @@ pub(super) fn admit_additional_services(
             .map(|service| describe(module, *service))
             .collect();
         return Err(format!(
-            "private native sponsor has no native-service delegation for additional service reach {refused:?}"
+            "private native provider lacks native-service delegation for service reach {refused:?}"
         ));
     }
     let Some((owning_service, owner)) =
         owning_service.and_then(|service| Some((service, package_owner(module, service)?)))
     else {
         return Err(format!(
-            "native-service delegation needs a package-owned import trait for additional reach {:?}",
+            "native-service delegation requires a package-owned import trait for additional reach {:?}",
             additional
                 .iter()
                 .map(|service| describe(module, *service))
@@ -79,8 +79,7 @@ pub(super) fn admit_additional_services(
     refused.sort();
     refused.dedup();
     Err(format!(
-        "native-service delegation performs only reach declared by the import's own package; \
-         {refused:?} belongs to another owner and needs that owner's modeled supply"
+        "native-service delegation only covers reach declared by the import's own package; {refused:?} belongs to another package and requires its own provider"
     ))
 }
 

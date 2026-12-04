@@ -153,7 +153,7 @@ fn reached_declarations_unchanged(
             && source.const_declaration_by_symbol(constant.symbol) != Some(constant)
         {
             return Err(
-                "constant receipt read a constant that changed after the constant was evaluated",
+                "internal compiler error: constant record read another constant that changed after evaluation",
             );
         }
     }
@@ -195,7 +195,7 @@ pub fn validate_constant_evaluations(
         };
         if let Some(source) = accounting.constant_input(receipt)? {
             if program.identity.get() != source.identity.get() {
-                return Err("constant receipt belongs to another source owner".into());
+                return Err("internal compiler error: constant evaluation record belongs to a different source owner".into());
             }
             if family_position(&wanted, receipt.requester()).is_none() {
                 return Err("constant receipt lost its requesting declaration".into());
@@ -258,7 +258,9 @@ pub fn validate_constant_evaluations(
             .expression_table
             .retains_input_storage(&source.expression_table)
     {
-        return Err("constant receipt has changed expression input storage".into());
+        return Err(
+            "internal compiler error: constant record has changed expression input storage".into(),
+        );
     }
     for constant in program.const_declarations() {
         let index =
@@ -285,7 +287,9 @@ pub fn validate_constant_evaluations(
             continue;
         }
         if receipts[index].is_empty() {
-            return Err("constant result has no accepted invocation receipt".into());
+            return Err(
+                "internal compiler error: constant result has no accepted invocation record".into(),
+            );
         }
         for receipt in &receipts[index] {
             if receipt.machine() != entry.symbol {
@@ -296,7 +300,7 @@ pub fn validate_constant_evaluations(
                 .ok_or("constant receipt lost its original requesting declaration")?
                 .as_ref();
             if program.identity.get() != source.identity.get() {
-                return Err("constant receipt belongs to another source owner".into());
+                return Err("internal compiler error: constant evaluation record belongs to a different source owner".into());
             }
             // The receipt's source is the program of the round that evaluated
             // this constant (`Initializers` ties the two when the receipt is
@@ -308,7 +312,9 @@ pub fn validate_constant_evaluations(
             let reached = reaches
                 .of(constant.symbol)
                 .or_else(|| accounting.constant_reach(constant.symbol))
-                .ok_or("constant receipt has no recorded reach")?;
+                .ok_or(
+                    "internal compiler error: constant evaluation record has no recorded reach",
+                )?;
             reached_declarations_unchanged(source, program, reached)?;
             let original = source
                 .const_declaration_by_symbol(constant.symbol)
@@ -320,7 +326,7 @@ pub fn validate_constant_evaluations(
                 retained.evaluated_record_conformance = constant.evaluated_record_conformance;
             }
             if &retained != constant {
-                return Err("constant receipt belongs to another initializer request".into());
+                return Err("internal compiler error: constant evaluation record belongs to another initializer request".into());
             }
             if !program
                 .expression_table
@@ -339,7 +345,7 @@ pub fn validate_constant_evaluations(
                     || source.expression_table.source_span(expression)
                         != program.expression_table.source_span(expression)
                 {
-                    return Err("constant receipt has a stale authored computation".into());
+                    return Err("internal compiler error: constant evaluation record references a stale computation".into());
                 }
             }
             let source_completion_accounting::PureTerminalEvaluationOutcome::Materialized {
@@ -347,14 +353,14 @@ pub fn validate_constant_evaluations(
                 ..
             } = receipt.outcome()
             else {
-                return Err("constant receipt did not return a materialized value".into());
+                return Err("internal compiler error: constant evaluation record did not produce a constant value".into());
             };
             let value = decoded(program, constant.declared_type, value)?;
             let expected =
                 application_identity::const_value::CanonicalConstIdentity::from_declaration_value(
                     &value,
                 )
-                .ok_or("constant receipt result has no canonical encoding")?;
+                .ok_or("internal compiler error: constant evaluation result has no normalized encoding")?;
             if constant
                 .evaluated_value
                 .as_ref()
@@ -436,7 +442,7 @@ pub(super) fn decoded(
         .contains_type_reference(carrier)
         || program.stored_value_multiplicity(carrier) != language_core::Multiplicity::Unrestricted
     {
-        return Err("constant result does not have an unrestricted carrier".into());
+        return Err("constant result must have an unrestricted type".into());
     }
     decode_snapshot(program, carrier, value)
 }
@@ -472,7 +478,7 @@ fn decode_snapshot(
     }
     let underlying = program
         .unwrapped_type_reference(carrier)
-        .ok_or("constant result has no exact carrier")?;
+        .ok_or("constant result has no exact type")?;
     // `LayoutStorage<T, Policy>` holds T's fields at the selected plan's
     // offsets (layouts/plans.md, "Representation applications"). Its
     // snapshot is T's value; the layout only places those fields.
@@ -641,8 +647,9 @@ fn decode_snapshot(
         .ok_or_else(unsupported)?;
     let primitive = match atom {
         symbols::BuiltinTypeAtom::Bool => PrimitiveType::Bool,
-        atom => PrimitiveType::from_builtin_atom(atom)
-            .ok_or("constant result has no builtin carrier")?,
+        atom => {
+            PrimitiveType::from_builtin_atom(atom).ok_or("constant result has no builtin type")?
+        }
     };
     match (primitive, value) {
         (PrimitiveType::Bool, BuildTimeValue::Bool(value)) => {
@@ -663,13 +670,13 @@ fn decode_snapshot(
             bits: *bits,
         }),
         (_, BuildTimeValue::UndeterminedNaN(_)) => {
-            Err("a floating constant with undetermined NaN bits cannot be materialized".into())
+            Err("cannot evaluate floating-point constant with undetermined NaN bits".into())
         }
         (primitive, BuildTimeValue::Int(value)) if primitive.accepts_integer_literal() => {
             Ok(DecodedCanonicalConstValue::Integer {
                 integer_type: primitive
                     .landed_landing()
-                    .ok_or("constant result has no integer carrier")?,
+                    .ok_or("constant result must have an integer type")?,
                 // BuildTimeValue::Int retains the complete u64 bit pattern.
                 value: if primitive.is_signed_integer() {
                     bignum::BigInt::from(*value)

@@ -151,7 +151,7 @@ fn numeric(
         let callable = module
             .boundary_machine(id)
             .and_then(|boundary| module.identities.text(boundary.identity))
-            .ok_or_else(|| unavailable("the accepted numeric callable coordinate"))?;
+            .ok_or_else(|| unavailable("the accepted numeric callable ID"))?;
         match retained.binary_search_by(|leaf| leaf.callable_identity.as_str().cmp(callable)) {
             Ok(index) => leaves.push((*retained[index]).clone()),
             Err(_) => additional.push(id),

@@ -897,9 +897,8 @@ fn generic_operator_shapes_match_complete_qualifications_in_both_orders() {
     // qualified operand has no builtin operator either, so typing rejects it.
     let unqualified_only = |value: &str, written: &str| {
         Err(format!(
-            "builtin operator `+` takes unqualified operands only, but `left` has type \
-             `{written}` and no operator `+` is declared for it; remove the domain with a cast \
-             first, such as `(left as {value})`"
+            "builtin operator `+` requires unqualified operands, but `left` has type \
+             `{written}` with no declared `+`; strip the domain first, e.g. `(left as {value})`"
         ))
     };
     for (left, right, selected) in [
@@ -1331,7 +1330,7 @@ fn foreign_package_cannot_declare_the_imported_domains_operator() {
     )
     .err()
     .unwrap();
-    assert!(error.contains("another package owns"), "{error}");
+    assert!(error.contains("foreign home domain"), "{error}");
 }
 
 #[test]

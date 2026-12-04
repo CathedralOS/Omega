@@ -99,7 +99,7 @@ impl Arguments {
             return Err("--network-max-datagram requires --network-peer".into());
         }
         if self.peer.is_some() && !self.allow_network {
-            return Err("--network-peer requires the root --allow Network ceiling".into());
+            return Err("--network-peer requires --allow Network".into());
         }
         let peer = self
             .peer
@@ -113,7 +113,9 @@ impl Arguments {
             .transpose()?;
 
         if !programs.bindings.is_empty() && !programs.allow {
-            return Err("program bindings require the root --allow ProgramLaunch ceiling".into());
+            return Err(
+                "program bindings require the root `--allow ProgramLaunch` permission".into(),
+            );
         }
         if programs.allow {
             programs.worker = Some(

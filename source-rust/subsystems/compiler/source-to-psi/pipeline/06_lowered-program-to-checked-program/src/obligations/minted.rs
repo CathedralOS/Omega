@@ -556,7 +556,10 @@ impl Minted<'_> {
     ) -> Checked<()> {
         let concerns = Construct::Obligation(obligation);
         let row = self.tables.obligations.get(obligation).ok_or_else(|| {
-            self.foreign(concerns, "the lowered form owes an obligation with no row")
+            self.foreign(
+                concerns,
+                "internal compiler error: lowered program has a proof check with no table entry",
+            )
         })?;
         if row.kind != kind {
             return Err(self.foreign(
@@ -579,7 +582,7 @@ impl Minted<'_> {
                     RefusalReason::ForeignIdentity,
                     machine,
                     concerns,
-                    "the lowered form owes an obligation with no row",
+                    "internal compiler error: lowered program has a proof check with no table entry",
                 )
             })?;
         if std::mem::replace(claimed, true) {

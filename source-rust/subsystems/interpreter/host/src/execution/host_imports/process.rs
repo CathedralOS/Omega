@@ -152,7 +152,7 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
         storage_buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid = super::refusal(
-            "Linux process identity operands differ from the admitted syscall contract",
+            "Linux process ID arguments do not match the expected syscall signature",
         );
         let call = super::call_operands(effect, invalid)?;
         if *call.boundary != self.boundary
@@ -376,7 +376,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
         storage_buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid =
-            super::refusal("Windows command-line operands differ from the admitted contract");
+            super::refusal("Windows command-line arguments do not match the expected signature");
         let call = super::call_operands(effect, invalid)?;
         if *call.boundary != self.boundary
             || *call.result != self.signature.result

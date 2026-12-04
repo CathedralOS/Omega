@@ -164,7 +164,7 @@ pub(crate) fn stated_goal<'a>(
                     RefusalReason::ForeignIdentity,
                     id,
                     concerns,
-                    "record index compatibility obligation is not an equality proposition",
+                    "internal compiler error: record index compatibility check is not an equality proposition",
                 ));
             }
             Ok(goal.clone())
@@ -198,7 +198,7 @@ pub(crate) fn stated_goal<'a>(
                         RefusalReason::ForeignIdentity,
                         id,
                         concerns,
-                        "collection requirement owns a terminal obligation with no canonical bound",
+                        "internal compiler error: collection requirement has a proof check with no resolved bound",
                     ));
                 };
                 if !contract_covers_goal(&goal, &bound) {
@@ -273,7 +273,7 @@ pub(crate) fn stated_goal<'a>(
             RefusalReason::Unsupported,
             id,
             concerns,
-            "a published clause is decided from its exits, not proved",
+            "internal compiler error: exported clause must be decided from its exits, not proved",
         )),
         ObligationKind::ArrivalInvariant { edge } => joins::arrival_goal(
             lowered,
@@ -315,7 +315,7 @@ pub(crate) fn stated_goal<'a>(
             RefusalReason::Unsupported,
             id,
             concerns,
-            "obligation kind outside this route",
+            "internal compiler error: unexpected proof requirement kind for this route",
         )),
     }
 }

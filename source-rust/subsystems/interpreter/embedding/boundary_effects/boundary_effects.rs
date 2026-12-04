@@ -309,7 +309,9 @@ impl TerminalRuntimeSupplies {
             || self.memory_ordering.is_some()
             || self.processor_state.is_some()
         {
-            return Err("compiler evaluation supplies differ from its admitted invocation".into());
+            return Err(
+                "compile-time evaluation inputs do not match the expected invocation".into(),
+            );
         }
         if let Some(scalars) = scalars {
             let primary = scalars.primary();
@@ -319,7 +321,7 @@ impl TerminalRuntimeSupplies {
                 || primary.layouts() != self.target_layouts.as_deref()
             {
                 return Err(
-                    "compiler evaluation scalar observations differ from its admitted invocation"
+                    "compile-time evaluation scalar values do not match the expected invocation"
                         .into(),
                 );
             }

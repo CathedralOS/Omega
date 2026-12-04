@@ -93,7 +93,7 @@ machine build_entry<'a>(box: Box<'a>) -> u8 { box.number }
     let other = source.replace("label: Label<'held>", "label: Other<'held>");
     crate::tests::callable_contracts::assert_typing_refuses(
         &other,
-        "domain `Label::Marked` does not qualify carrier `Other<>`",
+        "domain `Label::Marked` does not apply to type `Other<>`",
     );
 }
 

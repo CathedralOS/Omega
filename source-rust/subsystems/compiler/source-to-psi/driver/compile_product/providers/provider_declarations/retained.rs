@@ -223,7 +223,7 @@ fn rejoin_provider_selection(
         let file = retained_application::receiving_file(&sources, anchor.source(), scope)
             .ok_or_else(|| {
                 Diagnostic::error(format!(
-                    "provider declaration in `{}` is absent or changed in the receiving {:?} sources",
+                    "provider declaration in `{}` is missing or changed in the receiving {:?} sources",
                     anchor.source().path.display(),
                     scope,
                 ))
@@ -366,10 +366,10 @@ fn rejoin_provider_selection(
     if selection.provider_type.symbol != provider
         || selection.record_constants.len() != retained.record_constants.len()
     {
-        return Err(
-            Diagnostic::error("retained provider constant changed its selected record")
-                .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch),
-        );
+        return Err(Diagnostic::error(
+            "internal compiler error: saved provider constant changed its selected record",
+        )
+        .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch));
     }
     for (&actual, saved) in selection
         .record_constants
@@ -392,7 +392,7 @@ fn rejoin_provider_selection(
                 || family.coordinates().len() != current.coordinates().len()
             {
                 return Err(Diagnostic::error(
-                    "retained provider family changed its complete source roster",
+                    "internal compiler error: saved provider family changed its source list",
                 )
                 .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch));
             }
@@ -407,7 +407,7 @@ fn rejoin_provider_selection(
                     || expected.static_parameter_count != actual.static_parameter_count
                 {
                     return Err(Diagnostic::error(
-                        "retained provider family changed an overload or its static arity",
+                        "internal compiler error: saved provider family changed an overload or static argument count",
                     )
                     .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch));
                 }
@@ -419,10 +419,10 @@ fn rejoin_provider_selection(
             | ProviderSelectionSubject::BoundaryRequirement(_),
         ) => {}
         _ => {
-            return Err(
-                Diagnostic::error("retained provider choice changed its declaration role")
-                    .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch),
-            );
+            return Err(Diagnostic::error(
+                "internal compiler error: saved provider choice changed its declaration role",
+            )
+            .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch));
         }
     }
     Ok(selection)

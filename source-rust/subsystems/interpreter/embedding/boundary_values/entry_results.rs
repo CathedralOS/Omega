@@ -30,7 +30,9 @@ impl EntryResults {
             .get(&result)
             .ok_or("scalar entry check names an unrequested result occurrence")?;
         if *expected != scalar_type {
-            return Err("scalar entry check changed its captured result carrier".into());
+            return Err(
+                "internal compiler error: scalar entry check changed its result type".into(),
+            );
         }
         Ok(value.clone())
     }

@@ -1243,9 +1243,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             let after_spawn = input.take_contextual("spawn")?;
             if after_spawn.at_punctuation(PunctuationKind::LeftBrace) {
                 return Err(input.error_here(
-                    "`spawn { ... }` is retired: start an ordinary named machine through an \
-                 admitted task-runtime capability (`runtime.start::<Worker::run>(...)`) and \
-                 keep the returned linear `Task<T>`",
+                    "`spawn { ... }` has been removed; start a named machine via a task runtime (`runtime.start::<Worker::run>(...)`) and keep the returned `Task<T>`",
                 ));
             }
         }

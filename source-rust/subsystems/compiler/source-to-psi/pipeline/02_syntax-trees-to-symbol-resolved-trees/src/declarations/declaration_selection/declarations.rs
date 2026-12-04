@@ -90,7 +90,7 @@ impl<'base> ConstantSelection<'base> {
         let data = self.data_declaration(syntax, name, selected)?;
         return if data.type_parameters.is_empty() && data.lifetime_parameters.is_empty() {
             Ok(())
-        } else { Err("computed nominal constant requires a closed selected declaration".to_owned()) };
+        } else { Err("computed named constant requires a closed target declaration".to_owned()) };
     }
         let data = self
             .retained_data_header(selected)
@@ -103,12 +103,10 @@ impl<'base> ConstantSelection<'base> {
                 .symbols
                 .same_source_package(name.source_span(), reference)
         {
-            return Err("computed nominal carrier is private in another package".to_owned());
+            return Err("named type is private to another package".to_owned());
         }
         if !data.type_parameters.is_empty() || !data.lifetime_parameters.is_empty() {
-            return Err(
-                "computed nominal constant requires a closed selected declaration".to_owned(),
-            );
+            return Err("computed named constant requires a closed target declaration".to_owned());
         }
         Ok(())
     }

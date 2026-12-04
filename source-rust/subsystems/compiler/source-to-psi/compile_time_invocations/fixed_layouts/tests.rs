@@ -57,7 +57,11 @@ fn query_machine(source: &TypedTrees, name: &str) -> SymbolHandle {
     source
         .machines()
         .iter()
-        .find(|machine| machine.name.as_str() == name)
+        .find(|machine| {
+            machine.name.as_str() == name
+                && source.symbols.symbol_source_origin(machine.symbol)
+                    != Some(source_admission::SourceOrigin::Toolchain)
+        })
         .unwrap()
         .symbol
 }
