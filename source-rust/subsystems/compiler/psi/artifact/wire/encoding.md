@@ -896,6 +896,7 @@ A scalar term is a [term table](#term-tables) of scalar rows. Each row is a
 | 43 | EntryIntegerField | root place id + counted canonical path segments + integer type |
 | 44 | EntryIeeeFloatField | root place id + counted canonical path segments + IEEE format |
 | 45 | WideInteger | unbounded integer type + negative flag + counted little-endian `u64` magnitude limbs. Reject redundant high zeros, negative unsigned values and values with a compact encoding |
+| 46 | IeeeFloatBits | IEEE format + scalar term of that format; the unsigned integer as wide as the format holding its representation bits |
 
 An entry field observation names an invocation input and requests that
 input's entry contents. It cannot name a local or a result. The ordinary

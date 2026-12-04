@@ -350,16 +350,10 @@ fn decode_node(
         let (format, spelling) = rest.split_once(':')?;
         let bits = u64::from_str_radix(spelling, 16).ok()?;
         let format = match format {
-            "f32"
-                if bits <= u64::from(u32::MAX)
-                    && spelling == format!("{bits:08x}")
-                    && !f32::from_bits(bits as u32).is_nan() =>
-            {
+            "f32" if bits <= u64::from(u32::MAX) && spelling == format!("{bits:08x}") => {
                 FloatFormat::F32
             }
-            "f64" if spelling == format!("{bits:016x}") && !f64::from_bits(bits).is_nan() => {
-                FloatFormat::F64
-            }
+            "f64" if spelling == format!("{bits:016x}") => FloatFormat::F64,
             _ => return None,
         };
         return Some(DecodedCanonicalConstValue::Float { format, bits });

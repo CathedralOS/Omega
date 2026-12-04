@@ -1,2 +1,2 @@
-violates required fact `float::to_bits(value) == 0xff800123`
-structurally false (`4286578980 == 4286578979`)
+cannot prove ensures contract for exit from produce
+|float|::to_bits(result) == 0xff800123

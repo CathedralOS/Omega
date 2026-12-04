@@ -18,7 +18,7 @@ machine probe(flag: bool) -> u32 crashes? Trap {
         true -> (consume(held.value) + held.marker),
         _ -> wrong()
     }
-    machine wrong() -> u32 { crash Trap; }
+    machine wrong() -> u32 crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {

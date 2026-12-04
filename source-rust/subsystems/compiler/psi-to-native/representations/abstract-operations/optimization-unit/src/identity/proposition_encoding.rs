@@ -456,6 +456,11 @@ pub(super) fn encode_scalar_term(bytes: &mut CanonicalBytes, term: &ScalarTerm) 
             scalar_type,
             operand,
         } => encode_scalar_unary(bytes, 11, Some(*scalar_type), operand),
+        S::IeeeFloatBits { format, operand } => {
+            bytes.u8(47);
+            encode_float_format(bytes, *format);
+            encode_scalar_term(bytes, operand);
+        }
         S::IntegerWiden {
             source_type,
             target_type,

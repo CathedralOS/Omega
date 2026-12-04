@@ -138,6 +138,7 @@ term_forms! {
     IntegerLessOrEqual { scalar_type: IntegerType; left, right },
     IntegerBitwiseAnd { scalar_type: IntegerType; left, right },
     IntegerBitwiseNot { scalar_type: IntegerType; operand },
+    IeeeFloatBits { format: IeeeFloatFormat; operand },
     IntegerWiden { source_type: IntegerType, target_type: IntegerType; operand },
     IntegerExactCast { source_type: IntegerType, target_type: IntegerType; operand },
     IntegerBitwiseOr { scalar_type: IntegerType; left, right },

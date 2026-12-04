@@ -59,6 +59,38 @@ pub(crate) fn prepare_in_cohort(
                 .map(|operand| operand.arena_index())
         })
         .collect();
+    // A call written as an operator's operand is selected the same way, so
+    // `pick(get(x) | 2u32)` learns the type of `get(x)` before `pick`.
+    operands.extend(expressions.iter().flat_map(|&expression| {
+        match program.expression_table.expression(expression) {
+            ExpressionNode::Binary(binary) => {
+                vec![binary.left.arena_index(), binary.right.arena_index()]
+            }
+            _ => Vec::new(),
+        }
+    }));
+    // A constant's initializer has no statement of its own either, so
+    // `const VALUE: f32 = |float|::from_bits(..)` selects its family here.
+    // The materialized copy has no operand owner yet; the constant scopes it.
+    let mut constant_initializers: Vec<(u32, SymbolHandle)> = Vec::new();
+    for handle in program
+        .roots
+        .const_declarations
+        .handles()
+        .skip(cohort.const_declarations)
+    {
+        let constant = program.tables.const_declarations.get(handle);
+        for initializer in [
+            constant.materialized_initializer,
+            constant.authored_initializer,
+        ] {
+            if program.expression_table.expression_is_valid(initializer) {
+                operands.push(initializer.arena_index());
+                constant_initializers.push((initializer.arena_index(), constant.symbol));
+            }
+        }
+    }
+    constant_initializers.sort_unstable_by_key(|(index, _)| *index);
     operands.sort_unstable();
     operands.dedup();
     let mut packages = Vec::new();
@@ -89,7 +121,12 @@ pub(crate) fn prepare_in_cohort(
             continue;
         }
         owners.ensure(program, cohort);
-        let Some(caller) = expression_owner(program, owners, expression) else {
+        let Some(caller) = expression_owner(program, owners, expression).or_else(|| {
+            constant_initializers
+                .binary_search_by_key(&expression.arena_index(), |(index, _)| *index)
+                .ok()
+                .map(|position| constant_initializers[position].1)
+        }) else {
             continue;
         };
         if let ExpressionNode::Cast(cast) = program.expression_table.expression(expression)
