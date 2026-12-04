@@ -1,1 +1,2 @@
-target constant dependency cycle or unavailable canonical input
+constant `FIRST` needs constant `SECOND`, which needs constant `FIRST`
+none of them can be evaluated first
