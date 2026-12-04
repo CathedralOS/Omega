@@ -58,7 +58,7 @@ def check_large_project(root, selfhost):
     project = root / "large"
     project.mkdir()
     (project / "source").symlink_to(SOURCE, target_is_directory=True)
-    sample = SOURCE.parent / "samples/cli/arithmetic/led_mixer/build.omg"
+    sample = SOURCE.parent / "samples/programs/arithmetic/led_mixer/build.omg"
     shutil.copyfile(sample, project / "build.omg")
     statements = "".join(f"    value = value ^ {n};\n" for n in range(1, 225))
     for unit in range(33):
