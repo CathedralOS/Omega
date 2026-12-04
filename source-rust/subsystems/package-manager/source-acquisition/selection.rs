@@ -466,20 +466,20 @@ mod tests {
             let error =
                 SourceCaptureRequest::new([(path.to_vec(), SourceCaptureObligation::Required)])
                     .unwrap_err();
-            assert!(error.starts_with("source capture entry is not a canonical relative path:"));
+            assert!(error.starts_with("source capture entry must be a normalized relative path:"));
         }
         let duplicate = SourceCaptureRequest::new([
             (b"main.omg".to_vec(), SourceCaptureObligation::Required),
             (b"main.omg".to_vec(), SourceCaptureObligation::Optional),
         ])
         .unwrap_err();
-        assert!(duplicate.starts_with("source capture entry is declared twice:"));
+        assert!(duplicate.starts_with("duplicate source entry:"));
         let nested = SourceCaptureRequest::new([
             (b"src".to_vec(), SourceCaptureObligation::Optional),
             (b"src/main.omg".to_vec(), SourceCaptureObligation::Required),
         ])
         .unwrap_err();
-        assert!(nested.contains("nests inside declared entry"));
+        assert!(nested.contains("is nested inside declared entry"));
     }
 
     #[test]
