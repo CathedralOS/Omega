@@ -1459,14 +1459,14 @@ without a decoded-byte mirror. Float nodes retain the decimal spelling and its o
 rejection. Floating-point value checking and emission are still incomplete.
 Assignment values, local initializers, ordinary
 call arguments, and transition subjects share one bounded precedence reducer
-over `||`, `&&`, equality, comparison, single-domain contextual `in`, `|`, `^`,
-`&`, `<<`, `>>`, `+`, `-`, `*`, `/`, and `%`. Every ordinary operator
-materializes a source-ordered binary node without evaluation or type guessing;
-membership retains its value and domain path directly in the tagged expression
-row. Domain composition after `in` remains parser-incomplete and cannot fall
-through to the integer bitwise lane. Once formed, an unparenthesized membership
-may continue only into comparison, equality, or logical tiers; grouping is
-required before a tighter operator can apply to its Boolean result.
+over `||`, `&&`, equality, comparison, contextual `in`, `|`, `^`,
+`&`, `<<`, `>>`, `+`, `-`, `*`, `/`, and `%`. Each ordinary operator
+produces a binary syntax node. In `pick() in A | B & Rules::C`, the parser
+records one call and three membership tests. Each test names its domain path
+and refers to the same call node. The parser joins the tests in source order,
+first taking the union with `B`, then the intersection with `Rules::C`.
+An unparenthesized membership may continue into comparison, equality, or
+logical operators. A tighter operator requires grouping the Boolean result.
 Parentheses delimit reduction frames and preserve their exact transient source
 extent without manufacturing a group syntax node. A call on a parenthesized
 value, such as `(input.at)(input.state, n)` in core's Cauchy library, retains
