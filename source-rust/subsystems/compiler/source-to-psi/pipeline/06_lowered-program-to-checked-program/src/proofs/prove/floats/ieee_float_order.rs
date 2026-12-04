@@ -464,8 +464,14 @@ impl Prover<'_> {
             } = fact.proposition()
                 && actual == format
             {
-                graph.entry(left).or_default().push((right, Step::Fact(index)));
-                graph.entry(right).or_default().push((left, Step::Fact(index)));
+                graph
+                    .entry(left)
+                    .or_default()
+                    .push((right, Step::Fact(index)));
+                graph
+                    .entry(right)
+                    .or_default()
+                    .push((left, Step::Fact(index)));
                 for term in [left, right] {
                     if matches!(term, ScalarTerm::IeeeFloatLiteral(_)) {
                         literals.insert(term);

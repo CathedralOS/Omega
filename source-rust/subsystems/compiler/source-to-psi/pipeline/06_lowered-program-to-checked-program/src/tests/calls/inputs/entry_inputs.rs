@@ -1320,12 +1320,15 @@ fn a_nested_state_with_a_written_ceiling_gives_its_caller_the_route_its_body_pro
                 let publication = proved.publish_invocation().unwrap();
                 let module = publication.artifact.view().module();
                 assert!(
-                    module.machines.iter().any(|machine| machine
-                        .contract
-                        .crash_routes
+                    module
+                        .machines
                         .iter()
-                        .any(|bucket| bucket.alternatives
-                            == [terminal_psi::CrashRouteGuard::Truth])),
+                        .any(|machine| machine
+                            .contract
+                            .crash_routes
+                            .iter()
+                            .any(|bucket| bucket.alternatives
+                                == [terminal_psi::CrashRouteGuard::Truth])),
                     "the written `crashes? Trap` stays published"
                 );
             }

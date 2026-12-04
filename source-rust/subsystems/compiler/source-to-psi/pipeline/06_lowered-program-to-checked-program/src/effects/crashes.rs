@@ -107,7 +107,10 @@ pub(crate) fn coverage_goal<'a>(
         )?,
     };
     let coverage = crate::entry_goal(
-        &coverage(tables.crash_routes(id, &lowered.contract.crash_routes), cause),
+        &coverage(
+            tables.crash_routes(id, &lowered.contract.crash_routes),
+            cause,
+        ),
         &mut storage.at_entry(references, tables),
     )
     .map_err(|unbound| unbound.refusal(id, concerns))?;

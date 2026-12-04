@@ -541,8 +541,18 @@ fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_tripl
     let b = ScalarTerm::value(ValueId::new(2).unwrap(), scalar);
     let eq = relation(IeeeFloatComparisonKind::Equal, f, a.clone(), b.clone());
     let lt = relation(IeeeFloatComparisonKind::LessThan, f, a.clone(), b.clone());
-    let le = relation(IeeeFloatComparisonKind::LessOrEqual, f, a.clone(), b.clone());
-    let ge = relation(IeeeFloatComparisonKind::LessOrEqual, f, b.clone(), a.clone());
+    let le = relation(
+        IeeeFloatComparisonKind::LessOrEqual,
+        f,
+        a.clone(),
+        b.clone(),
+    );
+    let ge = relation(
+        IeeeFloatComparisonKind::LessOrEqual,
+        f,
+        b.clone(),
+        a.clone(),
+    );
     assert!(check_chain(&lt, [&eq]).is_err());
     check_chain(&eq, [&eq]).unwrap();
     assert!(check_chain(&eq, [&le, &ge]).is_err());

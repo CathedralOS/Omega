@@ -2145,7 +2145,11 @@ fn ieee_equality_chains_through_signed_zeros_and_refutes_its_complement() {
     );
     assert!(
         Prover::new(&context, &[], &[], &values, &mut activity)
-            .prove(&relation(Kind::Equal, literal(0x7fc0_0000), literal(0x7fc0_0000)))
+            .prove(&relation(
+                Kind::Equal,
+                literal(0x7fc0_0000),
+                literal(0x7fc0_0000)
+            ))
             .is_err()
     );
 }
