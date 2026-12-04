@@ -366,6 +366,16 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
             raise ValueError((mode, native, interpreted, expected))
         operand_report['cases'].append(identity(native))
 
+    source = boundary + (FIXTURES / 'forwarded_arguments.epsilon').read_bytes()
+    executable, forward_report = program(source, 'forwarded-arguments')
+    forward_report['cases'] = []
+    for mode, expected in enumerate([b'\0' + struct.pack('<i', 42) + b'A',
+                                     b'\x01\x02A', b'\0' + struct.pack('<i', 50) + b'A']):
+        argument = bytes([mode])
+        native = observe(executable, argument)
+        assert native == expected == reference(source, argument, f'forwarded-reference-{mode}'), mode
+        forward_report['cases'].append(identity(native))
+
     line_report = console_lines(boundary, program, observe, reference, compiler)
     digits = digit_scanner(base, boundary, program, observe, reference, compiler)
     # Echo all decoded octets from one source literal, crossing each control,
@@ -389,7 +399,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     assert actual == expected == reference(source, b'', 'compiler-signature-reference')
     signature_report['output'] = identity(actual)
     return {'request': request_report, 'lexer_diagnostic': diagnostic_report,
-            'storage': storage_report, 'binary_operands': operand_report,
+            'storage': storage_report, 'binary_operands': operand_report, 'forwarded_arguments': forward_report,
             'literal_bytes': literal_report, 'lexer_digits': digits, 'console_lines': line_report,
             'compiler_signature': signature_report}
 

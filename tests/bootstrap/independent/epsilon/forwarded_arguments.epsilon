@@ -1,0 +1,40 @@
+data Main {
+    console: Console;
+    calls: i32;
+    backing: [u8; 2];
+}
+
+machine Main::effect(@mutable self) -> i32 {
+    self.console.write_byte(65);
+    self.calls = self.calls + 1;
+    return self.calls;
+}
+
+machine Main::sum(@mutable self, bytes: @[u8], value: i32, extra: i32) -> i32 {
+    transition true { true -> forward(bytes, value, extra) }
+    machine forward(view: @[u8], number: i32, last: i32) {
+        return view[0] + number + last;
+    }
+}
+
+machine Main::relay(@mutable self, bytes: @[u8], value: i32, mode: i32) -> i32 {
+    transition mode {
+        0 -> ordinary()
+        1 -> trap()
+        _ -> replace(value)
+    }
+    machine ordinary() { return self.sum((bytes), (value), self.effect()); }
+    machine trap() { return self.sum(bytes, value, self.effect() / 0); }
+    machine replace(number: i32) {
+        number = 9;
+        return self.sum(bytes, number, self.effect());
+    }
+}
+
+machine Main::main(@mutable self) {
+    let mode: i32 = self.console.read_byte();
+    let bytes: [u8; 2] = self.backing;
+    bytes[0] = 40;
+    let code: i32 = self.relay(bytes[0..1], 1, mode);
+    self.console.exit_process(code);
+}
