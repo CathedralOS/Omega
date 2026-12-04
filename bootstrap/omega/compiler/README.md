@@ -146,10 +146,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,769,337 bytes with SHA-256
-`ea3c038e99c7e7ef14a4c040f63a492588168e5b3e3984aed6edf6c34490d86e`.
+The manifest materializes 1,776,179 bytes with SHA-256
+`129e598ab1798ddb23807696e8e49c267f3ee6579264041f536aeb0550dfc2ee`.
 The manifest itself is 10,563 bytes, SHA-256
-`901be5352913d53b15be8dcefb35ab95873dfed2b547861a7a89e229db2ad07a`;
+`44ade6046332e211575c6c58a5362ad6c2261b9a9acf9806d4013dcdecbf52ba`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -812,10 +812,18 @@ copyable record and a proof that the index is within the live element count.
 The resulting record can outlive a later write to the source array.
 [Record slice tests](../../../tests/bootstrap/independent/record_slices.py)
 
-Mutable slices, effectful or inclusive range endpoints, other domains and
-structural equivalence of separately spelled array value types remain outside
-this profile. Dynamic ranges do not yet supply a derived length to a callee's
-entry contract; that unsupported proof cannot become an assumed fact.
+An exclusive parameter `view: @mutable [T]` can receive a writable array
+range or a reborrow of another exclusive descriptor. The caller holds the
+backing loan while it evaluates the other arguments. A callee can forward
+the descriptor to a shared reader or assign `view[i] = value` after proving
+`i < view.length`. Copyable records use their complete layout and packed
+bytes retain their neighbors. Two explicit constant endpoints give the
+narrowed descriptor a known length, including zero for an empty range.
+[Exclusive slice tests](../../../tests/bootstrap/independent/exclusive_slices.py)
+
+Exclusive locals and results still need backing-lifetime support. Effectful
+or inclusive endpoints and bounds relating arbitrary dynamic subrange
+lengths also remain outside this profile.
 
 `tests/bootstrap/independent/shared_subranges.py CONSTRUCTOR NEW_DIRECTORY`
 runs normal closed-set requests, then executes accepted tapes on Alpha. It

@@ -65,7 +65,7 @@ machine OmegaScalarCompiler::check_typed_local(
     let array_local: i32 = (array_row >= 0) && ((local.has_initial_value == 1) ||
         (self.zero_array_element(source, self.array_element_kind(source, array_row)) == 1));
     transition ((kind > 0) && (kind != 2) && (kind < 200000)) || array_local ||
-        ((omega_slice_element(kind) > 0) && (local.is_mutable == 0) && (local.has_initial_value == 1)) {
+        ((omega_shared_slice_element(kind) > 0) && (local.is_mutable == 0) && (local.has_initial_value == 1)) {
         true -> local_name()
         _ -> unsupported(local.start)
     }

@@ -101,8 +101,8 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
         OmegaCheckedValueKind::MatchExpr -> choose(self.parser.expressions[expression])
         OmegaCheckedValueKind::ForwardedReference -> incoming(self.value_payloads[expression])
         OmegaCheckedValueKind::Borrow -> backed_place(self.value_payloads[expression])
-        OmegaCheckedValueKind::SharedSliceRange -> backed_place(self.slice_ranges[expression].collection)
-        OmegaCheckedValueKind::SharedSliceSubrange -> subrange(self.slice_subranges[expression].backing)
+        OmegaCheckedValueKind::SliceRange -> backed_place(self.slice_ranges[expression].collection)
+        OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[expression].backing)
         _ -> return 0
     }
     machine application(row: OmegaCallExpressionSyntax) {
