@@ -61,8 +61,6 @@ use {system}/time_host.omg as time_host;
 
 const CLI_SRC_CAP: u64 = 65536;
 const SCMD_LOCAL_SCAN: u8 = 250;
-const STREAM_PE64_CODE_CAP: u64 = 10485760;  // 10 MiB .text backing buffer for multi-MiB Stage-3 streaming builds
-const STREAM_PE64_MAX_FIXUPS: u64 = 131072;  // 128K cross-batch call/DLL fixups for 10,200+ machine builds
 
 // --- Leaf Console Number Printers ---
 
@@ -4123,7 +4121,7 @@ reaches |process_authority|::StandardOutput
             let mutable fix_kind: [u8; 131072];
             let mutable fix_pos: [u32; 131072];
             let mutable fix_target: [u32; 131072];
-            |loader|::stream_link_init(@mutable link, STREAM_PE64_CODE_CAP, STREAM_PE64_MAX_FIXUPS);
+            |loader|::stream_link_init(@mutable link, |loader|::STREAM_CODE_CAP, |loader|::STREAM_MAX_FIXUPS);
             let ok: bool = blocks? run_passes_build_leaf(
                 eff_target, plan.disable_optimization || plan.floor_only, pool, sidx, ts, prog, @mutable st,
                 @mutable link, @mutable code_bytes[..], @mutable fix_kind[..], @mutable fix_pos[..], @mutable fix_target[..]

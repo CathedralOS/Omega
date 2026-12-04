@@ -4974,11 +4974,10 @@ public const STREAM_FAIL_LOWER: u8 = 3;
 public const STREAM_FAIL_CHECK: u8 = 4;
 public const STREAM_FAIL_EMIT: u8  = 5;
 
-public const STREAM_CODE_CAP: u64    = 2097152;  // 2 MiB contiguous .text slab (matches cli_live.omg buffer)
-public const STREAM_IMG_CAP: u64     = 2113536;  // 2 MiB + 16 KiB PE64 image slab (matches cli_live.omg buffer)
+public const STREAM_CODE_CAP: u64    = 10485760; // 10 MiB of linked machine code across all emitted batches
 public const STREAM_MAX_SYMS: u64    = 16384;    // Global symbol-offset table (1..16383)
 public const STREAM_SYM_BUCKETS: u64 = 32768;    // Power-of-2 hash buckets
-public const STREAM_MAX_FIXUPS: u64  = 32768;    // Global cross-batch fixups
+public const STREAM_MAX_FIXUPS: u64  = 131072;   // Global cross-batch and import fixups
 
 public data StreamLinkView {
     out_view: |slab|::OutputView;
