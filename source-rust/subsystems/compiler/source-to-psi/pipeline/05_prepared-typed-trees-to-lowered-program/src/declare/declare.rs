@@ -486,7 +486,17 @@ pub(crate) fn declare(
             &mut identities,
         )?;
         for definition in program.predicate_definitions.iter().flatten() {
-            let declaration = semantic_identity(typed, definition.symbol, &mut identities)?;
+            let declaration = match &definition.type_specialization {
+                Some(specialization) => {
+                    let base = semantic_identity(typed, definition.symbol, &mut identities)?;
+                    let base_text = identities
+                        .text(base)
+                        .ok_or("mathematical predicate identity text missing")?
+                        .to_owned();
+                    identities.intern(&format!("{base_text}::<{specialization}>"))
+                }
+                None => semantic_identity(typed, definition.symbol, &mut identities)?,
+            };
             elaboration
                 .module
                 .scalars

@@ -443,6 +443,96 @@ machine build_entry() { let checked: u64 = check(3); }",
         ),
         "too-tight guarantee over type-bound definition must not accept: {tight:?}"
     );
+    // Forwarding a const binder through an alias unfolds cleanly, and the
+    // negative twin with an out-of-range argument is still rejected.
+    let const_alias = |argument: &str| {
+        format!(
+            "use {{omega}}/language/core/foundation.omg as proof;
+
+let below<const Limit: u64>(value: u64): |proof|::Strict<0> = value < Limit;
+let below_alias<const Limit: u64>(value: u64): |proof|::Strict<0> = below::<Limit>(value);
+machine check(value: u64) -> u64 requires below_alias::<10>(value) ensures result < 10 {{ value }}
+machine build_entry() {{ let checked: u64 = check({argument}); }}"
+        )
+    };
+    assert_eq!(verdict(&const_alias("3")), "accepted");
+    let over = judge_build(&const_alias("10"));
+    assert!(
+        matches!(
+            over,
+            Ok(RouteVerdict::Incomplete(_)) | Ok(RouteVerdict::Rejected { .. })
+        ),
+        "const-alias argument past bound must not accept: {over:?}"
+    );
+    // Generic type + const parameters forwarded through an alias work across
+    // multiple concrete scalar instantiations and reject unmet contracts.
+    assert_eq!(
+        verdict(
+            "use {omega}/language/core/foundation.omg as proof;
+
+let same_under<T, const Limit: u32>(left: T, right: T): |proof|::Strict<0> =
+    Limit == 7 && left == right;
+let same_under_alias<T, const Limit: u32>(left: T, right: T): |proof|::Strict<0> =
+    same_under::<T, Limit>(left, right);
+machine check_i32(a: i32, b: i32) -> i32
+requires same_under_alias::<i32, 7>(a, b)
+ensures result == b
+{ a }
+machine check_u64(a: u64, b: u64) -> u64
+requires same_under_alias::<u64, 7>(a, b)
+ensures result == b
+{ a }
+machine build_entry() {
+    let x: i32 = check_i32(7i32, 7i32);
+    let y: u64 = check_u64(9u64, 9u64);
+}"
+        ),
+        "accepted"
+    );
+    let bad_value = judge_build(
+        "use {omega}/language/core/foundation.omg as proof;
+
+let same_under<T, const Limit: u32>(left: T, right: T): |proof|::Strict<0> =
+    Limit == 7 && left == right;
+let same_under_alias<T, const Limit: u32>(left: T, right: T): |proof|::Strict<0> =
+    same_under::<T, Limit>(left, right);
+machine check_i32(a: i32, b: i32) -> i32
+requires same_under_alias::<i32, 7>(a, b)
+ensures result == b
+{ a }
+machine build_entry() {
+    let x: i32 = check_i32(7i32, 8i32);
+}",
+    );
+    assert!(
+        matches!(
+            bad_value,
+            Ok(RouteVerdict::Incomplete(_)) | Ok(RouteVerdict::Rejected { .. })
+        ),
+        "generic let alias with unequal arguments must not accept: {bad_value:?}"
+    );
+    let bad_const = judge_build(
+        "use {omega}/language/core/foundation.omg as proof;
+
+let same_under<T, const Limit: u32>(left: T, right: T): |proof|::Strict<0> =
+    Limit == 7 && left == right;
+let same_under_alias<T, const Limit: u32>(left: T, right: T): |proof|::Strict<0> =
+    same_under::<T, Limit>(left, right);
+machine check_i32(a: i32, b: i32) -> i32
+requires same_under_alias::<i32, 8>(a, b)
+ensures result == b
+{ a }
+machine build_entry() {
+    let x: i32 = check_i32(7i32, 7i32);
+}",
+    );
+    assert!(
+        matches!(
+            bad_const,
+            Ok(RouteVerdict::Incomplete(_)) | Ok(RouteVerdict::Rejected { .. })
+        ),
+        "generic let alias with wrong const argument must not accept: {bad_const:?}"
+    );
 }
 
 /// A named proposition over plain numbers unfolds wherever a clause applies

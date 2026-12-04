@@ -172,6 +172,7 @@ impl DeclaredDomain {
 
 pub(crate) struct PredicateDefinition {
     pub symbol: SymbolHandle,
+    pub type_specialization: Option<String>,
     pub diagnostic: MachineId,
     pub parameters: Vec<terminal_psi::ValueDeclaration>,
     pub type_parameters: Vec<u32>,

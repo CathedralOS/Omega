@@ -1,12 +1,14 @@
-// User-authored predicates: parameterized `let` definitions, plus a predicate
-// ALIAS. `requires` and `ensures` quote them by spelling.
+// User-authored predicates: parameterized `let` definitions with type and
+// const binders, plus a predicate ALIAS. `requires` and `ensures` quote them
+// by spelling.
 //
-//   * `let terminal_relation(limit: u32, value: i32)` — a parameterized
-//     predicate.
-//   * `let terminal_relation_alias(limit, value) = terminal_relation(limit, value);`
-//     — the alias forwards its parameters.
-//   * `requires terminal_relation_alias(7, 7i32)` — a predicate instance in a
-//     contract with typed literal argument `7i32`.
+//   * `let terminal_relation<T, const Limit: u32>(value: T)` — a generic
+//     parameterized predicate.
+//   * `let terminal_relation_alias<T, const Limit: u32>(value: T) =
+//     terminal_relation::<T, Limit>(value);` — the alias forwards its binders
+//     and value parameter.
+//   * `requires terminal_relation_alias::<i32, 7>(7i32)` — a predicate
+//     instance in a contract with typed literal argument `7i32`.
 //   * `127u64 as u8` — literal `as` narrowing inside a machine.
 //   * `hits` records the reached arm.
 //
@@ -15,11 +17,11 @@
 
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-let terminal_relation(limit: u32, value: i32): |proof|::Strict<0> =
-    limit == 7 && value == 7;
+let terminal_relation<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    Limit == 7 && value == value;
 
-let terminal_relation_alias(limit: u32, value: i32): |proof|::Strict<0> =
-    terminal_relation(limit, value);
+let terminal_relation_alias<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    terminal_relation::<T, Limit>(value);
 
 machine terminal_constant() -> i32
 requires 7i32 == 7i32
@@ -29,8 +31,8 @@ ensures 7i32 == 7i32
 }
 
 machine forwarded() -> i32
-requires terminal_relation_alias(7, 7i32)
-ensures terminal_relation_alias(7, 7i32)
+requires terminal_relation_alias::<i32, 7>(7i32)
+ensures terminal_relation_alias::<i32, 7>(7i32)
 {
     7i32
 }

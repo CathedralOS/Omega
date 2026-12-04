@@ -474,6 +474,7 @@ impl Program<'_> {
         let predicate = crate::canonical::conjunction(clauses, id)?;
         self.predicate_definitions.push(Some(PredicateDefinition {
             symbol: domain.symbol,
+            type_specialization: None,
             diagnostic: id,
             parameters,
             type_parameters: Vec::new(),

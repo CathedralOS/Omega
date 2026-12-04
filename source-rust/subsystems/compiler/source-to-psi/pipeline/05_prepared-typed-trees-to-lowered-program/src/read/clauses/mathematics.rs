@@ -293,6 +293,7 @@ impl<'t> Program<'t> {
                 _ => None,
             })
             .collect();
+        let address = MathematicalAddressContext::of(scope);
         let mut actual_inputs = MathematicalInputs::empty();
         let mut bound = if binders.is_empty() {
             if !call.machine_arguments.is_empty() {
@@ -345,14 +346,51 @@ impl<'t> Program<'t> {
                         }
                     }
                     DefinitionBinder::Value(symbol, scalar) => {
-                        bound.push((
-                            *symbol,
-                            self.bound_scalar_value(id, *scalar, argument, true)?,
-                        ));
+                        let resolved = if argument.const_literal.is_none()
+                            && argument.application.is_none()
+                            && argument.evidence_projection.is_none()
+                            && argument.requirement_binding.is_none()
+                            && let Some(arg_sym) = self.mathematical_argument_symbol(argument)
+                        {
+                            if let Some((_, term)) = scope
+                                .bound
+                                .iter()
+                                .rev()
+                                .find(|(bound_symbol, _)| *bound_symbol == arg_sym)
+                            {
+                                if term.scalar_type() != *scalar {
+                                    return Err(unserved(
+                                        "mathematical premise value binder carrier differs",
+                                    ));
+                                }
+                                Some(term.clone())
+                            } else if let Some(logical) = scope.logical
+                                && let Some((value, found_scalar)) =
+                                    logical.symbol_input(arg_sym)?
+                            {
+                                if found_scalar != *scalar {
+                                    return Err(unserved(
+                                        "mathematical premise value binder carrier differs",
+                                    ));
+                                }
+                                Some(semantic_vocabulary::ScalarTerm::value(value, found_scalar))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        let term = match resolved {
+                            Some(term) => term,
+                            None => self.bound_scalar_value(id, *scalar, argument, true)?,
+                        };
+                        bound.push((*symbol, term));
                     }
                     DefinitionBinder::Type(symbol) => {
                         if argument.const_literal.is_some()
-                            || (!argument.symbol.is_valid() && argument.application.is_none())
+                            || (!argument.symbol.is_valid()
+                                && argument.application.is_none()
+                                && !argument.type_reference.is_valid())
                         {
                             return Err(unserved(
                                 "mathematical premise type binder without a type argument",
@@ -363,6 +401,11 @@ impl<'t> Program<'t> {
                             && let Some(body) = logical.type_argument(argument.symbol)
                         {
                             actual_inputs.bind_type(*symbol, body.clone());
+                        }
+                        if let Some(scalar) =
+                            self.mathematical_scalar_type_argument(id, scope, address, argument)?
+                        {
+                            actual_inputs.bind_scalar_type(*symbol, scalar);
                         }
                     }
                 }
@@ -446,12 +489,13 @@ impl<'t> Program<'t> {
                 actual_inputs.bind_type(parameter.symbol, actual);
                 continue;
             }
-            let scalar = crate::read::logical::scalar_type(
-                self.typed,
-                id,
-                *reference,
-                MathematicalAddressContext::of(scope),
-            )?;
+            let scalar = if let Some(bound_scalar) =
+                actual_inputs.scalar_type_of_reference(self.typed, *reference)
+            {
+                bound_scalar
+            } else {
+                crate::read::logical::scalar_type(self.typed, id, *reference, address)?
+            };
             let (term, actual) = self
                 .clause_term(id, scope, *argument, ClauseUse::Scalar(Some(scalar)))?
                 .scalar(id)?;
@@ -460,10 +504,14 @@ impl<'t> Program<'t> {
             }
             bound.push((parameter.symbol, term));
         }
-        let address = MathematicalAddressContext::of(scope);
         let expanding = scope.logical.map_or(&[][..], |logical| logical.expanding);
-        let body =
-            self.mathematical_predicate_definition(id, definition_index, address, expanding)?;
+        let body = self.mathematical_predicate_definition_with_scalar_types(
+            id,
+            definition_index,
+            address,
+            expanding,
+            actual_inputs.scalar_type_arguments(),
+        )?;
         let mut expanding = expanding.to_vec();
         expanding.push(definition.symbol);
         let scope = ClauseScope {
@@ -477,6 +525,49 @@ impl<'t> Program<'t> {
             logical: Some(actual_inputs.scope(id, address, &expanding)),
         };
         self.definition_body(id, &scope, definition, body)
+    }
+
+    fn mathematical_argument_symbol(
+        &self,
+        argument: &crate::source_state::expression::StaticMachineArgument,
+    ) -> Option<SymbolHandle> {
+        if argument.symbol.is_valid() {
+            Some(argument.symbol)
+        } else if argument.type_reference.is_valid()
+            && self
+                .typed
+                .type_reference_table
+                .contains_type_reference(argument.type_reference)
+        {
+            match self
+                .typed
+                .type_reference_table
+                .type_reference(argument.type_reference)
+            {
+                TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => Some(*symbol),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn mathematical_scalar_type_argument(
+        &self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        address: MathematicalAddressContext<'_>,
+        argument: &crate::source_state::expression::StaticMachineArgument,
+    ) -> Checked<Option<semantic_vocabulary::ScalarType>> {
+        let Some(symbol) = self.mathematical_argument_symbol(argument) else {
+            return Ok(None);
+        };
+        if let Some(logical) = scope.logical
+            && let Some(scalar) = logical.scalar_type_argument(symbol)
+        {
+            return Ok(Some(scalar));
+        }
+        crate::read::logical::scalar_type_from_symbol(self.typed, id, symbol, address)
     }
 
     /// Read the codomain of an explicitly typed mathematical-evidence field
@@ -728,6 +819,23 @@ impl<'t> Program<'t> {
         address: MathematicalAddressContext<'_>,
         expanding: &[SymbolHandle],
     ) -> Checked<MathematicalBody> {
+        self.mathematical_predicate_definition_with_scalar_types(
+            id,
+            definition_index,
+            address,
+            expanding,
+            &[],
+        )
+    }
+
+    fn mathematical_predicate_definition_with_scalar_types(
+        &mut self,
+        id: MachineId,
+        definition_index: usize,
+        address: MathematicalAddressContext<'_>,
+        expanding: &[SymbolHandle],
+        scalar_type_bindings: &[(SymbolHandle, semantic_vocabulary::ScalarType)],
+    ) -> Checked<MathematicalBody> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let definition = self
             .typed
@@ -769,11 +877,65 @@ impl<'t> Program<'t> {
         }
         let mut expanding = expanding.to_vec();
         expanding.push(definition.symbol);
+        // When an ordinary formal uses a type binder (`let f<T>(value: T)`),
+        // Terminal Psi's monomorphic predicate table retains one declaration
+        // per concrete scalar instantiation so Stage 06 still checks body
+        // formation without caller assumptions.
+        let type_dependent = parameters.iter().any(|parameter| {
+            self.typed.mathematical_types.is_valid(parameter.ty)
+                && matches!(
+                    self.typed.mathematical_type(parameter.ty),
+                    MathematicalType::Ordinary(reference)
+                        if self.typed.type_reference_table.contains_type_reference(*reference)
+                            && matches!(
+                                self.typed.type_reference_table.type_reference(*reference),
+                                TypeReferenceNode::Named { symbol, .. }
+                                    if binders.iter().any(|binder| {
+                                        matches!(binder, DefinitionBinder::Type(bound) if bound == symbol)
+                                    })
+                            )
+                )
+        });
+        if type_dependent && scalar_type_bindings.is_empty() && expanding.len() == 1 {
+            return Ok(body);
+        }
+        let applied_scalar_bindings: Vec<(SymbolHandle, semantic_vocabulary::ScalarType)> =
+            if type_dependent {
+                binders
+                    .iter()
+                    .filter_map(|binder| match binder {
+                        DefinitionBinder::Type(symbol) => scalar_type_bindings
+                            .iter()
+                            .find(|(bound, _)| bound == symbol)
+                            .copied(),
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let type_specialization = if type_dependent && !applied_scalar_bindings.is_empty() {
+            Some(
+                applied_scalar_bindings
+                    .iter()
+                    .map(|(_, scalar)| format!("{scalar:?}"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+        } else {
+            None
+        };
         // This environment has only the declaration's binders and formals.
         // Actual argument terms enter later by exact symbol substitution,
         // without caller assumptions.
-        let formal_inputs =
-            MathematicalInputs::with_binders(self.typed, id, &binders, parameters, address)?;
+        let formal_inputs = MathematicalInputs::with_binders_and_scalar_types(
+            self.typed,
+            id,
+            &binders,
+            parameters,
+            address,
+            &applied_scalar_bindings,
+        )?;
         let declaration_scope = ClauseScope {
             slots: &[],
             values: &[],
@@ -787,6 +949,37 @@ impl<'t> Program<'t> {
         let formed = self.definition_body(id, &declaration_scope, definition, body.clone())?;
         let parameters = formal_inputs.validate_body(id, &formed)?;
         let type_parameters = formal_inputs.type_parameter_ordinals();
+        if let Some(specialization) = type_specialization {
+            if let Some(retained) = self
+                .predicate_definitions
+                .iter()
+                .flatten()
+                .find(|existing| {
+                    existing.symbol == definition.symbol
+                        && existing.type_specialization.as_deref() == Some(specialization.as_str())
+                })
+            {
+                if retained.parameters != parameters
+                    || retained.type_parameters != type_parameters
+                    || retained.body != formed
+                {
+                    return Err(unserved(
+                        "mathematical definition has inconsistent formal meaning",
+                    ));
+                }
+            } else {
+                self.predicate_definitions
+                    .push(Some(crate::read::PredicateDefinition {
+                        symbol: definition.symbol,
+                        type_specialization: Some(specialization),
+                        diagnostic: id,
+                        parameters,
+                        type_parameters,
+                        body: formed,
+                    }));
+            }
+            return Ok(body);
+        }
         let output = self
             .predicate_definitions
             .get_mut(definition_index)
@@ -804,6 +997,7 @@ impl<'t> Program<'t> {
         } else {
             *output = Some(crate::read::PredicateDefinition {
                 symbol: definition.symbol,
+                type_specialization: None,
                 diagnostic: id,
                 parameters,
                 type_parameters,

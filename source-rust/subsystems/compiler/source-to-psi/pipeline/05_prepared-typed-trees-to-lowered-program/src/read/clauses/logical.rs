@@ -167,6 +167,7 @@ impl<'a> MathematicalAddressContext<'a> {
 
 pub(in crate::read) struct MathematicalInputs {
     type_arguments: Vec<(SymbolHandle, terminal_psi::MathematicalPredicateBody)>,
+    scalar_type_arguments: Vec<(SymbolHandle, ScalarType)>,
     inputs: Inputs,
     members: Arena<SymbolHandle>,
 }
@@ -186,12 +187,26 @@ impl MathematicalInputs {
     /// (`let below<Limit: u64>(value: u64)`): binders come before ordinary
     /// parameters (mathematical_bindings.md, "Generic arguments are resolved
     /// first under their own binder rules").
+    #[cfg(test)]
     pub(in crate::read) fn with_binders(
         typed: &TypedTrees,
         machine: MachineId,
         binders: &[crate::read::mathematics::DefinitionBinder],
         parameters: arena::RootRows<'_, crate::source_state::mathematical::MathematicalParameter>,
         address: MathematicalAddressContext<'_>,
+    ) -> Checked<Self> {
+        Self::with_binders_and_scalar_types(typed, machine, binders, parameters, address, &[])
+    }
+
+    /// Like [`Self::with_binders`], substituting concrete scalar types bound to
+    /// generic type parameters (`let f<T>(x: T)`) when forming the formal leaves.
+    pub(in crate::read) fn with_binders_and_scalar_types(
+        typed: &TypedTrees,
+        machine: MachineId,
+        binders: &[crate::read::mathematics::DefinitionBinder],
+        parameters: arena::RootRows<'_, crate::source_state::mathematical::MathematicalParameter>,
+        address: MathematicalAddressContext<'_>,
+        scalar_type_arguments: &[(SymbolHandle, ScalarType)],
     ) -> Checked<Self> {
         let mut inputs = Inputs::default();
         let member_arena = Arena::new();
@@ -267,12 +282,19 @@ impl MathematicalInputs {
                     Unserved::Contract("higher-order mathematical premise input"),
                 ));
             };
+            let scalar = scalar_type_in_bindings(
+                typed,
+                machine,
+                *reference,
+                address,
+                scalar_type_arguments,
+            )?;
             inputs.leaves.push(Leaf {
                 path: SymbolPath {
                     root: parameter.symbol,
                     members: HandleSpan::empty(),
                 },
-                scalar: scalar_type(typed, machine, *reference, address)?,
+                scalar,
                 origin: ordinal,
                 reference: None,
             });
@@ -310,6 +332,7 @@ impl MathematicalInputs {
         }
         Ok(Self {
             type_arguments,
+            scalar_type_arguments: scalar_type_arguments.to_vec(),
             inputs,
             members: member_arena,
         })
@@ -321,6 +344,22 @@ impl MathematicalInputs {
         body: terminal_psi::MathematicalPredicateBody,
     ) {
         self.type_arguments.push((symbol, body));
+    }
+
+    pub(in crate::read) fn bind_scalar_type(&mut self, symbol: SymbolHandle, scalar: ScalarType) {
+        self.scalar_type_arguments.push((symbol, scalar));
+    }
+
+    pub(in crate::read) fn scalar_type_arguments(&self) -> &[(SymbolHandle, ScalarType)] {
+        &self.scalar_type_arguments
+    }
+
+    pub(in crate::read) fn scalar_type_of_reference(
+        &self,
+        typed: &TypedTrees,
+        reference: TypeReferenceHandle,
+    ) -> Option<ScalarType> {
+        bound_scalar_type_of_reference(typed, reference, &self.scalar_type_arguments)
     }
 
     pub(in crate::read) fn type_parameter_ordinals(&self) -> Vec<u32> {
@@ -336,6 +375,7 @@ impl MathematicalInputs {
     pub(in crate::read) fn empty() -> Self {
         Self {
             type_arguments: Vec::new(),
+            scalar_type_arguments: Vec::new(),
             inputs: Inputs::default(),
             members: Arena::new(),
         }
@@ -349,6 +389,7 @@ impl MathematicalInputs {
     ) -> LogicalScope<'a> {
         LogicalScope {
             type_arguments: &self.type_arguments,
+            scalar_type_arguments: &self.scalar_type_arguments,
             inputs: &self.inputs,
             members: &self.members,
             subject: None,
@@ -406,6 +447,7 @@ impl MathematicalInputs {
 #[derive(Clone, Copy)]
 pub(in crate::read) struct LogicalScope<'a> {
     type_arguments: &'a [(SymbolHandle, terminal_psi::MathematicalPredicateBody)],
+    scalar_type_arguments: &'a [(SymbolHandle, ScalarType)],
     inputs: &'a Inputs,
     members: &'a Arena<SymbolHandle>,
     subject: Option<(SymbolHandle, &'a SymbolPath)>,
@@ -451,6 +493,49 @@ impl<'a> LogicalScope<'a> {
             .iter()
             .find(|(formal, _)| *formal == symbol)
             .map(|(_, body)| body)
+    }
+
+    pub(in crate::read) fn scalar_type_argument(self, symbol: SymbolHandle) -> Option<ScalarType> {
+        self.scalar_type_arguments
+            .iter()
+            .find(|(formal, _)| *formal == symbol)
+            .map(|(_, scalar)| *scalar)
+    }
+
+    pub(in crate::read) fn symbol_input(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Checked<Option<(ValueId, ScalarType)>> {
+        let root = self.subject_root(symbol);
+        let prefix = span(
+            |span| self.members.span(span),
+            root.members,
+            self.machine,
+            "logical source subject members",
+        )?;
+        let Ok(found) = self.inputs.lookup.binary_search_by(|position| {
+            let stored = self.inputs.leaves[*position].path;
+            symbol_order(stored.root, root.root).then_with(|| {
+                symbol_members(self.members, stored)
+                    .iter()
+                    .map(|s| (s.arena_index(), s.generation()))
+                    .cmp(prefix.iter().map(|s| (s.arena_index(), s.generation())))
+            })
+        }) else {
+            return Ok(None);
+        };
+        let position = self.inputs.lookup[found];
+        let leaf = &self.inputs.leaves[position];
+        if leaf.reference.is_some() {
+            return Ok(None);
+        }
+        let value = ValueId::new(position as u64 + 1).ok_or_else(|| {
+            refuse_at(
+                self.machine,
+                Unserved::Contract("logical value identity overflow"),
+            )
+        })?;
+        Ok(Some((value, leaf.scalar)))
     }
 
     pub(in crate::read) fn normal_return(self) -> Self {
@@ -734,6 +819,62 @@ impl<'a> LogicalScope<'a> {
     }
 }
 
+fn bound_scalar_type_of_reference(
+    typed: &TypedTrees,
+    reference: TypeReferenceHandle,
+    scalar_type_arguments: &[(SymbolHandle, ScalarType)],
+) -> Option<ScalarType> {
+    if scalar_type_arguments.is_empty()
+        || !typed
+            .type_reference_table
+            .contains_type_reference(reference)
+    {
+        return None;
+    }
+    let TypeReferenceNode::Named { symbol, .. } =
+        typed.type_reference_table.type_reference(reference)
+    else {
+        return None;
+    };
+    scalar_type_arguments
+        .iter()
+        .find(|(formal, _)| *formal == *symbol)
+        .map(|(_, scalar)| *scalar)
+}
+
+fn scalar_type_in_bindings(
+    typed: &TypedTrees,
+    machine: MachineId,
+    reference: TypeReferenceHandle,
+    address: MathematicalAddressContext<'_>,
+    scalar_type_arguments: &[(SymbolHandle, ScalarType)],
+) -> Checked<ScalarType> {
+    if let Some(scalar) = bound_scalar_type_of_reference(typed, reference, scalar_type_arguments) {
+        return Ok(scalar);
+    }
+    scalar_type(typed, machine, reference, address)
+}
+
+pub(in crate::read) fn scalar_type_from_symbol(
+    typed: &TypedTrees,
+    machine: MachineId,
+    symbol: SymbolHandle,
+    address: MathematicalAddressContext<'_>,
+) -> Checked<Option<ScalarType>> {
+    if !typed.symbols.symbols().nodes().is_valid(symbol) {
+        return Ok(None);
+    }
+    let Some(atom) = typed.symbols.builtin_type_atom(symbol) else {
+        return Ok(None);
+    };
+    if atom == symbols::BuiltinTypeAtom::Address {
+        return Ok(Some(ScalarType::Integer(
+            address.carrier(machine)?.as_checking(),
+        )));
+    }
+    crate::read::types::atom_type(atom, machine).map(Some)
+}
+
 pub(in crate::read) fn scalar_type(
     typed: &TypedTrees,
     machine: MachineId,
@@ -763,14 +904,8 @@ pub(in crate::read) fn scalar_type(
             "mathematical input carrier has no exact declaration",
         ));
     }
-    let atom = typed
-        .symbols
-        .builtin_type_atom(*symbol)
-        .ok_or_else(|| refuse_at(machine, Unserved::Type("non-builtin mathematical formal")))?;
-    if atom == symbols::BuiltinTypeAtom::Address {
-        return Ok(ScalarType::Integer(address.carrier(machine)?.as_checking()));
-    }
-    crate::read::types::atom_type(atom, machine)
+    scalar_type_from_symbol(typed, machine, *symbol, address)?
+        .ok_or_else(|| refuse_at(machine, Unserved::Type("non-builtin mathematical formal")))
 }
 
 impl Inputs {
@@ -1474,6 +1609,7 @@ pub(crate) fn projected_arrival(
     let required_contracts: Vec<_> = typed.state_signature_contracts(required).iter().collect();
     let (entry_signature, mut entry_names) = LogicalScope {
         type_arguments: &[],
+        scalar_type_arguments: &[],
         inputs: &required_inputs,
         members: &member_arena,
         subject: None,
@@ -1486,6 +1622,7 @@ pub(crate) fn projected_arrival(
     .signature(&mut program, required.symbol, &required_contracts)?;
     let (callee_signature, mut callee_names) = LogicalScope {
         type_arguments: &[],
+        scalar_type_arguments: &[],
         inputs: &supplied_inputs,
         members: &member_arena,
         subject: None,
