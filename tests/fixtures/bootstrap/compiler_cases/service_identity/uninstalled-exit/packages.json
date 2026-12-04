@@ -1,0 +1,4 @@
+[
+  {"name": "app", "files": ["main.omg"]},
+  {"name": "omega_language_core", "root": "source/library/core", "role": 1, "files": ["process_exit.omg", "never.omg"]}
+]

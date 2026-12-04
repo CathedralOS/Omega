@@ -1,0 +1,4 @@
+use {dep}/read.omg;
+boundary trait StandardOutput {}
+machine relay()->u8 {|read|::read_value()}
+machine main()->u8 reaches StandardOutput + StandardOutput {relay()}

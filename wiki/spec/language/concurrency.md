@@ -135,9 +135,23 @@ keeps the baseline unless its complete composition is proved.
 `Atomic::fence` takes a dedicated `FenceOrdering` of
 `Receive | Publish | ReceivePublish`. It emits a normalized language event even
 when a target needs no machine instruction. A fence alone publishes no memory;
-synchronization still needs a matching atomic observation. A publication fence
-followed by a no-ordering store synchronizes with a no-ordering load followed by
-a receive fence only when that load reads from that store.
+synchronization still needs a matching atomic observation.
+
+A publication—a `Publish`, `ReceivePublish`, or `GlobalOrder` store or
+read-modify-write, or a `Publish` / `ReceivePublish` fence followed by a
+`NoOrdering` store—heads a **publication sequence** on that atomic location. The
+sequence consists of that heading write followed by any maximal contiguous chain
+of successful atomic read-modify-write operations (`fetch_*`, `swap`,
+`compare_exchange`, or `try_exchange`, of any ordering including `NoOrdering`)
+on the same location, where each read-modify-write reads from the immediately
+preceding write in the sequence. A `Receive`, `ReceivePublish`, or
+`GlobalOrder` load or read-modify-write—or a `NoOrdering` load followed by a
+`Receive` / `ReceivePublish` fence—that reads from any write in that publication
+sequence `synchronizes_with` the heading publication (or publication fence),
+establishing `happens_before` for all operations sequenced before it. A separate
+plain `NoOrdering` store by any participant does not extend the publication
+sequence and breaks it: a `Receive` reading from that store does not synchronize
+with the earlier publication.
 
 The memory model keeps the relation names `sequenced_before`, `reads_from`,
 `modification_order`, `synchronizes_with`, `happens_before`, and

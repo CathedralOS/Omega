@@ -7,23 +7,17 @@ use {omega}/language/core/process_authority.omg as process;
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/time_authority.omg as time;
 
-// Stateless Win64 user32 adapters. CreateWindowExA receives the caller's
-// NUL-terminated class/title and ordinary geometry; optional owner, menu,
-// instance and creation-data pointers are NULL for these standalone windows.
-// The source caller retains the native HWND and the aligned MSG allocation.
-// Client sizing uses the same native frame metrics as CreateWindowExA.
-// Drawing lends live bitmap storage synchronously; its caller releases the HDC
-// on the acquiring thread before destroying its window.
+// Stateless Win64 `user32`/`gdi32` adapters. `CreateWindowExA` takes the
+// caller's NUL-terminated class name, title, and window geometry; owner, menu,
+// instance, and creation-data pointers are NULL for standalone windows. The
+// caller owns the returned `HWND` and `MSG` buffer, and must release any
+// acquired `HDC` on the same thread before destroying the window.
 
-// The leaf requirements below carry no source realization: each one is a
-// package-owned boundary row whose DLL locator lives in `system/build.omg`
-// (`Build::bind_native::<WindowsGuiIo::...>` / `Build::bind_native::<WindowsGuiHost::...>`).
-// Providers invoke the trait members directly and publish that synchronous
-// edge through `invokes`, which the portable `WindowsGuiHost` requirements
-// echo in their own ceilings.
+// Native Win32 GUI calls bound in `system/build.omg`
+// (`Build::bind_native::<WindowsGuiIo::...>`).
 boundary trait WindowsGuiIo {
-    // CreateWindowExA reads each name up to its NUL, so each is lent as a
-    // terminated fixed copy whose whole extent the callee may read.
+    // `CreateWindowExA` reads up to the first NUL; copy names into fixed
+    // 4096-byte NUL-terminated buffers so it cannot read past the buffer.
     machine create_window(extended_style: u32, class_name: @[u8; 4096], title: @[u8; 4096], style: u32, x: i32, y: i32, width: i32, height: i32, parent: u64, menu: u64, instance: u64, creation_data: u64) -> u64
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +

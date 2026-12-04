@@ -16,7 +16,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
-- **ATOMIC-PUBLICATION-SEQUENCES.** Specify when a reader can rely on a publication through an intervening atomic operation. A producer writes a payload and stores 1 to a flag with `Publish`. A second participant changes 1 to 2 with a `NoOrdering` read-modify-write. A third loads 2 with `Receive`. Record the [pending owner ruling](OWNER_QUESTIONS.md#atomic-publication-sequences) for that execution and for the variant where the second participant uses a `NoOrdering` atomic store of 2. Check the allowed outcomes against the x86-64 and AArch64 implementations. [Atomic ordering rules](wiki/spec/language/concurrency.md#fences-and-participants) · [Compiler coverage](source-rust/subsystems/compiler/foundation/language-core/atomic_operations.md)
+- **ATOMIC-PUBLICATION-SEQUENCES.** Check the ratified publication-sequence rule (consecutive successful RMWs of any ordering continue a `Publish` release sequence; a separate plain `NoOrdering` store breaks it) against the x86-64 and AArch64 atomic encoders and the protocol/event checker. [Atomic ordering rules](wiki/spec/language/concurrency.md#fences-and-participants) · [Compiler coverage](source-rust/subsystems/compiler/foundation/language-core/atomic_operations.md)
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
@@ -41,9 +41,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Make the lowered-form checker reject root-forming content casts with a verdict (`fresh content needs an authorized introduction`) instead of an internal checker defect.
   - Update the five facts families (`address_count_partition`, `borrowed_content_partition`, `content_interval_adjacency`, `content_reunion`, `finite_family_owned_field`) to obtain their content root from an admitted provider or installed entry parameter rather than casting a bare local record.
 
-- **PROPOSITION-SURFACE-RETIREMENT.** Enforce the ratified retirement of formula-less and `evidence`-carrying `proposition` declarations in [mathematical bindings](wiki/spec/proofs/mathematical_bindings.md#scope).
-  - Reject formula-less `proposition` declarations and `proposition ... evidence ...` declarations with named evidence outputs in the parser, and keep assembly effects (`port_written`, etc.) as compiler-known `core` declarations with no authored `proposition` syntax for other packages.
-  - Rewrite `named_proposition_roster`, `plural_named_witnesses`, `proposition_surface`, `assembly_proposition_labels`, and `outcome_structural_evidence` onto `let` formulas, ordinary constrained records/domains, and generic theorem parameters.
+- **GENERIC-LET-CONTRACTS.** Read a parameterized `let` predicate with type or const parameters inside a contract ([mathematical bindings](wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)).
+  - Stage 05 refuses `requires terminal_relation_alias::<i32, 7>(7i32)` over `let terminal_relation_alias<T, const Limit: u32>(value: T)` ("non-builtin mathematical formal" for `T`, and "a static scalar requires its canonical closed value" when the alias forwards `Limit`). The `proposition_surface` probe uses value parameters until this works.
 
 - **BUILD-SERVICE-PRODUCT-OPERAND.** Implement the ratified [product-reference selection](wiki/spec/build/scoped_execution.md#selecting-product-declarations-without-executing-them) and [dependency reach](wiki/spec/packages/staged_inputs.md#dependency-reach) rule giving `Build::service` a designated product operand.
   - Carry `Build::service::<S>(builder)` unresolved until product dependencies are admitted (alongside `select_representation`, `exclude_service`, and `audit_service`) in `language-core` and Build evaluation so one Build can register a dependency and list that dependency's own boundary service in `max_reach`.
@@ -101,20 +100,20 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-ACCEPTED-INVALID.** 15 failing samples. A session claimed this sector (soundness (accepted-invalid)) on 2026-12-04. The compiler accepts intended-invalid programs (the gate reports "expected rejection exit 1, got Some(0)"). Take this first: each one is a program the compiler should refuse.
   - 15 samples: "expected rejection exit N, got Some(N)". Families: `foreign_reference_result` 9, `matched_field_windows` 4, `inline_member_helper` 1, `target_layout_derived_constant` 1.
 
-- **SAMPLE-SECTOR-SINGLE-FAMILY-A.** 262 failing samples. A session claimed this sector (single-family rows 19-32) on 2026-12-04.
+- **SAMPLE-SECTOR-SINGLE-FAMILY-A.** 170 failing samples. A session claimed this sector (single-family rows 19-32) on 2026-12-04.
   - 19 samples: "not supported yet: contract clause application needs an unconditional pure and total operation". Families: `static_evidence_premise` 18, `denotational_self_requirement` 1.
-  - 19 samples: "not supported yet: contract result binding". Families: `outcome_structural_evidence` 19.
-  - 19 samples: "not supported yet: declaration a checked specialization has no prepared template contract". Families: `may_write_codec` 19.
   - 19 samples: "not supported yet: declaration holding a call whose name resolves to no declaration". Families: `core_float_representation` 17, `w100` 2.
-  - 19 samples: "not supported yet: machine a boundary conformer is callable only through its provider slot; declaration … (Handle { arena_index: N, generation: N }); ". Families: `target_recursive_bound` 18, `selected_provider_ranges` 1.
-  - 19 samples: "not supported yet: machine a default requirement has no structural carrier". Families: `view_extent_after_write` 19.
+  - `core_float_representation` (main 5cdd2ec4): `|float|::to_bits(|float|::quiet::<f32>(presented))` leaves both overload families unselected, because the inner call is chosen before its operand type is known. A stage 03 change that selects the inner call from the outer family's agreed parameter type fixes that, but the first attempt also broke `let x: u32 = 5;` ("`read` has no body"), so it did not land. After that, each program stops at "called value machine in a clause is not one expression": a contract that calls `to_bits` needs a clause term for a float's bits (`to_bits` is a library view read, recasts.md), which no `ScalarTerm` expresses yet.
+  - 1 sample: "not supported yet: machine a boundary conformer is callable only through its provider slot; declaration … (Handle { arena_index: N, generation: N }); ". Families: `selected_provider_ranges` 1.
   - 19 samples: "not supported yet: machine declared requirement with external supply or an alias". Families: `open_index_distributivity` 18, `ring_law_trait` 1.
   - 19 samples: "not supported yet: preparing logical claim transport: owned claim transport requires an exact inline path". Families: `recoverable_replacement_window` 19.
   - 19 samples: "not supported yet: record operation argument lost its applied schema". Families: `implementation_region_forwarding` 19.
   - 19 samples: "not supported yet: the checker could not judge this program (reference formation changes its captured referent type". Families: `reference_recast_backing_footprint` 18, `fixed_layout_storage` 1.
   - 18 samples: "… does not satisfy the callback binder of …: its static parameters do not match the binder's". Families: `named_const_callable_family` 18.
+  - `named_const_callable_family`: the family passes generic `measure<'borrow, const Length: u64>` where `apply` expects the non-generic `CountedCallback<Count>`. `binder_shape` (stage 04 `callable_binder.rs`) requires equal static parameter lists. generics.md does not say whether a generic callback is instantiated by inference against a non-generic binder ("Consumers prove each demanded application fits the declared family rather than inferring an interface from current uses"), so it waits on [owner question 4](OWNER_QUESTIONS.md#open-questions).
   - 18 samples: "applied requirement namespace needs an implementation operand". Families: `representation_agreement` 18.
-  - 18 samples: "call may block and requires a … or … acknowledgement". Families: `sealed_requirement_member` 17, `captured_map_result` 1.
+  - `representation_agreement`: at least three separate gaps (main 5cdd2ec4). `use_agreement`/`require_round_trip` forward binders typed by the alias trait `ValueConversion = TryFrom { machine * reaches none; }` and hit this refusal; binding the concrete `WriteFirst` to a `ValueConversion` binder also fails ("a static record operand has another declared schema"). With those machines removed, the program stops at "named operation call has contradictory selection custody", and then at "Identity operand has no term at its written carrier" in `pair_rebuilt`.
+  - 1 sample: "call may block and requires a … or … acknowledgement". Families: `captured_map_result` 1.
   - 18 samples: "not supported yet: a byte result has no admitted predicate source". Families: `saved_byte_predicate` 18.
 
 - **SAMPLE-SECTOR-SINGLE-FAMILY-B.** 225 failing samples. A session claimed this sector (single-family rows 33-45) on 2026-12-04.
@@ -201,9 +200,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
-  - 3 samples: "not supported yet: declaration proposition". Families: `named_proposition_roster` 1, `plural_named_witnesses` 1, `proposition_surface` 1.
 
-- **SAMPLE-SECTOR-UNCLAIMED.** 718 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
+- **SAMPLE-SECTOR-UNCLAIMED.** 709 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
   - 18 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.
   - 21 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site". Families: `build_target_provider` 9, `disk_collision_lab` 5, `returned_write_destination` 4, `mold_front_vent_analysis` 2, `inferred_record_equation_call` 1.
   - 20 samples: "root grant subject … must name one visible provider or admitted machine declaration". Families: `progress_selector` 9, `selected_value_application` 8, `write_only_reference_store` 1, `sealed_requirement_member` 1, `selected_crash_formal` 1.
@@ -215,7 +213,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 13 samples: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `match_projected_product_custody` 9, `borrowed_case_result` 3, `nested_machine_invocation` 1.
   - 12 samples: "not supported yet: call a writable provider borrow needs its exact payload region". Families: `foreign_reference_result` 9, `computed_record_window` 2, `matched_field_windows` 1.
   - 12 samples: "not supported yet: call argument that names storage another argument lends". Families: `descriptor_replacement_order` 9, `float_first_case_zero` 1, `stage_vector_match` 1, `layered_particle_settling` 1.
-  - 9 samples: "<path> … is not a type property: Omega has no data property or generic bound for suspension, CPU affinity, host-thread affinity or address stability". Families: `suspension_transported_loan` 9.
   - 11 samples: "the evaluated call operand is not a runtime callable". Families: `phase_change_calorimetry` 2, `conservative_advection` 1, `d_optimal_calibration_design` 1, `laboratory_protocol` 1, `metabolic_flux_analysis` 1, `microphone_delay_beamforming` 1, and 4 more.
   - 10 samples: "… has no field … for this pattern to name". Families: `foreign_nested_record_backing` 9, `foreign_retained_shared_borrow` 1.
   - 10 samples: "boundary requirement … has no provider on target …: the Build selects none and the target package declares no default". Families: `foreign_indirect_float_record_result` 10.

@@ -97,7 +97,7 @@ machine append_ls_tree_rec(
     append_byte_512(dst, p7, 0)
 }
 
-// --- G1: Portable `network.omg` ZII shapes, endpoints & linear handle custody ---
+// --- G1: Portable `network.omg` ZII shapes, endpoints & linear handle ownership ---
 
 machine test_g1_network_zii_shapes() -> bool terminates? {
     let z_flow: |net|::FlowOutcome;
@@ -265,7 +265,7 @@ machine test_g4_program_launch_delegation_remap() -> bool terminates? {
         && neg_unheld && neg_escalate && neg_zero && neg_dup
 }
 
-// --- G5: Live Git acquisition pre-launch fail-closed validation ---
+// --- G5: Live Git fetch pre-launch validation ---
 
 machine test_g5_git_prelaunch_validation() -> bool terminates? {
     let mutable req: |fgit|::GitAcquireRequest;
@@ -342,7 +342,7 @@ machine test_g5_git_prelaunch_validation() -> bool terminates? {
         && neg_bat && neg_ctrl && neg_up && neg_sh && neg_ds
 }
 
-// --- G6: Canonical hardened `-c` flag array builder ---
+// --- G6: Hardened `-c` flag array builder ---
 
 machine test_g6_git_hardened_args() -> bool terminates? {
     let mutable args: |fgit|::HardenedGitArgs;
@@ -475,7 +475,7 @@ machine test_g7_git_ls_tree_parser_and_member_isolation() -> bool terminates? {
     pos_clean && pos_mem && neg_whole && neg_sub && neg_esc && neg_ceil && neg_miss
 }
 
-// --- G8: Canonical SHA-256 `"omega-source-content-v1"` content capture ---
+// --- G8: Deterministic SHA-256 `"omega-source-content-v1"` content capture ---
 
 machine test_g8_git_canonical_content_hash() -> bool terminates? {
     let p1: [u8; 9]  = "build.omg";

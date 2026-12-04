@@ -1,0 +1,4 @@
+machine wait_ready() blocks {}
+machine main() -> u8 {
+    transition true { true -> { wait_ready(); 42 }, _ -> 7 }
+}

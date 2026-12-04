@@ -7,12 +7,13 @@ use windows_filesystem_host.omg as win_fs;
 use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric_conversion.omg as numeric;
 
-// A same-access duplicate pins one file object across the three metadata
-// queries. Reopening by path could mix different objects after a rename; using
-// the original number could mix objects after concurrent close/reuse. Pinning
-// does not freeze concurrent writes to that object or grant new access rights.
-// Capture each query error before releasing the pin. Cleanup cannot replace
-// that primary failure, but a failed close cannot become a successful query.
+// Duplicate the handle with the same access rights to pin one open file object
+// across the three metadata queries. Reopening by path could hit a different
+// file after a rename, and reusing the raw handle number could hit a reused
+// handle after a concurrent close. Pinning does not block concurrent writes or
+// widen access rights. Capture any query error before closing the duplicate;
+// a close error never overrides a query failure, and a failed close never
+// turns into a successful query.
 
 machine windows_metadata_error() -> |win_fs|::WindowsMetadataResult {
     let code: u32 = |control|::windows_filesystem_native_last_error();
@@ -83,9 +84,9 @@ machine windows_metadata_completion(outcome: |win_fs|::WindowsMetadataResult, re
     }
 }
 
-// GetFileInformationByHandleEx explicitly excludes pipes. Identity/liveness
-// alone does not establish this premise. Clear the native error before the
-// type query so a valid FILE_TYPE_UNKNOWN cannot inherit an unrelated error.
+// `GetFileInformationByHandleEx` rejects pipes. Clear `GetLastError` before
+// calling `GetFileType` so a `FILE_TYPE_UNKNOWN` result cannot pick up an
+// unrelated prior error.
 // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfiletype
 machine windows_classify_metadata_disk_file(handle: u64) -> i64 in |metadata_io|::WindowsDiskFileOrAbsent
 reaches |authority|::FilesystemMetadataQuery blocks? {
@@ -93,8 +94,7 @@ reaches |authority|::FilesystemMetadataQuery blocks? {
     classified as + |metadata_io|::WindowsDiskFileOrAbsent
 }
 
-// Keep the raw predicate obligation independent of the qualification the
-// authorized result boundary introduces. No internal state assumes issuance.
+// Return `handle` if `GetFileType` reports `FILE_TYPE_DISK`, or `0` otherwise.
 machine windows_metadata_disk_file(handle: u64) -> i64
 ensures result != -1
 reaches |authority|::FilesystemMetadataQuery blocks? {

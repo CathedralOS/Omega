@@ -46,21 +46,20 @@ keeps a saved field view usable after a possible suspension, including selected
 sources, source-slot replacement and later argument writes. Its controls retain
 the complete original call input and every possible supplier.
 
-Twins change only the backing's declaration to
-`carry(suspension: forbidden, ...)`. No twin reads the backing after the call;
-it is live only because the transported descriptor retains it, so its
-suspension floor applies and each twin rejects naming the backing. A join that
-stopped retaining the transported descriptor's backing would accept the twins.
-They do not distinguish the supplier walk from the transfer's own backing
-join, which name the same storage here.
+After `Scheduler::park()` returns, each negative writes to the backing before
+the record's last read. The record still holds a shared loan, so the checker
+rejects the write at its source. The parameter twin receives a mutable loan
+and places a shared reference in the record. The match twin writes to one
+possible supplier, and the constant-index twin writes to the borrowed element.
+[Loans across suspension](../../../../../wiki/spec/resources/suspension.md#borrows-across-suspension)
 
 Runtime falsifiers: `read` returns 0 unless both canaries survive beside the
 descriptor, and `main` traps unless the read observes 73. The match join runs
 both arms (73 and 11). The target-body place selects `X86Transport` or
 `ArmTransport` through Build; each checks its own tag.
 
-Run each positive with `mbx xtask sample-gate --filter samples/cli/facts/suspension_transported_loan/<place>` and each twin with
-`omega --check <place>/invalid/main.omg`.
+Run each positive with `mbx xtask sample-gate --filter samples/cli/facts/extended/suspension_transported_loan/<place>` and each twin with
+`omega --check invalid_<place>/main.omg`.
 
 ## Requirements
 
@@ -71,7 +70,7 @@ Run each positive with `mbx xtask sample-gate --filter samples/cli/facts/suspens
   loan occurrence. The match join runs each arm with its own backing.
 - Composition: calls (`pass`, nested and other machines, the selected body)
   keep the supplier's loan; the consuming read uses the transported descriptor.
-- Soundness: the backing's carry floor still applies through the transport.
+- Soundness: the backing remains borrowed through suspension until the record's final use.
 - Terminal Psi and native: every positive runs with the native/Psi comparison and
   both engines exit 0.
 

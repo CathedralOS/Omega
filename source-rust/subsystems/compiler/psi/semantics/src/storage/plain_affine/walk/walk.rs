@@ -1,13 +1,11 @@
 use super::*;
 
-/// One ownership walk's plan, and whether the same walk without claims
-/// would have stopped before reaching the blocks.
+/// Result of one ownership walk, plus whether a walk without claims stopped early.
 pub(super) struct Walked {
     pub(super) plan: Plan,
-    /// The machine has no body, or tracks no root and moves no field: a walk
-    /// without claims answers only its copyable owned roots. A walk with
-    /// claims still walks every block for the claim rows, and may record
-    /// more in the plan's other fields than the walk without claims returns.
+    /// True when the machine has no body, or tracks no root and moves no field: a walk
+    /// without claims returns only copyable owned roots, whereas a walk with claims
+    /// still traverses every block for claim rows.
     pub(super) stops_without_claims: bool,
 }
 
@@ -33,8 +31,7 @@ pub(super) fn walk(
             })
     };
     use terminal_psi::TerminalMachineResult;
-    // A requirement has no activation to walk, but its signature still owns
-    // exact claim rows. Prepare or verify those without inventing a body.
+    // Requirements have no body to walk, but still need their signature claim rows checked.
     if machine.blocks.is_empty() {
         let claims = claim_mode
             .map(|mode| {
@@ -55,8 +52,7 @@ pub(super) fn walk(
         None => validate_type_permissions(types)?,
     }
     let mut contracts = vec![None; machine.structural_places.len()];
-    // Read static whole-origin restrictions once with the custody declarations.
-    // Actual loan authority and the current value remain separate judgments.
+    // Read static whole-origin flags once with declarations; loan access stays separate.
     let mut whole_restoration = vec![true; machine.structural_places.len()];
     let mut qualified = vec![Decomposition::Plain; machine.structural_places.len()];
     let mut protect = |place: PlaceId, path: Option<Vec<Segment>>| -> Result<(), Error> {
@@ -95,12 +91,9 @@ pub(super) fn walk(
         }
         Ok(())
     };
-    // A block parameter may carry a fresh permission carrier on, keeping
-    // the custody its producer gave it: a shared reference is affine while
-    // it owns its loan although its type permits copies
-    // (`required_result_multiplicity`). Every arrival must then supply such
-    // a carrier whole (`validate_carried_permissions`), so the marking is never an
-    // arbitrary one.
+    // Block parameters can keep a producer's stricter multiplicity (e.g. an affine shared
+    // reference while it owns its loan); every arrival must pass it whole
+    // (`validate_carried_permissions`).
     let mut carried = Vec::new();
     for parameter in machine
         .structural_parameters
@@ -156,11 +149,9 @@ pub(super) fn walk(
             required,
         )?;
     }
-    // Copyable storage joins the region walk when a disposition affects it.
-    // Borrowed names without a release keep their existing arrival semantics.
+    // Include copyable storage in the region walk when explicitly released.
     let mut descriptor_releases = IdSet::new();
-    // An explicit retirement of a copyable home needs the same per-edge
-    // frontier as a release: the home may exist on only one branch.
+    // Track explicit retirements per edge since a copyable home may exist on only one branch.
     let mut explicit_retirements = IdSet::new();
     for block in &machine.blocks {
         for (edge, actions) in block.terminator.cleanup_rosters() {
@@ -220,10 +211,8 @@ pub(super) fn walk(
             }
             let required_result = required_result_multiplicity(operation);
             if required_result.is_some() {
-                // An operation-owned permission is distinct from the type's
-                // later copy permission. Bind that custody to its actual
-                // producer and reference declaration, never an arbitrary
-                // affine marking on otherwise copyable storage.
+                // Operation-owned permissions require an exact reference producer and
+                // declaration, never an arbitrary affine mark on copyable storage.
                 let place = machine.structural_places.get(index(result.place.get())?);
                 let declaration = types.get(index(result.structural_type.get())?);
                 if !place.is_some_and(|place| matches!(place.kind,
@@ -305,9 +294,8 @@ pub(super) fn walk(
             .map(|(ty, multiplicity, access, _)| (ty, multiplicity, access))
     })
     .map_err(Error::malformed)?;
-    // An empty-domain observation needs an actual initialized value even
-    // when it has no scalar leaves. Follow its producers and copies through
-    // the same region transfer, without converting copies into affine moves.
+    // Track copyable storage for empty-domain reads, partial init, and placed transfers
+    // without turning copies into affine moves.
     let placed_transfers = module.is_some_and(|module| {
         machine
             .operations()
@@ -364,8 +352,7 @@ pub(super) fn walk(
                     .ok_or(Error::malformed(
                         "block parameter place has no exact destination header",
                     ))?;
-                // A block binding changes the name of the incoming storage,
-                // not its owner. Borrowed referents stay outside cleanup.
+                // Block parameters rename incoming storage without changing ownership.
                 exclusive = parameter.access == StructuralAccess::MutableBorrow;
                 (
                     parameter.structural_type,
@@ -413,8 +400,7 @@ pub(super) fn walk(
             contracts[roots.len()] =
                 Some((ty, declared_multiplicity(declaration, access), access, None));
         }
-        // Fresh permission ownership also owes a disposition; copyability
-        // only permits later copies, not forgetting this producing root.
+        // Fresh permission roots still require disposal even when the type allows later copies.
         let tracked = !declaration.is_copyable()
             || declaration.nominal_cleanup.is_some()
             || terminal_psi::structural_type_contains_reference_by(
@@ -435,8 +421,7 @@ pub(super) fn walk(
         }
         let (_, multiplicity, _, _) = contracts[roots.len()]
             .ok_or(Error::malformed("tracked storage has no custody contract"))?;
-        // A shared descriptor may be copied, but releasing one copy
-        // still vacates its own storage region.
+        // Releasing a shared descriptor still vacates its own storage region.
         let descriptor_region = owned && descriptor_releases.contains(place.id);
         let retirement_region =
             copyable_owned_roots.contains(place.id) && explicit_retirements.contains(place.id);
@@ -456,9 +441,7 @@ pub(super) fn walk(
             exclusive,
         }));
     }
-    // Prepare disposition facts for the actual affine type family once,
-    // before transfer replay. Consumers read the completed dense rows; they
-    // neither rediscover child cleanup nor maintain a second query history.
+    // Precompute cleanup flags for affine types once before walking blocks.
     let mut dispositions = vec![None; types.len()];
     let mut active_dispositions = vec![false; types.len()];
     for root in roots.iter().flatten().filter(|root| root.affine) {
@@ -470,8 +453,7 @@ pub(super) fn walk(
             &mut active_dispositions,
         )?;
     }
-    // Access is independent of whether the referent has affine contents.
-    // Check every successor telescope before the copyable-storage fast path.
+    // Validate every successor edge's access and types before the copyable-storage fast path.
     for block in &machine.blocks {
         let successors = block.terminator.successor_edges();
         let arguments = block.terminator.successor_block_arguments();
@@ -501,7 +483,7 @@ pub(super) fn walk(
             .map_err(|error| error.at(Site::Edge(edge)))?;
         }
     }
-    // Copy permission does not erase an explicitly destructive window.
+    // Copyable types still enter the walk when destructive field moves exist.
     let stops_without_claims = roots.iter().all(Option::is_none) && !has_borrowed_windows;
     if stops_without_claims && claim_mode.is_none() {
         return Ok(Walked {
@@ -575,9 +557,7 @@ pub(super) fn walk(
                     if path.contains(&StructuralPathSegment::Referent)
             )
         });
-    // The active case determines which payload needs cleanup, even when
-    // the type contains no references. Ordinary type-wide cleanup needs no
-    // additional flow. Captured homes and reference backing remain separate.
+    // Active sum cases govern payload cleanup without references; type-wide cleanup skips flow.
     let decomposes = machine.operations().any(|operation| {
         matches!(
             operation.kind,
@@ -619,8 +599,7 @@ pub(super) fn walk(
         let walks = walks.ok_or(Error::unsupported(
             "conditional storage analysis requires its exact module",
         ))?;
-        // A reference can borrow an element through a slice. Its residence
-        // follows both the slice's backing and the resulting reference.
+        // Element references through slices track both slice backing and reference residence.
         let graph = match walks.graph() {
             Ok(graph) => graph,
             Err(failure) => {
@@ -738,18 +717,12 @@ pub(super) fn walk(
             module.ok_or(Error::malformed("a reference window has no module"))?,
         )?;
     }
-    // Each block is entered with the frontier every arrival agrees on
-    // (ownership.md, "Paths and control flow": predecessor paths must agree
-    // on the live ownership frontier). A value one path transferred whole
-    // and another still owns is not owned at the join: the path that still
-    // owns it disposes of it on its edge, and a later use is a use after
-    // the value was transferred. The entering frontiers only shrink, so the
-    // walk reaches a fixpoint; loops are re-walked until their head agrees
-    // with its back edges. Nothing the walk reports is kept until then.
+    // Compute each block's entry frontier by intersecting all arrivals (`ownership.md`):
+    // values moved on one path are disposed on the other edge, and loops iterate to a
+    // fixpoint because frontiers only shrink. Diagnostics wait until the final pass.
     let mut entering: Vec<Option<State>> = vec![None; machine.blocks.len()];
     entering[first] = Some(initial);
-    // A straight-line body has one arrival per block. The previous edge
-    // supplies its final frontier directly, including its cleanup actions.
+    // Straight-line bodies have one arrival per block and forward frontiers in one pass.
     let straight_line = machine
         .blocks
         .first()
@@ -878,9 +851,7 @@ pub(super) fn walk(
     })
 }
 
-/// A successor may attenuate an existing permission, never invent one from
-/// the destination's desired header. Custody and referent access are separate:
-/// owning a shared descriptor still grants only its retained shared access.
+/// Checks that a successor edge only narrows (never widens) source access and ownership.
 pub(super) fn validate_successor(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
@@ -959,9 +930,8 @@ pub(super) fn validate_successor(
     Ok(())
 }
 
-/// Forward must-execute intersection over `machine.blocks`: `out[b]` is true
-/// iff every path from `entry` through block `b` executes at least one checked
-/// hardware completion write (`PortWrite` or `ModelSpecificWrite`).
+/// Forward must-execute analysis: `out[b]` is true iff every path from `entry` through `b`
+/// runs at least one hardware completion write (`PortWrite` or `ModelSpecificWrite`).
 fn compute_must_execute_completion_effect(
     machine: &TerminalMachine,
     entry: usize,

@@ -1,35 +1,33 @@
 # Chapter 1: Program Arena & Declaration Indexing
 
-**Purpose:** Define the exact flat data structures in `ProgramArena` and how
-Pass 1 builds them from raw source bytes without keeping whole-program ASTs or
-token streams in memory.
+**Purpose:** Define the flat structs in `ProgramArena` and show how Pass 1
+builds them from raw source bytes without keeping whole-program ASTs or token
+streams in RAM.
 
 **Status:** Draft (part of the [MARK III Architecture Plan](README.md)).
 
 ## What Pass 1 Must Produce
 
-When Pass 1 finishes, `ProgramArena` becomes **100% read-only** for the rest of
-the compilation. Everything Pass 2 (lowering) and Pass 3 (checking) need to
-know about *other* files and *other* declarations is already flat, resolved,
-and laid out in contiguous arrays:
+Once Pass 1 finishes, `ProgramArena` becomes **read-only** for the rest of the
+compile. Everything Pass 2 (lowering) and Pass 3 (checking) need about *other*
+files and declarations sits in flat contiguous arrays:
 
 1. **Every file and its imports** (`File[]`, `Import[]`).
 2. **Every top-level declaration header** (`Decl[]`): `data`, `machine`,
    `trait`, `conformance`, `domain`, `const`, `proposition`.
-3. **Every type referenced by a signature** (`Type[]`), with resolved `DeclId`s
-   and computed `(size, align)` for concrete layouts.
-4. **The raw byte span `(body_start, body_len)` of every machine body** —
-   without parsing or storing a single statement or expression from any body.
+3. **Every type named in a signature** (`Type[]`), with resolved `DeclId`s and
+   computed `(size, align)` for concrete layouts.
+4. **The raw byte span `(body_start, body_len)` of each machine body**, without
+   parsing or storing any statements or expressions.
 
-Because bodies are **skipped by brace-counting** in Pass 1, the memory needed
-for Pass 1 scales with the *number of declarations*, not the *size of all
-function bodies*.
+Because Pass 1 **skips bodies by counting braces**, its memory scales with the
+*number of declarations*, not the *size of all function bodies*.
 
 ## The Relationship Graph (Handles & Contiguous Ranges)
 
 Every arrow below is a `u32` index (`0 = none`) or a `(first: u32, count: u32)`
-contiguous slice into another flat array. There are **no pointers**, **no
-`Vec`s inside structs**, and **no linked lists**.
+slice into another flat array. There are **no pointers**, **no `Vec`s inside
+structs**, and **no linked lists**.
 
 ```mermaid
 flowchart TB
@@ -141,38 +139,35 @@ flowchart LR
 ### Step 1b: The Per-File Header Scan (Why It Never Blows Up)
 For each `file_id` in `1..file_count`:
 1. Lex `src_bytes[file.byte_start .. +file.byte_len]` into `ScratchArena.tokens[]`.
-2. Walk the tokens linearly:
+2. Walk the tokens in one linear scan:
    - `use ...;` → append to `ProgramArena.Import[]`.
    - `data / trait / conformance / domain / const / machine` → append header to
      `ProgramArena.Decl[]`, parameters to `Param[]`, fields/cases to `Member[]`,
      and clause token spans to `ClauseSpan[]`.
-   - When a machine body `{` starts → **do not parse statements**. Advance a
-     simple brace counter `depth` until `depth == 0`, and store
-     `(body_start, body_len)` on the `Decl`.
-3. `ScratchArena.pos = 0` — tokens for this file vanish in 1 instruction.
+   - When a machine body `{` opens, **do not parse statements**. Count braces in
+     `depth` until `depth == 0`, and save `(body_start, body_len)` on the `Decl`.
+3. Reset `ScratchArena.pos = 0` so this file's tokens vanish in one instruction.
 
 ### Step 1c–1e: Resolve, Evaluate Demanded `const`s & Freeze
-- **1c (Imports):** Match each `Import` path against its package's files or
-  dependency packages and write `target_file: FileId`. Missing file = immediate
-  error.
-- **1d (Header Types):** Walk `Decl[1..D]`, resolve each written type in
+- **1c (Imports):** Match each `Import` path to a file in the same package or a
+  dependency package and write `target_file: FileId`. Fail immediately on a
+  missing file.
+- **1d (Header Types):** Walk `Decl[1..D]` and resolve each written type in
   `Param[]`, `Member[]`, and `return_type` into `Type[]`.
-- **1d.5 (Demanded `const` & Build Evaluation — MARK II Stage 04):** If any
+- **1d.5 (Demanded `const` & Build Evaluation — MARK II Stage 04):** When an
   array extent `[T; N]` or `Build` selection depends on a `const` expression or
-  compile-time `machine` call, Pass 1 cannot freeze layouts yet. Instead, it
-  runs Pass 2 (Lower) + Pass 3 (Check) + Psi interpreter on the demanded `const`
-  machines in `ScratchArena`, records their concrete constant values in
-  `ProgramArena.ConstVal[]`, and resets `ScratchArena.pos = 0`.
-- **1e (Layouts):** Now that every concrete array extent is known, compute
-  `size`, `align`, and `Member.byte_offset` for every concrete `data`
-  declaration (detecting illegal infinite-size cycles at the same time), then
-  freeze the declaration & type tables read-only.
+  compile-time `machine` call, Pass 1 runs Pass 2 (Lower), Pass 3 (Check), and
+  the Psi interpreter on that machine inside `ScratchArena`, records the result
+  in `ProgramArena.ConstVal[]`, and resets `ScratchArena.pos = 0`.
+- **1e (Layouts):** With every concrete array extent known, compute `size`,
+  `align`, and `Member.byte_offset` for each concrete `data` declaration,
+  rejecting infinite-size cycles, then freeze the declaration and type tables
+  read-only.
 
 ## Demand Worklist & `MachineSummary[]` (From MARK II Audit)
 
 Per [00_mark2_audit.md](00_mark2_audit.md), two small append-only tables in
-`ProgramArena` handle every cross-machine dependency without keeping bodies in
-RAM:
+`ProgramArena` track cross-machine dependencies without keeping bodies in RAM:
 
 ```text
 WorkItem (16 bytes — flat queue in ProgramArena):
@@ -195,30 +190,28 @@ MachineSummary (64 bytes — 1 cache line per checked machine, written once by P
   _pad:         u64[2]
 ```
 
-This keeps `Decl[]` and `Type[]` frozen while letting Pass 2–3 discover
-demanded generic specializations `(DeclId, TypeArgs[])` and publish compact
-64-byte summaries for callees-first checking.
+This keeps `Decl[]` and `Type[]` frozen while Pass 2 and Pass 3 queue demanded
+generic specializations `(DeclId, TypeArgs[])` and write compact 64-byte
+summaries for callees-first checking.
 
 ## Two Concrete Design Choices to Settle
 
-1. **Nested machines:** In Omega, a `machine` can contain nested `machine`
-   declarations (which never capture runtime locals and are invisible outside
-   their parent).
+1. **Nested machines:** A `machine` can declare nested `machine`s, which never
+   capture runtime locals and stay invisible outside their parent.
    - **Option A (Record during Step 1b brace-skip):** While counting braces in
-     Step 1b, whenever we see a nested `machine` header, record it in `Decl[]`
-     with `parent_decl = enclosing_id` and its own `body_span`. Then Pass 2 is
-     a single flat loop `for decl_id in 1..decl_count` with zero special cases.
-   - **Option B (Discover inside Pass 2):** Step 1b truly ignores everything
-     between `{` and `}`, and Pass 2 parses nested machines when compiling the
-     parent. Keeps Step 1b maximally dumb, at the cost of a small local stack
-     in Pass 2.
-2. **Name lookup (no caching):** When Pass 2 looks up `|alias|::foo` in a
+     Step 1b, record each nested `machine` header in `Decl[]` with
+     `parent_decl = enclosing_id` and its own `body_span`. Pass 2 then becomes
+     one flat loop `for decl_id in 1..decl_count` with no special cases.
+   - **Option B (Discover inside Pass 2):** Step 1b skips everything between
+     `{` and `}`, and Pass 2 parses nested machines while lowering the parent.
+     This keeps Step 1b simpler at the cost of a small local stack in Pass 2.
+2. **Name lookup (no caching):** When Pass 2 resolves `|alias|::foo` in a
    target `File`:
    - **Option A (Direct linear scan of `File.first_decl..+decl_count`):** A
      typical `.omg` file has 5–40 declarations. Scanning `file.decl_count`
-     entries in a contiguous array (comparing `name_len` first, then bytes) is
-     ~100% L1-cache-resident, zero extra memory, zero hash collisions.
-   - **Option B (One flat open-addressed hash table in `ProgramArena`):** Built
-     once at the end of Step 1b (`(file_id, name_hash) -> DeclId`), read-only
-     forever. Only worth it if measurements show lookup is a real limit (per
-     `/perfaware`, Option A is the clean reference first!).
+     contiguous entries (comparing `name_len`, then bytes) stays in L1 cache
+     with no extra memory or hash collisions.
+   - **Option B (One flat open-addressed hash table in `ProgramArena`):** Build
+     `(file_id, name_hash) -> DeclId` once at the end of Step 1b, read-only
+     afterward. Add this only if measurements show lookup limits throughput (per
+     `/perfaware`, start with Option A).

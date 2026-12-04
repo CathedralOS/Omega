@@ -350,7 +350,7 @@ public data CheckState {
     place_case: [CaseValue; 128];
     read_case: [CaseValue; 1024];
 
-    // Engine A+ (M5): per-PlaceId bitmask ownership, linear obligations, restoration windows (1..=127):
+    // Engine A+ (M5): per-PlaceId ownership bitmasks, linear checks, and restoration windows (1..=127):
     place_state: [u8; 128];        // PSTATE_*
     place_init_mask: [u64; 128];   // bit f == 1 iff field f (or bit 0 for scalar) is initialized
     place_linear_mask: [u64; 128]; // bit f == 1 iff field f holds an undischarged [linear] obligation
@@ -439,7 +439,7 @@ public data CheckState {
     assumed_prop_count: u8;        // <= 64
     is_theorem: u8;                // 1 if active machine has FLAG_IS_THEOREM
 
-    // M12 Build unsafe admission & Extent split/merge result carry (not in CfgStates):
+    // M12 Build unsafe permissions and Extent split/merge results (not in CfgStates):
     admitted_unsafe_mask: u64;
     edge_unsafe_ceiling: u64;
     extent_res_val: u64;
@@ -1831,7 +1831,7 @@ machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable NllUses) terminates?
 }
 
 // Expire loans whose last use <= idx (deepest-first cascade, bounded 2-state loop).
-// Returns false (setting CHK_RESTORE_MISSING) if an expiring borrow carrier has an open restoration window.
+// Returns false (CHK_RESTORE_MISSING) if an expiring borrow has an open restoration window.
 machine expire_nll_loans(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     // Run up to 2 passes so a child closing restores a parent that also ended at <= idx.
     let ok1: bool = scan_once(ir, uses, idx, 1, cs);
@@ -1911,7 +1911,7 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
     }
     machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState, pid: u64)
     requires pid < 128 terminates? {
-        // Parameters arrive initialized (carrier-bounded); ZII scalar arrays start zero-initialized; other locals start uninitialized.
+        // Parameters arrive initialized (within type bounds); ZII scalar arrays start zeroed; other locals start uninitialized.
         let p: |fir|::Place = ir.places[pid];
         let is_zii_arr: bool = p.kind == |fir|::PLACE_LOCAL
             && p.type_id == |fir|::TY_ARRAY
@@ -3304,7 +3304,7 @@ machine check_wrap_bin_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState)
     }
 }
 
-// 2-state sweep verifying zero live [linear] obligations and zero open restoration windows at OP_RETURN.
+// Reject live [linear] values or open restoration windows at OP_RETURN (2-state sweep).
 machine check_return_obligations(ir: @|fir|::FlatIR, idx: u64, pos: u64, cs: @mutable CheckState) -> bool terminates? {
     let base_ok: bool = walk(ir, idx, pos, 1, cs) && walk_lender_domains(idx, pos, 1, cs);
     transition {
@@ -8495,7 +8495,7 @@ machine check_shift_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u6
     }
 }
 
-// --- M9 Domain admission, stripping, and predicate assertion checkers ---
+// --- M9 domain entry, stripping, and predicate assertion checkers ---
 
 machine check_strip_domain_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     transition ins.dst > 0 && ins.dst < 1024 && ins.arg0 > 0 && ins.arg0 < 1024 {
@@ -9776,7 +9776,7 @@ machine propagate_val_erased(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i
     }
 }
 
-// Unwrap OP_EMBED and widening OP_CAST to find canonical source ValId / PlaceId for algebraic equivalence.
+// Unwrap OP_EMBED and widening OP_CAST to find the underlying ValId / PlaceId for equality checks.
 machine unwrap_math_val(ir: @|fir|::FlatIR, vid: u64, depth: u64) -> u64 terminates? {
     transition vid > 0 && vid < 1024 && depth < 6 {
         true -> step(ir, vid, depth),
@@ -12853,10 +12853,10 @@ machine check_m18_ptr_marshal(ins: |fir|::Inst, idx: u64, cs: @mutable CheckStat
     }
 }
 
-// --- M19 Exhaustive Classicality Audit & Fail-Closed Pass 3 Checkers (160..=169) ---
+// --- M19 classicality audit and Pass 3 checkers (160..=169) ---
 
 // Exhaustive classification of all 32 certificate rules (`wiki/spec/proofs/classicality.md`).
-// Zero admitted rules map to PROOF_FOUND_CLASSICAL (4); only SemanticAxiom (tag 2) maps to TRUSTED (3).
+// No accepted rule maps to PROOF_FOUND_CLASSICAL (4); only SemanticAxiom (tag 2) maps to TRUSTED (3).
 public machine classify_proof_rule(rule_tag: u8) -> u8 terminates? {
     transition rule_tag {
         1  -> |fir|::PROOF_FOUND_DECIDABLE,    // Primitive
@@ -13733,7 +13733,7 @@ requires slot < 16 terminates? {
     }
 }
 
-// Fail-closed CFG join: rejects linear debt or restoration-window mismatch across predecessors.
+// Checked CFG join: rejects linear-value or restoration-window mismatches across predecessors.
 // Equal pairs of incoming identities remain copies after the join, even
 // when each predecessor supplied a different value. Untracked values do not
 // establish a relationship with another untracked value.
@@ -13889,7 +13889,7 @@ requires slot < 16 terminates? {
                 _ -> 0
             }
         }
-        // Find a disjoint witness `w` in `1..=max_p` that is 0 in S1 and non-0 in S2 (returns w | 0x100 if wz2=0, or w | 0x200 if wz2=1, else 0).
+        // Find a separating place `w` in `1..=max_p` that is 0 in S1 and non-0 in S2 (returns w | 0x100 if wz2=0, or w | 0x200 if wz2=1, else 0).
         machine find_s2_disjoint(bp: u64, max_p: u64, skip_g: u64, skip_q: u64, w: u64, cs: @CheckState) -> u64
         requires bp <= 1920 terminates? {
             transition w <= max_p && w < 128 {
@@ -14930,8 +14930,8 @@ public machine check_and_retain_machine(prog: @mutable |arena|::ProgramArena, ir
 }
 
 public machine check_closed_progress(prog: @|arena|::ProgramArena, bodies: @|progress|::Bodies, entry: u64, cs: @mutable CheckState) -> bool terminates? {
-    // Installed entries and callbacks can run independently of the selected
-    // entry. Its private execution alone cannot discharge those obligations.
+    // Installed entries and callbacks can run outside the selected entry.
+    // Running the selected entry alone does not prove their requirements.
     let independent: bool = prog.ext_roots.count > 0 || prog.callbacks.count > 0 || prog.entry_stacks.realization_count > 0;
     let result: |progress|::Result = match (bodies.incomplete || independent) && bodies.needed {
         true -> |progress|::Result { error: |progress|::UNPROVED, pos: 0 }, _ -> |progress|::verify(bodies, entry)

@@ -10,6 +10,7 @@ fn claim(index: u32, declaration: &str) -> AuthoredRootGrant {
         subject_package: None,
         selecting_machine: symbols::SymbolHandle::from_arena_index(9),
         source_span: Default::default(),
+        selected_targets: Vec::new(),
     }
 }
 
@@ -86,4 +87,22 @@ fn reviewed_provider_grants_require_the_selected_application_and_physical_owner(
         application: Some("Reader<29>".into()),
     };
     assert!(refusal(&grant).contains("0 selected plans"));
+
+    // A Build row selects `Arm` only for linux_arm64: on this target its
+    // grant names no plan and grants nothing. A grant for a provider the
+    // Build selects here, or names for no target, still needs its plan.
+    let mut arm = claim(2, "Arm");
+    arm.subject = RootGrantSubject::Provider {
+        declaration: "Arm".into(),
+        application: None,
+    };
+    arm.selected_targets = vec!["linux_arm64".into()];
+    assert_eq!(
+        super::selected_provider_grants(&selected, std::slice::from_ref(&arm)).unwrap(),
+        [],
+    );
+    arm.selected_targets = vec!["linux_arm64".into(), "linux_x86_64".into()];
+    assert!(refusal(&arm).contains("0 selected plans"));
+    arm.selected_targets.clear();
+    assert!(refusal(&arm).contains("0 selected plans"));
 }

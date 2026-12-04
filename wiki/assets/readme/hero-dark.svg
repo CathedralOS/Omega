@@ -176,6 +176,11 @@
       <stop offset="68%" stop-color="#7db2ff" stop-opacity="0.143"/>
       <stop offset="100%" stop-color="#7db2ff" stop-opacity="0"/>
     </radialGradient>
+    <clipPath id="hero-dark-win-l1"><path d="M 161.00 423.00 L 161.00 250.00 C 161.00 207.44 180.60 184.64 196.00 174.00 C 211.40 184.64 231.00 207.44 231.00 250.00 L 231.00 423.00 Z"/></clipPath>
+    <clipPath id="hero-dark-win-l2"><path d="M 253.00 423.00 L 253.00 224.00 C 253.00 169.12 274.84 139.72 292.00 126.00 C 309.16 139.72 331.00 169.12 331.00 224.00 L 331.00 423.00 Z"/></clipPath>
+    <clipPath id="hero-dark-win-rose"><circle cx="450.0" cy="156.0" r="85.80"/></clipPath>
+    <clipPath id="hero-dark-win-r1"><path d="M 569.00 423.00 L 569.00 224.00 C 569.00 169.12 590.84 139.72 608.00 126.00 C 625.16 139.72 647.00 169.12 647.00 224.00 L 647.00 423.00 Z"/></clipPath>
+    <clipPath id="hero-dark-win-r2"><path d="M 669.00 423.00 L 669.00 250.00 C 669.00 207.44 688.60 184.64 704.00 174.00 C 719.40 184.64 739.00 207.44 739.00 250.00 L 739.00 423.00 Z"/></clipPath>
 </defs>
 <style>
   .title { font-family: Georgia, 'Palatino Linotype', 'Times New Roman', serif; }
@@ -244,17 +249,17 @@
   .torch-r .torch-halo { animation-delay: -1.55s; }
   .torch-r .ember-a { animation-delay: -2.0s; }
   .torch-r .ember-b { animation-delay: -1.2s; }
-  @keyframes cloud-billow-a {
-    0%, 100% { transform: translate(-48px, 16px) scale(0.92) rotate(-2.4deg); opacity: 0.34; }
-    50%      { transform: translate(52px, -16px) scale(1.15) rotate(2.4deg); opacity: 0.98; }
+    @keyframes cloud-billow-a {
+    0%, 100% { transform: translate(-34px, 14px) scale(0.91) rotate(-3.2deg); opacity: 0.34; }
+    50%      { transform: translate(38px, -14px) scale(1.16) rotate(3.2deg); opacity: 0.98; }
   }
   @keyframes cloud-billow-b {
-    0%, 100% { transform: translate(50px, 14px) scale(1.14) rotate(2.4deg); opacity: 0.96; }
-    50%      { transform: translate(-46px, -18px) scale(0.91) rotate(-2.4deg); opacity: 0.28; }
+    0%, 100% { transform: translate(36px, 13px) scale(1.15) rotate(3.2deg); opacity: 0.96; }
+    50%      { transform: translate(-34px, -15px) scale(0.90) rotate(-3.2deg); opacity: 0.28; }
   }
   @keyframes cloud-billow-c {
-    0%, 100% { transform: translate(-34px, 26px) scale(0.90); opacity: 0.20; }
-    50%      { transform: translate(38px, -26px) scale(1.14); opacity: 0.86; }
+    0%, 100% { transform: translate(-24px, 24px) scale(0.90); opacity: 0.20; }
+    50%      { transform: translate(26px, -24px) scale(1.15); opacity: 0.86; }
   }
   @keyframes rays-sway-a {
     0%, 100% { transform: rotate(-3.2deg) scale(0.98); opacity: 0.42; }
@@ -264,13 +269,25 @@
     0%, 100% { transform: rotate(2.8deg) scale(1.04); opacity: 0.82; }
     50%      { transform: rotate(-2.8deg) scale(0.97); opacity: 0.34; }
   }
-  .cloud-a { transform-origin: 450px 230px; animation: cloud-billow-a 9.5s ease-in-out infinite; }
-  .cloud-b { transform-origin: 450px 230px; animation: cloud-billow-b 12.5s ease-in-out infinite; }
-  .cloud-c { transform-origin: 450px 230px; animation: cloud-billow-c 7.8s ease-in-out -2.4s infinite; }
-  .rays-a  { transform-origin: 450px 158px; animation: rays-sway-a 8.8s ease-in-out infinite; }
-  .rays-b  { transform-origin: 450px 158px; animation: rays-sway-b 11.2s ease-in-out -3.5s infinite; }
+  .rays-a { transform-origin: 450px 158px; animation: rays-sway-a 8.8s ease-in-out infinite; }
+  .rays-b { transform-origin: 450px 158px; animation: rays-sway-b 11.2s ease-in-out -3.5s infinite; }
+  .w-l1-a { transform-origin: 196px 255px; animation: cloud-billow-a 10.7s ease-in-out -2.1s infinite; }
+  .w-l1-b { transform-origin: 196px 255px; animation: cloud-billow-b 13.9s ease-in-out -5.4s infinite; }
+  .w-l1-c { transform-origin: 196px 255px; animation: cloud-billow-c 8.3s ease-in-out -1.3s infinite; }
+  .w-l2-a { transform-origin: 292px 232px; animation: cloud-billow-a 9.1s ease-in-out -5.8s infinite; }
+  .w-l2-b { transform-origin: 292px 232px; animation: cloud-billow-b 11.9s ease-in-out -1.7s infinite; }
+  .w-l2-c { transform-origin: 292px 232px; animation: cloud-billow-c 7.3s ease-in-out -4.2s infinite; }
+  .w-rose-a { transform-origin: 450px 156px; animation: cloud-billow-a 9.7s ease-in-out 0s infinite; }
+  .w-rose-b { transform-origin: 450px 156px; animation: cloud-billow-b 12.7s ease-in-out -3.9s infinite; }
+  .w-rose-c { transform-origin: 450px 156px; animation: cloud-billow-c 8.1s ease-in-out -2.6s infinite; }
+  .w-r1-a { transform-origin: 608px 232px; animation: cloud-billow-a 10.3s ease-in-out -3.4s infinite; }
+  .w-r1-b { transform-origin: 608px 232px; animation: cloud-billow-b 11.3s ease-in-out -7.2s infinite; }
+  .w-r1-c { transform-origin: 608px 232px; animation: cloud-billow-c 8.9s ease-in-out -5.1s infinite; }
+  .w-r2-a { transform-origin: 704px 255px; animation: cloud-billow-a 8.9s ease-in-out -6.5s infinite; }
+  .w-r2-b { transform-origin: 704px 255px; animation: cloud-billow-b 13.1s ease-in-out -2.8s infinite; }
+  .w-r2-c { transform-origin: 704px 255px; animation: cloud-billow-c 7.7s ease-in-out -0.9s infinite; }
   @media (prefers-reduced-motion: reduce) {
-    .glass-sweep, .halo-breathe, .flame-outer, .flame-mid, .flame-core, .torch-halo, .wall-flicker-l, .wall-flicker-r, .ember-a, .ember-b, .cloud-a, .cloud-b, .cloud-c, .rays-a, .rays-b { animation: none; }
+    .glass-sweep, .halo-breathe, .flame-outer, .flame-mid, .flame-core, .torch-halo, .wall-flicker-l, .wall-flicker-r, .ember-a, .ember-b, .w-l1-a, .w-l1-b, .w-l1-c, .w-l2-a, .w-l2-b, .w-l2-c, .w-rose-a, .w-rose-b, .w-rose-c, .w-r1-a, .w-r1-b, .w-r1-c, .w-r2-a, .w-r2-b, .w-r2-c, .rays-a, .rays-b { animation: none; }
     .glass-sweep, .ember-a, .ember-b { opacity: 0; }
     .halo-breathe { opacity: 0.80; }
   }
@@ -965,9 +982,9 @@
 
 <circle cx="450.0" cy="156" r="150" fill="url(#omega-hero-dark-cobalt-halo)" class="halo-breathe"/>
 
-<!-- 100% Pure-vector ornate sky, radiating rays & sculpted billowing clouds (ZERO raster) -->
+<!-- D1: Unified ornate sky & rays + per-window decoupled billowing clouds -->
 <g clip-path="url(#hero-dark-all-glass-clip)">
-  <!-- Fixed ornate celestial backdrop (anchors depth, never slides) -->
+<!-- Fixed ornate celestial backdrop (anchors depth, never slides) -->
   <rect x="145" y="55" width="610" height="370" fill="url(#hero-dark-osky-bg)"/>
   <ellipse cx="268" cy="215" rx="145" ry="125" fill="url(#hero-dark-osky-moon)"/>
   <ellipse cx="640" cy="235" rx="155" ry="130" fill="url(#hero-dark-osky-neb-blue)"/>
@@ -1016,47 +1033,87 @@
     <polygon points="450,158 670,425 745,425" fill="url(#hero-dark-ray-cool)"/>
     <polygon points="450,158 755,155 755,215" fill="url(#hero-dark-ray-cool)"/>
   </g>
-  <g class="cloud-a">
-    <ellipse cx="185" cy="278" rx="86" ry="48" fill="url(#hero-dark-vc-sh)"/>
-    <ellipse cx="215" cy="248" rx="76" ry="44" fill="url(#hero-dark-vc-body)"/>
-    <ellipse cx="238" cy="224" rx="62" ry="36" fill="url(#hero-dark-vc-gold)"/>
-    <ellipse cx="278" cy="298" rx="92" ry="52" fill="url(#hero-dark-vc-sh)"/>
-    <ellipse cx="295" cy="260" rx="78" ry="44" fill="url(#hero-dark-vc-gold)"/>
-    <ellipse cx="265" cy="192" rx="68" ry="38" fill="url(#hero-dark-vc-body)"/>
-    <ellipse cx="398" cy="178" rx="78" ry="44" fill="url(#hero-dark-vc-sh)"/>
-    <ellipse cx="424" cy="146" rx="74" ry="42" fill="url(#hero-dark-vc-gold)"/>
-    <ellipse cx="488" cy="186" rx="82" ry="46" fill="url(#hero-dark-vc-body)"/>
-    <ellipse cx="595" cy="255" rx="88" ry="48" fill="url(#hero-dark-vc-sh)"/>
-    <ellipse cx="618" cy="218" rx="76" ry="44" fill="url(#hero-dark-vc-body)"/>
-    <ellipse cx="582" cy="286" rx="72" ry="42" fill="url(#hero-dark-vc-gold)"/>
-    <ellipse cx="696" cy="272" rx="86" ry="48" fill="url(#hero-dark-vc-sh)"/>
-    <ellipse cx="714" cy="232" rx="74" ry="42" fill="url(#hero-dark-vc-gold)"/>
-    <ellipse cx="676" cy="188" rx="66" ry="36" fill="url(#hero-dark-vc-body)"/>
+</g>
+<g>
+  <g clip-path="url(#hero-dark-win-l1)">
+    <g class="w-l1-a">
+      <ellipse cx="178" cy="282" rx="74" ry="42" fill="url(#hero-dark-vc-sh)"/>
+      <ellipse cx="206" cy="248" rx="66" ry="38" fill="url(#hero-dark-vc-body)"/>
+      <ellipse cx="222" cy="224" rx="54" ry="32" fill="url(#hero-dark-vc-gold)"/>
+    </g>
+    <g class="w-l1-b">
+      <ellipse cx="212" cy="218" rx="70" ry="40" fill="url(#hero-dark-vc-sh)"/>
+      <ellipse cx="188" cy="196" rx="58" ry="34" fill="url(#hero-dark-vc-gold)"/>
+      <ellipse cx="204" cy="294" rx="68" ry="38" fill="url(#hero-dark-vc-body)"/>
+    </g>
+    <g class="w-l1-c">
+      <ellipse cx="194" cy="240" rx="58" ry="28" fill="url(#hero-dark-vc-wisp)"/>
+      <ellipse cx="206" cy="276" rx="62" ry="30" fill="url(#hero-dark-vc-wisp)"/>
+    </g>
   </g>
-  <g class="cloud-b">
-    <ellipse cx="210" cy="218" rx="82" ry="44" fill="url(#hero-dark-vc-sh)"/>
-    <ellipse cx="194" cy="190" rx="68" ry="38" fill="url(#hero-dark-vc-gold)"/>
-    <ellipse cx="298" cy="225" rx="86" ry="46" fill="url(#hero-dark-vc-sh)"/>
-    <ellipse cx="316" cy="188" rx="72" ry="40" fill="url(#hero-dark-vc-body)"/>
-    <ellipse cx="266" cy="308" rx="80" ry="44" fill="url(#hero-dark-vc-gold)"/>
-    <ellipse cx="465" cy="134" rx="80" ry="44" fill="url(#hero-dark-vc-body)"/>
-    <ellipse cx="420" cy="196" rx="78" ry="42" fill="url(#hero-dark-vc-gold)"/>
-    <ellipse cx="504" cy="148" rx="74" ry="40" fill="url(#hero-dark-vc-sh)"/>
-    <ellipse cx="604" cy="186" rx="80" ry="44" fill="url(#hero-dark-vc-sh)"/>
-    <ellipse cx="626" cy="162" rx="68" ry="38" fill="url(#hero-dark-vc-gold)"/>
-    <ellipse cx="618" cy="294" rx="84" ry="46" fill="url(#hero-dark-vc-body)"/>
-    <ellipse cx="712" cy="212" rx="78" ry="42" fill="url(#hero-dark-vc-sh)"/>
-    <ellipse cx="690" cy="254" rx="74" ry="42" fill="url(#hero-dark-vc-gold)"/>
+  <g clip-path="url(#hero-dark-win-l2)">
+    <g class="w-l2-a">
+      <ellipse cx="276" cy="288" rx="82" ry="46" fill="url(#hero-dark-vc-sh)"/>
+      <ellipse cx="298" cy="252" rx="72" ry="42" fill="url(#hero-dark-vc-gold)"/>
+      <ellipse cx="272" cy="190" rx="64" ry="36" fill="url(#hero-dark-vc-body)"/>
+    </g>
+    <g class="w-l2-b">
+      <ellipse cx="304" cy="220" rx="78" ry="44" fill="url(#hero-dark-vc-sh)"/>
+      <ellipse cx="314" cy="184" rx="66" ry="38" fill="url(#hero-dark-vc-body)"/>
+      <ellipse cx="274" cy="296" rx="72" ry="40" fill="url(#hero-dark-vc-gold)"/>
+    </g>
+    <g class="w-l2-c">
+      <ellipse cx="288" cy="174" rx="66" ry="30" fill="url(#hero-dark-vc-wisp)"/>
+      <ellipse cx="306" cy="268" rx="70" ry="32" fill="url(#hero-dark-vc-wisp)"/>
+    </g>
   </g>
-  <g class="cloud-c">
-    <ellipse cx="196" cy="240" rx="66" ry="30" fill="url(#hero-dark-vc-wisp)"/>
-    <ellipse cx="288" cy="172" rx="72" ry="32" fill="url(#hero-dark-vc-wisp)"/>
-    <ellipse cx="312" cy="276" rx="76" ry="34" fill="url(#hero-dark-vc-wisp)"/>
-    <ellipse cx="445" cy="152" rx="82" ry="36" fill="url(#hero-dark-vc-wisp)"/>
-    <ellipse cx="472" cy="204" rx="70" ry="30" fill="url(#hero-dark-vc-wisp)"/>
-    <ellipse cx="596" cy="214" rx="74" ry="32" fill="url(#hero-dark-vc-wisp)"/>
-    <ellipse cx="624" cy="156" rx="68" ry="30" fill="url(#hero-dark-vc-wisp)"/>
-    <ellipse cx="704" cy="246" rx="68" ry="32" fill="url(#hero-dark-vc-wisp)"/>
+  <g clip-path="url(#hero-dark-win-rose)">
+    <g class="w-rose-a">
+      <ellipse cx="404" cy="178" rx="76" ry="44" fill="url(#hero-dark-vc-sh)"/>
+      <ellipse cx="430" cy="144" rx="72" ry="42" fill="url(#hero-dark-vc-gold)"/>
+      <ellipse cx="490" cy="184" rx="78" ry="44" fill="url(#hero-dark-vc-body)"/>
+    </g>
+    <g class="w-rose-b">
+      <ellipse cx="468" cy="132" rx="76" ry="42" fill="url(#hero-dark-vc-body)"/>
+      <ellipse cx="422" cy="192" rx="74" ry="42" fill="url(#hero-dark-vc-gold)"/>
+      <ellipse cx="502" cy="152" rx="72" ry="40" fill="url(#hero-dark-vc-sh)"/>
+    </g>
+    <g class="w-rose-c">
+      <ellipse cx="444" cy="150" rx="78" ry="34" fill="url(#hero-dark-vc-wisp)"/>
+      <ellipse cx="472" cy="198" rx="68" ry="30" fill="url(#hero-dark-vc-wisp)"/>
+    </g>
+  </g>
+  <g clip-path="url(#hero-dark-win-r1)">
+    <g class="w-r1-a">
+      <ellipse cx="594" cy="256" rx="82" ry="46" fill="url(#hero-dark-vc-sh)"/>
+      <ellipse cx="618" cy="218" rx="72" ry="42" fill="url(#hero-dark-vc-body)"/>
+      <ellipse cx="588" cy="288" rx="70" ry="40" fill="url(#hero-dark-vc-gold)"/>
+    </g>
+    <g class="w-r1-b">
+      <ellipse cx="604" cy="188" rx="76" ry="42" fill="url(#hero-dark-vc-sh)"/>
+      <ellipse cx="626" cy="162" rx="66" ry="38" fill="url(#hero-dark-vc-gold)"/>
+      <ellipse cx="616" cy="290" rx="78" ry="44" fill="url(#hero-dark-vc-body)"/>
+    </g>
+    <g class="w-r1-c">
+      <ellipse cx="598" cy="214" rx="70" ry="32" fill="url(#hero-dark-vc-wisp)"/>
+      <ellipse cx="622" cy="158" rx="66" ry="30" fill="url(#hero-dark-vc-wisp)"/>
+    </g>
+  </g>
+  <g clip-path="url(#hero-dark-win-r2)">
+    <g class="w-r2-a">
+      <ellipse cx="698" cy="274" rx="76" ry="44" fill="url(#hero-dark-vc-sh)"/>
+      <ellipse cx="716" cy="234" rx="68" ry="38" fill="url(#hero-dark-vc-gold)"/>
+      <ellipse cx="682" cy="192" rx="60" ry="34" fill="url(#hero-dark-vc-body)"/>
+    </g>
+    <g class="w-r2-b">
+      <ellipse cx="714" cy="214" rx="72" ry="40" fill="url(#hero-dark-vc-sh)"/>
+      <ellipse cx="692" cy="254" rx="68" ry="38" fill="url(#hero-dark-vc-gold)"/>
+      <ellipse cx="704" cy="294" rx="66" ry="36" fill="url(#hero-dark-vc-body)"/>
+    </g>
+    <g class="w-r2-c">
+      <ellipse cx="704" cy="246" rx="60" ry="30" fill="url(#hero-dark-vc-wisp)"/>
+      <ellipse cx="694" cy="212" rx="58" ry="28" fill="url(#hero-dark-vc-wisp)"/>
+    </g>
   </g>
 </g>
 <defs><clipPath id="omega-hero-dark-lw-l1"><path d="M 161.00 423.00 L 161.00 250.00 C 161.00 207.44 180.60 184.64 196.00 174.00 C 211.40 184.64 231.00 207.44 231.00 250.00 L 231.00 423.00 Z"/></clipPath></defs>

@@ -19,16 +19,10 @@ use super::requirements::Selection;
 use super::sites::Site;
 use super::symbol_order;
 
-/// Closes each integer whose width is a value parameter, `u<N>` or `i<N>`,
-/// in every type written since `type_start`. numeric_values.md,
-/// "Width-indexed integers": `u13` and `u<13>` "are exactly the same type",
-/// so with `13` for `N` the application is replaced by the builtin type of
-/// that carrier, the very symbol the shorthand names; no later stage sees a
-/// width that is still a name. A carrier no source spelled has no symbol
-/// yet and is installed here.
-///
-/// "Zero widths ... reject": an application that gives such a parameter
-/// zero, or a width no carrier has, is rejected at the call that applies it.
+/// Replaces width-indexed integer types (`u<N>`, `i<N>`) written since
+/// `type_start` with their fixed-width built-in types (numeric_values.md: `u13`
+/// and `u<13>` "are exactly the same type"), installing new built-in symbols as
+/// needed. Rejects zero or unsupported widths.
 pub(super) fn substitute_widths(
     program: &mut TypedTrees,
     type_start: usize,
@@ -58,9 +52,8 @@ pub(super) fn substitute_widths(
                 let [argument] = table.type_reference_handles(*arguments) else {
                     return None;
                 };
-                // Copying the signature may already have replaced the binder
-                // with this operand's own value reference; that exact handle
-                // is the same width (`apply_copied_callable_interface`).
+                // Signature copying (`apply_copied_callable_interface`) may have
+                // already replaced the parameter with this operand's const reference.
                 let substituted = matches!(
                     operand.value,
                     StaticMachineBindingValue::Const(actual) if actual == *argument
@@ -102,12 +95,9 @@ pub(super) fn substitute_widths(
     Ok(())
 }
 
-/// Replaces each value parameter by its operand's closed value in every
-/// expression written since `expression_start`: the generated machine's own
-/// contract and body. A name that is the parameter and nothing more becomes
-/// the value. An integer literal carries the parameter's type as its landing
-/// and a Boolean has only the one type, so either is typed as the parameter
-/// was.
+/// Substitutes closed static values for value parameters in expressions written
+/// since `expression_start` (contracts and body). Bare parameter names become
+/// typed literals; struct and array projections over materialized literals are folded.
 pub(super) fn substitute_values(
     program: &mut TypedTrees,
     expression_start: usize,
@@ -143,9 +133,8 @@ pub(super) fn substitute_values(
         let node = value.expression(program)?;
         *program.expression_table.expression_mut(handle) = node;
     }
-    // Fold field projections over materialized struct literals (`Setting.minimum`)
-    // and element projections over materialized array literals (`Setting[1]`)
-    // so both contract clauses and bodies see the projected values directly.
+    // Fold field (`Setting.minimum`) and index (`Setting[1]`) projections over
+    // materialized literals so contracts and bodies see projected values directly.
     loop {
         let projections = program
             .expression_table
@@ -207,13 +196,9 @@ pub(super) fn substitute_values(
     Ok(())
 }
 
-/// Evaluates closed `ConstExpression` type references copied into a specialized
-/// machine (`Index<Count + 1>` after `Count = 3` -> `Index<4>`, or
-/// `Reading<Configuration { minimum: Base + 4 }>` -> `Reading<Configuration { minimum: 7 }>`)
-/// and settles them in place so type identity and downstream readers see the
-/// canonical form. A closed expression with no value (`Count + 1` after
-/// `Count = 255` with `Count: u8`, or a division by zero) refuses the
-/// application rather than settling a number its carrier does not hold.
+/// Evaluates closed `ConstExpression` type references written since `type_start`
+/// (`Index<Count + 1>` -> `Index<4>`, `Reading<Configuration { minimum: Base + 4 }>` -> `7`)
+/// in place. Rejects expressions that overflow or divide by zero.
 pub(super) fn settle_const_expressions(
     program: &mut TypedTrees,
     type_start: usize,
@@ -332,11 +317,9 @@ fn operand_or_const_decoded(
     }
 }
 
-/// The integer value of a const expression once each value parameter is
-/// its operand's value (including named constants and record/array projections).
-/// The fold is exact (`const_integer::exact_value`): `None` leaves an
-/// expression it cannot decide as written, and a closed expression with no
-/// value is refused.
+/// Evaluates a const integer expression using substituted operands, constants,
+/// and record/array projections (`const_integer::exact_value`). Returns `None`
+/// if undecided and rejects closed overflow or division by zero.
 pub(super) fn substituted_const_int(
     program: &TypedTrees,
     expression: ExpressionHandle,
@@ -574,8 +557,7 @@ fn substituted_const_element(
 
 /// Folds a struct or array literal const expression (such as
 /// `Configuration { minimum: Base + 4 }` or `[Base, Base + 4]`) once enclosing
-/// value parameters are supplied, producing a new literal whose fields or
-/// elements carry their closed values.
+/// value parameters are substituted.
 pub(super) fn substituted_const_aggregate(
     program: &mut TypedTrees,
     expression: ExpressionHandle,
@@ -649,11 +631,9 @@ pub(super) fn substituted_const_aggregate(
     }
 }
 
-/// Points each copied call through an implementation parameter at the
-/// operation the implementation selected for that requirement. The call
-/// keeps the binding the author wrote, which still names the parameter's
-/// requirement, and drops the qualifier that named the parameter: the
-/// generated machine has no parameter to qualify by.
+/// Redirects calls made through an implementation parameter to the concrete
+/// operation selected for that requirement, dropping the now-bound parameter
+/// qualifier while keeping the requirement dispatch metadata.
 pub(super) fn select_requirements(
     program: &mut TypedTrees,
     body: &CopiedCallableBody,
@@ -697,11 +677,8 @@ pub(super) fn select_requirements(
     }
 }
 
-/// Classify operation-record receivers while they still name their authored
-/// binders. The operands already retain the exact schema-checked application.
-/// General const expression substitution can then replace ordinary value uses
-/// without erasing receiver provenance. Member checks wait for the copier to
-/// apply the enclosing arguments to the call's complete target metadata.
+/// Records operation-record call receivers before const substitution replaces
+/// parameter names, so later member substitution keeps receiver origin intact.
 pub(super) fn copied_record_receivers<'a>(
     program: &TypedTrees,
     bodies: impl Iterator<Item = (SymbolHandle, &'a CopiedCallableBody)>,
@@ -927,10 +904,8 @@ pub(super) fn substitute_record_receivers(
                 .ok_or(unserved(
                     "a static record call lost its exact declared requirement",
                 ))?;
-            // If the caller supplied a `const` alias of a named conformance,
-            // point `requirement_application` at the resolved conformance itself.
-            // Preserve applied generic conformances (`Selected<7>`) with their
-            // explicit arguments so member specialization closes them.
+            // Point `requirement_application` at the resolved conformance for a `const`
+            // alias, while preserving applied generic conformances (`Selected<7>`).
             if matches!(
                 program.type_reference_table.type_reference(reference),
                 crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
@@ -986,22 +961,15 @@ pub(super) fn substitute_record_receivers(
     Ok(())
 }
 
-/// Replaces each parameter a copied call passes on as a static argument
-/// (`forward<T>` in the body of `relay`) by the operand's own argument. The
-/// copied application is then unbound again, with this machine as its
-/// holder, so it is bound and served from its new arguments like an
-/// authored one.
+/// Replaces forwarded static parameters (`forward<T>`) in copied calls with the
+/// supplied operands and resets the copied application so it re-binds under this
+/// machine.
 ///
-/// A Build selection, `Build::select_provider::<Reading<Tag>, Provider<Tag>>(..)`
-/// in a helper generic in `Tag`, is left exactly as written. Its operands
-/// are not static arguments of a machine to generate: they are the request
-/// the call was authored with, which names the helper's parameters by their
-/// declarations. provider_selection.md, "Declaration and choice": "Helpers
-/// forward that argument", and a selection keeps the declaration that wrote
-/// it as its author. So the generated machine holds the authored request,
-/// and whoever reads the selection takes the value of each parameter from
-/// this machine's application (`MachineSpecialization::binding_application`,
-/// read by `crate::source_state::product_operand::capture_static_environment`).
+/// `Build::select_provider::<Reading<Tag>, Provider<Tag>>(..)` calls stay as
+/// written: per provider_selection.md ("Declaration and choice"), helpers forward
+/// the authored request and consumers read parameter values from
+/// `MachineSpecialization::binding_application` (via
+/// `crate::source_state::product_operand::capture_static_environment`).
 fn replace_static_arguments(
     program: &mut TypedTrees,
     arguments: &mut [StaticMachineArgument],

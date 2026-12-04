@@ -14,6 +14,7 @@ This row exercises the recursive original-backing codec. Candidate `f0c9d9694a74
 
 ## Required behavior
 
+- Content introduction: an ordinary `as +Buffer::Owned` cast never mints root content ([content custody](../../../../../wiki/spec/resources/content_custody.md#source-conservation-contracts)). Each program builds a plain `Buffer`, lends it to the provider's `Writer::adopt`, whose `ensures buffer in Buffer::Owned` issues the content, and only then casts it. The C `nestlease_adopt` checks that it received a root address and changes nothing.
 - Establishment: the boundary takes a qualified exact mutable Buffer loan and returns linear Pending custody; `ensures buffer in Buffer::Owned` is the same explicit normal guarantee as the flat retained row. The nested `Cell` is an ordinary unqualified record.
 - Identity and lifetime: both C writes reach the original nested scalar through the retained outer pointer, and completion consumes Pending before Omega reads the original again. Marker 91 and the copied scalar 37 are independent observations.
 - Composition: the nine places transport Pending custody through local binding, an enclosing field, a parameter, call result, join, const-named construction, nested machine, another machine and selected target body.

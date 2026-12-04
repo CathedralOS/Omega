@@ -204,6 +204,34 @@ fn a_boundary_call_is_judged_by_the_selected_members_reach() {
     );
 }
 
+/// `relay::<Value, Other>` is read inside `forward::<field::Value>`, so the
+/// row it contributes there is `Identity<field::Value>`, not
+/// `Identity<forward::Value>`: each enclosing caller closes the arguments
+/// the call inside it wrote (`wiki/spec/language/effects.md`, "Boundary
+/// services with parameters"). A generic boundary member called at its
+/// caller's parameter publishes its abstract envelope at that application,
+/// as its reach row does.
+#[test]
+fn a_generic_callee_reaches_its_row_at_every_enclosing_callers_arguments() {
+    accepted(
+        "data Other {} \
+         boundary trait Identity<Value> { machine identity(value: u64) -> u64 reaches none; } \
+         machine relay<Value, Alt>(value: u64) -> u64 reaches Identity<Value> { value } \
+         machine forward<Value>(value: u64) -> u64 reaches Identity<Value> \
+         { relay::<Value, Other>(value) } \
+         machine field<Value>(value: u64) -> u64 reaches Identity<Value> \
+         { forward::<Value>(value) }",
+    );
+
+    accepted(
+        "data Other {} \
+         boundary trait Identity<Value> { machine identity(value: u64) -> u64 reaches none; } \
+         boundary trait Forwarding { machine forward<Value, Alt>(value: u64) -> u64 reaches Identity<Value>; } \
+         machine field<Value>(value: u64) -> u64 reaches Identity<Value>, Forwarding \
+         { Forwarding::forward::<Value, Other>(value) }",
+    );
+}
+
 /// The callee `maybe_zero` crashes exactly when the element its caller
 /// selects is zero (`crashes? Trap items[index] == 0`). A public caller that
 /// publishes no crash route must show the call never takes it: its own
@@ -587,5 +615,56 @@ fn a_nested_generic_record_formal_reads_the_callers_element() {
                  transition exit.open { true -> (3), _ -> (1) } \
              } \
          }",
+    );
+}
+
+/// Each partition borrows its own `records` window; `store` picks one
+/// partition at run time and writes the next record into it.
+const PARTITIONS: &str = "data Partition<'storage> { records: @'storage mutable [i32]; count: u64; } \
+     machine store<'storage>(partitions: @mutable [Partition<'storage>], selected: u64, value: i32) \
+     requires selected < partitions.length \
+     requires partitions[selected].count < partitions[selected].records.length \
+     { let position: u64 = partitions[selected].count; \
+       partitions[selected].records[position] = value; }";
+
+/// A contract may name a cell through a runtime index, as
+/// `partitions[selected].records.length` does, and the body may store
+/// through the view kept in that element. The entry clause bounds the
+/// store only while it names the selected partition's own `count` and
+/// `records`: the twin whose clause bounds `count` by the number of
+/// partitions instead cannot prove the store's index in range.
+#[test]
+fn a_runtime_selected_clause_bounds_a_store_through_the_selected_view() {
+    accepted(PARTITIONS);
+    let twin = rejected(&PARTITIONS.replace(
+        "partitions[selected].count < partitions[selected].records.length",
+        "partitions[selected].count < partitions.length",
+    ));
+    assert!(unproved(&twin), "{twin}");
+}
+
+/// After lending `@mutable partitions[..]`, the caller must forget what it
+/// knew about the storage each partition's `records` view borrows: `store`
+/// may have written `first[0]`, so requiring its old value afterwards is
+/// refused. The twin lends the same partitions shared to `peek`, which
+/// cannot write through them, and keeps the fact.
+#[test]
+fn lending_a_view_of_partitions_forgets_the_storage_their_views_borrow() {
+    let program = |call: &str| {
+        format!(
+            "{PARTITIONS} machine need(value: i32) requires value == 1 {{}} \
+             machine peek<'storage>(partitions: @[Partition<'storage>]) {{}} \
+             machine main() {{ \
+               let mutable first: [i32; 2] = [1i32, 2i32]; \
+               let mutable partitions: [Partition; 1] = \
+                 [Partition {{ records: @mutable first[..], count: 0 }}]; \
+               {call} need(first[0]); }}"
+        )
+    };
+    accepted(&program("peek(partitions[..]);"));
+    let twin = rejected(&program("store(@mutable partitions[..], 0, 5i32);"));
+    assert!(
+        unproved(&twin) && twin.contains("CallRequirement"),
+        "{twin}"
     );
 }

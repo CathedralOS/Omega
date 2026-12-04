@@ -1,0 +1,1 @@
+domain [u8; 32]::Ascii; machine copy(buffer: @mutable [u8; 32]) requires buffer in Ascii {} machine main() {}

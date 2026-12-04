@@ -1,61 +1,59 @@
 # Comparing shorter bootstrap chains
 
-Purpose: reference notes on bootstrap topology, root auditability, checker
-placement, and the first Omega compiler. This is not a proposed change or an
-implementation request. Keep it while these comparisons are useful; delete it
-when superseded by concrete measured work or no longer relevant.
+These reference notes cover bootstrap topology, root auditability, checker
+placement, and the first Omega compiler. They propose no change and request no
+implementation; delete them once concrete measurements supersede them.
 
 The [selected chain](../../../bootstrap/README.md) remains Alpha, Beta, Gamma,
-Delta, Epsilon, and Omega. Its functional Gamma evaluator is Beta-authored;
-the admitted Beta compiler and exact self-reconstruction remain part of the
-root argument. These notes neither reopen rejected prototypes nor change
-those decisions.
+Delta, Epsilon, and Omega. Its functional Gamma evaluator is written in Beta,
+and the admitted Beta compiler plus exact self-reconstruction remain part of the
+root argument. Nothing here reopens rejected prototypes or alters those
+decisions.
 
 ## Tradeoffs
 
-Minimizing each selected rung separately can miss a cheaper complete chain.
-Conversely, fewer rungs can move more compiler and proof complexity into the
-trusted root. Artifact pedigree records what produced bytes; it does not by
-itself make those bytes easy to audit. A larger opaque evaluator tape is not
-made cheaper by treating its readable source as optional.
+Optimizing each rung in isolation can miss a simpler whole chain, while removing
+rungs can push more compiler and proof complexity into the trusted root. Knowing
+how bytes were built does not automatically make them easy to audit, and a
+large opaque evaluator tape does not become cheaper to review by treating its
+readable source as optional.
 
 ## Comparison axes
 
-If a concrete compiler customer or proof obligation exposes a remaining cost,
-compare the selected implementation and its simpler refactors against only the
-relevant alternative:
+If a real compiler workload or proof obligation exposes a major cost, compare
+the current chain (and simpler refactors of it) against only the relevant
+alternative:
 
 | Alternative | Required evidence before selection |
 | --- | --- |
-| Compile the first functional language rather than interpret it | Lowering, layout, emission, and execution arguments together cost less than the evaluator route; faster execution alone is insufficient unless the evaluator is operationally unusable. |
-| Have an earlier functional language implement Omega without an upper bridge | The complete first-Omega compiler and its resource/proof costs are smaller than the bridge language, its implementation, and both edges together. |
-| Use a state-machine source style for the same compiler workload | Reduced runtime state and visible bounds outweigh added authored control flow and recursive-data machinery. This is not permission to restore the retired Delta dialect. |
-| Replace Alpha with per-platform native seeds | Every native implementation and their equivalence argument together are cheaper to audit than Alpha plus its admitted artifacts. |
+| Compile the first functional language instead of interpreting it | Lowering, layout, emission, and execution proofs together cost less to audit than the interpreter; faster speed alone is not enough unless the interpreter is unusable. |
+| Write the first Omega compiler in an earlier functional language with no upper bridge | The full first Omega compiler plus its resource and proof costs beat the bridge language, its implementation, and both edges combined. |
+| Use a state-machine style for the same compiler workload | Simpler runtime state and clearer bounds outweigh the extra control flow and recursive-data plumbing. (This does not authorize reviving the retired Delta dialect.) |
+| Replace Alpha with per-platform native seeds | All native seeds plus their equivalence argument cost less to audit than Alpha plus its admitted artifacts. |
 
-Root artifact, evaluator versus compiler, source style, checker placement, and
-upper bridge are separate comparison axes, not a request to build every
-combination. Terminal Psi is a product compiler boundary, not automatically a
-bootstrap rung; a comparison using it must count the required lowerer and
-authority contract.
+Root artifact, interpreter vs. compiler, source style, checker placement, and
+upper bridge are independent axes — not a mandate to build every combination.
+Terminal Psi is a product compiler boundary, not automatically a bootstrap rung;
+any comparison using it must include its lowerer and authority contract.
 
-Use the [whole-chain comparison contract](../../../bootstrap/MINIMIZATION.md#constraints-on-comparisons).
-For a serious candidate, independent reviewers receive the declared audit
-package and the same bounded mutation exercise: instruction decoding,
-arithmetic/allocation bounds, control transfer, parser acceptance, emission,
-and proof admission. Record defect discovery and localization effort and
-claims that cannot be checked locally. Toy results cannot select a route for
-the complete compiler closure.
+Follow the [whole-chain comparison contract](../../../bootstrap/MINIMIZATION.md#constraints-on-comparisons).
+For any serious candidate, give independent reviewers the declared audit package
+and the same bounded mutation test across instruction decoding,
+arithmetic/allocation bounds, control transfer, parsing, emission, and proof
+admission. Record how long it takes to spot and isolate injected bugs plus any
+claims that cannot be checked locally. Toy benchmarks never justify changing the
+full compiler chain.
 
 ## Evidence needed for a future proposal
 
-No candidate here has established lower complete audit cost. Which concrete
-customer motivates a comparison, which admissions it removes, and whether its
-complete resource behavior is feasible must be answered before selection.
-Readable checker source alone does not prove its evaluator or compiler.
+No alternative here has yet shown lower total audit cost. Any future proposal
+must identify the concrete workload motivating it, which trusted assumptions it
+removes, and whether its full resource usage is feasible. Readable checker
+source alone never validates the evaluator or compiler running it.
 
 The [owner-escalation rules](../../../bootstrap/MINIMIZATION.md#owner-escalation)
-and [new-language approval boundary](../../../AGENTS.md#scope-and-escalation) remain
-binding, including for experimental replacement languages. A comparison is
-not advance permission for an opcode, axiom, accelerator, weakened observation,
-or parallel accepted chain. Rejected implementations and measurement diaries
-belong in Git, not a permanent archive in these notes.
+and [new-language approval boundary](../../../AGENTS.md#scope-and-escalation)
+apply to experimental replacement languages as well. Running a comparison never
+pre-approves new opcodes, axioms, accelerators, weaker observations, or parallel
+chains. Keep rejected prototypes and measurement logs in Git history, not in
+these notes.

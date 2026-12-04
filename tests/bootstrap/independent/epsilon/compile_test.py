@@ -25,7 +25,7 @@ composition = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(composition)
 CONSOLE_BOUNDARY = (FIXTURES / 'console.epsilon').read_bytes()
 CONSOLE = CONSOLE_BOUNDARY + b'data Main { console: Console; }\n'
-EMPTY_MAIN = b'machine Main::main(&mut self) {}\n'
+EMPTY_MAIN = b'machine Main::main(@mutable self) {}\n'
 CONTROLS = [
     ('count', '5', 5), ('call', '5', 6),
     ('add_overflow', '', ('trap', 1)),
@@ -361,6 +361,9 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         b'\0' + struct.pack('<i', 0) + b'T',  # named false skips the effect
         b'\0' + struct.pack('<i', 1) + b'TA',
         b'\x01\x07T',  # invalid named Boolean traps before the right operand
+        b'\0' + struct.pack('<i', 2) + bytes([14, 41, 50, 65, 65, 0]),
+        b'\x01\x02',    # a reversed comparison still evaluates its left operand first
+        b'\x01\x02A',
     ]):
         argument = bytes([mode])
         native = observe(executable, argument)
@@ -531,7 +534,7 @@ def run(work, vm, producer, realize, seconds):
         scalar_observations = []
         for name, argument, value in CONTROLS:
             call = f'ep_test_{name}({argument})'.encode()
-            main = b'machine Main::main(&mut self) { let value: i32 = ' + call + b''';
+            main = b'machine Main::main(@mutable self) { let value: i32 = ' + call + b''';
  self.console.write_byte(value & 255);
  self.console.write_byte((value >> 8) & 255);
  self.console.write_byte((value >> 16) & 255);

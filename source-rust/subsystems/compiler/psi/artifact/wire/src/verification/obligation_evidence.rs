@@ -389,6 +389,49 @@ fn machine_place_types(
     places
 }
 
+/// The receiving-range goal of a restricted primitive store: the destination
+/// parameter's, or else the initialized local's, declared qualifications
+/// select the restriction that the stored value must meet.
+fn primitive_store_range_goal(
+    machine: &terminal_psi::TerminalMachine,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    structural_domains: &[terminal_psi::StructuralDomainDeclaration],
+    destination: PlaceId,
+    path: &[terminal_psi::StructuralPathSegment],
+    value: semantic_vocabulary::ValueId,
+) -> Option<Proposition> {
+    let (root, whole, projected, additional) =
+        if let Some(parameter) = machine.structural_parameter(destination) {
+            (
+                parameter.structural_type,
+                parameter.qualifications.as_slice(),
+                parameter.projected_qualifications.as_slice(),
+                parameter.additional_input_qualifications.as_slice(),
+            )
+        } else {
+            let result = machine
+                .operations()
+                .filter_map(|producer| producer.result.structural())
+                .find(|result| result.place == destination)?;
+            (
+                result.structural_type,
+                result.qualifications.as_slice(),
+                result.projected_qualifications.as_slice(),
+                result.additional_input_qualifications.as_slice(),
+            )
+        };
+    let restriction = terminal_semantics::primitive_store_restriction(
+        structural_types.iter(),
+        structural_domains.iter(),
+        root,
+        whole,
+        projected,
+        additional,
+        path,
+    )??;
+    terminal_semantics::scalar_field_requirement(&restriction, value)
+}
+
 struct MachineEvidenceGoals<'module> {
     machine: &'module terminal_psi::TerminalMachine,
     sites: Vec<ExecutionSite>,
@@ -399,6 +442,7 @@ impl<'module> MachineEvidenceGoals<'module> {
     fn new(
         machine: &'module terminal_psi::TerminalMachine,
         structural_types: &'module [terminal_psi::StructuralTypeDeclaration],
+        structural_domains: &'module [terminal_psi::StructuralDomainDeclaration],
         scalar_applications: &'module terminal_psi::ScalarApplications,
         indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
     ) -> Self {
@@ -478,6 +522,29 @@ impl<'module> MachineEvidenceGoals<'module> {
                     site,
                     obligation: *obligation,
                     proposition,
+                });
+            }
+            // A primitive store into a restricted scalar owes the receiving
+            // range, stated over the stored value exactly as the checker
+            // formed it from the destination's declared qualifications.
+            if let terminal_psi::OperationKind::WriteOnlyPrimitiveStore {
+                destination,
+                path,
+                value,
+                range_obligation: Some(obligation),
+            } = &operation.kind
+            {
+                goals.push(ExecutionEvidenceGoal {
+                    site,
+                    obligation: *obligation,
+                    proposition: primitive_store_range_goal(
+                        machine,
+                        structural_types,
+                        structural_domains,
+                        *destination,
+                        path,
+                        *value,
+                    ),
                 });
             }
         }
@@ -639,6 +706,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             MachineEvidenceGoals::new(
                 machine,
                 &module.types.structural_types,
+                &module.types.structural_domains,
                 &module.scalars.scalar_applications,
                 &indexed_types,
             )

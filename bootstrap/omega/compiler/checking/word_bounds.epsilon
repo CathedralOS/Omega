@@ -63,9 +63,24 @@ machine OmegaScalarCompiler::prove_word_ceiling(
                 self.value_payloads[expression], maximum, cap_high, guard, truth)
             OmegaCheckedValueKind::Literal -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
             OmegaCheckedValueKind::WideLiteral -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
-            OmegaCheckedValueKind::ExactWordArithmetic -> scale()
-            OmegaCheckedValueKind::WidthBoundArithmetic -> scale()
+            OmegaCheckedValueKind::ExactAddition -> arithmetic()
+            OmegaCheckedValueKind::ExactWordArithmetic -> arithmetic()
+            OmegaCheckedValueKind::WidthBoundArithmetic -> arithmetic()
             _ -> small()
+        }
+    }
+    machine arithmetic() {
+        let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> sum(row)
+            _ -> scale()
+        }
+    }
+    machine sum(row: OmegaBinaryExpressionSyntax) {
+        transition (guard >= 0) && (self.guard_implies(
+            OmegaGuardGoal::SumCeiling(row.left, row.right, maximum, cap_high), guard, truth) == 1) {
+            true -> return 1
+            _ -> scale()
         }
     }
     machine scale() {

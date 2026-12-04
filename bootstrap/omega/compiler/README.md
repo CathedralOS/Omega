@@ -102,6 +102,17 @@ its operands. A write ends a guard over mutable storage, and an effectful
 operand ends it before the operand runs. Guards over immutable scalar inputs
 survive later writes. [Block guard cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_block_guards)
 
+In a guard such as `end > start && marker(tag)`, the true arm can use
+`end - start` when both offsets are immutable. The marker runs normally.
+It can invalidate a comparison over mutable storage. A false disjunction
+likewise establishes that both operands were false.
+[Compound guard cases](../../../tests/fixtures/bootstrap/compiler_cases/compound_guard_facts)
+
+A guard on an exact unsigned sum can justify a narrower result when the
+same operands are added in the selected arm. For example, a source span
+can add its offsets in `u64`, check the sum against 4294967295, and return
+the checked endpoint as `u32`. [Guarded sum casts](../../../tests/fixtures/bootstrap/compiler_cases/guarded_sum_casts)
+
 ### Private helper arrivals
 
 A private nested helper with no authored `requires` can infer one unsigned
@@ -176,10 +187,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,815,058 bytes with SHA-256
-`79ad4526b7ae6792577cdef7d351ac165104322b4005f71e2db67094e8af8797`.
-The manifest itself is 11,099 bytes, SHA-256
-`58e92859ab4cd5417b0af0b96c981af49308ed73c60b6e8abad21bd23a6517bc`;
+The manifest materializes 1,815,338 bytes with SHA-256
+`497061a8dba066f5079ab27f422ad6fd369a5d39621a521cf98bd6a07c821472`.
+The manifest itself is 11,445 bytes, SHA-256
+`79e910295a83e7289370877cfd95248dd5e4b7d090e3c475cab03a565b15ba8b`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1273,6 +1284,12 @@ the declared result type and exit predicates, including arms skipped at
 runtime. A transfer to another machine with an outstanding exit proof
 still reports incomplete.
 [Transition checking](checking/transition_blocks.epsilon)
+
+A transition arm can call a Unit machine before yielding its result. A call
+such as `reset(kernel);` resolves its target, checks arguments and effects,
+and executes only when its arm runs. A call can invalidate a guard over
+mutable storage. [Statement calls](checking/statement_calls.epsilon) ·
+[Regression cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_statement_calls)
 
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)

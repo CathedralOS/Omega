@@ -1,73 +1,66 @@
 # Owned activations and typed replies
 
-Ratified 2026-11-09 as documentation. Source may hold unique execution custody
-over an activation; generators, schedulers and tasks are libraries over it. The
-rule lives in
+Ratified 2026-11-09 as documentation. Source code can hold exclusive control
+over running an activation, letting libraries build generators, schedulers, and
+tasks over it. The spec lives in
 [task activation](../../spec/build/task_runtime.md#owned-activations-and-typed-replies).
-No compiler support or fixture outcome is claimed here. Delete this record when
-`OWNED-ACTIVATIONS` on [TASKS.md](../../../TASKS.md) lands and the spec section
-suffices.
+No compiler support or test result is claimed here. Delete this note once
+`OWNED-ACTIVATIONS` in [TASKS.md](../../../TASKS.md) lands.
 
 ## Context
 
-A parked activation could be resumed only by its runtime. The holder of
-`Task<T>` could request cancellation or finish, nothing else. Pull-style
-consumption of a producer with nested control flow therefore needed a
-hand-written step machine or a task plus a mailbox, with a scheduler in between
-and no deterministic stepping. Core iteration was callback-only. The spec's three
-owners, execution custody, storage and the task claim, were already distinct;
-only the first was unavailable to source.
+Only the runtime could resume a parked activation; a `Task<T>` holder could
+only cancel or finish it. Pulling items from a producer with nested control flow
+therefore needed a hand-written state machine or a task, mailbox, and scheduler,
+with no deterministic stepping. Core iteration was callback-only. The spec
+already separated stepping control, storage, and the task handle, but source
+lacked access to the first.
 
 ## Decisions
 
 1. [Storage plans](../../spec/build/task_runtime.md#storage-plans), `suspends`,
-   `blocks` and their markers keep their meanings. No `yield` keyword,
-   yielding clause or generator-colored machine.
-2. An activation is prepared from an exact entry machine and arguments, its
-   checked storage plan, which carries the `ActivationStorage` selection, and
-   explicitly supplied compatible retained backing. Preparation runs nothing
-   and returns what it did not take on failure.
-3. Execution custody is a linear claim with one owner. The running state and a
-   usable claim never coexist.
-4. Stepping runs until return or an actual park and yields the result with
-   backing settled, or the suspended activation with its pending protocol. No
-   compiler-known yielded outcome.
-5. Stepping does not park the caller. Reach includes the child operations that
-   may run; blocking and crashes are preserved; storage and loans stay accounted;
-   termination needs evidence that the resumption reaches a stop. The lowest
-   park always hands control to the execution owner. This is a compiler-
-   recognized boundary.
-6. A park point retains its occurrence, the live activation, the published
-   request and the reply contract. Resuming needs the suspended activation and
-   the matching admissible reply; the pairing is checked and a mismatched or
-   stale reply returns both.
-7. A reply means what its park contract says. A notification to recheck is not a
-   completed outcome. An early reply cannot start concurrent execution, and a
-   wait protocol cannot lose readiness between check and subscription.
-8. Payloads travel through typed endpoints the protocol owns. Receiving yields
-   the item and a one-shot capability for that publication. No type is recovered
-   from an opaque pause. Schedulers handle pending packages through checked
-   callable fields under `some`.
-9. A generator is a rendezvous library. `emit` is an ordinary suspending
-   operation; the consumer answers continue or stop; stop runs the producer's
-   normal cleanup. No suspended activation is discarded; closing may suspend.
-10. `Task<T>` stays the observation and settlement claim and grants no execution
-    custody. A task facility is activation control, a scheduling policy and a
-    completion protocol.
-11. Compiler-backed activation declarations and the basic rendezvous and
-    generator library live in core. Executors, pools and host wait adapters are
-    packages.
+   `blocks`, and their markers keep their meanings. No `yield` keyword,
+   yielding clause, or generator-colored machine.
+2. Preparing an activation takes an exact entry machine, arguments, its checked
+   storage plan (selecting `ActivationStorage`), and compatible backing memory.
+   Preparation runs nothing and returns unused inputs on failure.
+3. Stepping control is a linear handle with one owner. A running activation and
+   a usable handle never coexist.
+4. Stepping runs until return or park, yielding either the result with backing
+   returned or the paused activation with its pending request. No built-in
+   yielded outcome.
+5. Stepping never parks the caller. Caller reach includes all child operations,
+   preserving blocking and crashes; storage and loans stay tracked; termination
+   requires proof that resuming stops. The innermost park always returns to the
+   stepping owner (a compiler-recognized boundary).
+6. Each park records its occurrence, live activation, outgoing request, and
+   reply contract. Resuming requires both the paused activation and a matching
+   reply; mismatched or stale replies return both unchanged.
+7. A reply means what its park contract says. A recheck wakeup is not a
+   completed operation. Early replies cannot start concurrent runs, and waits
+   cannot lose readiness between checking and subscribing.
+8. Payloads travel over typed protocol endpoints. Receiving yields the item and
+   a one-shot handle for that send; nothing recovers types from an untyped
+   pause. Schedulers hold pending work in checked callable fields under `some`.
+9. A generator is a rendezvous library. `emit` is a normal suspending call; the
+   consumer replies continue or stop, and stop runs producer cleanup. Paused
+   activations cannot be discarded; closing may suspend.
+10. `Task<T>` stays the observation/completion handle with no stepping right. A
+    task system combines stepping, a scheduler, and a completion protocol.
+11. Core holds compiler-backed activation declarations and basic rendezvous and
+    generator libraries; packages hold executors, pools, and host wait adapters.
 
 ## Stages
 
 | Stage | Establishes |
 | --- | --- |
-| Foundation | Execution custody, stepping, typed endpoints and replies, checked pairing, existing loans and carry preserved, continue-or-stop settlement. Owned or copied items. |
-| Lending | A suspension lease handing a reference into paused local storage to the consumer, exposing only the published payload and blocking acknowledgment while reborrows live. |
-| Contract precision | A pause-protocol contract naming protocol and scoped endpoint, published and inferable because parking is bounded by held endpoints; per-step progress. |
+| Foundation | Stepping control, typed endpoints/replies, checked pairing, preserved loans and carry, continue-or-stop shutdown. Owned or copied items. |
+| Lending | Borrowing paused local storage into the consumer, exposing only the payload and blocking acknowledgment while reborrows live. |
+| Contract precision | Pause-protocol contracts naming protocol and scoped endpoint (inferable from held endpoints), plus per-step progress. |
 
-The last two are independent. Until contract precision lands, a manual generator
-interface keeps an other-pending-work outcome and a general `next` may suspend.
+The last two stages are independent. Until contract precision lands, a manual
+generator API keeps an other-pending-work outcome and general `next` may
+suspend.
 
 ## Sketch
 
@@ -96,15 +89,14 @@ machine drain(generator: Generator<u32>) suspends {
 
 ## Acceptance
 
-- A copying generator and a round-robin scheduler run as ordinary libraries over
+- A copying generator and round-robin scheduler run as ordinary libraries over
   stepping in compiled and interpreted tests.
-- A stale or mismatched reply returns the activation and the reply unchanged.
-- A recheck notification cannot stand in for a completed read or release its
-  buffer.
-- An early reply never produces two executions of one activation.
-- Stopping after ten items runs the producer's cleanup and settles its backing;
-  dropping a suspended activation rejects.
-- A borrowed input slice and a thread-restricted resource held by the producer
-  stay enforced across every park.
+- Stale or mismatched replies return both activation and reply unchanged.
+- A recheck wakeup cannot stand in for a completed read or release its buffer.
+- An early reply never starts two runs of one activation.
+- Stopping after ten items runs producer cleanup and returns backing memory;
+  dropping a paused activation fails to compile.
+- A borrowed slice and thread-restricted resource held by the producer stay
+  enforced across every park.
 - `Task<T>` cannot step or resume its activation.
-- Tasks rebuilt on the primitive keep their existing documented behavior.
+- Tasks rebuilt on this primitive keep their documented behavior.

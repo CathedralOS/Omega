@@ -134,7 +134,7 @@ pub(super) fn declaration(
                     byte_count: u16::from(form.bytes),
                 }
             },
-            crate::encoder_resolved(7, Some(9)),
+            crate::encoder_resolved(3, Some(9)),
         ),
 
         Semantic::PackedAddI16x8
@@ -551,7 +551,7 @@ pub(super) fn declaration(
             vec![0, 1],
             vec![],
             MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
-            crate::encoder_resolved(7, Some(9)),
+            crate::encoder_resolved(3, Some(9)),
         ),
         Semantic::AddressOffset => (
             MachineMemoryEffect::NoneV1,
@@ -559,7 +559,7 @@ pub(super) fn declaration(
             vec![0],
             vec![1],
             MachineEncodedMemoryEffect::NoneV1,
-            crate::encoder_resolved(7, Some(8)),
+            crate::encoder_resolved(3, Some(8)),
         ),
         Semantic::Load16Indexed | Semantic::Load32Indexed | Semantic::Load64Indexed => {
             let element_bytes = semantic.indexed_load_bytes().expect("indexed load width");
@@ -598,7 +598,7 @@ pub(super) fn declaration(
                 pointer_operand: 0,
                 byte_count: if semantic == Semantic::Load8 { 1 } else { 2 },
             },
-            crate::encoder_resolved(8, Some(9)),
+            crate::encoder_resolved(4, Some(9)),
         ),
         Semantic::Load32 | Semantic::Load64 => (
             MachineMemoryEffect::ReadPointerV1,
@@ -609,7 +609,7 @@ pub(super) fn declaration(
                 pointer_operand: 0,
                 byte_count: if semantic == Semantic::Load32 { 4 } else { 8 },
             },
-            crate::encoder_resolved(7, Some(8)),
+            crate::encoder_resolved(3, Some(8)),
         ),
         Semantic::Store64 => (
             MachineMemoryEffect::WriteFrameStorageV1,

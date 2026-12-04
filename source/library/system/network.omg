@@ -1,10 +1,9 @@
-// Portable networking shapes, linear custody carriers, and `NetworkService`
+// Portable networking types, owned socket handles, and the `NetworkService`
 // boundary trait (`wiki/spec/build/platform_services.md#network-reach`).
 //
-// All portable inputs, handles, and outcomes are zero-initialization-valid
-// (ZII): zero handles mean absent, zero `AddressFamily` is `Unspecified`, and
-// the zero case of every outcome is `Error(NetworkErrorKind::Other)` so
-// untouched storage fails closed.
+// Zero-initialized values are safe defaults: a zero handle means absent,
+// zero `AddressFamily` is `Unspecified`, and case 0 of every outcome type is
+// `Error(NetworkErrorKind::Other)` so uninitialized results fail closed.
 
 use {omega}/language/core/network_authority.omg as authority;
 
@@ -43,9 +42,8 @@ public data EndpointAddress [copy] {
     scope_id: u32;
 }
 
-// Linear custody carriers: zero `handle` means absent (no `-1` sentinel in
-// portable data). Omitting `[copy]` ensures handles cannot be silently
-// duplicated.
+// Non-copyable socket handle: zero means absent (no `-1` sentinel in portable
+// data). Omitting `[copy]` prevents handles from being silently duplicated.
 public data SocketHandle {
     handle: u64;
 }
@@ -67,7 +65,7 @@ public data DatagramSocket {
     peer: EndpointAddress;
 }
 
-// ZII-valid outcomes: case 0 is always `Error(kind: NetworkErrorKind)`.
+// Zero-initialized outcomes default to `Error(kind: NetworkErrorKind::Other)`.
 public data FlowOutcome {
     case Error(kind: NetworkErrorKind);
     case Ok(flow: ConnectedFlow);
@@ -103,8 +101,8 @@ public data ResolveOutcome [copy] {
     case Ok(address: EndpointAddress);
 }
 
-// Portable network service slot with exact `platform_services.md` reach
-// separation. Unconnected UDP `send_datagram_to` requires both
+// Portable network service trait matching the reach separation in
+// `platform_services.md`. Unconnected UDP `send_datagram_to` requires both
 // `NetworkInitiateContact` and `NetworkSend`; closing a handle reaches `none`.
 public boundary trait NetworkService {
     machine resolve_name(host: @[u8], port: u16, family: AddressFamily) -> ResolveOutcome

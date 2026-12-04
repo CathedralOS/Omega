@@ -1,0 +1,1 @@
+use later/api.omg; machine main()->u8{let x:[u8;2]=[1,42];|api|::read(@x)}

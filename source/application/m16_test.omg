@@ -172,7 +172,7 @@ machine g2_static_vs_runtime_callables(
     ok_static && r_fld && r_unclosed
 }
 
-// --- Group 3: Borrowed `some` packages, uniform layout, explicit arg & witness mismatch refusals ---
+// --- Group 3: Borrowed `some` packages, uniform layout, explicit arg & hidden-type mismatch refusals ---
 
 machine g3_some_packages_layout(
     ts: @mutable |lex|::TokenStream,
@@ -186,7 +186,7 @@ machine g3_some_packages_layout(
         && prog.some_tbl.some_count[2] == 1
         && (prog.some_tbl.some_flags[2] & |arena|::SOMEF_UNIFORM_OK) != 0;
 
-    // Positive: OP_PACK_SOME with concrete witness type passes
+    // Positive: OP_PACK_SOME with concrete hidden type passes
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 1;
     ir.ret_type = |fir|::TY_UNIT;
@@ -197,7 +197,7 @@ machine g3_some_packages_layout(
     ir.ok = true;
     let ok_pack: bool = b1 > 0 && |fir|::close_block(ir, i2, 0) && |chk|::check_machine(prog, ir, cs);
 
-    // Negative 1: witness mismatch (arg1 == 0 unresolved/inconsistent witness) -> CHK_SOME_WITNESS_MISMATCH
+    // Negative 1: mismatched hidden type (arg1 == 0 unresolved/inconsistent) -> CHK_SOME_WITNESS_MISMATCH
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 1;
     ir.ret_type = |fir|::TY_UNIT;
@@ -227,7 +227,7 @@ machine g4_some_openings_and_owning(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    // Positive: owning [linear] `some` package via uniform Owner<S> carrier
+    // Positive: owning [linear] `some` package via uniform Owner<S> wrapper
     let own_src: [u8; 81] = "data OwnedTask<some S> [linear] { owner: Owner<S>; } machine dummy() -> u64 { 0 }";
     let ok_own: bool = |index|::scan_file(@own_src[..], ts, prog)
         && (prog.some_tbl.some_flags[1] & |arena|::SOMEF_OWNING_LINEAR) != 0
@@ -250,7 +250,7 @@ machine g4_some_openings_and_owning(
     ir.ok = true;
     let ok_open: bool = b1 > 0 && |fir|::close_block(ir, i4, 0) && |chk|::check_machine(prog, ir, cs);
 
-    // Negative 1: witness escape on OP_RETURN -> CHK_SOME_WITNESS_ESCAPE
+    // Negative 1: hidden-type escape on OP_RETURN -> CHK_SOME_WITNESS_ESCAPE
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 2;
     ir.ret_type = |fir|::TY_WITNESS_BASE + 1;
@@ -350,7 +350,7 @@ machine g5_dispatch_and_native(
     ok_psi && ok_x64 && ok_a64 && forged_ok
 
     machine test_forged_call(pm: @mutable |psi|::PsiModule, st: @mutable |psi|::PsiExecState) -> bool terminates? {
-        // Mutate op 2 (machine 2's SelectMachine) to an unbranded integer 99
+        // Replace op 2 (machine 2's SelectMachine) with a plain integer 99
         match pm.op_count >= 2 && pm.op_tag[2] == |psi|::P_OP_SELECT_MACHINE {
             true -> { pm.op_tag[2] = |psi|::P_OP_INT_CONST; pm.op_imm[2] = 99; },
             _ -> {}
@@ -360,7 +360,7 @@ machine g5_dispatch_and_native(
     }
 }
 
-// --- Group 6: Hermetic compile-time `const` evaluation (`fib`, `div_exact`), div-by-zero / reach / budget refusals ---
+// --- Group 6: Pure compile-time `const` evaluation (`fib`, `div_exact`), div-by-zero / reach / budget refusals ---
 
 machine g6_hermetic_const_eval(
     ts: @mutable |lex|::TokenStream,
@@ -383,7 +383,7 @@ machine g6_hermetic_const_eval(
     let r_d0: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_div[..], prog, 3, 500);
     let ok_div: bool = ok_s2 && r_d1.ok && r_d1.value == 5 && !r_d0.ok && r_d0.err_kind == |chk|::CHK_DIV_ZERO;
 
-    // Negative 3: non-hermetic `reaches ProcessExit` machine in `const` -> CHK_CONST_NON_HERMETIC
+    // Negative 3: impure `reaches ProcessExit` machine in `const` -> CHK_CONST_NON_HERMETIC
     let src_eff: [u8; 76] = "machine impure() -> u64 reaches ProcessExit { 1 } const BAD: u64 = impure();";
     let ok_s3: bool = |index|::scan_file(@src_eff[..], ts, prog);
     let r_eff: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_eff[..], prog, 2, 500);
@@ -429,7 +429,7 @@ machine g7_reflection(
     ok_pos && ok_bs && r_vis
 }
 
-// --- Group 8: Dependent witness read-loans, lender-domain restoration & published write frames ---
+// --- Group 8: Dependent value read-loans, lender-domain restoration & published write frames ---
 
 machine g8_dependent_values(
     ts: @mutable |lex|::TokenStream,
@@ -440,7 +440,7 @@ machine g8_dependent_values(
     let src: [u8; 30] = "machine m(x: u64) -> u64 { x }";
     let ok_s: bool = |index|::scan_file(@src[..], ts, prog);
 
-    // Negative 1: mutating a pinned witness while dependent borrow is live -> CHK_WITNESS_LOAN_MUTATED
+    // Negative 1: mutating a pinned value while dependent borrow is live -> CHK_WITNESS_LOAN_MUTATED
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 1;
     ir.ret_type = |fir|::TY_U64;
@@ -478,7 +478,7 @@ machine g8_dependent_values(
     r_wl && ok_wf && r_ld
 
     machine check_owed_return(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
-        // Verify check_return_obligations fails closed when loan_owed_domain[1] != 0
+        // Check that check_return_obligations rejects when loan_owed_domain[1] != 0
         cs.loan_owed_domain[1] == 0
     }
 }
