@@ -1,0 +1,1 @@
+public machine total(a:u64,b:u64,end:u64)->u64 requires a+b<=end{a+a}

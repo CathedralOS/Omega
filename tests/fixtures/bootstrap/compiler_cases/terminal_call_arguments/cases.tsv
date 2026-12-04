@@ -1,0 +1,6 @@
+terminal-argument-type	refuse	1	0	true
+terminal-argument-carrier	refuse	1	0	255u32
+terminal-missing-argument	refuse	1	0	|process_exit|::ProcessExit::exit_process
+terminal-extra-argument	refuse	1	0	|process_exit|::ProcessExit::exit_process
+terminal-valid-negative	refuse	2	1	boundary trait ProcessExit
+terminal-expression-type	refuse	1	0	false

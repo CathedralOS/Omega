@@ -1363,6 +1363,7 @@ public data FlatIR {
     // Status & diagnostics:
     err_pos: u64; // Source byte offset of first lowering error when ok == false.
     err_kind: u8; // Optional CHK_* code for Pass 2 semantic refusals (e.g. CHK_ACK_MISSING).
+    err_diag: u8; // First-failure lowering diagnostic sub-code (101..160; 0 = generic).
     ok: bool;     // True only if the entire machine lowered cleanly.
 }
 
@@ -1633,6 +1634,7 @@ public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
     ir.proof.prop_count = 0;
     ir.err_pos = 0;
     ir.err_kind = 0;
+    ir.err_diag = 0;
     ir.ok = false;
     clear_dirty(ir, 0, dbc);
 
@@ -1652,7 +1654,22 @@ public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
 
 public machine fail_ir(ir: @mutable FlatIR, pos: u64) -> bool terminates? {
     ir.ok = false;
-    ir.err_pos = pos;
+    match ir.err_diag == 0 {
+        true -> { ir.err_pos = pos; },
+        _ -> {}
+    };
+    false
+}
+
+public machine fail_ir_diag(ir: @mutable FlatIR, code: u8, pos: u64) -> bool terminates? {
+    ir.ok = false;
+    match ir.err_diag == 0 {
+        true -> {
+            ir.err_diag = code;
+            ir.err_pos = pos;
+        },
+        _ -> {}
+    };
     false
 }
 
@@ -1707,7 +1724,7 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
         next
     }
     machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 103, pos);
         0
     }
 }
@@ -1756,7 +1773,7 @@ public machine push_place_sized_anon(ir: @mutable FlatIR, p: Place, byte_size: u
         next
     }
     machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 103, pos);
         0
     }
 }
@@ -1794,7 +1811,7 @@ public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) ->
         next
     }
     machine fail_ep(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 103, pos);
         0
     }
 }
@@ -1843,7 +1860,7 @@ public machine push_val(ir: @mutable FlatIR, v: Val, err_pos: u64) -> u64 termin
         next
     }
     machine fail_v(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 102, pos);
         0
     }
 }
@@ -1910,7 +1927,7 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 te
         next
     }
     machine fail_i(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 101, pos);
         0
     }
 }
@@ -1943,7 +1960,7 @@ public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 te
         next
     }
     machine fail_b(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 104, pos);
         0
     }
 }
@@ -1962,7 +1979,7 @@ public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64
         next
     }
     machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 105, pos);
         0
     }
 }
@@ -1981,7 +1998,7 @@ public machine push_call_arg_with_off(ir: @mutable FlatIR, vid: u64, byte_off: u
         next
     }
     machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 105, pos);
         0
     }
 }
@@ -2007,7 +2024,7 @@ public machine open_block(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
         bid
     }
     machine fail_open(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
-        _ = fail_ir(ir, pos);
+        _ = fail_ir_diag(ir, 104, pos);
         0
     }
 }
@@ -2017,7 +2034,7 @@ public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> boo
     let first: u64 = ir.cur_blk_start;
     transition bid > 0 && bid <= ir.block_count && bid < 512 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 1024 {
         true -> commit(ir, bid, first, term_inst),
-        _ -> fail_ir(ir, pos)
+        _ -> fail_ir_diag(ir, 106, pos)
     }
     machine commit(ir: @mutable FlatIR, bid: u64, first: u64, term_inst: u64) -> bool
     requires bid < 512, term_inst >= first, term_inst < 1024 terminates? {

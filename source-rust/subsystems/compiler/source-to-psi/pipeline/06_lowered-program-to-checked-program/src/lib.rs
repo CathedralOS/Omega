@@ -71,6 +71,7 @@ mod verdict;
 mod calls {
     pub(crate) mod call_contracts;
     pub(crate) mod callable_arrivals;
+    pub(crate) mod content_summaries;
     #[path = "entry_inputs/entry_inputs.rs"]
     pub(crate) mod entry_inputs;
     pub(crate) mod external_providers;

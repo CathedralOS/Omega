@@ -1,0 +1,1 @@
+public data Packet {start:u32;length:u32;}public machine consume(ignored:u8,p:@Packet,i:u32)->u8 requires i<p.length{42}

@@ -1,0 +1,1 @@
+machine read(t:@[u8;4],i:u32,n:u32,m:u32)->u8 requires i<n,n<=4{let mutable j:u32=i;j=99;t[j]} machine main()->u8{let t:[u8;4]=[1,2,42,4];read(@t,2,3,3)}

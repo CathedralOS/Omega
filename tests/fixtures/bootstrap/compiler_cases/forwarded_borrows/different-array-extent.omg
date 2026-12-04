@@ -1,0 +1,3 @@
+machine read(items:@[u16;2])->u16 {items[1]}
+        machine bad(items:@mutable [u16;3])->u16 {read(items)}
+        machine main()->u8 {42}

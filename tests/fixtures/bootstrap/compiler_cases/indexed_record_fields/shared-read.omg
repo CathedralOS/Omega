@@ -1,0 +1,8 @@
+data Leaf [copy] { left: u32; right: u32; }
+data Record [copy] { before: u32; slots: [Leaf; 2]; after: u32; }
+machine read(batch: @[Record; 3]) -> u32 { batch[1].slots[1].left }
+machine main() -> u8 {
+    let mutable batch: [Record; 3];
+    batch[1].slots[1].left = 42;
+    match read(@batch) == 42 { true -> 42, _ -> 1 }
+}

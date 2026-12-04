@@ -219,16 +219,34 @@ trailing-byte wire package.
 
 #### Checking the expanded instructions
 
-The external reader walks the tape, checks instruction widths against the
-Alpha instruction set and subtracts the code base only from absolute branch
-and call targets. The seed runs above exercise the shipped decoder. On the
-11,976,860-byte tape the reader recovers 57,004,893
-ordinary bytes, including 3,484,036 targets, with SHA-256
-`bc0af6bd305ffc11ab70a416de08811e849a2ddefdb54525472e425ec9fdf66a`.
+The hosted Omega reader checks instruction widths and subtracts the code base
+from absolute branch and call targets. Its standard output contains ordinary
+Alpha instruction bytes. On success, standard error gives the expanded byte
+count and the number of rebased transfers. A nonzero exit means the tape failed
+validation, and any partial output must be discarded. The seed-only compiler
+conformance test keeps an independent Python reader so it can run without a
+hosted Omega compiler.
+
+From the repository root, build the inspector once. Its executable accepts a
+packed tape on standard input. Hash the ordinary instructions after it succeeds.
 
 ```sh
-python3 tests/bootstrap/compiled_vm/packed_tape.py /tmp/omega-packed-alpha/program.tape
+inspector_dir=$(mktemp -d)
+omega build --target linux_x86_64 --build-dir "$inspector_dir" \
+  --build-input build.omg --build-input main.omg --build-input input.omg \
+  --build-input instruction.omg --build-input dictionary.omg --build-input stream.omg \
+  tests/bootstrap/compiled_vm/packed_tape/build.omg
+inspector="$inspector_dir/omega-program"
+"$inspector" </tmp/omega-packed-alpha/program.tape >"$inspector_dir/ordinary.alpha" && \
+  sha256sum "$inspector_dir/ordinary.alpha"
 ```
+
+Run `python3 tests/bootstrap/compiled_vm/packed_tape/test.py "$inspector"` to
+check every opcode, relocated operands, malformed input and plain-file mismatches.
+
+The historical 11,976,860-byte tape expanded to 57,004,893 ordinary bytes,
+including 3,484,036 targets, with SHA-256
+`bc0af6bd305ffc11ab70a416de08811e849a2ddefdb54525472e425ec9fdf66a`.
 
 To compare every instruction against a separate straight assembly, make a
 temporary copy of the Alpha backend that publishes the ordinary instruction
@@ -245,7 +263,8 @@ source, _ = gamma_backend_source("alpha").rsplit(signature, 1)
 sys.stdout.buffer.write(source + signature + b"\n  (i_output fields size labels size))\n")
 PYCODE
 tests/bootstrap/linux_x86_64/bootstrap . "$audit_dir/native" "$audit_dir/measure.gamma" /path/to/omega.gamma
-python3 tests/bootstrap/compiled_vm/packed_tape.py /tmp/omega-packed-alpha/program.tape "$audit_dir/native/producer.output"
+python3 tests/bootstrap/compiled_vm/packed_tape.py --inspector "$inspector" \
+  /tmp/omega-packed-alpha/program.tape "$audit_dir/native/producer.output"
 ```
 
 <a id="can-the-whole-omega-constructor-fit-in-alpha"></a>

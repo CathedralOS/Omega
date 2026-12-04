@@ -861,7 +861,14 @@ impl<'a> Prover<'a> {
                         let lower = self.arithmetic_image(left, direction).ok()?;
                         chain_math(lower, self.facts[index].proof(&self.facts))?
                     }
-                    _ => return None,
+                    _ => {
+                        return self.project_arithmetic_bound(
+                            subject,
+                            &proposition,
+                            direction,
+                            |prover| prover.facts[index].proof(&prover.facts),
+                        );
+                    }
                 };
                 let chained = self.mathematical_order_image(chained, &embedded, direction)?;
                 let unchanged = primitive(
@@ -1224,7 +1231,31 @@ impl<'a> Prover<'a> {
                 } else {
                     le_proof
                 };
+                let projected = if offset.is_none() {
+                    proof_admission::lift_fixed_integer_relation(&le_proof.conclusion).and_then(
+                        |order| {
+                            self.project_arithmetic_bound(subject, &order, direction, |prover| {
+                                proof_admission::restate_integer_relation(
+                                    order.clone(),
+                                    le_proof.clone(),
+                                    prover.assumptions.len(),
+                                )
+                            })
+                        },
+                    )
+                } else {
+                    None
+                };
+                // A monotone step can tighten the original endpoint by one.
+                // Keep that proof available when projection gives no gain.
+                if projected
+                    .as_ref()
+                    .is_some_and(|bound| direction.prefers(bound.literal.compare(integer, &m_val)))
+                {
+                    return projected;
+                }
                 self.monotone_open_bound(open_side, le_proof, subject, integer, m_val, direction)
+                    .or(projected)
             })
             .reduce(|best, next| direction.tighter(integer, best, next))
     }

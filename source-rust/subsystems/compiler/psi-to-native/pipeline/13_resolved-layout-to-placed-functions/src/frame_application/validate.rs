@@ -170,6 +170,7 @@ fn validate_function(
             if let Some(branch) = source_row.branch.as_deref() {
                 validate_branch_row(
                     branch,
+                    source_row.bytes.is_empty(),
                     candidate_row,
                     &candidate_row.bytes,
                     architecture,

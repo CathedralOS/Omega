@@ -1,0 +1,1 @@
+machine keep(x:u16)->u16 {x - 0} machine main()->u8 {match keep(65535)==65535 {true->42,_->7}}

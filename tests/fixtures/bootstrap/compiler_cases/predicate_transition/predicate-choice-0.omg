@@ -1,0 +1,1 @@
+machine choose(x:u8)->u8 {transition {x==0->42,x==1->43,_ ->44}} machine main()->u8{choose(0)}

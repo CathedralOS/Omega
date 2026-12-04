@@ -1,0 +1,6 @@
+machine first(part:@[u16])->u16 {
+    transition part.length>0 {true->at(part),_->0}
+    machine at(part:@[u16])->u16 requires part.length>0 {part[0]}
+}machine choose(n:u32)->u16  {
+    let mutable buf:[u16;4]; buf[0]=513; first(@buf[0..(n as u64)])
+} machine main()->u8 {match choose(3)==513 {true->42,_->7}}

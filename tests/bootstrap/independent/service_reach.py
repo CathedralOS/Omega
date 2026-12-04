@@ -12,6 +12,15 @@ sys.path.insert(0, str(ROOT / 'tests/bootstrap'))
 from compiled import add_invocation_budget, execute, pack, stamp
 from conformance.vectors import epsilon_request
 from independent.byte_input_cases import byte_input_cases
+from independent.compiler_cases import fixture_rows
+
+
+def authored_refusals(suite):
+    directory = ROOT / 'tests/fixtures/bootstrap/compiler_cases' / suite
+    for name, packet, outcome, location in fixture_rows(directory):
+        if outcome != 'refuse' or not isinstance(location, tuple):
+            raise ValueError(f'{directory}: {name} needs an exact refusal coordinate')
+        yield name, packet, struct.pack('<BII', 0, *location)
 
 
 def cases():
@@ -144,13 +153,7 @@ def terminal_cases():
                 b'machine main()->u8 {fake()}', (1, 0, b'fake()'))
 
 
-    call = import_exit + b'machine main()->u8 reaches |process_exit|::ProcessExit {|process_exit|::ProcessExit::exit_process('
-    yield trial('terminal-argument-type', call + b'true);}', (1, 0, b'true'))
-    yield trial('terminal-argument-carrier', call + b'255u32);}', (1, 0, b'255u32'))
-    yield trial('terminal-missing-argument', call + b');}', (1, 0, b'|process_exit|::ProcessExit::exit_process'))
-    yield trial('terminal-extra-argument', call + b'0, 1);}', (1, 0, b'|process_exit|::ProcessExit::exit_process'))
-    yield trial('terminal-valid-negative', call + b'-2147483648i32);}', (2, 1, b'boundary trait ProcessExit'))
-    yield trial('terminal-expression-type', call + b'false)}', (1, 0, b'false'))
+    yield from authored_refusals('terminal_call_arguments')
 
     yield trial('pure-unit-entry', b'machine main(){}', 0, standalone=True)
     yield trial('unit-entry-calls-helper', b'machine helper(){} machine main(){helper();}', 0)
@@ -312,12 +315,8 @@ def byte_output_cases():
                 b'{true -> yes(), _ -> no()} machine yes()->u8{42} machine no()->u8{9}}', 42)
     yield trial('zero-mask-still-evaluates', b'machine fail()->i32 crashes? Trap {crash Trap;} '
                 b'machine main()->u8 crashes? Trap {(0i32 & fail()) as u8}', 'trap')
-    yield trial('unproved-byte-cast', b'machine f(x:i32)->u8{x as u8} machine main()->u8{f(7)}', (2, b'x as'))
-    yield trial('nine-bit-mask', b'machine f(x:i32)->u8{(x & 0x1FF) as u8} machine main()->u8{f(7)}', (2, b'(x &'))
-    yield trial('noncontiguous-mask', b'machine f(x:i32)->u8{(x & 0xAA) as u8} machine main()->u8{f(7)}', (2, b'&'))
-    yield trial('overflow-hex', b'machine main()->u8{0x100u8}', (1, b'0x100'))
-    yield trial('overflow-wide-hex', b'machine main()->u8{let x:u64=0x1_0000_0000_0000_0000u64;42}', (1, b'0x1'))
-    yield trial('hex-carrier', b'machine main()->u8{0x2Au32}', (1, b'0x2A'))
+    yield from authored_refusals('byte_conversion_refusals')
+
 
 def build_scope_cases():
     encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']

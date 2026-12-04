@@ -20,6 +20,8 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `ProofCheckElision` | Psi | Target-independent | Experimental | `--disable-optimization ProofCheckElision` | Required |
 | `SelectedIncomingU12ExactAddImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12ExactAddImmediate` | Required |
 | `X86RelaxConditionalBranchesToRel8` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86RelaxConditionalBranchesToRel8` | Required |
+| `X86ThreadDirectBranches` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ThreadDirectBranches` | Required |
+| `X86ElideFallthroughJumps` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ElideFallthroughJumps` | Required |
 | `SelectedIncomingU12ExactSubtractImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12ExactSubtractImmediate` | Required |
 | `SharedEntryFixedViewCopyAfterCompareBeforeBranch` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization SharedEntryFixedViewCopyAfterCompareBeforeBranch` | Required |
 | `ActiveResidentImmediateU64MultiUseRematerialization` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization ActiveResidentImmediateU64MultiUseRematerialization` | Required |
@@ -78,7 +80,9 @@ is gone, so review any change against those sources by hand.
   remaining two (`StateSpecialization`, `RepresentationSpecialization`). The
   native compiler runs no Psi rule.
 - At most one allocation-recovery rule may run before the canonical frame and layout stages.
-- x86-64 branch relaxation runs in the resolved-layout phase.
+- The x86-64 layout phase threads direct branches before choosing short conditional
+  branch encodings, then elides jumps to the following instruction. Each rule is
+  selected independently.
 - The native pipeline rejects selected-lowering rules and retired
   post-allocation machine rewrites. Remaining selected-lowering catalog
   entries mean the rule works in isolation, not in native output.

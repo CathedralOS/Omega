@@ -9,7 +9,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Main { }
 
-machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let universe: |sets|::Parsed = blocks? |sets|::read_set();
     let query: |sets|::Parsed = blocks? |sets|::read_set();
     let first: |sets|::Parsed = blocks? |sets|::read_set();
@@ -20,13 +20,17 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         true -> validate(context, universe, query, first, second, third),
         false -> reject(context)
     }
-    machine validate(context: @mutable Main, universe: |sets|::Parsed, query: |sets|::Parsed, first: |sets|::Parsed, second: |sets|::Parsed, third: |sets|::Parsed) {
-        transition universe.mask != 0 && universe.duplicates == 0 && |sets|::intersection(query.mask, universe.mask) == query.mask && |sets|::intersection(first.mask, universe.mask) == first.mask && |sets|::intersection(second.mask, universe.mask) == second.mask && |sets|::intersection(third.mask, universe.mask) == third.mask {
+    machine validate(context: @mutable Main, universe: |sets|::Parsed, query: |sets|::Parsed, first: |sets|::Parsed, second: |sets|::Parsed, third: |sets|::Parsed) terminates? {
+        let query_in_universe: u64 in |numeric_policy|::Wrapping = |sets|::intersection(query.mask, universe.mask);
+        let first_in_universe: u64 in |numeric_policy|::Wrapping = |sets|::intersection(first.mask, universe.mask);
+        let second_in_universe: u64 in |numeric_policy|::Wrapping = |sets|::intersection(second.mask, universe.mask);
+        let third_in_universe: u64 in |numeric_policy|::Wrapping = |sets|::intersection(third.mask, universe.mask);
+        transition universe.mask != 0 && universe.duplicates == 0 && query_in_universe == query.mask && first_in_universe == first.mask && second_in_universe == second.mask && third_in_universe == third.mask {
             true -> analyze(context, universe, query, first, second, third),
             false -> reject(context)
         }
     }
-    machine analyze(context: @mutable Main, universe: |sets|::Parsed, query: |sets|::Parsed, first: |sets|::Parsed, second: |sets|::Parsed, third: |sets|::Parsed) {
+    machine analyze(context: @mutable Main, universe: |sets|::Parsed, query: |sets|::Parsed, first: |sets|::Parsed, second: |sets|::Parsed, third: |sets|::Parsed) terminates? {
         let total: u64 in |numeric_policy|::Wrapping = |sets|::size(universe.mask);
         let selected: u64 in |numeric_policy|::Wrapping = |sets|::size(query.mask);
         let one: |exact|::Fraction = |exact|::tail(total, |sets|::size(first.mask), selected, |sets|::size(|sets|::intersection(first.mask, query.mask)));
@@ -79,7 +83,7 @@ machine correction(value: |exact|::Fraction, rank: u64 in |numeric_policy|::Wrap
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

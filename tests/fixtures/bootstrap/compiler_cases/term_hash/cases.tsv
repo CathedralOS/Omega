@@ -1,0 +1,11 @@
+production-term-hash	exit	42
+one-bit	exit	42
+subword	exit	42
+full-word	exit	42
+opposite-sign-odd-operands	exit	42
+high-bit	exit	42
+maximum-product-width	exit	42
+different-widths	refuse	1
+wider-result	refuse	1
+possible-product-overflow	refuse	2
+xor-keeps-unknown-bits	refuse	2

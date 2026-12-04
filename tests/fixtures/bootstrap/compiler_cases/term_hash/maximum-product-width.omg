@@ -1,0 +1,2 @@
+machine scale(a:u32,b:u32)->u32 {(a & 65535) * (b & 65535)}
+        machine main()->u8 {match scale(4294967295,65535)==4294836225u32 {true->42,_->7}}

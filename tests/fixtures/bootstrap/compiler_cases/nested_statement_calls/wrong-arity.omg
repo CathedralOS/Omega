@@ -1,0 +1,1 @@
+machine main()->u8 {work();42 machine work(v:u8) {}}

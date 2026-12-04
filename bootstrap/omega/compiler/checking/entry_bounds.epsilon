@@ -117,7 +117,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine place(row: OmegaBinaryExpressionSyntax) {
-        transition self.check_place(source, state_index, 0, row.left) {
+        transition self.check_place(source, state_index, 0, row.left, 0) {
             1 -> formal(row, self.place_roots[row.left])
             _ -> return 0
         }
@@ -202,7 +202,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine projected(left: i32, right: i32, kind: OmegaEntryBoundKind) {
-        transition self.check_place(source, state_index, 0, right) {
+        transition self.check_place(source, state_index, 0, right, 0) {
             1 -> projected_type(left, right, kind, self.place_roots[right])
             _ -> return 0
         }

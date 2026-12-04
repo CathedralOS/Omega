@@ -1,0 +1,5 @@
+
+use main.omg;
+public machine step(value:u64)->u8 terminates by value {
+    transition value == 1 {true -> step(value), _ -> |main|::count(value)}
+}

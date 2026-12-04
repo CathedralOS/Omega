@@ -1,0 +1,1 @@
+data Same=u8;data Same=u32;machine main()->u8{42}

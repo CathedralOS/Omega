@@ -1,0 +1,1 @@
+public machine accept(a:u32,b:u32,limit:u32)->u8 requires limit-b>=a{42}

@@ -1,0 +1,1 @@
+use {bounds}/api.omg;machine main()->u8{walk(2,3,8)}machine walk(a:u32,b:u32,mutable end:u32)->u8 requires a+b<=end{end=0;|api|::accept(b,a,end)}

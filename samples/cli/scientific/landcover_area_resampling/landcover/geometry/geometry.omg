@@ -25,6 +25,6 @@ public machine overlap(x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_
     let top: i32 in |numeric_policy|::Wrapping = minimum(y + height, source_y + 2);
     transition right > left && top > bottom {
         true -> (right - left) * (top - bottom),
-        false -> 0
+        false -> (0 as + |numeric_policy|::Wrapping)
     }
 }

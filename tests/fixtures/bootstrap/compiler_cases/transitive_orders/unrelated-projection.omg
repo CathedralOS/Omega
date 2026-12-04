@@ -1,0 +1,1 @@
+data Bounds {n:u32;m:u32;} machine pick(t:@Bounds,i:u32,k:u32)->u32 requires i<k,k<=t.n{t.m-1} machine main()->u8{42}

@@ -1,0 +1,7 @@
+data Arena { handle:u16; }
+        machine see(arena:@Arena)->u16 { arena.handle }
+        machine set(arena:@mutable Arena)->u16 { arena.handle=42; arena.handle }
+        machine pair(left:@Arena,value:u16)->u16 {left.handle}
+        machine run(arena:@mutable Arena)->u16 { pair(arena,set(arena)) }
+        machine main()->u8 { let mutable arena:Arena; arena.handle=41;
+            match run(@mutable arena)==42u16 { true -> 42, _ -> 7 } }

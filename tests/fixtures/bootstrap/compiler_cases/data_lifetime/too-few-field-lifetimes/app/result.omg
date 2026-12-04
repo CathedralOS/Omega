@@ -1,0 +1,1 @@
+use pair.omg;data Result<'a,'b> { case Stored(value: [|pair|::Pair<'b>; 2]); }

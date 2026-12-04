@@ -101,7 +101,7 @@ macro_rules! optimization_vocabulary {
 }
 
 optimization_vocabulary! {
-    58;
+    60;
     ControlFlowCleanup = 1 => Psi,
     SparseConditionalConstantPropagation = 2 => Psi,
     CopyPropagation = 3 => Psi,
@@ -160,6 +160,8 @@ optimization_vocabulary! {
     X86ScaledIndexedLoad = 56 => TargetOperations,
     SelectedAcyclicCallInlining = 57 => SelectedLowering,
     SelectedPackedVectorPromotion = 58 => SelectedLowering,
+    X86ThreadDirectBranches = 59 => FunctionRelativeLayout,
+    X86ElideFallthroughJumps = 60 => FunctionRelativeLayout,
 }
 
 impl From<optimization::PsiOptimization> for Optimization {

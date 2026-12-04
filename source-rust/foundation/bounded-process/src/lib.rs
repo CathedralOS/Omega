@@ -45,7 +45,8 @@ mod process_child;
 
 pub use bounded_process::{
     BoundedCaptureBudget, BoundedCaptureLimits, BoundedProcessInput, BoundedProcessOutput,
-    BoundedProcessRunError, run_bounded_process,
+    BoundedProcessRunError, BoundedProcessTruncatedOutput, run_bounded_process,
+    run_bounded_process_truncating,
 };
 pub use preparation::{BoundedProcessLimits, BoundedProcessPrepared};
 pub use private_root::{
