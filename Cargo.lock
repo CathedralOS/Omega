@@ -807,6 +807,7 @@ dependencies = [
  "isa-aarch64",
  "isa-x86_64",
  "machine-code",
+ "optimization-core",
  "optimization-selections",
  "post-allocation-machine",
  "rayon",

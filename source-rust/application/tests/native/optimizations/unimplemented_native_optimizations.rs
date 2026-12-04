@@ -59,8 +59,10 @@ fn an_unimplemented_native_optimization_names_itself_and_the_target() {
         ),
         // A post-allocation rule for another architecture.
         ("linux_arm64", "arm64", "X86SelectXorZeroI64Materialization"),
-        // A layout rule for another architecture.
+        // Layout rules for another architecture.
         ("linux_arm64", "arm64", "X86RelaxConditionalBranchesToRel8"),
+        ("linux_arm64", "arm64", "X86ThreadDirectBranches"),
+        ("linux_arm64", "arm64", "X86ElideFallthroughJumps"),
         // A target-lowering rule for another architecture.
         ("linux_arm64", "arm64", "X86ScaledIndexedLoad"),
     ] {

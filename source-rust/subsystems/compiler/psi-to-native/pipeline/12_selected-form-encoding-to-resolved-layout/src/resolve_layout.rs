@@ -45,12 +45,14 @@ use std::sync::Arc;
 mod entry_layout;
 #[cfg(test)]
 mod order_suite;
+mod jump_threading;
 mod ordinary;
 mod program_entry_layout;
 mod settled;
 #[cfg(test)]
 mod validation_tests;
 mod x86_branch_relaxation;
+mod x86_fallthrough;
 
 pub use entry_layout::BridgePlacementError;
 pub use settled::ResolvedLayoutOptimizationError;

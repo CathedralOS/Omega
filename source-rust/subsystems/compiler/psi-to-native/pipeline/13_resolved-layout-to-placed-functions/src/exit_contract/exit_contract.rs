@@ -83,12 +83,6 @@ pub(super) fn function_exits(
     layout: &machine_code::OptimizedMachineLayout,
 ) -> FunctionExitLayout<'_> {
     let program = &layout.program;
-    let custody = match layout.relaxation.as_deref().map(|issued| issued.policy()) {
-        Some(
-            machine_code::layout::X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8,
-        ) => WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8,
-        None => machine_code::WholeFunctionExitLayoutCustody::BaselineNearLayoutV1,
-    };
     FunctionExitLayout {
         exit_requirements: &program.exit_requirements,
         fragment_origins: &program.fragment_origins,
@@ -97,7 +91,7 @@ pub(super) fn function_exits(
         layout: &program.layout,
         frame: &program.frame,
         protocol: &program.protocol,
-        custody,
+        custody: layout.executed_rules(),
     }
 }
 

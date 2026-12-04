@@ -1,8 +1,10 @@
 //! Independent validation of current function-relative layouts.
 
 pub mod geometry;
+pub mod jump_threading;
 pub mod relaxation;
 mod validation;
+pub mod x86_fallthrough;
 use geometry::declared_size_matches;
 use isa_aarch64::Aarch64SelectedFormEncodingError;
 use isa_x86_64::X86_64SelectedFormEncodingError;

@@ -1,4 +1,6 @@
 pub use machine_code::layout::relaxation_policy::ResolvedLayoutOptimizationError;
+use machine_code::layout::relaxation_policy::selected_layout_rules;
+#[cfg(test)]
 use machine_code::layout::relaxation_policy::x86_rel8_selected;
 #[cfg(test)]
 use machine_code::layout::relaxation_policy::{
@@ -7,6 +9,7 @@ use machine_code::layout::relaxation_policy::{
 #[cfg(test)]
 use optimization_core::Optimization;
 use optimization_core::OptimizationExecutionPhase;
+use std::sync::Arc;
 #[cfg(test)]
 use target::Architecture;
 
@@ -26,43 +29,71 @@ pub(super) fn settle<Contracts>(
         .selections()
         .project_phase(OptimizationExecutionPhase::FunctionRelativeLayout);
     let budget = program.context.publication.budget();
-    let enabled = x86_rel8_selected(&selections, program.layout.target().architecture)
+    let rules = selected_layout_rules(&selections, program.layout.target().architecture)
         .map_err(ResolvedLayoutOptimizationError::Catalog)?;
-    let relaxation = if enabled {
+    let baseline = program.layout.roots();
+    let audit = contracts.audit_requested();
+    let original = audit.then(|| Arc::clone(&program.layout));
+    let controls = &program.control_alternatives;
+    let threading = if rules.thread_direct_branches {
         Some(
-            x86_branch_relaxation::stage_optimized_x86_branch_relaxation(
-                program.context.physical(),
-                &program.layout,
-                &program.control_alternatives,
+            crate::jump_threading::thread(
+                &mut Arc::make_mut(&mut program.layout).functions,
+                controls,
                 budget,
-                contracts.audit_requested(),
             )
             .map_err(ResolvedLayoutOptimizationError::Relaxation)?,
         )
     } else {
         None
     };
-    let baseline = program.layout.roots();
-    if let Some(issued) = relaxation.as_ref().filter(|_| contracts.audit_requested()) {
-        relaxation::validate_layout_transition(
+    let threaded_for_replay = (audit
+        && rules.thread_direct_branches
+        && (rules.relax_conditional_branches || rules.elide_fallthrough_jumps))
+        .then(|| Arc::clone(&program.layout));
+    let relaxation = if rules.relax_conditional_branches {
+        let record = x86_branch_relaxation::stage_optimized_x86_branch_relaxation(
+            program.context.physical(),
             &program.layout,
-            issued.layout(),
-            &program.control_alternatives,
+            controls,
+            budget,
+            audit,
         )
         .map_err(ResolvedLayoutOptimizationError::Relaxation)?;
-    }
-    if let Some(issued) = &relaxation {
-        program.layout = issued.shared_layout();
-    }
+        program.layout = record.shared_layout();
+        Some(Arc::new(record))
+    } else {
+        None
+    };
+    let elision = if rules.elide_fallthrough_jumps {
+        Some(
+            crate::x86_fallthrough::elide(
+                &mut Arc::make_mut(&mut program.layout).functions,
+                controls,
+                budget,
+            )
+            .map_err(ResolvedLayoutOptimizationError::Relaxation)?,
+        )
+    } else {
+        None
+    };
     let layout = machine_code::OptimizedMachineLayout {
         baseline,
         program,
         selections,
         budget,
-        relaxation: relaxation.map(std::sync::Arc::new),
+        relaxation,
+        elision,
+        threading,
+        threaded_for_replay,
     };
-    if contracts.audit_requested() {
-        relaxation::validate_current_layout_optimization(&layout)?;
+    if let Some(original) = original {
+        relaxation::validate_resolved_layout_optimization(
+            layout.program.context.physical(),
+            &original,
+            &layout.selections,
+            &layout,
+        )?;
     }
     Ok(ResolvedFunctionLayout::from_resolution(
         resolved_layout_issuer::RESOLVER,
@@ -89,10 +120,20 @@ mod tests {
                 optimization.execution_phase() == OptimizationExecutionPhase::FunctionRelativeLayout
             })
             .collect::<Vec<_>>();
+        // Build vocabulary tags stay stable when a rule joins an existing phase.
+        // Layout chooses widths after destinations and elides jumps last.
+        let catalog = FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG.map(|entry| entry.optimization());
         assert_eq!(
-            declared,
-            FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG.map(|entry| entry.optimization())
+            catalog,
+            [
+                Optimization::X86ThreadDirectBranches,
+                Optimization::X86RelaxConditionalBranchesToRel8,
+                Optimization::X86ElideFallthroughJumps,
+            ]
         );
+        let mut by_tag = catalog;
+        by_tag.sort();
+        assert_eq!(declared, by_tag);
         let selections = OptimizationSelections::new(
             FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG.map(|entry| entry.optimization()),
         )

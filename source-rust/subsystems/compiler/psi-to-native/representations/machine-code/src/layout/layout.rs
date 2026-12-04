@@ -275,11 +275,61 @@ pub struct OptimizedMachineLayout {
     pub program: ResolvedMachineProgram,
     pub selections: optimization_core::OptimizationPhaseSelections,
     pub budget: optimization_core::OptimizationWorkBudget,
+    pub threading: Option<optimization_core::OptimizationWorkUsage>,
     pub relaxation: Option<Arc<X86BranchRelaxationRecord>>,
+    pub elision: Option<optimization_core::OptimizationWorkUsage>,
+    /// Replay needs these intermediate rows only when another rule follows threading.
+    pub threaded_for_replay: Option<Arc<ResolvedMachineLayout>>,
 }
 
 impl OptimizedMachineLayout {
-    /// The active layout: the baseline, or the relaxed layout when relaxation ran.
+    pub fn executed_rules(&self) -> relaxation_policy::SelectedLayoutRules {
+        relaxation_policy::SelectedLayoutRules {
+            thread_direct_branches: self.threading.is_some(),
+            relax_conditional_branches: self.relaxation.is_some(),
+            elide_fallthrough_jumps: self.elision.is_some(),
+        }
+    }
+
+    /// Check the receipts used by placement without repeating layout or replaying rows.
+    pub fn validate_receipts(
+        &self,
+    ) -> Result<(), relaxation_policy::ResolvedLayoutOptimizationError> {
+        use relaxation_policy::{ResolvedLayoutOptimizationError as Error, selected_layout_rules};
+
+        let facts = &self.program.context.publication;
+        let phase = facts
+            .selections()
+            .project_phase(optimization_core::OptimizationExecutionPhase::FunctionRelativeLayout);
+        let selected = selected_layout_rules(&phase, self.program.context.target.architecture)
+            .map_err(Error::Catalog)?;
+        if phase != self.selections || selected != self.executed_rules() {
+            return Err(Error::SelectionMismatch);
+        }
+        if self.budget != facts.budget()
+            || self.baseline.machine != self.program.context.plan
+            || !self.baseline.pre_layout.names(&self.program.encoding)
+            || self.layout().roots() != self.baseline
+            || self.layout().target() != self.program.context.target
+            || [self.elision, self.threading]
+                .into_iter()
+                .flatten()
+                .any(|usage| !usage.within(self.budget))
+        {
+            return Err(Error::CurrentProgramMismatch);
+        }
+        if let Some(record) = &self.relaxation
+            && (record.layout().roots() != self.baseline
+                || record.budget() != self.budget
+                || !record.usage().within(self.budget)
+                || (self.elision.is_none() && !Arc::ptr_eq(&record.layout, &self.program.layout)))
+        {
+            return Err(Error::CurrentProgramMismatch);
+        }
+        Ok(())
+    }
+
+    /// The active function layout after all selected rewrites.
     pub fn layout(&self) -> &ResolvedMachineLayout {
         &self.program.layout
     }
