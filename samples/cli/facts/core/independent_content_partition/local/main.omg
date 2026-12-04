@@ -8,8 +8,20 @@ use {omega}/language/core/drop.omg;
 use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
-domain Region::First access |layout|::IssuedBy<|reflect|::callable(issue)>;
-domain Region::Second access |layout|::IssuedBy<|reflect|::callable(issue)>;
+domain Region::First access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;
+domain Region::Second access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;
+// Fresh `First` and `Second` content enters only through this admitted provider, which the Build selects.
+boundary trait RegionRoots {
+    machine grant(root: Region) -> Region
+    reaches none
+    ensures result in First, result in Second, result.base == root.base, result.length == root.length;
+}
+TestRegionRoots satisfies RegionRoots {
+    machine grant(root: Region) -> Region
+    reaches none
+    ensures result.base == root.base, result.length == root.length
+    { root }
+}
 machine First::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
 satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
     |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
@@ -22,7 +34,7 @@ satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::projec
 }
 machine issue() -> Region in First & Second
 ensures result.base == 10, result.length == 48
-{ Region { base: 10, length: 48 } as +First +Second }
+{ RegionRoots::grant(Region { base: 10, length: 48 }) as +First +Second }
 machine drop_region(region: Region) {
     let { base as _, length as _ } = region;
 }
