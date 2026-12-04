@@ -74,6 +74,22 @@ bytes for the evaluator in `entry-unit.eereq`. Both construction
 requests select Delta profile 2, which admits the combined source and product
 input and can publish a generated module larger than 4 MiB.
 
+## Run the source fixture suites
+
+The [constructor fixtures](../../fixtures/bootstrap/compiler_cases/) cover floating-literal
+parsing, data multiplicity, and the results of Boolean match arms. Each row of
+`cases.tsv` names an Omega file by its stem, then gives either `exit` and the
+expected program status on Alpha, or `refuse` and the expected compiler status.
+The runner packages the exact file bytes as `main.omg`.
+
+For example, run the floating-literal controls with the native constructor
+built above and a new output directory:
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/floating_literals "$work/omega" "$work/floating"
+```
+
 ## Construction progress
 
 The seed-built Epsilon constructor has replayed this same 256-file v1

@@ -1052,7 +1052,7 @@ suspension clause. Opaque data such as `ReadyActivation` uses the ordinary
 ordered lifetime, type and const parameter list before its multiplicity.
 Records and sums retain `[linear]` on the declaration. The scalar constructor
 reports incomplete when a layout would require exactly-once ownership checks.
-The [multiplicity controls](../../../tests/bootstrap/independent/data_multiplicity.py)
+The [multiplicity controls](../../../tests/fixtures/bootstrap/compiler_cases/data_multiplicity)
 exercise a copyable record, both linear shapes and conflicting properties.
 
 In `Supply::<Role>::profile::<Handler>(storage)`, the receiver is the
