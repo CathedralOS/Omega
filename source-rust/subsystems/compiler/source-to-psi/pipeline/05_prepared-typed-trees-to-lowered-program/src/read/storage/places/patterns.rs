@@ -134,6 +134,15 @@ impl Program<'_> {
                          end the pattern with `..`",
                     ));
                 }
+                self.check_borrowed_pattern_bindings(
+                    id,
+                    slots,
+                    record,
+                    Some(case),
+                    roster,
+                    &subject,
+                    subject.source,
+                )?;
                 return Ok(Some(crate::body::Statement::ProveCase {
                     subject,
                     case,
@@ -167,6 +176,15 @@ impl Program<'_> {
         // covers, so a `let` pattern's roster names every field.
         let declaration = self.data_type(id, record.record())?;
         record_roster_coverage(id, &source.record_members(declaration), roster, false)?;
+        self.check_borrowed_pattern_bindings(
+            id,
+            slots,
+            record,
+            None,
+            roster,
+            &subject,
+            subject.source,
+        )?;
         if owned && (nominal || noncopy) {
             // The consuming event retains the exact qualified operand. Its
             // independent content remains an obligation of the custody checker.
@@ -216,6 +234,7 @@ impl Program<'_> {
         slots: &[Slot],
         record: Opened,
         pattern: &TableDestructurePattern,
+        subject: &Expression,
         at: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         let unserved = |what| refuse_at(id, Unserved::Transition(what));
@@ -258,6 +277,7 @@ impl Program<'_> {
             roster,
             pattern.has_rest,
         )?;
+        self.check_borrowed_pattern_bindings(id, slots, record, None, roster, subject, at)?;
         if !self.has_pattern_predicate(pattern) {
             return Ok(None);
         }
@@ -274,6 +294,145 @@ impl Program<'_> {
             ));
         }
         Ok(Some(condition))
+    }
+
+    fn is_reference_type(&self, id: MachineId, value_type: ValueType) -> Checked<bool> {
+        let ValueType::Record(record, _, _) = value_type else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            self.data_type(id, record)?.shape,
+            StorageShape::Reference { .. }
+        ))
+    }
+
+    /// True when `subject` reaches borrowed storage: its root slot is borrowed,
+    /// its own type is a reference, or any projection step along the path
+    /// dereferences a reference or indexes a borrowed view.
+    fn subject_is_borrowed(
+        &self,
+        id: MachineId,
+        slots: &[Slot],
+        subject: &Expression,
+    ) -> Checked<bool> {
+        let mut borrowed = subject
+            .result
+            .map(|ty| self.is_reference_type(id, ty))
+            .transpose()?
+            .unwrap_or(false);
+        let mut captures = crate::read::storage_path::Captures::new(id, &self.captures);
+        let root = crate::read::storage_path::walk(
+            subject,
+            |capture| captures.resolve(capture),
+            |step, base| {
+                if matches!(step.kind, ExpressionKind::Referent(_)) {
+                    borrowed = true;
+                } else if matches!(
+                    step.kind,
+                    ExpressionKind::Index { .. } | ExpressionKind::ByteElement { .. }
+                ) && let Some(base_type) = base.result
+                    && self.is_borrowed_view(base_type)
+                {
+                    borrowed = true;
+                }
+                Ok(())
+            },
+        )?;
+        if let ExpressionKind::Slot(slot) = root.kind
+            && slots.get(slot).is_some_and(|slot| slot.borrowed.is_some())
+        {
+            borrowed = true;
+        }
+        if !borrowed
+            && let Some(root_type) = root.result
+            && self.is_reference_type(id, root_type)?
+        {
+            borrowed = true;
+        }
+        Ok(borrowed)
+    }
+
+    /// True when a field of `field_type` may be bound by value from borrowed
+    /// storage: scalars, copyable records, and borrowed reference/view fields.
+    fn borrowed_pattern_field_bindable(
+        &self,
+        id: MachineId,
+        field_type: ValueType,
+    ) -> Checked<bool> {
+        let ValueType::Record(record, _, _) = field_type else {
+            return Ok(true);
+        };
+        let data = self.data_type(id, record)?;
+        if data.is_copyable() {
+            return Ok(true);
+        }
+        Ok(matches!(
+            data.shape,
+            StorageShape::Reference { .. }
+                | StorageShape::ElementView { .. }
+                | StorageShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                )
+        ))
+    }
+
+    /// `wiki/spec/language/patterns.md`: "Binding a field by value from
+    /// borrowed storage requires ordinary copy eligibility; non-copy fields
+    /// need an authorized explicit borrow or waiver, never an implicit move.
+    /// Binding a borrowed field preserves the source borrow and backing
+    /// lifetime instead of copying its carrier."
+    pub(super) fn check_borrowed_pattern_bindings(
+        &self,
+        id: MachineId,
+        slots: &[Slot],
+        record: Opened,
+        case: Option<usize>,
+        roster: &[crate::source_state::expression::TableMatchField],
+        subject: &Expression,
+        at: SourceOrigin,
+    ) -> Checked<()> {
+        if !self.subject_is_borrowed(id, slots, subject)? {
+            return Ok(());
+        }
+        let data = self.data_type(id, record.record())?;
+        for field in roster {
+            if !matches!(field.action, MatchFieldAction::Bind(_)) {
+                continue;
+            }
+            let field_type = match (case, self.member_of(id, record, field.field_symbol)?) {
+                (
+                    Some(expected),
+                    Member::Payload {
+                        case: owner,
+                        field: position,
+                    },
+                ) if owner == expected => data
+                    .cases()
+                    .get(owner)
+                    .and_then(|variant| variant.fields.get(position))
+                    .map(|row| row.value_type),
+                (None, Member::Field(position)) => {
+                    data.fields().get(position).map(|row| row.value_type)
+                }
+                _ => None,
+            };
+            let Some(field_type) = field_type else {
+                continue;
+            };
+            if !self.borrowed_pattern_field_bindable(id, field_type)? {
+                return Err(crate::reject(
+                    id,
+                    at,
+                    format!(
+                        "cannot bind non-copy field `{}` by value from borrowed storage: binding \
+                         from borrowed storage requires copy eligibility, never an implicit move",
+                        field.member.as_str()
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// A member the typed trees hold only as a spelling. It is an error

@@ -203,7 +203,7 @@ impl Program<'_> {
         if !domain && !self.data_type(id, record.record())?.cases().is_empty() {
             return Err(refuse_at(id, Unserved::Transition("destructuring pattern")));
         }
-        self.record_arm(id, slots, record, &pattern.pattern, source)
+        self.record_arm(id, slots, record, &pattern.pattern, &subject, source)
     }
 
     /// Whether a transition starts a sum dispatch. A structural transition

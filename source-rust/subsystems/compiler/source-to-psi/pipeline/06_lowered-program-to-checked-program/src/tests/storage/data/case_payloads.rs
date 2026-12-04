@@ -1027,3 +1027,63 @@ machine build_entry(interval: Interval) -> u64 {
         "{negative:?}"
     );
 }
+
+#[test]
+fn binding_non_copy_field_by_value_from_borrowed_storage_is_rejected_at_the_pattern() {
+    let positive_sample = include_str!(
+        "../../../../../../../../../../samples/cli/facts/core/nested_machine_invocation/copied_payload/structural/main.omg"
+    );
+    let positive = judge_build(&format!(
+        "{positive_sample}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
+    ))
+    .unwrap();
+    assert!(
+        matches!(positive, RouteVerdict::Accepted(_)),
+        "expected Accepted for copied_payload/structural, got: {positive:?}"
+    );
+
+    let invalid_sample = include_str!(
+        "../../../../../../../../../../samples/cli/facts/core/nested_machine_invocation/copied_payload/invalid_structural/main.omg"
+    );
+    let invalid = judge_build(&format!(
+        "{invalid_sample}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
+    ));
+    let expected = "cannot bind non-copy field `value` by value from borrowed storage";
+    match invalid {
+        Err(crate::CompilationRefusal::Elaboration(refusal)) => {
+            assert!(
+                refusal.detail.contains(expected),
+                "expected `{expected}`, got: {refusal:?}"
+            );
+        }
+        Ok(RouteVerdict::Rejected { violations, .. })
+            if violations
+                .iter()
+                .any(|row| row.statement.contains(expected)) => {}
+        other => panic!("expected pattern-binding rejection `{expected}`, got: {other:?}"),
+    }
+
+    // Waiving the non-copy payload on borrowed storage remains valid.
+    let waived = judge_build(
+        r#"
+data Contents { first: u64; second: u64; }
+data Choice { case Present(value: Contents); case Empty; }
+data Holder { choice: Choice; }
+machine is_present(holder: @Holder) -> bool {
+    transition holder.choice {
+        Choice::Present { value as _ } -> true,
+        Choice::Empty -> false
+    }
+}
+machine build_entry() {
+    let holder: Holder = Holder { choice: Choice::Empty };
+    let _: bool = is_present(@holder);
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        matches!(waived, RouteVerdict::Accepted(_)),
+        "expected waived non-copy payload to pass, got: {waived:?}"
+    );
+}

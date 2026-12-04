@@ -345,10 +345,12 @@ impl Program<'_> {
                     if self.data_type(id, record.record())?.cases().is_empty()
                         || self.names_domain(&pattern) =>
                 {
-                    Ok(match self.record_arm(id, slots, record, &pattern, at)? {
-                        Some(guard) => MatchComponent::Selected(Selector::Guard(guard)),
-                        None => MatchComponent::Wildcard,
-                    })
+                    Ok(
+                        match self.record_arm(id, slots, record, &pattern, &subject.saved, at)? {
+                            Some(guard) => MatchComponent::Selected(Selector::Guard(guard)),
+                            None => MatchComponent::Wildcard,
+                        },
+                    )
                 }
                 MatchPattern::Destructure(pattern) => {
                     let case = self.case_pattern(id, record, &pattern, at)?;

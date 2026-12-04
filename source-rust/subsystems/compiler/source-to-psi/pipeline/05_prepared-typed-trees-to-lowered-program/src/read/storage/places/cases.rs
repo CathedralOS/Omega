@@ -126,6 +126,8 @@ impl Program<'_> {
         at: SourceOrigin,
     ) -> Checked<CaseSelector> {
         let case = self.case_pattern(id, record, pattern, at)?;
+        let roster = self.typed.expression_table.match_fields(pattern.fields);
+        self.check_borrowed_pattern_bindings(id, slots, record, Some(case), roster, subject, at)?;
         let condition = self.expression(
             id,
             slots,
