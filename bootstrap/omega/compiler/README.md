@@ -52,6 +52,10 @@ The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.p
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
 
+Boundary traits and their operations retain separate static parameter ranges.
+Each applied reach operand keeps its own type arguments. The native bootstrap
+services accept monomorphic identities. [Service specialization controls](../../../tests/bootstrap/independent/applied_service_reach.py)
+
 ## Compiler stages
 
 The parser asks `scan_significant_token` for the next grammar token. The method
@@ -142,10 +146,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,761,699 bytes with SHA-256
-`74fb1a31002c222054411d3ba6ea8acc7d2da9440f838ab195683064eae26265`.
+The manifest materializes 1,765,721 bytes with SHA-256
+`62ae275a4f2b2bb0e4fb4e3c9ad20dbd8d487e3abd3ad74e55df4294415b9b46`.
 The manifest itself is 10,563 bytes, SHA-256
-`e46908db4931bb1c9d7fb551400f20c570abe52a7806ea9152fea147a2c9264f`;
+`d52c0f2e826bf33a8bf0d24471c57eec5089987695a1b70682bb8f932252fb12`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
