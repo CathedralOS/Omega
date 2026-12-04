@@ -47,6 +47,15 @@ def programs():
                 f"domain u16::Small requires {predicate}; " + INSPECT
                 + f"machine main() {{ inspect({value}u16); }}"
             ), accepted
+    for before, after, accepted in ((1, 0, True), (0, 1, False)):
+        yield f"record argument before health changes from {before} to {after}", (
+            "data Player [copy] { health: i32; } "
+            "domain Player::Alive requires self.health > 0; "
+            f"machine change(player: @mutable Player) -> u8 {{ player.health = {after}; 0 }} "
+            "machine inspect(player: Player, marker: u8) requires player in Player::Alive {} "
+            f"machine main() {{ let mutable player: Player = Player {{ health: {before} }}; "
+            "inspect(player, change(@mutable player)); }"
+        ), accepted
     for value, accepted in ((4, True), (14, False)):
         yield f"nested domain {value}", SMALL + (
             "domain u16::Little requires self in Small; machine f(v: u16) requires v in Little {} "
