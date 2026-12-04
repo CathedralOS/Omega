@@ -3,12 +3,12 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // All authored output integers have magnitude <= 51200000 (256 rows).
-public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
+public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(value),
         false -> digits(value, 100000000, false)
     }
-    machine negative(value: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine negative(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
         transition { _ -> digits(0 - value, 100000000, false) }
     }
@@ -31,7 +31,7 @@ public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process
     }
     machine done() { }
 }
-public machine field(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
+public machine field(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte(32);
     number(value);
 }
