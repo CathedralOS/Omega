@@ -21,13 +21,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
  false -> replicates(main, cases) }
     }
     machine label(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, cases: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 6 {
-        let value: i32 = main.protocol.fields[index];
+        let value: i32 = main.protocol.fields[index as - |numeric_policy|::Wrapping];
         transition value == 0 || value == 1 {
  true -> store_group(main, index, cases, value),
  false -> invalid(main) }
     }
     machine store_group(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, cases: i32 in |numeric_policy|::Wrapping, value: i32) requires index >= 0 && index < 6 {
-        main.study.groups[index] = value;
+        main.study.groups[index as - |numeric_policy|::Wrapping] = value;
         transition { _ -> metadata(main, index + 1, cases + value as + |numeric_policy|::Wrapping) }
     }
     machine replicates(main: @mutable Main, cases: i32 in |numeric_policy|::Wrapping) {
@@ -43,13 +43,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
  false -> normalization(main) }
     }
     machine count_value(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, field: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 48 && field >= 0 && field < 54 {
-        let value: i32 = main.protocol.fields[field];
+        let value: i32 = main.protocol.fields[field as - |numeric_policy|::Wrapping];
         transition value >= 0 && value <= 1000 {
  true -> store_count(main, index, value),
  false -> invalid(main) }
     }
     machine store_count(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, value: i32) requires index >= 0 && index < 48 {
-        main.study.counts[index] = value as f64;
+        main.study.counts[index as - |numeric_policy|::Wrapping] = value as f64;
         transition { _ -> counts(main, index + 1) }
     }
     machine normalization(main: @mutable Main) {
@@ -76,7 +76,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine moments(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 8 {
         let a: f64 = |model|::average(@main.study, index, 0); let b: f64 = |model|::average(@main.study, index, 1);
-        main.study.base[index] = base_mean(@main.study, index);
+        main.study.base[index as - |numeric_policy|::Wrapping] = base_mean(@main.study, index);
         transition a + b == 0.0 {
  true -> exclude(main, index, 1),
  false -> low(main, index, a, b) }
@@ -92,7 +92,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
  false -> disperse(main, index, a, b) }
     }
     machine exclude(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, reason: i32) requires index >= 0 && index < 8 {
-        main.study.reason[index] = reason;
+        main.study.reason[index as - |numeric_policy|::Wrapping] = reason;
         transition { _ -> gene(main, index + 1) }
     }
     machine disperse(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, a: f64, b: f64) requires index >= 0 && index < 8 {
@@ -104,7 +104,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let first: f64 = |model|::information(@main.study, index, 0, a, alpha); let second: f64 = |model|::information(@main.study, index, 1, b, alpha);
         let fold: f64 = |math|::logarithm(b / a) / 0.6931471805599453;
         let error: f64 = |float_operations|::F64::square_root(1.0 / first + 1.0 / second) / 0.6931471805599453;
-        main.study.dispersion[index] = alpha; main.study.mean_a[index] = a; main.study.mean_b[index] = b;
+        main.study.dispersion[index as - |numeric_policy|::Wrapping] = alpha; main.study.mean_a[index] = a; main.study.mean_b[index] = b;
         main.study.fold[index] = fold; main.study.error[index] = error;
         main.study.likelihood[index] = |model|::log_likelihood(@main.study, index, a, b, alpha);
         main.study.p[index] = |math|::probability(fold / error); main.study.reason[index] = 0;
@@ -116,7 +116,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
  false -> report(main, 0 as + |numeric_policy|::Wrapping) }
     }
     machine corrected(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 8 {
-        main.study.q[index] = adjustment(@main.study, index);
+        main.study.q[index as - |numeric_policy|::Wrapping] = adjustment(@main.study, index);
         transition { _ -> adjust(main, index + 1) }
     }
     machine report(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) {
@@ -126,18 +126,18 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine row(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 8 {
         |console|::Console::write("gene,"); |protocol|::integer(@mutable main.protocol, index); |console|::Console::write(",");
-        transition main.study.reason[index] == 0 {
+        transition main.study.reason[index as - |numeric_policy|::Wrapping] == 0 {
  true -> result(main, index),
  false -> reason(main, index) }
     }
     machine reason(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 8 {
-        transition main.study.reason[index] == 1 {
+        transition main.study.reason[index as - |numeric_policy|::Wrapping] == 1 {
  true -> zero(main, index),
  false -> other(main, index) }
     }
     machine zero(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) { |console|::Console::write_line("all_zero"); transition { _ -> report(main, index + 1) } }
     machine other(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 8 {
-        transition main.study.reason[index] == 2 {
+        transition main.study.reason[index as - |numeric_policy|::Wrapping] == 2 {
  true -> low_count(main, index),
  false -> boundary(main, index) }
     }
@@ -145,7 +145,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine boundary(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) { |console|::Console::write_line("group_zero_boundary"); transition { _ -> report(main, index + 1) } }
     machine result(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 8 {
         |console|::Console::write("tested,");
-        |protocol|::number(@mutable main.protocol, main.study.base[index]); |console|::Console::write(",");
+        |protocol|::number(@mutable main.protocol, main.study.base[index as - |numeric_policy|::Wrapping]); |console|::Console::write(",");
         |protocol|::number(@mutable main.protocol, main.study.dispersion[index]); |console|::Console::write(",");
         |protocol|::number(@mutable main.protocol, main.study.mean_a[index]); |console|::Console::write(",");
         |protocol|::number(@mutable main.protocol, main.study.mean_b[index]); |console|::Console::write(",");
@@ -179,7 +179,7 @@ machine rank(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrapping) ->
  false -> position }
     }
     machine compare(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping, position: f64) -> f64 requires gene >= 0 && gene < 8 && other >= 0 && other < 8 {
-        transition study.reason[other] == 0 && (study.p[other] < study.p[gene] || (study.p[other] == study.p[gene] && other < gene)) {
+        transition study.reason[other as - |numeric_policy|::Wrapping] == 0 && (study.p[other] < study.p[gene] || (study.p[other] == study.p[gene] && other < gene)) {
  true -> scan(study, gene, other + 1, position + 1.0),
  false -> scan(study, gene, other + 1, position) }
     }
@@ -192,7 +192,7 @@ machine tested(study: @|model|::Study) -> f64 {
  false -> total }
     }
     machine add(study: @|model|::Study, index: i32 in |numeric_policy|::Wrapping, total: f64) -> f64 requires index >= 0 && index < 8 {
-        transition study.reason[index] == 0 {
+        transition study.reason[index as - |numeric_policy|::Wrapping] == 0 {
  true -> scan(study, index + 1, total + 1.0),
  false -> scan(study, index + 1, total) }
     }
@@ -206,7 +206,7 @@ machine adjustment(study: @|model|::Study, gene: i32 in |numeric_policy|::Wrappi
     }
     machine consider(study: @|model|::Study, position: f64, size: f64, other: i32 in |numeric_policy|::Wrapping, best: f64) -> f64 requires other >= 0 && other < 8 {
         let other_rank: f64 = rank(study, other);
-        let candidate: f64 = study.p[other] * size / other_rank;
+        let candidate: f64 = study.p[other as - |numeric_policy|::Wrapping] * size / other_rank;
         transition study.reason[other] == 0 && other_rank >= position && candidate < best {
  true -> scan(study, position, size, other + 1, candidate),
  false -> scan(study, position, size, other + 1, best) }

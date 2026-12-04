@@ -11,39 +11,39 @@ use {system}/console.omg;
 // Expected exit: 2 (closed stdin).
 // Expected output contains: invalid input: one digit 0..9 and LF required
 data Main {lab:|model|::Lab; choice:i32;}
-machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
  let input:|console|::ByteRead=blocks? |console|::Console::read_byte();
- transition input {|console|::ByteRead::Byte{value} -> choice(main,value), _ -> invalid(main)}
- machine choice(main:@mutable Main,value:i32) {
-  transition value >= 48 && value <= 57 {true -> newline(main,value), _ -> invalid(main)}
+ transition input {|console|::ByteRead::Byte{value} -> blocks? choice(main,value), _ -> invalid(main)}
+ machine choice(main:@mutable Main,value:i32) blocks? terminates? {
+  transition value >= 48 && value <= 57 {true -> blocks? newline(main,value), _ -> invalid(main)}
  }
- machine newline(main:@mutable Main,value:i32) requires value >= 48 && value <= 57 {
-  main.choice=value-48;
-  let ending:|console|::ByteRead=blocks? |console|::Console::read_byte();
-  transition ending {|console|::ByteRead::Byte{value} -> ending(main,value), _ -> invalid(main)}
+ machine newline(main:@mutable Main,digit:i32) requires digit >= 48 && digit <= 57 blocks? terminates? {
+  main.choice=digit-48;
+  let terminator_read:|console|::ByteRead=blocks? |console|::Console::read_byte();
+  transition terminator_read {|console|::ByteRead::Byte{value} -> ending(main,value), _ -> invalid(main)}
  }
- machine ending(main:@mutable Main,value:i32) {
+ machine ending(main:@mutable Main,value:i32) terminates? {
   transition value == 10 {true -> initialize(main), _ -> invalid(main)}
  }
- machine initialize(main:@mutable Main) {
+ machine initialize(main:@mutable Main) terminates? {
   |fixtures|::fixture(@mutable main.lab,main.choice);|model|::validate(@mutable main.lab);
   transition main.lab.valid {true -> start(main), _ -> invalid_model(main)}
  }
- machine start(main:@mutable Main) {
+ machine start(main:@mutable Main) terminates? {
   |model|::totals(@mutable main.lab);main.lab.initial_x=main.lab.momentum_x;
   main.lab.initial_y=main.lab.momentum_y;main.lab.initial_energy=main.lab.energy;
   |console|::Console::write_line("disk_collision_lab Newton frictionless model");
   |ledger|::totals_row(@main.lab);
   transition { _ -> next(main) }
  }
- machine next(main:@mutable Main) {
+ machine next(main:@mutable Main) terminates? {
   |events|::select_event(@mutable main.lab);
   transition main.lab.selected {true -> budget(main), _ -> finish_time(main)}
  }
- machine budget(main:@mutable Main) {
+ machine budget(main:@mutable Main) terminates? {
   transition main.lab.events < main.lab.budget {true -> event(main), _ -> exhausted(main)}
  }
- machine event(main:@mutable Main) {
+ machine event(main:@mutable Main) terminates? {
   let delay:f64=main.lab.delay;|events|::advance(@mutable main.lab,delay);|events|::resolve(@mutable main.lab);|model|::totals(@mutable main.lab);
   |ledger|::contact_row(@main.lab);|ledger|::totals_row(@main.lab);
   transition |expectations|::expected_contact(@main.lab,main.choice) && |math|::abs_f64(main.lab.momentum_x-main.lab.initial_x) <= 0.000000001
@@ -53,18 +53,18 @@ machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_
    true -> next(main), _ -> failed(main)
   }
  }
- machine finish_time(main:@mutable Main) {
+ machine finish_time(main:@mutable Main) terminates? {
   let remaining:f64=main.lab.horizon-main.lab.time;|events|::advance(@mutable main.lab,remaining);|model|::totals(@mutable main.lab);
   transition |expectations|::expected_result(@main.lab,main.choice) {true -> complete(main), _ -> failed(main)}
  }
- machine complete(main:@mutable Main) {
+ machine complete(main:@mutable Main) terminates? {
   |ledger|::totals_row(@main.lab);|ledger|::disk_rows(@main.lab);
   |console|::Console::write_line("status complete");|process_exit|::ProcessExit::exit_process(0);
  }
- machine exhausted(main:@mutable Main) {
+ machine exhausted(main:@mutable Main) terminates? {
   transition |expectations|::expected_result(@main.lab,main.choice) {true -> report_exhausted(main), _ -> failed(main)}
  }
- machine report_exhausted(main:@mutable Main) {
+ machine report_exhausted(main:@mutable Main) terminates? {
   |ledger|::disk_rows(@main.lab);|console|::Console::write_line("status event_budget_exhausted");
   |process_exit|::ProcessExit::exit_process(3);
  }
@@ -74,7 +74,7 @@ machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

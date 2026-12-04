@@ -3,39 +3,39 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
-machine decimal(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+machine decimal(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
     transition divisor > 0 {
-        true -> digit(value, divisor, 0),
+        true -> digit(value, divisor, 0 as + |numeric_policy|::Wrapping),
         _ -> done()
     }
-    machine digit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) {
+    machine digit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) terminates? {
         transition value >= divisor {
             true -> digit(value - divisor, divisor, count + 1),
             _ -> emit(value, divisor, count)
         }
     }
-    machine emit(remainder: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) {
+    machine emit(remainder: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte((count + 48) as - |numeric_policy|::Wrapping);
         transition divisor {
-            10000 -> decimal(remainder, 1000),
-            1000 -> decimal(remainder, 100),
-            100 -> decimal(remainder, 10),
-            10 -> decimal(remainder, 1),
+            10000 -> decimal(remainder, 1000 as + |numeric_policy|::Wrapping),
+            1000 -> decimal(remainder, 100 as + |numeric_policy|::Wrapping),
+            100 -> decimal(remainder, 10 as + |numeric_policy|::Wrapping),
+            10 -> decimal(remainder, 1 as + |numeric_policy|::Wrapping),
             _ -> done()
         }
     }
     machine done() { }
 }
 
-machine map(cavity: @|fill|::Cavity, phase: bool) reaches |process_authority|::StandardOutput {
-    transition { _ -> cell(cavity, phase, 0, 1) }
-    machine cell(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
+machine map(cavity: @|fill|::Cavity, phase: bool) reaches |process_authority|::StandardOutput terminates? {
+    transition { _ -> cell(cavity, phase, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
+    machine cell(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 16 {
             true -> symbol(cavity, phase, index, bit),
             _ -> done()
         }
     }
-    machine symbol(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
+    machine symbol(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
         transition {
             ((cavity.walls & bit) != 0) -> character(cavity, phase, index, bit, 35),
             phase -> phase_cell(cavity, phase, index, bit),
@@ -43,7 +43,7 @@ machine map(cavity: @|fill|::Cavity, phase: bool) reaches |process_authority|::S
             _ -> character(cavity, phase, index, bit, 46)
         }
     }
-    machine phase_cell(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
+    machine phase_cell(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
         transition {
             ((cavity.filled & bit) != 0) -> character(cavity, phase, index, bit, 82),
             ((cavity.trapped & bit) != 0) -> character(cavity, phase, index, bit, 84),
@@ -56,50 +56,50 @@ machine map(cavity: @|fill|::Cavity, phase: bool) reaches |process_authority|::S
         index: i32 in |numeric_policy|::Wrapping,
         bit: i32 in |numeric_policy|::Wrapping,
         value: i32
-    ) {
+    ) terminates? {
         |console|::Console::write_byte(value);
         transition { _ -> separator(cavity, phase, index, bit) }
     }
-    machine arrival(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
-        decimal(cavity.arrival[index], 10);
+    machine arrival(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
+        decimal(cavity.arrival[index as - |numeric_policy|::Wrapping], 10 as + |numeric_policy|::Wrapping);
         transition { _ -> separator(cavity, phase, index, bit) }
     }
-    machine separator(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
+    machine separator(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
         transition (index & 3) == 3 {
             true -> newline(cavity, phase, index, bit),
             _ -> space(cavity, phase, index, bit)
         }
     }
-    machine newline(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
+    machine newline(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(10);
         transition { _ -> cell(cavity, phase, index + 1, bit << 1) }
     }
-    machine space(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
+    machine space(cavity: @|fill|::Cavity, phase: bool, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(32);
         transition { _ -> cell(cavity, phase, index + 1, bit << 1) }
     }
     machine done() { }
 }
 
-machine regions(trapped: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
-    transition { _ -> scan(trapped, 0, 1) }
-    machine scan(rest: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
+machine regions(trapped: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
+    transition { _ -> scan(trapped, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
+    machine scan(rest: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index < 16 && rest != 0 {
             true -> test(rest, index, bit),
             _ -> done()
         }
     }
-    machine test(rest: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
+    machine test(rest: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
         transition (rest & bit) != 0 {
             true -> region(rest, index, bit),
             _ -> scan(rest, index + 1, bit << 1)
         }
     }
-    machine region(rest: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
+    machine region(rest: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
         let component: i32 in |numeric_policy|::Wrapping = |fill|::air_closure(rest, bit);
-        decimal(component, 10000);
+        decimal(component, 10000 as + |numeric_policy|::Wrapping);
         |console|::Console::write_byte(32);
-        decimal(|fill|::cell_count(component), 10);
+        decimal(|fill|::cell_count(component), 10 as + |numeric_policy|::Wrapping);
         |console|::Console::write_byte(10);
         transition { _ -> scan(rest & ~component, index + 1, bit << 1) }
     }
@@ -107,7 +107,7 @@ machine regions(trapped: i32 in |numeric_policy|::Wrapping) reaches |process_aut
 }
 
 public machine report(cavity: @|fill|::Cavity) reaches |process_authority|::StandardOutput
-invokes |console|::Console
+invokes |console|::Console terminates?
 {
     |console|::Console::write_line("MOLD_FRONT_VENT_V1");
     |console|::Console::write_line("arrival ticks (# wall, . unfilled):");
@@ -117,19 +117,19 @@ invokes |console|::Console
     |console|::Console::write_line("trapped regions (mask, cells):");
     regions(cavity.trapped);
     |console|::Console::write_line("balance wall resin trapped vented budget unused rounds:");
-    decimal(|fill|::cell_count(cavity.walls), 10);
+    decimal(|fill|::cell_count(cavity.walls), 10 as + |numeric_policy|::Wrapping);
     |console|::Console::write_byte(32);
-    decimal(cavity.used, 10);
+    decimal(cavity.used, 10 as + |numeric_policy|::Wrapping);
     |console|::Console::write_byte(32);
-    decimal(|fill|::cell_count(cavity.trapped), 10);
+    decimal(|fill|::cell_count(cavity.trapped), 10 as + |numeric_policy|::Wrapping);
     |console|::Console::write_byte(32);
-    decimal(|fill|::cell_count(cavity.vented), 10);
+    decimal(|fill|::cell_count(cavity.vented), 10 as + |numeric_policy|::Wrapping);
     |console|::Console::write_byte(32);
-    decimal(cavity.budget, 10);
+    decimal(cavity.budget, 10 as + |numeric_policy|::Wrapping);
     |console|::Console::write_byte(32);
-    decimal(cavity.budget - cavity.used, 10);
+    decimal(cavity.budget - cavity.used, 10 as + |numeric_policy|::Wrapping);
     |console|::Console::write_byte(32);
-    decimal(cavity.tick, 10);
+    decimal(cavity.tick, 10 as + |numeric_policy|::Wrapping);
     |console|::Console::write_byte(10);
     |console|::Console::write_line("OK");
 }

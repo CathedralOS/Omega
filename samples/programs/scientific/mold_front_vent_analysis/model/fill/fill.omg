@@ -22,7 +22,7 @@ public machine neighbours(mask: i32 in |numeric_policy|::Wrapping) -> i32 in |nu
 // At most fifteen edges join sixteen cells. Sixteen relaxation rounds reach
 // every connected cell regardless of the path shape, without a heap or queue.
 public machine air_closure(air: i32 in |numeric_policy|::Wrapping, seeds: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
-    transition { _ -> expand(air, seeds & air, 0) }
+    transition { _ -> expand(air, seeds & air, 0 as + |numeric_policy|::Wrapping) }
     machine expand(air: i32 in |numeric_policy|::Wrapping, reached: i32 in |numeric_policy|::Wrapping,
                  round: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition round < 16 {
@@ -33,7 +33,7 @@ public machine air_closure(air: i32 in |numeric_policy|::Wrapping, seeds: i32 in
 }
 
 public machine cell_count(mask: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
-    transition { _ -> bit(mask & 65535, 0) }
+    transition { _ -> bit(mask & 65535, 0 as + |numeric_policy|::Wrapping) }
     machine bit(rest: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition rest != 0 {
             true -> bit(rest >> 1, count + (rest & 1)),
@@ -57,31 +57,31 @@ machine classify(cavity: @mutable Cavity) {
     cavity.trapped = cavity.trapped | (air & ~cavity.vented);
 }
 
-public machine cavity_simulate(cavity: @mutable Cavity) {
+public machine cavity_simulate(cavity: @mutable Cavity) terminates? {
     cavity.filled = cavity.gates;
-    cavity.trapped = 0;
-    cavity.vented = 0;
+    cavity.trapped = 0 as + |numeric_policy|::Wrapping;
+    cavity.vented = 0 as + |numeric_policy|::Wrapping;
     cavity.used = cell_count(cavity.gates);
-    cavity.tick = 0;
-    transition { _ -> initialize(cavity, 0, 1) }
-    machine initialize(cavity: @mutable Cavity, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
+    cavity.tick = 0 as + |numeric_policy|::Wrapping;
+    transition { _ -> initialize(cavity, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
+    machine initialize(cavity: @mutable Cavity, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 16 {
             true -> initial_cell(cavity, index, bit),
             _ -> round(cavity)
         }
     }
-    machine initial_cell(cavity: @mutable Cavity, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
-        cavity.arrival[index] = 0 - 1;
+    machine initial_cell(cavity: @mutable Cavity, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
+        cavity.arrival[index as - |numeric_policy|::Wrapping] = (0 - 1) as + |numeric_policy|::Wrapping;
         transition (cavity.gates & bit) != 0 {
             true -> gate(cavity, index, bit),
             _ -> initialize(cavity, index + 1, bit << 1)
         }
     }
-    machine gate(cavity: @mutable Cavity, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) {
-        cavity.arrival[index] = 0;
+    machine gate(cavity: @mutable Cavity, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
+        cavity.arrival[index as - |numeric_policy|::Wrapping] = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> initialize(cavity, index + 1, bit << 1) }
     }
-    machine round(cavity: @mutable Cavity) {
+    machine round(cavity: @mutable Cavity) terminates? {
         classify(cavity);
         let candidates: i32 in |numeric_policy|::Wrapping = neighbours(cavity.filled) & cavity.vented;
         transition cavity.used < cavity.budget && candidates != 0 {
@@ -89,31 +89,31 @@ public machine cavity_simulate(cavity: @mutable Cavity) {
             _ -> done()
         }
     }
-    machine begin_batch(cavity: @mutable Cavity, candidates: i32 in |numeric_policy|::Wrapping) {
+    machine begin_batch(cavity: @mutable Cavity, candidates: i32 in |numeric_policy|::Wrapping) terminates? {
         cavity.tick = cavity.tick + 1;
-        transition { _ -> select(cavity, candidates, 0, 1, 0) }
+        transition { _ -> select(cavity, candidates, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine select(cavity: @mutable Cavity, candidates: i32 in |numeric_policy|::Wrapping,
-                 index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping, batch: i32 in |numeric_policy|::Wrapping) {
+                 index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping, batch: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 16 && cavity.used < cavity.budget {
             true -> candidate(cavity, candidates, index, bit, batch),
             _ -> apply(cavity, batch)
         }
     }
     machine candidate(cavity: @mutable Cavity, candidates: i32 in |numeric_policy|::Wrapping,
-                    index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping, batch: i32 in |numeric_policy|::Wrapping) {
+                    index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping, batch: i32 in |numeric_policy|::Wrapping) terminates? {
         transition (candidates & bit) != 0 {
             true -> accept(cavity, candidates, index, bit, batch),
             _ -> select(cavity, candidates, index + 1, bit << 1, batch)
         }
     }
     machine accept(cavity: @mutable Cavity, candidates: i32 in |numeric_policy|::Wrapping,
-                 index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping, batch: i32 in |numeric_policy|::Wrapping) {
-        cavity.arrival[index] = cavity.tick;
+                 index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping, batch: i32 in |numeric_policy|::Wrapping) terminates? {
+        cavity.arrival[index as - |numeric_policy|::Wrapping] = cavity.tick;
         cavity.used = cavity.used + 1;
         transition { _ -> select(cavity, candidates, index + 1, bit << 1, batch | bit) }
     }
-    machine apply(cavity: @mutable Cavity, batch: i32 in |numeric_policy|::Wrapping) {
+    machine apply(cavity: @mutable Cavity, batch: i32 in |numeric_policy|::Wrapping) terminates? {
         cavity.filled = cavity.filled | batch;
         transition { _ -> round(cavity) }
     }
@@ -167,16 +167,16 @@ requires window.length >= 1 {
 }
 
 public machine arrival_row_holds() -> bool {
-    let mutable row: [i32 in |numeric_policy|::Wrapping; 4] = [1, 2, 3, 4];
+    let mutable row: [i32 in |numeric_policy|::Wrapping; 4] = [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping, 4 as + |numeric_policy|::Wrapping];
     let gate: HeldTicks = gate_window(@mutable row);
     let gate_length: u64 = gate.values.length;
-    write_first(gate.values, 1);
+    write_first(gate.values, 1 as + |numeric_policy|::Wrapping);
     let rest: HeldTicks = rest_window(@mutable row);
     let rest_length: u64 = rest.values.length;
-    write_first(rest.values, 2);
+    write_first(rest.values, 2 as + |numeric_policy|::Wrapping);
     let half: HeldTicks = half_window(@mutable row, 0);
     let half_length: u64 = half.values.length;
-    write_first(half.values, 1);
+    write_first(half.values, 1 as + |numeric_policy|::Wrapping);
     gate_length == 1 && rest_length == 3 && half_length == 2 && row[0] == 1
         && row[1] == 2 && row[2] == 3 && row[3] == 4
 }

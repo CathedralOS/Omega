@@ -350,7 +350,11 @@ pub fn discover_samples(
                 .file_type()
                 .map_err(|error| format!("{}: {error}", entry.path().display()))?
                 .is_dir()
-                && !matches!(name.as_str(), "build" | ".git" | "target")
+                && !matches!(name.as_str(), ".git" | "target")
+                // A project writes its output into `build/` beside its own
+                // descriptor. Elsewhere `build` is an ordinary folder of
+                // samples, such as `samples/spec/build/`.
+                && !(has_descriptor && name == "build")
             {
                 subdirs.push(entry.path());
             }
@@ -924,11 +928,7 @@ fn verify_sample_in_mode(
             "check",
         )?;
         if !out.status.success() {
-            return Err(format!(
-                "check-fail: {}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            return Err(format!("check-fail: {}", captured_text(&out)));
         }
         return Ok("checked".to_owned());
     }
@@ -954,11 +954,7 @@ fn verify_sample_in_mode(
             "compile",
         )?;
         if !out.status.success() {
-            return Err(format!(
-                "no-native-build: {}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            return Err(format!("no-native-build: {}", captured_text(&out)));
         }
         return Ok("no-oracle".to_owned());
     }
@@ -1150,10 +1146,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         i += 1;
     }
 
-    let search_root = if facts_core_only {
-        repo.join("samples/cli/facts/core")
-    } else if facts_only {
-        repo.join("samples/cli/facts")
+    let search_root = if facts_core_only || facts_only {
+        repo.join("samples/spec")
+    } else if programs_only {
+        repo.join("samples/programs")
     } else {
         repo.join("samples")
     };
@@ -1482,6 +1478,15 @@ impl<'a> NestedSchedule<'a> {
     }
 }
 
+/// A failed command's stdout then stderr, trimmed. Compiler diagnostics start
+/// with a blank line, and a one-line report of a failure must show the
+/// diagnostic itself rather than an empty first line.
+fn captured_text(out: &std::process::Output) -> String {
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    text.trim().to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1575,6 +1580,23 @@ mod tests {
             }
         }
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A compiler diagnostic starts with a blank line; the one-line failure
+    /// report must begin with the diagnostic itself.
+    #[cfg(unix)]
+    #[test]
+    fn captured_failure_text_starts_with_the_diagnostic() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = std::process::Output {
+            status: std::process::ExitStatus::from_raw(256),
+            stdout: Vec::new(),
+            stderr: b"\n  error: native function table needs provenance\n".to_vec(),
+        };
+        assert_eq!(
+            captured_text(&out),
+            "error: native function table needs provenance"
+        );
     }
 
     #[test]
@@ -2340,6 +2362,25 @@ mod result_file_tests {
         let discovered = discover_samples(&samples_dir, &root, &[], false).unwrap();
         let rel_paths: Vec<&str> = discovered.iter().map(|p| p.rel_path.as_str()).collect();
         assert_eq!(rel_paths, vec!["samples/cli/demo"]);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discover_samples_skips_only_a_projects_own_build_output() {
+        let root = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let samples_dir = root.join("samples");
+        // `samples/spec/build/` mirrors `wiki/spec/build/` and holds samples.
+        let spec_sample = samples_dir.join("spec/build/endpoint/local");
+        // A project's own `build/` holds its compiled output.
+        let output = spec_sample.join("build/stale");
+        fs::create_dir_all(&output).unwrap();
+        fs::write(spec_sample.join("build.omg"), "machine build() {}\n").unwrap();
+        fs::write(output.join("build.omg"), "machine build() {}\n").unwrap();
+
+        let discovered = discover_samples(&samples_dir, &root, &[], false).unwrap();
+        let rel_paths: Vec<&str> = discovered.iter().map(|p| p.rel_path.as_str()).collect();
+        assert_eq!(rel_paths, vec!["samples/spec/build/endpoint/local"]);
 
         fs::remove_dir_all(root).unwrap();
     }

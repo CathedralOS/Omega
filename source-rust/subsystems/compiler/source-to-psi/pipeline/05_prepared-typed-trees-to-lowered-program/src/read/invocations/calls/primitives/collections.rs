@@ -457,6 +457,7 @@ impl Program<'_> {
                                 access,
                                 place: Box::new(indexed_place),
                                 home: None,
+                                window: None,
                             },
                             result: Some(element_value_type),
                             source,

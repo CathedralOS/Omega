@@ -430,17 +430,24 @@ pub(crate) fn provider_loan_access(
     // that input. Only a guarantee the boundary publishes about its state
     // after the call could survive a later write through the result, so such
     // a boundary still needs a captured write footprint.
+    // A stored output anchored only by the reference it replaces has one:
+    // the provider can leave that reference, narrow it, or install storage
+    // of its own, so every write lands in the old referent or outside the
+    // caller's storage, and the slot's own mutable loan stays its debt.
     if access == StructuralAccess::MutableBorrow
         && !origins.iter().all(|origin| {
             use crate::descriptor_results::{DescriptorProviderOutput, DescriptorSourceOrigin};
             let DescriptorSourceOrigin::Provider(provider) = origin else {
                 return false;
             };
-            let DescriptorProviderOutput::Result(path) = &provider.output else {
-                return false;
-            };
             let Some(boundary) = module.boundary_machine(provider.boundary) else {
                 return false;
+            };
+            let path = match &provider.output {
+                DescriptorProviderOutput::Result(path) => path,
+                DescriptorProviderOutput::Stored(index) => {
+                    return stored_output_replaces_its_anchor(boundary, *index);
+                }
             };
             let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result else {
                 return false;
@@ -493,6 +500,77 @@ pub(crate) fn provider_loan_access(
         return Err("a writable provider borrow needs its exact payload region");
     }
     Ok(Some(access))
+}
+
+/// The provider's write footprint for a stored mutable reference is the old
+/// referent when the slot's only lifetime anchor is the reference stored
+/// there on entry. Any other input anchor could alias a second writable
+/// input, so that output still has no exact payload region.
+fn stored_output_replaces_its_anchor(
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+    index: u32,
+) -> bool {
+    use terminal_psi::{BoundaryLifetimeDependency, BoundaryReferenceDestination};
+    let Some(output) = usize::try_from(index)
+        .ok()
+        .and_then(|index| boundary.reference_outputs.get(index))
+    else {
+        return false;
+    };
+    let BoundaryReferenceDestination::Parameter(position) = output.destination;
+    output.access == StructuralAccess::MutableBorrow
+        && matches!(
+            output.dependencies.as_slice(),
+            [BoundaryLifetimeDependency::Stored {
+                argument_index,
+                path,
+                ..
+            }] if *argument_index == position && *path == output.path
+        )
+}
+
+/// The caller storage a call may write through a provider-stored mutable
+/// reference. When every provider output that could fill the slot is anchored
+/// only by the reference it replaced, the provider either left that
+/// reference, narrowed it, or installed storage of its own. Only the replaced
+/// reference's referent is caller storage, so its captured addresses are the
+/// write footprint. Any other origin has no footprint here.
+pub fn provider_write_footprint(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    at: crate::descriptor_lifetimes::DescriptorPosition,
+    descriptor: &crate::descriptor_lifetimes::DescriptorLocation,
+) -> Option<Vec<crate::descriptor_results::DescriptorCallOrigin>> {
+    use crate::descriptor_results::{DescriptorProviderOutput, DescriptorSourceOrigin};
+    let origins = analysis.symbolic_source_origins(machine.id, at, descriptor)?;
+    let mut footprint = Vec::new();
+    for origin in &origins {
+        let DescriptorSourceOrigin::Provider(provider) = origin else {
+            return None;
+        };
+        let DescriptorProviderOutput::Stored(index) = provider.output else {
+            return None;
+        };
+        let boundary = module.boundary_machine(provider.boundary)?;
+        if !stored_output_replaces_its_anchor(boundary, index)
+            || provider.lifetime_dependencies.is_empty()
+        {
+            return None;
+        }
+        for debt in &provider.lifetime_dependencies {
+            let DescriptorSourceOrigin::Backing(
+                anchor @ crate::descriptor_results::DescriptorCallOrigin::Argument { .. },
+            ) = &debt.origin
+            else {
+                return None;
+            };
+            if !footprint.contains(anchor) {
+                footprint.push(anchor.clone());
+            }
+        }
+    }
+    (!footprint.is_empty()).then_some(footprint)
 }
 
 /// Select one immediate resource when a new borrow or result needs it.
@@ -835,6 +913,53 @@ fn borrowed_loan_sources_with_resolve<'a>(
     {
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Owner));
     }
+    // An activation claim owns its exclusive bytes in activation storage,
+    // which the attempt that established it holds
+    // (resources/activation_storage.md, "Custody"). A borrow through such a
+    // claim borrows from that owner.
+    if view
+        && machine
+            .structural_place_type(descriptor.root)
+            .and_then(|root| {
+                let types = &module.types.structural_types;
+                let path =
+                    crate::descriptor_lifetimes::descriptor_path(types, root, &descriptor.path)?;
+                crate::runtime_structural_path_tip(types.iter(), root, &path)
+            })
+            .is_some_and(|ty| {
+                ty.owns_linear_claim
+                    && ty.shape
+                        == StructuralTypeShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                access: Some(StructuralAccess::MutableBorrow),
+                            },
+                        )
+            })
+        && analysis
+            .source_origins(machine.id, at, descriptor)
+            .is_some_and(|origins| {
+                !origins.is_empty()
+                    && origins.iter().all(|origin| match origin {
+                        crate::descriptor_results::DescriptorCallOrigin::Argument {
+                            source,
+                            ..
+                        } => machine.blocks.iter().flat_map(|block| &block.operations).any(
+                            |operation| {
+                                matches!(
+                                    operation.kind,
+                                    terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                                ) && operation
+                                    .result
+                                    .structural()
+                                    .is_some_and(|result| result.place == *source)
+                            },
+                        ),
+                        _ => false,
+                    })
+            })
+    {
+        return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Owner));
+    }
     let source_origins = analysis.symbolic_source_origins(machine.id, at, descriptor);
     let provider = source_origins.as_ref().is_some_and(|origins| {
         !origins.is_empty()
@@ -983,6 +1108,8 @@ pub fn borrowed_contents_loan_sources<'a>(
             );
         }
         let mut agreed: Option<BorrowedLoanSource> = None;
+        let mut element_loans = Vec::with_capacity(targets.len());
+        let mut ambiguous = false;
         for target in &targets {
             let DescriptorPayloadTarget::Storage { location, .. } = target else {
                 unreachable!()
@@ -996,10 +1123,26 @@ pub fn borrowed_contents_loan_sources<'a>(
                 candidates.iter().copied(),
             )?
             .single()?;
-            if agreed.is_some_and(|previous| previous != source) {
+            if let BorrowedLoanSource::Loan(loan) = source {
+                element_loans.push(loan);
+            }
+            ambiguous |= agreed.is_some_and(|previous| previous != source);
+            agreed = Some(source);
+        }
+        if ambiguous {
+            // Different elements were lent by different loans. When every
+            // element carries a local loan, the reborrow descends from each
+            // one the selector may choose; mixing in owner, incoming or
+            // provider permission stays unsupported.
+            if element_loans.len() != targets.len() {
                 return Err("reference descriptor has ambiguous immediate loan occurrences");
             }
-            agreed = Some(source);
+            return Ok(BorrowedLoanSources::Selected(
+                crate::descriptor_lifetimes::DescriptorLoanChoice::elements(
+                    (at, query.observation()),
+                    element_loans,
+                ),
+            ));
         }
         return agreed
             .map(BorrowedLoanSources::Single)

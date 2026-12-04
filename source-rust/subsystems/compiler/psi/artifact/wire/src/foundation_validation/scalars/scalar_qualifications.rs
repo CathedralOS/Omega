@@ -7,7 +7,8 @@ pub(crate) fn validate(module: &terminal_psi::TerminalModule) -> Result<(), crat
         Error::MalformedStructuralFoundation(detail)
         | Error::MalformedMachine { detail, .. }
         | Error::UnmetInputMembership { detail, .. }
-        | Error::NormalResultMembership { detail, .. } => {
+        | Error::NormalResultMembership { detail, .. }
+        | Error::UnmetResultMembership { detail, .. } => {
             crate::CodecError::MalformedStructuralFoundation(detail)
         }
         Error::MalformedProposition(error) => crate::CodecError::MalformedProposition(error),

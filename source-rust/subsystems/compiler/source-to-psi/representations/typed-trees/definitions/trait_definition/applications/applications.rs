@@ -1047,9 +1047,54 @@ impl<'program> AppliedTraitScope<'program> {
         {
             return true;
         }
-        Self::from_conformance(program, selected)
-            .and_then(|scope| scope.declaring_scope(program, expected.declaration.symbol))
-            .is_some_and(|actual| actual.same_application(program, &expected))
+        let Some(supplied) = Self::from_conformance(program, selected) else {
+            return false;
+        };
+        // A record selected for a transparent refinement conforms to the
+        // refinement's base at the base's written application.
+        let mut expected = expected;
+        loop {
+            if let Some(actual) = supplied.declaring_scope(program, expected.declaration.symbol) {
+                return actual.same_application(program, &expected);
+            }
+            let Some(base) = expected
+                .declaration
+                .refines
+                .as_ref()
+                .and_then(|base| expected.refined_base_scope(program, base))
+            else {
+                return false;
+            };
+            expected = base;
+        }
+    }
+
+    /// Whether the record `selected` conforms to `bound` or, when `bound` is
+    /// a transparent refinement, to the base it refines.
+    pub fn conforms_through_refinement(
+        program: &'program TypedTrees,
+        selected: &'program super::Conformance,
+        bound: SymbolHandle,
+    ) -> bool {
+        let Some(supplied) = Self::from_conformance(program, selected) else {
+            return false;
+        };
+        let mut bound = bound;
+        let mut visited = Vec::new();
+        while !visited.contains(&bound) {
+            if supplied.declaring_scope(program, bound).is_some() {
+                return true;
+            }
+            visited.push(bound);
+            let Some(base) = program
+                .trait_definition_by_symbol(bound)
+                .and_then(|declaration| declaration.refines.as_ref())
+            else {
+                return false;
+            };
+            bound = base.symbol;
+        }
+        false
     }
 
     pub fn bound_scope(&self, program: &'program TypedTrees, binder: SymbolHandle) -> Option<Self> {

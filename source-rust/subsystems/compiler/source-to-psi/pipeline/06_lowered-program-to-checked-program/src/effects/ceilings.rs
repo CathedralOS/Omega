@@ -329,7 +329,6 @@ struct Contributions {
     suspends: bool,
     blocks: bool,
     may_diverge: bool,
-    conditional_progress: bool,
 }
 
 impl Contributions {
@@ -360,9 +359,10 @@ impl Contributions {
         }
         match envelope.termination() {
             terminal_psi::TerminalCallableTermination::NotGuaranteed => self.may_diverge = true,
-            terminal_psi::TerminalCallableTermination::Terminates { premises } => {
-                self.conditional_progress |= !premises.is_empty();
-            }
+            // Progress premises are published on the callee's contract and
+            // covered at each call by the membership analysis
+            // (termination.md, "Opaque progress profiles").
+            terminal_psi::TerminalCallableTermination::Terminates { .. } => {}
         }
     }
     fn row(&self, axis: Axis) -> Vec<Permission> {
@@ -1398,16 +1398,6 @@ fn judge_axes(
                     },
                     &mut reached,
                 )?;
-                if reached.conditional_progress
-                    && matches!(
-                        ceiling.termination(),
-                        terminal_psi::TerminalCallableTermination::Terminates { .. }
-                    )
-                {
-                    return Err(context.unsupported(
-                        "callee termination premises need their exact invocation proof",
-                    ));
-                }
                 contain(
                     ceiling,
                     &reached,
@@ -1644,16 +1634,6 @@ fn contribution(
         if caller_permits_premise {
             reached.may_diverge = false;
         }
-    }
-    if reached.conditional_progress
-        && matches!(
-            ceiling.termination(),
-            terminal_psi::TerminalCallableTermination::Terminates { .. }
-        )
-    {
-        return Err(
-            context.unsupported("callee termination premises need their exact invocation proof")
-        );
     }
     if elaboration.installation_bound_refinement == Some(caller.id)
         && let (Some(ceiling), Callee::Declared(callee)) = (ceiling.reach(), callee)

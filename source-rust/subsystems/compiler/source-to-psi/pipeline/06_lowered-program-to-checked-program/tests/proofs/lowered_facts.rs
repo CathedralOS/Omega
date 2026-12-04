@@ -117,10 +117,15 @@ fn a_branch_carries_its_guard_into_the_block_it_enters() {
         "an edge row does not go where its terminator does in machine `guarded`"
     );
     // Both records exchanged: `n - 1` now runs when `n` is 0, and the checker
-    // can no longer prove it.
-    assert_eq!(
-        unproved(lowered.judged(|lowered| swap_branches(lowered, position, true))),
-        [safety_of(subtract)]
+    // can no longer prove it. The guard each edge now carries into the wrong
+    // block is unproved on arrival as well.
+    let swapped = unproved(lowered.judged(|lowered| swap_branches(lowered, position, true)));
+    assert!(
+        swapped.contains(&safety_of(subtract))
+            && swapped
+                .iter()
+                .all(|kind| *kind == safety_of(subtract) || kind.starts_with("ArrivalInvariant")),
+        "{swapped:?}"
     );
     // The source twin with its arms exchanged is rejected the same way.
     let twin = Program::of(
@@ -397,9 +402,9 @@ machine start() -> u8 { let value: Gate<2> = make(); value.code }
     );
 }
 
-const SUSPEND: &str = "machine step(n: u8) -> u8 suspends { n }
-machine other(n: u8) -> u8 suspends { n }
-machine use_it(n: u8, keep: u8, dead: u8) -> u8 suspends { let answer: u8 = suspends step(n); answer +% keep }
+const SUSPEND: &str = "machine step(n: u8) -> u8 suspends? { n }
+machine other(n: u8) -> u8 suspends? { n }
+machine use_it(n: u8, keep: u8, dead: u8) -> u8 suspends? { let answer: u8 = suspends? step(n); answer +% keep }
 ";
 
 #[test]

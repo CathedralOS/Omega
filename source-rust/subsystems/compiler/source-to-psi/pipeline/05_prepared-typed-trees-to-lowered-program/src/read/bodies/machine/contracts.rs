@@ -180,6 +180,7 @@ impl<'t> Program<'t> {
         let mut ensures = Vec::new();
         let mut membership_requires = Vec::new();
         let mut membership_ensures = Vec::new();
+        let mut termination_premises = Vec::new();
         let mut content_ensures = Vec::new();
         let mut requires_text = Vec::new();
         let mut ensures_text = Vec::new();
@@ -213,9 +214,16 @@ impl<'t> Program<'t> {
                             if let crate::source_state::domain::ProofFact::Membership(membership) =
                                 fact
                             {
+                                let progress = self.is_progress_profile(membership);
                                 self.runtime_membership(id, &required, membership).map(
                                     |(premise, clause)| {
-                                        membership_requires.extend(premise);
+                                        // A progress profile qualifies the
+                                        // termination promise, not entry.
+                                        if progress {
+                                            termination_premises.extend(premise);
+                                        } else {
+                                            membership_requires.extend(premise);
+                                        }
                                         clause
                                     },
                                 )
@@ -511,6 +519,7 @@ impl<'t> Program<'t> {
                 borrowed,
                 result,
                 membership_requires,
+                termination_premises,
                 membership_ensures,
                 content_ensures,
                 requires,
@@ -527,47 +536,65 @@ impl<'t> Program<'t> {
         ))
     }
 
-    /// Reads a requirement's termination promise (termination.md). Refuses
-    /// conditional promises that still need progress premises.
-    pub(super) fn requirement_termination(
-        &self,
-        id: MachineId,
-        requirement: &StateSignature,
-    ) -> Checked<Termination> {
+    /// Reads a requirement's termination promise (termination.md). Its
+    /// progress premises are its own `requires` clauses on progress
+    /// profiles, which the signature reader publishes as
+    /// `termination_premises`; an application instantiates them.
+    pub(super) fn requirement_termination(&self, requirement: &StateSignature) -> Termination {
         match &requirement.termination_guarantee {
-            TerminationGuarantee::NoGuarantee => Ok(Termination::Silent),
-            TerminationGuarantee::Terminates { premises } if premises.is_empty() => {
-                Ok(Termination::Promised)
-            }
-            TerminationGuarantee::Terminates { .. } => Err(refuse_at(
-                id,
-                Unserved::Contract("requirement termination needs its actual progress premises"),
-            )),
+            TerminationGuarantee::NoGuarantee => Termination::Silent,
+            TerminationGuarantee::Terminates { .. } => Termination::Promised,
         }
     }
 
+    /// Whether `membership` names a progress profile, whose `requires`
+    /// conditions termination instead of entry (termination.md).
+    fn is_progress_profile(
+        &self,
+        membership: &crate::source_state::domain::ProofMembershipFact,
+    ) -> bool {
+        self.typed
+            .domain_definition(membership.domain_symbol)
+            .is_some_and(|domain| {
+                domain.classification == Some(language_core::DomainClassification::ProgressProfile)
+            })
+    }
+
     /// Reads a machine's published termination promise (private ranks are read with the body).
-    pub(super) fn termination(&self, id: MachineId, machine: &Machine) -> Checked<Termination> {
-        let plan = &machine.termination_plan;
-        let promised = match &plan.interface {
+    pub(super) fn termination(&self, machine: &Machine) -> Termination {
+        match &machine.termination_plan.interface {
             TerminationInterface::InternalDerived
-            | TerminationInterface::Published(TerminationGuarantee::NoGuarantee) => false,
-            TerminationInterface::Published(TerminationGuarantee::Terminates { premises }) => {
-                // Progress premises attach a provider's progress profile (termination.md).
-                if !premises.is_empty() {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Contract("termination under a progress premise"),
-                    ));
-                }
-                true
+            | TerminationInterface::Published(TerminationGuarantee::NoGuarantee) => {
+                Termination::Silent
             }
-        };
-        Ok(if promised {
-            Termination::Promised
-        } else {
-            Termination::Silent
-        })
+            TerminationInterface::Published(TerminationGuarantee::Terminates { .. }) => {
+                Termination::Promised
+            }
+        }
+    }
+
+    /// Progress premises attach a provider's progress profile
+    /// (termination.md). The signature reader publishes each one from its
+    /// `requires` clause, or inherits it with the requirement's clauses when
+    /// the implementation writes none. A published premise with neither
+    /// clause has no subject to check.
+    pub(super) fn published_premises(
+        &self,
+        id: MachineId,
+        machine: &Machine,
+        read_premises: usize,
+    ) -> Checked<()> {
+        match &machine.termination_plan.interface {
+            TerminationInterface::Published(TerminationGuarantee::Terminates { premises })
+                if premises.len() != read_premises =>
+            {
+                Err(refuse_at(
+                    id,
+                    Unserved::Contract("termination under an unread progress premise"),
+                ))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Returns true if `expression` is `true` or static type rules evaluate it

@@ -4,7 +4,7 @@ use super::{project, support};
 #[test]
 fn invoke_a_returned_machine_in_a_transition_arm() {
     run_example(include_str!(
-        "../../../../../samples/cli/probes/direct_file_imports/main.omg"
+        "../../../../../samples/spec/packages/direct_file_imports/main.omg"
     ));
 }
 
@@ -43,7 +43,7 @@ machine main() crashes? Trap {
 }
 
 fn run_example(source: &str) {
-    let fixture = support::repository_root().join("samples/cli/probes/direct_file_imports");
+    let fixture = support::repository_root().join("samples/spec/packages/direct_file_imports");
     let scratch = project::stage("direct-file-imports", &[("main.omg", source)]);
     std::fs::create_dir(scratch.path().join("m")).unwrap();
     for command in ["run", "build"] {

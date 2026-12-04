@@ -4,9 +4,9 @@ use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // All values in this bounded model fit four decimal digits.
 machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
-    |console|::Console::write_byte(((value / 1000) % 10 + 48) as i32);
-    |console|::Console::write_byte(((value / 100) % 10 + 48) as i32);
-    |console|::Console::write_byte(((value / 10) % 10 + 48) as i32);
+    |console|::Console::write_byte(((value / 1000) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
+    |console|::Console::write_byte(((value / 100) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
+    |console|::Console::write_byte(((value / 10) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
     |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Wrapping);
 }
 machine coordinate(x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, z: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {

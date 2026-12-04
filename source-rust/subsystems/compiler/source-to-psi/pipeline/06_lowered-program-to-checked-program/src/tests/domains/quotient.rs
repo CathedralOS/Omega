@@ -944,7 +944,7 @@ fn quotient_effectivity_uses_selected_mere_equivalence_laws() {
 /// over a record that stores an `i32`.
 const STORED: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../samples/cli/facts/core/quotient_closed_literal/parameter/main.omg"
+    "/../../../../../../samples/spec/verification/quotient_closed_literal/parameter/main.omg"
 ));
 
 /// The carrier, relation and quotient of `STORED`, and a law `one_class`

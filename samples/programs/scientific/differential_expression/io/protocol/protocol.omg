@@ -134,13 +134,13 @@ crashes? Trap
     machine negative(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping) -> bool
     requires position >= 0 && position < 54
     {
-        protocol.fields[position] = (0 - protocol.accumulator) as - |numeric_policy|::Wrapping;
+        protocol.fields[position as - |numeric_policy|::Wrapping] = (0 - protocol.accumulator) as - |numeric_policy|::Wrapping;
         transition { _ -> reset(protocol, final) }
     }
     machine positive(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping) -> bool
     requires position >= 0 && position < 54
     {
-        protocol.fields[position] = protocol.accumulator as - |numeric_policy|::Wrapping;
+        protocol.fields[position as - |numeric_policy|::Wrapping] = protocol.accumulator as - |numeric_policy|::Wrapping;
         transition { _ -> reset(protocol, final) }
     }
     machine reset(protocol: @mutable Protocol, final: bool) -> bool {

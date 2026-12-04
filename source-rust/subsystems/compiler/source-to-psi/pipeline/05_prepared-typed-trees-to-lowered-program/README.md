@@ -1215,7 +1215,7 @@ name until the slice that serves it:
 | another computed form outside constants, exact subtraction and descriptor length | `contract ranking expression has no pure integer normalization` |
 | a witness without resolved typed subjects | `contract ranking subjects have no resolved expressions` |
 | a termination promise that reaches a cycle with a member lacking a measure | `recursive machine-call cycle has no ordinary termination proof` (Violation) |
-| `terminates` under a progress premise | `contract termination under a progress premise` |
+| `terminates` under a published progress premise that neither an authored nor an inherited `requires x in Profile` clause names | `contract termination under an unread progress premise` |
 | a `crashes Cause` clause with a route guard on a member | `contract guarded crash route on a call cycle` |
 | a formal, result or local of a type parameter in a member | `machine value of a type parameter on a call cycle` |
 

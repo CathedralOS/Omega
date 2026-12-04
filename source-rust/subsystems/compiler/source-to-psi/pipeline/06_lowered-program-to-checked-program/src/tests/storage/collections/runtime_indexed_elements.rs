@@ -340,3 +340,45 @@ requires x <= 10u64, y <= 20u64, z <= 30u64
     let rejected = verdict_with_wire(&program(59));
     assert!(rejected.starts_with("rejected"), "{rejected}");
 }
+
+/// Moving a linear element through a `@mutable` alias formed with a proved
+/// runtime index restores its exact slot when refilled through the same index
+/// and rejects when refilled at a different slot.
+#[test]
+fn indexed_recoverable_replacement_window_restores_exact_slot_and_refuses_wrong_slot() {
+    let program = |restore_slot: &str| {
+        format!(
+            r#"
+use {{omega}}/language/core/drop.omg;
+data Token [linear] dropped by drop_token {{ value: u64; }}
+machine drop_token(token: Token) {{ let Token {{ value as _ }} = move token; }}
+data Holder {{ tokens: [Token; 2]; sibling: u64; }}
+machine first_slot() -> u64 ensures result == 0u64 {{ 0u64 }}
+machine take_and_return(token: Token) -> Token {{ token }}
+machine repair(holder: @mutable Holder) {{
+    let alias: @mutable Token = @mutable holder.tokens[first_slot()];
+    let first: Token = take_and_return($alias);
+    $alias = first;
+    let detached: Token = $alias;
+    holder.tokens[{restore_slot}] = take_and_return(detached);
+}}
+machine build_entry() {{
+    let mutable holder: Holder = Holder {{
+        tokens: [Token {{ value: 42u64 }}, Token {{ value: 7u64 }}],
+        sibling: 7u64,
+    }};
+    repair(@mutable holder);
+    drop_token(holder.tokens[first_slot()]);
+    drop_token(holder.tokens[1]);
+}}
+"#
+        )
+    };
+    assert_eq!(verdict(&program("first_slot()")), "accepted");
+    let rejected = verdict(&program("1"));
+    assert!(
+        rejected
+            .contains("the place does not hold a value again where the machine returns the borrow"),
+        "{rejected}"
+    );
+}

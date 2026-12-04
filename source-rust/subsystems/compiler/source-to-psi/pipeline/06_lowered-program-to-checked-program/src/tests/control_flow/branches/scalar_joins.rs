@@ -558,25 +558,25 @@ machine build_entry() -> i64 { masked_join(-5i64, true) }
         (
             "local",
             include_str!(
-                "../../../../../../../../../../samples/cli/facts/extended/unsigned_64bit_bitwise_and_mask_bound/local/main.omg"
+                "../../../../../../../../../../samples/spec/language/unsigned_64bit_bitwise_and_mask_bound/local/main.omg"
             ),
         ),
         (
             "field",
             include_str!(
-                "../../../../../../../../../../samples/cli/facts/extended/unsigned_64bit_bitwise_and_mask_bound/field/main.omg"
+                "../../../../../../../../../../samples/spec/language/unsigned_64bit_bitwise_and_mask_bound/field/main.omg"
             ),
         ),
         (
             "call_result",
             include_str!(
-                "../../../../../../../../../../samples/cli/facts/extended/unsigned_64bit_bitwise_and_mask_bound/call_result/main.omg"
+                "../../../../../../../../../../samples/spec/language/unsigned_64bit_bitwise_and_mask_bound/call_result/main.omg"
             ),
         ),
         (
             "match_join",
             include_str!(
-                "../../../../../../../../../../samples/cli/facts/extended/unsigned_64bit_bitwise_and_mask_bound/match_join/main.omg"
+                "../../../../../../../../../../samples/spec/language/unsigned_64bit_bitwise_and_mask_bound/match_join/main.omg"
             ),
         ),
     ] {
@@ -594,25 +594,25 @@ machine build_entry() -> i64 { masked_join(-5i64, true) }
         (
             "invalid_local",
             include_str!(
-                "../../../../../../../../../../samples/cli/facts/extended/unsigned_64bit_bitwise_and_mask_bound/invalid_local/main.omg"
+                "../../../../../../../../../../samples/spec/language/unsigned_64bit_bitwise_and_mask_bound/invalid_local/main.omg"
             ),
         ),
         (
             "invalid_field",
             include_str!(
-                "../../../../../../../../../../samples/cli/facts/extended/unsigned_64bit_bitwise_and_mask_bound/invalid_field/main.omg"
+                "../../../../../../../../../../samples/spec/language/unsigned_64bit_bitwise_and_mask_bound/invalid_field/main.omg"
             ),
         ),
         (
             "invalid_call_result",
             include_str!(
-                "../../../../../../../../../../samples/cli/facts/extended/unsigned_64bit_bitwise_and_mask_bound/invalid_call_result/main.omg"
+                "../../../../../../../../../../samples/spec/language/unsigned_64bit_bitwise_and_mask_bound/invalid_call_result/main.omg"
             ),
         ),
         (
             "invalid_match_join",
             include_str!(
-                "../../../../../../../../../../samples/cli/facts/extended/unsigned_64bit_bitwise_and_mask_bound/invalid_match_join/main.omg"
+                "../../../../../../../../../../samples/spec/language/unsigned_64bit_bitwise_and_mask_bound/invalid_match_join/main.omg"
             ),
         ),
     ] {

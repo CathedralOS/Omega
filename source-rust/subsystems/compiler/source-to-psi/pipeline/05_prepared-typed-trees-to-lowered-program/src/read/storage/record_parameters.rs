@@ -200,6 +200,31 @@ impl Program<'_> {
         Ok(Some((position, resolved.clone())))
     }
 
+    /// Whether the const record binder `receiver` of `owner` names the
+    /// enclosing value `symbol` in its own trait application, as
+    /// `Implementation: Reading<Minimum>` names `Minimum`. Only such a value
+    /// enters the binder's requirement views: any other would widen every
+    /// requirement, and a law over `a, b, c` would no longer quantify over
+    /// exactly its own formals.
+    pub(in crate::read) fn binder_application_names(
+        &self,
+        owner: SymbolHandle,
+        receiver: SymbolHandle,
+        symbol: SymbolHandle,
+    ) -> bool {
+        self.typed
+            .declaration_type_parameters(owner)
+            .iter()
+            .find(|parameter| parameter.symbol == receiver)
+            .and_then(|parameter| match parameter.kind {
+                crate::source_state::data::TypeParameterKind::Const { type_reference } => {
+                    Some(type_reference)
+                }
+                _ => None,
+            })
+            .is_some_and(|applied| self.typed.type_reference_mentions_any(applied, &[symbol]))
+    }
+
     pub(in crate::read) fn record_requirement(
         &mut self,
         receiver: SymbolHandle,
@@ -229,7 +254,8 @@ impl Program<'_> {
         let id = self.read_row(signature.symbol, |program, id| {
             let mut enclosing_binders = Vec::new();
             if let Some(view_owner) = owner {
-                for parameter in program.typed.declaration_type_parameters(view_owner) {
+                let parameters = program.typed.declaration_type_parameters(view_owner);
+                for parameter in parameters {
                     let (crate::source_state::data::TypeParameterKind::Const { type_reference }
                     | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
                         parameter.kind
@@ -237,6 +263,9 @@ impl Program<'_> {
                         continue;
                     };
                     if program.record_parameter(parameter.symbol).is_some() {
+                        continue;
+                    }
+                    if !program.binder_application_names(view_owner, receiver, parameter.symbol) {
                         continue;
                     }
                     let value_type = program.value_type(id, type_reference)?;

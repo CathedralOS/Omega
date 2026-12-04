@@ -22,7 +22,7 @@ requires Extent >= 1 && Extent <= 4, index < Extent
 // rotation, including the nonzero residual of reflected observations. Cyclic
 // Jacobi sweeps use stable tangent rotations; an eigenvalue gap checks whether
 // the optimum is identifiable. Source rank two admits noncollinear planes.
-public machine solve(problem: @mutable Problem) -> bool {
+public machine solve(problem: @mutable Problem) -> bool terminates? {
     centers(problem, 0); normalize_centers(problem); covariance(problem, 0);
     let trace: f64 = diagonal::<3>(@problem.scatter, 0) + diagonal::<3>(@problem.scatter, 1) + diagonal::<3>(@problem.scatter, 2);
     let area: f64 = problem.scatter.values[0] * problem.scatter.values[4] + problem.scatter.values[0] * problem.scatter.values[8] + problem.scatter.values[4] * problem.scatter.values[8]
@@ -31,23 +31,23 @@ public machine solve(problem: @mutable Problem) -> bool {
         true -> diagonalize(problem),
         false -> bad()
     }
-    machine diagonalize(problem: @mutable Problem) -> bool {
+    machine diagonalize(problem: @mutable Problem) -> bool terminates? {
         initialize(problem); sweeps(problem, 0);
         transition { _ -> select(problem, 0, 1) }
     }
-    machine select(problem: @mutable Problem, best: u64, index: u64) -> bool requires best < 4 {
+    machine select(problem: @mutable Problem, best: u64, index: u64) -> bool requires best < 4 terminates? {
         transition index < 4 { true -> compare(problem, best, index), false -> gap(problem, best, 0) }
     }
-    machine compare(problem: @mutable Problem, best: u64, index: u64) -> bool requires best < 4, index < 4 {
+    machine compare(problem: @mutable Problem, best: u64, index: u64) -> bool requires best < 4, index < 4 terminates? {
         transition problem.matrix.values[index * 4 + index] > problem.matrix.values[best * 4 + best] {
             true -> select(problem, index, index + 1),
             false -> select(problem, best, index + 1)
         }
     }
-    machine gap(problem: @mutable Problem, best: u64, index: u64) -> bool requires best < 4 {
+    machine gap(problem: @mutable Problem, best: u64, index: u64) -> bool requires best < 4 terminates? {
         transition index < 4 { true -> test_gap(problem, best, index), false -> result(problem, best) }
     }
-    machine test_gap(problem: @mutable Problem, best: u64, index: u64) -> bool requires best < 4, index < 4 {
+    machine test_gap(problem: @mutable Problem, best: u64, index: u64) -> bool requires best < 4, index < 4 terminates? {
         transition index == best || problem.matrix.values[best * 4 + best] - problem.matrix.values[index * 4 + index] > 0.000000000001 * magnitude(problem.matrix.values[best * 4 + best]) {
             true -> gap(problem, best, index + 1),
             false -> bad()
@@ -63,9 +63,9 @@ public machine solve(problem: @mutable Problem) -> bool {
     machine bad() -> bool { false }
 }
 machine magnitude(value: f64) -> f64 { transition value < 0.0 { true -> negative(value), false -> positive(value) } machine negative(value: f64) -> f64 { 0.0 - value } machine positive(value: f64) -> f64 { value } }
-machine centers(problem: @mutable Problem, index: u64) {
+machine centers(problem: @mutable Problem, index: u64) terminates? {
     transition index < problem.count && index < 16 { true -> add(problem, index), false -> done() }
-    machine add(problem: @mutable Problem, index: u64) requires index < 16 {
+    machine add(problem: @mutable Problem, index: u64) requires index < 16 terminates? {
         let weight: f64 = problem.weights[index]; problem.total_weight = problem.total_weight + weight;
         problem.source_center[0] = problem.source_center[0] + weight * problem.source[index * 3 + 0]; problem.target_center[0] = problem.target_center[0] + weight * problem.target[index * 3 + 0];
         problem.source_center[1] = problem.source_center[1] + weight * problem.source[index * 3 + 1]; problem.target_center[1] = problem.target_center[1] + weight * problem.target[index * 3 + 1];
@@ -79,9 +79,9 @@ machine normalize_centers(problem: @mutable Problem) {
     problem.source_center[1] = problem.source_center[1] / problem.total_weight; problem.target_center[1] = problem.target_center[1] / problem.total_weight;
     problem.source_center[2] = problem.source_center[2] / problem.total_weight; problem.target_center[2] = problem.target_center[2] / problem.total_weight;
 }
-machine covariance(problem: @mutable Problem, index: u64) {
+machine covariance(problem: @mutable Problem, index: u64) terminates? {
     transition index < problem.count && index < 16 { true -> add(problem, index), false -> done() }
-    machine add(problem: @mutable Problem, index: u64) requires index < 16 {
+    machine add(problem: @mutable Problem, index: u64) requires index < 16 terminates? {
         let weight: f64 = problem.weights[index] / problem.total_weight;
         let source0: f64 = problem.source[index * 3 + 0] - problem.source_center[0]; let target0: f64 = problem.target[index * 3 + 0] - problem.target_center[0];
         let source1: f64 = problem.source[index * 3 + 1] - problem.source_center[1]; let target1: f64 = problem.target[index * 3 + 1] - problem.target_center[1];
@@ -130,9 +130,9 @@ machine initialize(problem: @mutable Problem) {
     problem.vectors.values[10] = 1.0;
     problem.vectors.values[15] = 1.0;
 }
-machine sweeps(problem: @mutable Problem, iteration: u64) {
+machine sweeps(problem: @mutable Problem, iteration: u64) terminates? {
     transition iteration < 24 { true -> sweep(problem, iteration), false -> done() }
-    machine sweep(problem: @mutable Problem, iteration: u64) {
+    machine sweep(problem: @mutable Problem, iteration: u64) terminates? {
         pair01(problem);
         pair02(problem);
         pair03(problem);

@@ -3,49 +3,49 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A digit is one token. Whitespace is optional; EOF and other bytes are errors.
-machine digit() -> i32 in |numeric_policy|::Wrapping reaches |process_authority|::StandardInput {
-    transition { _ -> read() }
-    machine read() -> i32 in |numeric_policy|::Wrapping blocks? {
+machine digit() -> i32 in |numeric_policy|::Wrapping reaches |process_authority|::StandardInput blocks? terminates? {
+    transition { _ -> blocks? read() }
+    machine read() -> i32 in |numeric_policy|::Wrapping blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
-            |console|::ByteRead::Error -> (0 - 1),
-            |console|::ByteRead::Eof -> (0 - 1),
-            |console|::ByteRead::Byte { value } -> classify(value)
+            |console|::ByteRead::Error -> ((0 - 1) as + |numeric_policy|::Wrapping),
+            |console|::ByteRead::Eof -> ((0 - 1) as + |numeric_policy|::Wrapping),
+            |console|::ByteRead::Byte { value } -> blocks? classify(value)
         }
     }
-    machine classify(value: i32) -> i32 in |numeric_policy|::Wrapping {
+    machine classify(value: i32) -> i32 in |numeric_policy|::Wrapping blocks? terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {
-            true -> again(),
+            true -> blocks? again(),
             _ -> number(value)
         }
     }
-    machine again() -> i32 in |numeric_policy|::Wrapping { transition { _ -> read() } }
+    machine again() -> i32 in |numeric_policy|::Wrapping blocks? terminates? { transition { _ -> blocks? read() } }
     machine number(value: i32) -> i32 in |numeric_policy|::Wrapping {
         transition value >= 48 && value <= 57 {
             true -> ((value as i32 + |numeric_policy|::Wrapping) - 48),
-            _ -> (0 - 1)
+            _ -> ((0 - 1) as + |numeric_policy|::Wrapping)
         }
     }
 }
-machine input_end() -> bool reaches |process_authority|::StandardInput {
-    transition { _ -> read() }
-    machine read() -> bool blocks? {
+machine input_end() -> bool reaches |process_authority|::StandardInput blocks? terminates? {
+    transition { _ -> blocks? read() }
+    machine read() -> bool blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> false,
             |console|::ByteRead::Eof -> true,
-            |console|::ByteRead::Byte { value } -> classify(value)
+            |console|::ByteRead::Byte { value } -> blocks? classify(value)
         }
     }
-    machine classify(value: i32) -> bool {
+    machine classify(value: i32) -> bool blocks? terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {
-            true -> again(),
+            true -> blocks? again(),
             _ -> false
         }
     }
-    machine again() -> bool { transition { _ -> read() } }
+    machine again() -> bool blocks? terminates? { transition { _ -> blocks? read() } }
 }
-public machine load(job: @mutable |model|::Job) -> bool reaches |process_authority|::StandardInput {
+public machine load(job: @mutable |model|::Job) -> bool reaches |process_authority|::StandardInput blocks? terminates? {
     job.width = blocks? digit();
     job.height = blocks? digit();
     job.layers = blocks? digit();
@@ -54,45 +54,45 @@ public machine load(job: @mutable |model|::Job) -> bool reaches |process_authori
     transition job.width >= 1 && job.width <= 8 && job.height >= 1 && job.height <= 8
         && job.layers >= 1 && job.layers <= 4 && job.orientation >= 0
         && job.orientation <= 1 && job.stride >= 1 && job.stride <= 2 {
-        true -> clear(job, 0),
+        true -> blocks? clear(job, 0 as + |numeric_policy|::Wrapping),
         _ -> false
     }
-    machine clear(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine clear(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
         transition index >= 0 && index < 256 {
-            true -> zero(job, index),
-            _ -> cell(job, 0)
+            true -> blocks? zero(job, index),
+            _ -> blocks? cell(job, 0 as + |numeric_policy|::Wrapping)
         }
     }
-    machine zero(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool {
-        job.mask[index] = 0;
-        job.covered[index] = 0;
-        transition { _ -> clear(job, index + 1) }
+    machine zero(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
+        job.mask[index as - |numeric_policy|::Wrapping] = 0;
+        job.covered[index as - |numeric_policy|::Wrapping] = 0;
+        transition { _ -> blocks? clear(job, index + 1) }
     }
-    machine cell(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine cell(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
         transition index < job.width * job.height * job.layers {
-            true -> bounds(job, index),
-            _ -> finish()
+            true -> blocks? bounds(job, index),
+            _ -> blocks? finish()
         }
     }
-    machine finish() -> bool blocks? {
+    machine finish() -> bool blocks? terminates? {
         let complete: bool = blocks? input_end();
         complete
     }
-    machine bounds(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine bounds(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
         transition index >= 0 && index < 256 {
-            true -> read(job, index),
+            true -> blocks? read(job, index),
             _ -> false
         }
     }
-    machine read(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? {
+    machine read(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
         let value: i32 in |numeric_policy|::Wrapping = blocks? digit();
         transition value == 0 || value == 1 {
-            true -> store(job, index, value),
+            true -> blocks? store(job, index, value),
             _ -> false
         }
     }
-    machine store(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool {
-        job.mask[index] = value as - |numeric_policy|::Wrapping;
-        transition { _ -> cell(job, index + 1) }
+    machine store(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
+        job.mask[index as - |numeric_policy|::Wrapping] = value as - |numeric_policy|::Wrapping;
+        transition { _ -> blocks? cell(job, index + 1) }
     }
 }

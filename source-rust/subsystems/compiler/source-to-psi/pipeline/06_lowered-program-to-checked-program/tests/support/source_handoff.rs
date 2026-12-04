@@ -467,6 +467,9 @@ fn verdict(verdict: Result<RouteVerdict, CompilationRefusal>) -> Verdict {
             formations: 0,
         }),
         Ok(RouteVerdict::FallBack(refusal)) => Verdict::Unserved(refusal),
+        // The mathematical declarations and laws, judged once after every
+        // closure.
+        Ok(RouteVerdict::Laws(_)) => Verdict::Accepted,
         Err(CompilationRefusal::Elaboration(refusal)) => Verdict::Refused(refusal),
         other => panic!("{other:?}"),
     }

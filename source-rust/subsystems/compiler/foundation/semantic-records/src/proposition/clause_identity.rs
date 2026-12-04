@@ -2,7 +2,7 @@
 //! the selected declaration and, for a requirement, its supplying record.
 use crate::{
     FloatMeaningClauseValue, IeeeFloatFormat, PlaceId, ScalarReadProjection, ScalarTerm,
-    ScalarType, StructuralCaseSubject, StructuralTypeId,
+    ScalarType, StructuralCaseId, StructuralCaseSubject, StructuralTypeId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -103,6 +103,22 @@ pub enum ClauseOperand {
     /// A meaning projection of a float, or a float-semantics catalog
     /// application whose meaning operands name earlier values.
     FloatMeaning(FloatMeaningClauseValue),
+    /// A value of data with storage built from earlier values: the record's
+    /// fields in declared order, or with `case`, that case's payload fields.
+    /// The lowered-form checker reads it as the kernel value it builds; a
+    /// Psi module never publishes it.
+    Construction {
+        case: Option<StructuralCaseId>,
+        arguments: Vec<u32>,
+    },
+    /// Whether the earlier sum value `subject` is in `case`: a Boolean.
+    /// `Identity::<bool>(CaseTest, true)` states a case test of a value
+    /// that is no place, such as an abstract call's result. Like a
+    /// construction, a Psi module never publishes it.
+    CaseTest {
+        case: StructuralCaseId,
+        subject: u32,
+    },
 }
 
 impl ClauseOperand {
@@ -136,6 +152,20 @@ pub struct ClauseIdentity {
 }
 
 impl ClauseIdentity {
+    /// Whether a value applies an operation no implementation selected,
+    /// such as a trait law's sibling requirement read in the trait itself.
+    pub fn has_abstract_operation(&self) -> bool {
+        self.values.iter().any(|value| {
+            matches!(
+                value.operand,
+                ClauseOperand::Application {
+                    declaration: ClauseDeclaration::Source { supplier: None, .. },
+                    ..
+                }
+            )
+        })
+    }
+
     /// Whether a Psi module may publish this Identity: a whole input, or a
     /// field of one, at its data type, a scalar term at its scalar type, and a
     /// float meaning.
@@ -263,6 +293,22 @@ impl ClauseIdentity {
                 ClauseOperand::Application { arguments, .. }
                 | ClauseOperand::MathematicalApplication { arguments, .. }
                     if arguments.iter().any(|&arg| arg as usize >= position) =>
+                {
+                    return Err(invalid());
+                }
+                ClauseOperand::Construction { arguments, .. }
+                    if !matches!(value.carrier, ClauseCarrier::Structural(_))
+                        || arguments.iter().any(|&arg| arg as usize >= position) =>
+                {
+                    return Err(invalid());
+                }
+                ClauseOperand::CaseTest { subject, .. }
+                    if value.carrier != ClauseCarrier::Scalar(ScalarType::Boolean)
+                        || *subject as usize >= position
+                        || !matches!(
+                            self.values[*subject as usize].carrier,
+                            ClauseCarrier::Structural(_)
+                        ) =>
                 {
                     return Err(invalid());
                 }

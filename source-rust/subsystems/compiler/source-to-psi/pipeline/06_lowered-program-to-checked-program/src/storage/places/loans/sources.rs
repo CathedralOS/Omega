@@ -416,6 +416,7 @@ impl<'a> super::super::Storage<'a> {
                         at.1 as usize,
                         concerns,
                     )?
+                    .with_window_projection(projection.clone())
                 }
                 DescriptorSourceOrigin::OwnerBacking(_)
                 | DescriptorSourceOrigin::IncomingSlot(_)
@@ -423,12 +424,22 @@ impl<'a> super::super::Storage<'a> {
                     if matches!(origin, DescriptorSourceOrigin::OwnerBacking(_)) {
                         exact = false;
                     }
-                    if let DescriptorSourceOrigin::IncomingContents { query, projection } = &origin
-                    {
-                        exact &= query.exact_location().is_some()
-                            && projection.captured_storage_path().is_some();
+                    let window_projection = match &origin {
+                        DescriptorSourceOrigin::IncomingContents { query, projection } => {
+                            exact &= query.exact_location().is_some()
+                                && projection.captured_storage_path().is_some();
+                            Some(projection.clone())
+                        }
+                        DescriptorSourceOrigin::IncomingSlot(_) => {
+                            Some(terminal_semantics::borrowed_storage::Projection::new(&[]))
+                        }
+                        _ => None,
+                    };
+                    let backing = Backing::direct(self.incoming_view_backing(&origin, concerns)?);
+                    match window_projection {
+                        Some(projection) => backing.with_window_projection(projection),
+                        None => backing,
                     }
-                    Backing::direct(self.incoming_view_backing(&origin, concerns)?)
                 }
                 DescriptorSourceOrigin::Backing(
                     DescriptorCallOrigin::Literal { .. } | DescriptorCallOrigin::Empty,
@@ -617,6 +628,77 @@ impl<'a> super::super::Storage<'a> {
         Ok(Some((parent, referent, descriptor)))
     }
 
+    /// The parent reference a reborrow crosses, as a query over the
+    /// descriptors that may hold it. A reference loaded from `values[index]`
+    /// has no single descriptor address: its parent ranges over every
+    /// element the runtime selector may choose, so the query keeps that
+    /// selector instead of refusing the reborrow.
+    fn reference_parent_contents(
+        &self,
+        raw: &super::super::Lineage,
+        path: &[terminal_psi::StructuralPathSegment],
+        concerns: Construct,
+    ) -> Checked<
+        Option<(
+            StructuralAccess,
+            terminal_semantics::descriptor_results::DescriptorContentsQuery,
+        )>,
+    > {
+        use terminal_semantics::descriptor_results::{
+            DescriptorContentsQuery, descriptor_contents_query,
+        };
+        let Some(crossing) = raw
+            .segments
+            .iter()
+            .rposition(|step| *step == terminal_check_tables::bindings::Segment::Referent)
+        else {
+            return Ok(None);
+        };
+        let selected = raw.segments[..crossing].iter().any(|step| {
+            matches!(
+                step,
+                terminal_check_tables::bindings::Segment::RuntimeIndex { .. }
+            )
+        });
+        if !selected {
+            return Ok(self
+                .reference_parent(raw, concerns)?
+                .map(|(parent, _, descriptor)| {
+                    (parent, DescriptorContentsQuery::from_location(&descriptor))
+                }));
+        }
+        let descriptor = super::super::Lineage {
+            root: raw.root,
+            segments: raw.segments[..crossing].to_vec(),
+        };
+        let super::super::Shape::Typed(row) = self.shape(&descriptor, concerns)? else {
+            return Err(self.foreign(concerns, "a reborrow has no parent reference descriptor"));
+        };
+        let terminal_psi::StructuralTypeShape::Reference { access: parent, .. } =
+            self.declaration(row, concerns)?.shape
+        else {
+            return Err(self.foreign(concerns, "a reborrow crosses another value constructor"));
+        };
+        let query = path
+            .get(..crossing)
+            .and_then(|prefix| {
+                descriptor_contents_query(
+                    self.types,
+                    raw.root,
+                    self.root_type(raw.root, concerns).ok()?,
+                    prefix,
+                    None,
+                )
+            })
+            .ok_or_else(|| {
+                self.unsupported(
+                    concerns,
+                    "reference parent has no exact selected descriptor path",
+                )
+            })?;
+        Ok(Some((parent, query)))
+    }
+
     /// The access a root's storage is held with here, when it is a borrowed
     /// formal: the declared access of its structural parameter.
     pub(in crate::storage::places) fn incoming(
@@ -752,13 +834,8 @@ impl<'a> super::super::Storage<'a> {
                 permitted,
             ));
         }
-        if let Some((parent, _, descriptor)) = self.reference_parent(raw, concerns)? {
-            return Ok((
-                None,
-                reference_access(parent),
-                Some(DescriptorContentsQuery::from_location(&descriptor)),
-                permitted,
-            ));
+        if let Some((parent, query)) = self.reference_parent_contents(raw, path, concerns)? {
+            return Ok((None, reference_access(parent), Some(query), permitted));
         }
         if let Some(parent) = self.incoming(raw.root) {
             if matches!(
@@ -1088,7 +1165,7 @@ impl<'a> super::super::Storage<'a> {
         let formation::Formation {
             captured,
             access,
-            lineage,
+            mut lineage,
             expected_lender,
             parent,
             from,
@@ -1125,6 +1202,17 @@ impl<'a> super::super::Storage<'a> {
                 concerns,
                 "persistent loan crosses its own formation without a fresh occurrence",
             ));
+        }
+
+        if matches!(
+            operation.kind,
+            OperationKind::EstablishElementView { .. }
+                | OperationKind::EstablishMutableElementView { .. }
+        ) && let Some((start, end, sub_pos)) =
+            self.immediate_exclusive_subslice(result.place, at, flow)?
+            && let LoanRegion::Storage(backing) = &mut lineage
+        {
+            backing.narrow_window(start, end, (at.0, sub_pos));
         }
 
         formed.push(Formed {

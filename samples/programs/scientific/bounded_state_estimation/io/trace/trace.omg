@@ -7,17 +7,17 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // external oracle allows 2e-6 output quantization, independently of f64 checks.
 // Scan at most nineteen decimal places with state transfers. Only the final
 // remainder is negated, so even the minimum i64 value needs no magnitude cast.
-machine print_integer(value: i64) reaches |process_authority|::StandardOutput {
+machine print_integer(value: i64) terminates? reaches |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(value),
         false -> scan(value, 1000000000000000000, false)
     }
-    machine negative(value: i64) {
+    machine negative(value: i64) terminates? {
         |console|::Console::write("-");
         transition { _ -> scan(value, 1000000000000000000, false) }
     }
     machine scan(value: i64, divisor: i64, started: bool)
-    requires divisor >= 1 requires divisor <= 1000000000000000000 {
+    requires divisor >= 1 requires divisor <= 1000000000000000000 terminates? {
         let remainder: i64 = (value / divisor) % 10;
         transition remainder != 0 || started || divisor == 1 {
             true -> digit(value, divisor, remainder),
@@ -26,7 +26,7 @@ machine print_integer(value: i64) reaches |process_authority|::StandardOutput {
     }
     machine digit(value: i64, divisor: i64, remainder: i64)
     requires divisor >= 1 requires divisor <= 1000000000000000000
-    requires remainder >= -9 requires remainder <= 9 {
+    requires remainder >= -9 requires remainder <= 9 terminates? {
         transition remainder < 0 {
             true -> signed_digit(value, divisor, remainder),
             false -> unsigned_digit(value, divisor, remainder)
@@ -34,31 +34,31 @@ machine print_integer(value: i64) reaches |process_authority|::StandardOutput {
     }
     machine signed_digit(value: i64, divisor: i64, remainder: i64)
     requires divisor >= 1 requires divisor <= 1000000000000000000
-    requires remainder >= -9 requires remainder < 0 {
+    requires remainder >= -9 requires remainder < 0 terminates? {
         |console|::Console::write_byte((48 - remainder) as i32);
         transition { _ -> advance(value, divisor, true) }
     }
     machine unsigned_digit(value: i64, divisor: i64, remainder: i64)
     requires divisor >= 1 requires divisor <= 1000000000000000000
-    requires remainder >= 0 requires remainder <= 9 {
+    requires remainder >= 0 requires remainder <= 9 terminates? {
         |console|::Console::write_byte((48 + remainder) as i32);
         transition { _ -> advance(value, divisor, true) }
     }
     machine advance(value: i64, divisor: i64, started: bool)
-    requires divisor >= 1 requires divisor <= 1000000000000000000 {
+    requires divisor >= 1 requires divisor <= 1000000000000000000 terminates? {
         transition divisor >= 10 {
             true -> scan(value, divisor / 10, started),
             false -> finished()
         }
     }
-    machine finished() { }
+    machine finished() terminates? { }
 }
-machine print_number(value: f64) reaches |process_authority|::StandardOutput {
+machine print_number(value: f64) terminates? reaches |process_authority|::StandardOutput {
     let integer: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0);
     |console|::Console::write(" ");
     print_integer(integer as - |numeric_policy|::Saturating);
 }
-public machine emit(filter: @|filter|::Filter, step: u64) reaches |process_authority|::StandardOutput requires step <= 8 {
+public machine emit(filter: @|filter|::Filter, step: u64) terminates? reaches |process_authority|::StandardOutput requires step <= 8 {
     |console|::Console::write("TRACE ");
     print_integer(step as i64);
     print_number(filter.estimate.position);
@@ -73,6 +73,6 @@ public machine emit(filter: @|filter|::Filter, step: u64) reaches |process_autho
         true -> observed(),
         false -> missing()
     }
-    machine observed() { |console|::Console::write_line(" update"); }
-    machine missing() { |console|::Console::write_line(" missing"); }
+    machine observed() terminates? { |console|::Console::write_line(" update"); }
+    machine missing() terminates? { |console|::Console::write_line(" missing"); }
 }

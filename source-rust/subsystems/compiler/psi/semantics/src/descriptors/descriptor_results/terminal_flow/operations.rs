@@ -102,9 +102,9 @@ impl FlowAdapter<'_> {
                         .push((slot, DescriptorCallOrigin::Empty));
                 }
             }
-            // A claim's bytes belong to activation storage that no place in
-            // the program names: its descriptor carries no lifetime debt and
-            // reaches no tracked backing (resources/activation_storage.md).
+            // A claim's bytes are activation storage the attempt's result
+            // owns: the claim descriptor reaches that owner, as an owned
+            // result reaches its own storage (resources/activation_storage.md).
             OperationKind::EstablishActivationClaim { .. } => {
                 let result = result?;
                 for slot in self
@@ -116,11 +116,13 @@ impl FlowAdapter<'_> {
                     )?
                     .slots
                 {
-                    self.graph
-                        .originations
-                        .entry(position)
-                        .or_default()
-                        .push((slot, DescriptorCallOrigin::Empty));
+                    self.graph.originations.entry(position).or_default().push((
+                        slot,
+                        DescriptorCallOrigin::Argument {
+                            source: result.place,
+                            projection: Projection::new(&[]),
+                        },
+                    ));
                 }
             }
             OperationKind::EstablishByteSequenceLiteral { destination, .. } => {

@@ -2,70 +2,70 @@ use domain/model/model.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A separate postcondition walk distrusts search state: duration, every edge,
 // both capacity sums at every tick, and the reported maximum are recomputed.
-public machine verify(problem: @|model|::Problem, schedule: @|model|::Schedule) -> bool {
+public machine verify(problem: @|model|::Problem, schedule: @|model|::Schedule) -> bool terminates? {
     transition schedule.feasible {
-        true -> task(problem, schedule, 0, 0),
+        true -> task(problem, schedule, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
         _ -> false
     }
     machine task(problem: @|model|::Problem, schedule: @|model|::Schedule, index: i32 in |numeric_policy|::Wrapping,
-                maximum: i32 in |numeric_policy|::Wrapping) -> bool {
+                maximum: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index >= 0 && index < problem.count && index < 4 {
             true -> interval(problem, schedule, index, maximum),
             _ -> span(problem, schedule, maximum)
         }
     }
     machine interval(problem: @|model|::Problem, schedule: @|model|::Schedule, index: i32 in |numeric_policy|::Wrapping,
-                    maximum: i32 in |numeric_policy|::Wrapping) -> bool {
-        transition schedule.starts[index] >= 0 && schedule.ends[index] <= 20
-            && schedule.ends[index] == schedule.starts[index] + problem.durations[index] {
-            true -> edges(problem, schedule, index, maximum, 0),
+                    maximum: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition schedule.starts[index as - |numeric_policy|::Wrapping] >= 0 && schedule.ends[index as - |numeric_policy|::Wrapping] <= 20
+            && schedule.ends[index as - |numeric_policy|::Wrapping] == schedule.starts[index as - |numeric_policy|::Wrapping] + problem.durations[index as - |numeric_policy|::Wrapping] {
+            true -> edges(problem, schedule, index, maximum, 0 as + |numeric_policy|::Wrapping),
             _ -> false
         }
     }
     machine edges(problem: @|model|::Problem, schedule: @|model|::Schedule, index: i32 in |numeric_policy|::Wrapping,
-                 maximum: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping) -> bool {
+                 maximum: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition other >= 0 && other < problem.count && other < 4 && index >= 0 && index < 4 {
             true -> edge(problem, schedule, index, maximum, other),
             _ -> advance(problem, schedule, index, maximum)
         }
     }
     machine edge(problem: @|model|::Problem, schedule: @|model|::Schedule, index: i32 in |numeric_policy|::Wrapping,
-                maximum: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping) -> bool {
-        let required: bool = |model|::predecessor(problem.predecessors[index], other);
-        transition !required || schedule.ends[other] <= schedule.starts[index] {
+                maximum: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let required: bool = |model|::predecessor(problem.predecessors[index as - |numeric_policy|::Wrapping], other);
+        transition !required || schedule.ends[other as - |numeric_policy|::Wrapping] <= schedule.starts[index as - |numeric_policy|::Wrapping] {
             true -> edges(problem, schedule, index, maximum, other + 1),
             _ -> false
         }
     }
     machine advance(problem: @|model|::Problem, schedule: @|model|::Schedule, index: i32 in |numeric_policy|::Wrapping,
-                   maximum: i32 in |numeric_policy|::Wrapping) -> bool {
+                   maximum: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index >= 0 && index < 4 {
             true -> maximum_end(problem, schedule, index, maximum),
             _ -> false
         }
     }
     machine maximum_end(problem: @|model|::Problem, schedule: @|model|::Schedule, index: i32 in |numeric_policy|::Wrapping,
-                       maximum: i32 in |numeric_policy|::Wrapping) -> bool {
-        transition schedule.ends[index] > maximum {
-            true -> task(problem, schedule, index + 1, schedule.ends[index]),
+                       maximum: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition schedule.ends[index as - |numeric_policy|::Wrapping] > maximum {
+            true -> task(problem, schedule, index + 1, schedule.ends[index as - |numeric_policy|::Wrapping]),
             _ -> task(problem, schedule, index + 1, maximum)
         }
     }
-    machine span(problem: @|model|::Problem, schedule: @|model|::Schedule, maximum: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine span(problem: @|model|::Problem, schedule: @|model|::Schedule, maximum: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition maximum == schedule.makespan {
-            true -> tick(problem, schedule, 0),
+            true -> tick(problem, schedule, 0 as + |numeric_policy|::Wrapping),
             _ -> false
         }
     }
-    machine tick(problem: @|model|::Problem, schedule: @|model|::Schedule, time: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine tick(problem: @|model|::Problem, schedule: @|model|::Schedule, time: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition time < 20 {
-            true -> usage(problem, schedule, time, 0, 0, 0),
+            true -> usage(problem, schedule, time, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
             _ -> true
         }
     }
     machine usage(problem: @|model|::Problem, schedule: @|model|::Schedule, time: i32 in |numeric_policy|::Wrapping,
                  index: i32 in |numeric_policy|::Wrapping, used_a: i32 in |numeric_policy|::Wrapping,
-                 used_b: i32 in |numeric_policy|::Wrapping) -> bool {
+                 used_b: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index >= 0 && index < problem.count && index < 4 {
             true -> active(problem, schedule, time, index, used_a, used_b),
             _ -> capacity(problem, schedule, time, used_a, used_b)
@@ -73,15 +73,15 @@ public machine verify(problem: @|model|::Problem, schedule: @|model|::Schedule) 
     }
     machine active(problem: @|model|::Problem, schedule: @|model|::Schedule, time: i32 in |numeric_policy|::Wrapping,
                   index: i32 in |numeric_policy|::Wrapping, used_a: i32 in |numeric_policy|::Wrapping,
-                  used_b: i32 in |numeric_policy|::Wrapping) -> bool {
-        transition schedule.starts[index] <= time && time < schedule.ends[index] {
+                  used_b: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition schedule.starts[index as - |numeric_policy|::Wrapping] <= time && time < schedule.ends[index as - |numeric_policy|::Wrapping] {
             true -> usage(problem, schedule, time, index + 1,
-                          used_a + problem.demand_a[index], used_b + problem.demand_b[index]),
+                          used_a + problem.demand_a[index as - |numeric_policy|::Wrapping], used_b + problem.demand_b[index as - |numeric_policy|::Wrapping]),
             _ -> usage(problem, schedule, time, index + 1, used_a, used_b)
         }
     }
     machine capacity(problem: @|model|::Problem, schedule: @|model|::Schedule, time: i32 in |numeric_policy|::Wrapping,
-                    used_a: i32 in |numeric_policy|::Wrapping, used_b: i32 in |numeric_policy|::Wrapping) -> bool {
+                    used_a: i32 in |numeric_policy|::Wrapping, used_b: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition used_a <= problem.capacity_a && used_b <= problem.capacity_b {
             true -> tick(problem, schedule, time + 1),
             _ -> false

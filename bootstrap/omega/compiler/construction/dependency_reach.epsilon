@@ -1,0 +1,121 @@
+// Build keeps canonical declaration coordinates. Product checking resolves
+// them against its own declaration rows before checking the selected entry.
+data GroundServiceRange {
+    first: i32;
+    count: i32;
+}
+data ConstructionDependencyReach {
+    active: i32;
+    ceilings: [GroundServiceRange; 256];
+    sites: [i32; 16384];
+    service_count: i32;
+    services: [i32; 16384];
+    reachable: [i32; 16384];
+}
+
+machine OmegaScalarCompiler::prepare_dependency_reach(@mutable self) -> i32 {
+    transition true { true -> service(0) }
+    machine service(index: i32) {
+        transition index < self.dependency_reach.service_count {
+            true -> find(index, 0)
+            _ -> clear(0)
+        }
+    }
+    machine find(index: i32, candidate: i32) {
+        transition candidate < self.parser.boundary_trait_count {
+            true -> declaration(index, candidate, self.declaration_name(OmegaDeclarationKind::Service, candidate))
+            _ -> unavailable(self.dependency_reach.sites[index])
+        }
+    }
+    machine declaration(index: i32, candidate: i32, name: OmegaRelativeSpan) {
+        transition name.start == self.dependency_reach.sites[index] {
+            true -> resolved(index, candidate)
+            _ -> find(index, candidate + 1)
+        }
+    }
+    machine resolved(index: i32, candidate: i32) {
+        self.dependency_reach.services[index] = candidate;
+        transition true { true -> service(index + 1) }
+    }
+    machine unavailable(site: i32) { self.record_incomplete(4, site); return 0; }
+    machine clear(state: i32) {
+        transition state < self.program_state_count() { true -> reset(state) _ -> entry() }
+    }
+    machine reset(state: i32) {
+        self.dependency_reach.reachable[state] = 0;
+        transition true { true -> clear(state + 1) }
+    }
+    machine entry() {
+        let state: i32 = self.parser.machine_items[self.selected_machine].first_state;
+        self.dependency_reach.reachable[state] = 1;
+        self.effect_work[0] = state;
+        transition true { true -> visit(0, 1) }
+    }
+    machine visit(head: i32, count: i32) {
+        transition head < count { true -> edges(head, count, self.state_outgoing[self.effect_work[head]]) _ -> return 1 }
+    }
+    machine edges(head: i32, count: i32, edge: i32) {
+        transition edge >= 0 { true -> call(head, count, self.state_invocations[edge]) _ -> visit(head + 1, count) }
+    }
+    machine call(head: i32, count: i32, edge: OmegaStateInvocation) {
+        transition self.dependency_reach.reachable[edge.target] {
+            0 -> enqueue(head, count, edge)
+            _ -> edges(head, count, edge.next_from_caller)
+        }
+    }
+    machine enqueue(head: i32, count: i32, edge: OmegaStateInvocation) {
+        self.effect_work[count] = edge.target;
+        self.dependency_reach.reachable[edge.target] = 1;
+        transition true { true -> edges(head, count + 1, edge.next_from_caller) }
+    }
+}
+
+// The ordinary service propagation is visiting this call because its target
+// can reach the current ancestor. Apply the incoming package's own ceiling.
+machine OmegaScalarCompiler::dependency_admits_service(@mutable self, edge: OmegaStateInvocation) -> i32 {
+    transition self.dependency_reach.reachable[edge.caller] {
+        1 -> packages(self.state_package(edge.caller), self.state_package(edge.target))
+        _ -> return 1
+    }
+    machine packages(requester: i32, supplier: i32) {
+        transition (requester >= 0) && (supplier >= 0) {
+            true -> crossed(requester, supplier)
+            _ -> return 0
+        }
+    }
+    machine crossed(requester: i32, supplier: i32) {
+        transition (requester == supplier) || (self.parser.sources.packages[supplier].role == 1) {
+            true -> return 1
+            _ -> declared(requester, supplier, 0)
+        }
+    }
+    machine declared(requester: i32, supplier: i32, index: i32) {
+        transition index < self.parser.sources.dependency_count {
+            true -> candidate(requester, supplier, index, self.parser.sources.dependencies[index])
+            _ -> return 0
+        }
+    }
+    machine candidate(requester: i32, supplier: i32, index: i32, row: OmegaSourceDependency) {
+        transition (requester == row.requester) && (supplier == row.target) {
+            true -> ceiling(self.dependency_reach.ceilings[index])
+            _ -> declared(requester, supplier, index + 1)
+        }
+    }
+    machine ceiling(range: GroundServiceRange) { transition true { true -> permits(range.first, range.first + range.count) } }
+    machine permits(index: i32, end: i32) {
+        transition index < end { true -> ancestor(index, end) _ -> return 0 }
+    }
+    machine ancestor(index: i32, end: i32) {
+        transition self.service_parents.contributes(self.dependency_reach.services[index]) {
+            1 -> return 1
+            _ -> permits(index + 1, end)
+        }
+    }
+}
+machine OmegaScalarCompiler::state_package(@mutable self, state: i32) -> i32 {
+    transition self.construction.active {
+        1 -> unit(self.construction.machines[self.state_owners[state]].unit)
+        _ -> unit(self.parser.sources.unit_at(self.parser.machine_items[self.state_owners[state]].start))
+    }
+    machine unit(index: i32) { transition index >= 0 { true -> return self.parser.sources.units[index].package _ -> return -1 } }
+}

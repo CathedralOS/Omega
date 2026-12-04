@@ -108,6 +108,15 @@ const PROOF_STEP_BUDGET: usize = diagnostics::CoverageForm::ProofGoalSteps.limit
 const EXHAUSTED_SCOPE_ALLOWANCE: usize = PROOF_STEP_BUDGET;
 const EXHAUSTED_SCOPE_STEP_BUDGET: usize = 8_192;
 const STEPS_EXHAUSTED: &str = "the proof search exceeded its step budget";
+/// How many goals, arithmetic images and bound slots one search may have open
+/// on the call stack at once. The step budget bounds the work, not the
+/// nesting: a case branch builds its own bound table, so a long value chain
+/// can be searched again inside each branch. One level costs at most about
+/// 48 KB of stack, so this limit fits the compiler's worker stack
+/// (`worker_budget::WORKER_STACK_BYTES`) with room for the stages around it.
+/// No sample nests deeper than 82.
+const SEARCH_DEPTH_LIMIT: usize = 128;
+const SEARCH_DEPTH_EXHAUSTED: &str = "the proof search exceeded its nesting depth";
 
 /// Build the candidate fact's tree with explicit invocation-owned work state.
 /// Opposite-search proof work belongs to its own construction.
@@ -663,6 +672,9 @@ pub(crate) struct Prover<'a> {
     /// for a contradiction. Repeating that search for another conclusion adds
     /// no information and multiplies work by the order facts at each level.
     refuting: bool,
+    /// A product-slack step is already searching for its lower half;
+    /// nesting another multiplies work by the order facts at each level.
+    slack_search: bool,
     /// Steps this goal's search may still take (`PROOF_STEP_BUDGET`).
     /// Shared with each branch and returned after its search.
     remaining_steps: usize,
@@ -674,6 +686,9 @@ pub(crate) struct Prover<'a> {
     branch: bool,
     /// The budget the last top-level goal was given.
     step_limit: usize,
+    /// Searches now open on the call stack (`enter_search`). A case branch
+    /// starts from its parent's depth because it runs on the same stack.
+    search_depth: usize,
     /// A theorem's sum subjects, bound to their declarations, so that a goal
     /// may conclude one is in one of its cases. Empty outside a theorem.
     data_subjects: &'a [proof_admission::DataSubject],
@@ -1254,10 +1269,12 @@ impl<'a> Prover<'a> {
             }),
             scoped_failed_goals: Vec::new(),
             refuting: false,
+            slack_search: false,
             remaining_steps: PROOF_STEP_BUDGET,
             steps_exhausted: false,
             branch: is_branch,
             step_limit: PROOF_STEP_BUDGET,
+            search_depth: 0,
             data_subjects: &[],
         }
     }
@@ -1422,6 +1439,31 @@ impl<'a> Prover<'a> {
     /// A certificate whose conclusion is exactly `goal`: directly, or by a
     /// case split over a disjunctive fact.
     pub(crate) fn prove(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
+        if !self.enter_search() {
+            return Err(SEARCH_DEPTH_EXHAUSTED);
+        }
+        let result = self.prove_entered(goal);
+        self.leave_search();
+        result
+    }
+
+    /// Open one level of the recursive search: a goal, an arithmetic image or
+    /// a bound slot. At `SEARCH_DEPTH_LIMIT` the search stops like a spent
+    /// step budget, so the goal is reported as a resource limit, not as false.
+    pub(in crate::proofs::prove) fn enter_search(&mut self) -> bool {
+        if self.search_depth >= SEARCH_DEPTH_LIMIT {
+            self.steps_exhausted = true;
+            return false;
+        }
+        self.search_depth += 1;
+        true
+    }
+
+    pub(in crate::proofs::prove) fn leave_search(&mut self) {
+        self.search_depth -= 1;
+    }
+
+    fn prove_entered(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
         if let Some(index) = self.active_goals.iter().position(|active| active == goal) {
             if index < 128 {
                 self.active_goal_hit_mask |= 1u128 << index;

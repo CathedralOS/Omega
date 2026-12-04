@@ -575,7 +575,7 @@ pub(crate) fn emit(
                 terminal_semantics::PackedFloatRole::Result,
             )
             .ok_or_else(invalid)?;
-            let (kind, key, input_bytes) = match operation {
+            let (kind, key, (left_bytes, right_bytes)) = match operation {
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4 => (
                     SelectedInstructionKind::PackedAddF32x4,
                     builder
@@ -583,7 +583,7 @@ pub(crate) fn emit(
                         .keys
                         .packed_add_f32x4
                         .ok_or_else(invalid)?,
-                    16,
+                    (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::SubF32x4 => (
                     SelectedInstructionKind::PackedSubF32x4,
@@ -592,7 +592,7 @@ pub(crate) fn emit(
                         .keys
                         .packed_sub_f32x4
                         .ok_or_else(invalid)?,
-                    16,
+                    (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::MulF32x4 => (
                     SelectedInstructionKind::PackedMulF32x4,
@@ -601,7 +601,7 @@ pub(crate) fn emit(
                         .keys
                         .packed_mul_f32x4
                         .ok_or_else(invalid)?,
-                    16,
+                    (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8 => (
                     SelectedInstructionKind::PackedDot1F32x8,
@@ -610,7 +610,16 @@ pub(crate) fn emit(
                         .keys
                         .packed_dot1_f32x8
                         .ok_or_else(invalid)?,
-                    32,
+                    (32, 32),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::StepUpF32x64 => (
+                    SelectedInstructionKind::PackedStepUpF32x64,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_stepup_f32x64
+                        .ok_or_else(invalid)?,
+                    (260, 8),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
@@ -618,7 +627,7 @@ pub(crate) fn emit(
                     unreachable!("handled by emit_f32x8")
                 }
             };
-            (result, vec![(left, input_bytes), (right, input_bytes)], kind, key)
+            (result, vec![(left, left_bytes), (right, right_bytes)], kind, key)
         }
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,
@@ -661,6 +670,15 @@ pub(crate) fn emit(
                         .packed_dot4_f32x1024x2048
                         .ok_or_else(invalid)?,
                     vec![(a, 4096), (b, 8192), (c, 16)],
+                ),
+                semantic_vocabulary::PackedFloatTernaryOperation::SincDot2F32x8 => (
+                    SelectedInstructionKind::PackedSincDot2F32x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sincdot2_f32x8
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16384), (b, 8224), (c, 8)],
                 ),
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => {
                     unreachable!("handled by emit_f32x8")
@@ -784,7 +802,9 @@ pub(crate) fn emit(
         SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
         | SelectedInstructionKind::PackedMovemaskU8x16
         | SelectedInstructionKind::PackedDot1F32x64 => 1,
+        SelectedInstructionKind::PackedSincDot2F32x8 => 2,
         SelectedInstructionKind::PackedDot4F32x1024x2048 => 3,
+        SelectedInstructionKind::PackedStepUpF32x64 => 4,
         _ => 0,
     };
     for _ in 0..scratch_count {
@@ -896,6 +916,13 @@ fn vec_u128_scalar_type() -> semantic_vocabulary::ScalarType {
     semantic_vocabulary::ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 128)
             .expect("u128 integer type"),
+    )
+}
+
+fn vec_u256_scalar_type() -> semantic_vocabulary::ScalarType {
+    semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 256)
+            .expect("u256 integer type"),
     )
 }
 
@@ -1061,12 +1088,13 @@ fn emit_f32x8(
     let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
     let keys = builder.constraints.keys.clone();
     let vec_ty = vec_u128_scalar_type();
+    let vec256_ty = vec_u256_scalar_type();
 
     // x86-64 path: lower directly to 256-bit VECTOR256 AVX2/FMA register instructions.
     if let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) {
         let mut emit_load256 = |idx: usize| -> Result<VirtualRegisterId, SelectedInstructionError> {
             let (ptr, place, base_off, bytes) = input_ptrs[idx];
-            let v = push_typed_scratch(builder, load256, 1, vec_ty)?;
+            let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
             memory(builder, row, place, base_off, bytes, SelectedMemoryAccessRole::ReadPlace)?;
             builder.emit(
                 SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
@@ -1092,7 +1120,7 @@ fn emit_f32x8(
                     &[ptr, v_xmm],
                     provenance(row),
                 )?;
-                let v_ymm = push_typed_scratch(builder, splat_key, 1, vec_ty)?;
+                let v_ymm = push_typed_scratch(builder, splat_key, 1, vec256_ty)?;
                 builder.emit(
                     SelectedInstructionKind::PackedSplatF32x8Reg,
                     splat_key,
@@ -1147,7 +1175,7 @@ fn emit_f32x8(
                 };
                 let vl = emit_load256(0)?;
                 let vr = emit_load256(1)?;
-                let vout = push_typed_scratch(builder, reg_key, 2, vec_ty)?;
+                let vout = push_typed_scratch(builder, reg_key, 2, vec256_ty)?;
                 builder.emit(reg_kind, reg_key, &[vl, vr, vout], provenance(row))?;
                 memory(builder, row, result.place, 0, 32, SelectedMemoryAccessRole::WritePlace)?;
                 builder.emit(
@@ -1165,7 +1193,7 @@ fn emit_f32x8(
                 let vacc = emit_load256(0)?;
                 let va = emit_load256(1)?;
                 let vb = emit_load256(2)?;
-                let vout = push_typed_scratch(builder, fma_key, 3, vec_ty)?;
+                let vout = push_typed_scratch(builder, fma_key, 3, vec256_ty)?;
                 builder.emit(
                     SelectedInstructionKind::PackedFmaF32x8Reg,
                     fma_key,

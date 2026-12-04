@@ -1546,7 +1546,7 @@ bounds meet, replacing its definition by `value == k`, which is the
 `(prefix - 496) + a32` with each of `prefix`'s 31 summands fixed by a
 requirement, `prefix - 496` lands on 0, so `result <= a32` denotes
 `0 + a32 <= a32`. Unfolding `prefix` instead exceeds the kernel's predicate
-depth of 64 (`samples/cli/facts/extended/thirtytwo_arg_stack_calling_plan`). The kernel
+depth of 64 (`samples/spec/build/thirtytwo_arg_stack_calling_plan`). The kernel
 evaluates what landing closes, including an exclusive or of a landed
 operand.
 

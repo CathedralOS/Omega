@@ -448,6 +448,10 @@ pub struct MachineTables {
         semantic_vocabulary::MachineId,
         Vec<terminal_psi::CrashRouteBucket>,
     )>,
+    /// Callee record binders a generic call forwards from this machine's own,
+    /// by call site: `(site, callee binder, caller binder)`. A call's clauses
+    /// read with the callee binder renamed to the caller's.
+    pub forwarded_suppliers: Vec<(semantic_vocabulary::InvocationSite, (u32, u32), (u32, u32))>,
 }
 
 impl MachineTables {

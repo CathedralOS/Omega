@@ -3,23 +3,23 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Finite factorial table is a private arithmetic primitive, not an expected-result witness.
 machine factorial(value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     transition value {
-        0 -> (1),
-        1 -> (1),
-        2 -> (2),
-        3 -> (6),
-        4 -> (24),
-        5 -> (120),
-        6 -> (720),
-        7 -> (5040),
-        8 -> (40320),
-        _ -> (0)
+        0 -> (1 as + |numeric_policy|::Wrapping),
+        1 -> (1 as + |numeric_policy|::Wrapping),
+        2 -> (2 as + |numeric_policy|::Wrapping),
+        3 -> (6 as + |numeric_policy|::Wrapping),
+        4 -> (24 as + |numeric_policy|::Wrapping),
+        5 -> (120 as + |numeric_policy|::Wrapping),
+        6 -> (720 as + |numeric_policy|::Wrapping),
+        7 -> (5040 as + |numeric_policy|::Wrapping),
+        8 -> (40320 as + |numeric_policy|::Wrapping),
+        _ -> (0 as + |numeric_policy|::Wrapping)
     }
 }
 // Guard every runtime division. Zero is an invariant-failure marker checked by the caller.
 machine quotient(numerator: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     transition denominator > 0 {
         true -> divide(numerator, denominator),
-        false -> (0)
+        false -> (0 as + |numeric_policy|::Wrapping)
     }
     machine divide(numerator: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
     requires denominator > 0 { numerator / denominator }

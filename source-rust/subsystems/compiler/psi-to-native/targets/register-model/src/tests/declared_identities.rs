@@ -227,6 +227,8 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_dot1_f32x8: None,
         packed_dot1_f32x64: None,
         packed_dot4_f32x1024x2048: None,
+        packed_stepup_f32x64: None,
+        packed_sincdot2_f32x8: None,
         packed_abs_diff_i16x8: None,
         packed_mul_i16x8: None,
         packed_tbl_u8x16: None,

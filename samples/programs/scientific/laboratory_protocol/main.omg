@@ -17,10 +17,10 @@ data Main {
     decision: i32;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     |console|::Console::write_line("IND22 offline laboratory protocol; deadline=5; capacity=64");
     transition { _ -> blocks? read(main) }
-    machine read(main: @mutable Main) blocks? {
+    machine read(main: @mutable Main) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
@@ -28,46 +28,46 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             |console|::ByteRead::Eof -> blocks? end(main)
         }
     }
-    machine character(main: @mutable Main, character: i32) blocks? {
+    machine character(main: @mutable Main, character: i32) blocks? terminates? {
         transition character == 10 {
             true -> blocks? commit(main, false),
             false -> blocks? collect(main, character)
         }
     }
-    machine collect(main: @mutable Main, character: i32) blocks? {
+    machine collect(main: @mutable Main, character: i32) blocks? terminates? {
         transition main.length {
             0 -> blocks? first(main, character),
             1 -> blocks? second(main, character),
             _ -> blocks? overflow(main)
         }
     }
-    machine first(main: @mutable Main, character: i32) blocks? {
+    machine first(main: @mutable Main, character: i32) blocks? terminates? {
         main.first = character;
         main.length = 1 as + |numeric_policy|::Saturating;
         transition { _ -> blocks? read(main) }
     }
-    machine second(main: @mutable Main, character: i32) blocks? {
+    machine second(main: @mutable Main, character: i32) blocks? terminates? {
         main.second = character;
         main.length = 2 as + |numeric_policy|::Saturating;
         transition { _ -> blocks? read(main) }
     }
-    machine overflow(main: @mutable Main) blocks? {
+    machine overflow(main: @mutable Main) blocks? terminates? {
         main.length = 3 as + |numeric_policy|::Saturating;
         transition { _ -> blocks? read(main) }
     }
-    machine end(main: @mutable Main) blocks? {
+    machine end(main: @mutable Main) blocks? terminates? {
         transition main.length > 0 {
             true -> blocks? commit(main, true),
             false -> done(main)
         }
     }
-    machine commit(main: @mutable Main, final: bool) blocks? {
+    machine commit(main: @mutable Main, final: bool) blocks? terminates? {
         transition main.commands < 64 {
             true -> blocks? grammar(main, final),
             false -> exhausted(main)
         }
     }
-    machine grammar(main: @mutable Main, final: bool) blocks? {
+    machine grammar(main: @mutable Main, final: bool) blocks? terminates? {
         main.commands = main.commands + 1;
         main.decision = 12;
         transition main.length == 2 && main.second >= 48 && main.second <= 57 {
@@ -75,14 +75,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> blocks? report(main, final)
         }
     }
-    machine interpret(main: @mutable Main, final: bool) blocks? {
+    machine interpret(main: @mutable Main, final: bool) blocks? terminates? {
         let argument: i32 in |numeric_policy|::Saturating = (main.second - 48) as i32 + |numeric_policy|::Saturating;
         main.decision = |model|::apply(@mutable main.laboratory, main.first, argument);
         transition { _ -> blocks? report(main, final) }
     }
-    machine report(main: @mutable Main, final: bool) blocks? {
+    machine report(main: @mutable Main, final: bool) blocks? terminates? {
         |report|::row(@main.laboratory, main.decision);
-        main.length = 0;
+        main.length = 0 as + |numeric_policy|::Saturating;
         transition final {
             true -> done(main),
             false -> blocks? read(main)
@@ -99,7 +99,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
