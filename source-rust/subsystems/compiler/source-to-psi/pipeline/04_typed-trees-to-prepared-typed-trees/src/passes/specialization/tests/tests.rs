@@ -3307,3 +3307,227 @@ fn a_substituted_const_expression_is_exact_in_its_parameter_type() {
         Ok(None)
     ));
 }
+
+#[test]
+fn deferred_sibling_overload_resolves_after_specialization_without_mutating_template_selection() {
+    use crate::source_state::machine::Machine;
+    use crate::source_state::signature::StateParameter;
+    use crate::source_state::state::State;
+    use source_declarations::declaration_selection::{
+        AuthoredDeclarationSelectionExposure, AuthoredDeclarationSelectionKind,
+        AuthoredDeclarationSelectionLateBinding, AuthoredDeclarationSelectionTarget,
+    };
+    let mut builder = SymbolTableBuilder::new();
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let symbols = builder.insert_children(
+        root,
+        [
+            (SymbolKind::Machine, SymbolNameRef::Static("to_bits")),
+            (SymbolKind::Machine, SymbolNameRef::Static("to_bits")),
+            (SymbolKind::Machine, SymbolNameRef::Static("holder_f32")),
+            (SymbolKind::Machine, SymbolNameRef::Static("holder_f64")),
+            (SymbolKind::Machine, SymbolNameRef::Static("holder_i32")),
+        ],
+    );
+    let to_bits_f32 = symbols.handle_at(0);
+    let to_bits_f64 = symbols.handle_at(1);
+    let holder_f32 = symbols.handle_at(2);
+    let holder_f64 = symbols.handle_at(3);
+    let holder_i32 = symbols.handle_at(4);
+    let entry_f32 = builder
+        .insert_children(
+            to_bits_f32,
+            [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+        )
+        .handle_at(0);
+    let param_f32 = builder
+        .insert_children(
+            entry_f32,
+            [(SymbolKind::Parameter, SymbolNameRef::Static("value"))],
+        )
+        .handle_at(0);
+    let entry_f64 = builder
+        .insert_children(
+            to_bits_f64,
+            [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+        )
+        .handle_at(0);
+    let param_f64 = builder
+        .insert_children(
+            entry_f64,
+            [(SymbolKind::Parameter, SymbolNameRef::Static("value"))],
+        )
+        .handle_at(0);
+    let holder_entry_f32 = builder
+        .insert_children(
+            holder_f32,
+            [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+        )
+        .handle_at(0);
+    let holder_entry_f64 = builder
+        .insert_children(
+            holder_f64,
+            [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+        )
+        .handle_at(0);
+    let holder_entry_i32 = builder
+        .insert_children(
+            holder_i32,
+            [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+        )
+        .handle_at(0);
+    let mut program = TypedTrees {
+        symbols: builder.finish(),
+        ..Default::default()
+    };
+    let f32_ty = named(&mut program, SymbolHandle::invalid(), "f32");
+    let f64_ty = named(&mut program, SymbolHandle::invalid(), "f64");
+    let i32_ty = named(&mut program, SymbolHandle::invalid(), "i32");
+    let u32_ty = named(&mut program, SymbolHandle::invalid(), "u32");
+    let u64_ty = named(&mut program, SymbolHandle::invalid(), "u64");
+
+    let push_overload =
+        |program: &mut TypedTrees, machine_sym, state_sym, param_sym, param_ty, ret_ty| {
+            let mut machine = Machine {
+                symbol: machine_sym,
+                ..Default::default()
+            };
+            let mut state = State {
+                symbol: state_sym,
+                return_type: ret_ty,
+                ..Default::default()
+            };
+            program.push_state_parameter(
+                &mut state,
+                StateParameter {
+                    symbol: param_sym,
+                    type_reference: param_ty,
+                    ..Default::default()
+                },
+            );
+            program.push_machine_state(&mut machine, state);
+            program.push_machine(machine);
+        };
+    push_overload(
+        &mut program,
+        to_bits_f32,
+        entry_f32,
+        param_f32,
+        f32_ty,
+        u32_ty,
+    );
+    push_overload(
+        &mut program,
+        to_bits_f64,
+        entry_f64,
+        param_f64,
+        f64_ty,
+        u64_ty,
+    );
+
+    let shared_late = program
+        .record_late_bound_authored_declaration_selection(
+            Default::default(),
+            AuthoredDeclarationSelectionExposure::PublicInterface,
+            AuthoredDeclarationSelectionKind::Call,
+            AuthoredDeclarationSelectionLateBinding::CheckedCall,
+        )
+        .unwrap();
+
+    let mut make_holder = |holder_sym, state_sym, ret_ty| {
+        let mut machine = Machine {
+            symbol: holder_sym,
+            ..Default::default()
+        };
+        let state = State {
+            symbol: state_sym,
+            return_type: ret_ty,
+            ..Default::default()
+        };
+        program.push_machine_state(&mut machine, state);
+        program.push_machine(machine);
+        let first_expression = program.expression_table.expression_count() + 1;
+        let mut members = HandleSpan::empty();
+        program
+            .expression_table
+            .push_name_path_member(&mut members, Identifier::generated("result"));
+        let result_arg = program
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                members,
+                reserved_result_of: holder_sym,
+                ..Default::default()
+            }));
+        let args = program
+            .expression_table
+            .insert_expression_handles([result_arg]);
+        let call_expr =
+            program
+                .expression_table
+                .insert(ExpressionNode::Call(TableCallExpression {
+                    authored_call_selection: Some(shared_late),
+                    target: Identifier::generated("to_bits"),
+                    arguments: args,
+                    ..Default::default()
+                }));
+        program
+            .expression_table
+            .attach_authored_selection_occurrences(call_expr, [shared_late]);
+        let expression_count = program.expression_table.expression_count() + 1 - first_expression;
+        (
+            call_expr,
+            (
+                holder_sym,
+                holder_sym,
+                typed_trees::CopiedCallableBody {
+                    first_expression,
+                    expression_count,
+                    statements: Vec::new(),
+                },
+            ),
+        )
+    };
+    let (call_f32, body_f32) = make_holder(holder_f32, holder_entry_f32, f32_ty);
+    let (call_f64, body_f64) = make_holder(holder_f64, holder_entry_f64, f64_ty);
+    let (call_i32, body_i32) = make_holder(holder_i32, holder_entry_i32, i32_ty);
+
+    super::substitution::resolve_deferred_overload_calls(
+        &mut program,
+        &[body_f32, body_f64, body_i32],
+    );
+
+    // Positive: `f32` and `f64` holders each select their matching overload and
+    // replace their attached selection occurrence without mutating `shared_late`.
+    for (expr, expected) in [(call_f32, to_bits_f32), (call_f64, to_bits_f64)] {
+        let ExpressionNode::Call(call) = program.expression_table.expression(expr) else {
+            panic!("expected call");
+        };
+        assert_eq!(call.target_symbol, expected);
+        let occ = call.authored_call_selection.unwrap();
+        assert_ne!(occ, shared_late);
+        assert!(matches!(
+            program.authored_declaration_selections().get(occ).unwrap().target(),
+            AuthoredDeclarationSelectionTarget::Resolved(r) if r.selected_symbol() == expected
+        ));
+        let attached: Vec<_> = program
+            .expression_table
+            .authored_selection_occurrences(expr)
+            .collect();
+        assert_eq!(attached, vec![occ]);
+    }
+    assert!(matches!(
+        program
+            .authored_declaration_selections()
+            .get(shared_late)
+            .unwrap()
+            .target(),
+        AuthoredDeclarationSelectionTarget::LateBound(_)
+    ));
+
+    // Negative twin: `i32` matches no `to_bits` overload, so it remains unresolved.
+    let ExpressionNode::Call(call) = program.expression_table.expression(call_i32) else {
+        panic!("expected call");
+    };
+    assert!(!call.target_symbol.is_valid());
+    assert_eq!(call.authored_call_selection, Some(shared_late));
+}

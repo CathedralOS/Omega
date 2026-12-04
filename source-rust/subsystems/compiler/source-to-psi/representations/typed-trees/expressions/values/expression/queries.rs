@@ -373,6 +373,36 @@ impl ExpressionTable {
         self.metadata_mut(handle).authored_selection_occurrences = retained;
     }
 
+    pub fn replace_authored_selection_occurrence(
+        &mut self,
+        handle: ExpressionHandle,
+        previous: AuthoredDeclarationSelectionOccurrenceId,
+        replacement: AuthoredDeclarationSelectionOccurrenceId,
+    ) {
+        let mut updated = Vec::new();
+        let mut replaced = false;
+        for occurrence in self.authored_selection_occurrences(handle) {
+            let next = if occurrence == previous {
+                replaced = true;
+                replacement
+            } else {
+                occurrence
+            };
+            if !updated.contains(&next) {
+                updated.push(next);
+            }
+        }
+        if !replaced && !updated.contains(&replacement) {
+            updated.push(replacement);
+        }
+        let retained = self.authored_selection_occurrence_ids.insert_many(
+            updated
+                .into_iter()
+                .map(StoredAuthoredSelectionOccurrenceId::new),
+        );
+        self.metadata_mut(handle).authored_selection_occurrences = retained;
+    }
+
     pub fn authored_selection_occurrences(
         &self,
         handle: ExpressionHandle,

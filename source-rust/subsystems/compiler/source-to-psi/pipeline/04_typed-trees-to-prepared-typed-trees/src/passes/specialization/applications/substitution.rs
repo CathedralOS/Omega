@@ -1247,3 +1247,154 @@ pub(super) fn substitute_arguments(
     }
     Ok(())
 }
+
+/// A call to an overloaded sibling machine inside a generic template (such as
+/// `to_bits(result)` in `float.omg`'s `ensures` clauses) cannot select its
+/// target while its operand still has a type parameter. Once specialization
+/// substitutes concrete parameter and return types into the copied machine,
+/// select the unique non-generic sibling machine matching the concrete operand
+/// types.
+pub(super) fn resolve_deferred_overload_calls(
+    program: &mut TypedTrees,
+    bodies: &[(SymbolHandle, SymbolHandle, CopiedCallableBody)],
+) {
+    for &(_, holder, ref body) in bodies {
+        let calls: Vec<ExpressionHandle> = program
+            .expression_table
+            .iter_expressions_from(body.first_expression)
+            .take(body.expression_count)
+            .filter_map(|(handle, node)| match node {
+                ExpressionNode::Call(call)
+                    if !call.target_symbol.is_valid()
+                        && !call.receiver.is_valid()
+                        && call.static_requirement_dispatch.is_none()
+                        && call.machine_arguments.is_empty()
+                        && !call.callback_result_relation.is_valid()
+                        && !call.build_selection.is_valid() =>
+                {
+                    Some(handle)
+                }
+                _ => None,
+            })
+            .collect();
+        for expression in calls {
+            resolve_deferred_overload_call(program, holder, expression);
+        }
+    }
+}
+
+fn resolve_deferred_overload_call(
+    program: &mut TypedTrees,
+    holder: SymbolHandle,
+    expression: ExpressionHandle,
+) {
+    let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
+        return;
+    };
+    let callee_name = call.target.as_str().to_owned();
+    let argument_handles = program
+        .expression_table
+        .expression_handles(call.arguments)
+        .to_vec();
+    let Some(holder_machine) = program.machine_by_symbol(holder) else {
+        return;
+    };
+    let Some(holder_entry) = program.machine_states(holder_machine).first() else {
+        return;
+    };
+    let holder_return_type = holder_entry.return_type;
+    let holder_params: Vec<(SymbolHandle, TypeReferenceHandle)> = program
+        .state_parameters(holder_entry)
+        .iter()
+        .map(|param| (param.symbol, param.type_reference))
+        .collect();
+    let mut argument_identities = Vec::with_capacity(argument_handles.len());
+    for arg in argument_handles {
+        let ty = match program.expression_table.expression(arg) {
+            ExpressionNode::Name(path) => {
+                if path.reserved_result_of.is_valid() && holder_return_type.is_valid() {
+                    Some(holder_return_type)
+                } else if path.symbol.is_valid() {
+                    holder_params
+                        .iter()
+                        .find(|(sym, _)| *sym == path.symbol)
+                        .map(|(_, ty)| *ty)
+                } else if path.members.count() == 1
+                    && program
+                        .expression_table
+                        .name_path_members(path.members)
+                        .first()
+                        .is_some_and(|segment| segment.as_str() == "result")
+                    && holder_return_type.is_valid()
+                {
+                    Some(holder_return_type)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let Some(ty) = ty else {
+            return;
+        };
+        argument_identities.push(program.normalized_type_identity(ty));
+    }
+    let scope_parent = program
+        .machine_specialization(holder)
+        .map(|row| program.symbols.get(row.template).parent)
+        .unwrap_or_else(|| program.symbols.get(holder).parent);
+    let mut matching = program.machines.iter().filter_map(|(_, machine)| {
+        if machine.has_data_owner()
+            || !program.machine_type_parameters(machine).is_empty()
+            || program.symbols.get(machine.symbol).parent != scope_parent
+            || program
+                .symbols
+                .get(machine.symbol)
+                .declaration_owner
+                .is_valid()
+            || program.symbols.name(machine.symbol) != callee_name
+        {
+            return None;
+        }
+        let state = program.machine_states(machine).first()?;
+        let parameters = program.state_parameters(state);
+        if parameters.len() != argument_identities.len() {
+            return None;
+        }
+        let matches = parameters
+            .iter()
+            .zip(&argument_identities)
+            .all(|(formal, actual)| {
+                program.normalized_type_identity(formal.type_reference) == *actual
+            });
+        matches.then_some(machine.symbol)
+    });
+    let (Some(selected), None) = (matching.next(), matching.next()) else {
+        return;
+    };
+    drop(matching);
+    let previous_selection = match program.expression_table.expression(expression) {
+        ExpressionNode::Call(call) => call.authored_call_selection,
+        _ => None,
+    };
+    let resolved_selection = previous_selection.and_then(|occurrence| {
+        let existing = program.authored_declaration_selections().get(occurrence)?;
+        let span = existing.source_span();
+        let exposure = existing.exposure();
+        let kind = existing.kind();
+        program
+            .record_resolved_authored_declaration_selection_once(span, exposure, kind, selected)
+            .ok()
+    });
+    if let ExpressionNode::Call(call) = program.expression_table.expression_mut(expression) {
+        call.target_symbol = selected;
+        if let Some(occurrence) = resolved_selection {
+            call.authored_call_selection = Some(occurrence);
+        }
+    }
+    if let (Some(previous), Some(replacement)) = (previous_selection, resolved_selection) {
+        program
+            .expression_table
+            .replace_authored_selection_occurrence(expression, previous, replacement);
+    }
+}
