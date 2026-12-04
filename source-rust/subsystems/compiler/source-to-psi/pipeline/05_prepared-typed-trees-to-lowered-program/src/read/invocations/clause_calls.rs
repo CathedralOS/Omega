@@ -222,8 +222,22 @@ impl Program<'_> {
         arguments: &[crate::source_state::expression::ExpressionHandle],
         call: &TableCallExpression,
     ) -> Checked<UnfoldedCall> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
         let machine = self.selected_clause_machine(id, call)?;
+        self.unfold_machine(id, scope, source, arguments, call, machine)
+    }
+
+    /// Unfold `call` as a call of `machine`, which the caller has already
+    /// selected, such as the row a closed implementation realizes.
+    pub(in crate::read) fn unfold_machine(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        source: source_text::SourceSpan,
+        arguments: &[crate::source_state::expression::ExpressionHandle],
+        call: &TableCallExpression,
+        machine: SymbolHandle,
+    ) -> Checked<UnfoldedCall> {
+        let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
         let StaticClauseBindings {
             mut bound,
             type_scope,
