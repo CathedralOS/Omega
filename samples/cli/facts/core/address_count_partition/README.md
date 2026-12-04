@@ -111,6 +111,6 @@ Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
 
-## Open owner question
+## Where the root comes from
 
-The root of each program enters `Owned` through an ordinary cast in `main`. Whether a content-bearing domain without backing authority may introduce content that way is [owner question 1](../../../../../OWNER_QUESTIONS.md#open-questions). Until it is ruled, the checker refuses these programs without a verdict.
+Every content-bearing domain is authority, so no cast can introduce its content ([external roots and issuance](../../../../../wiki/spec/resources/authority.md#external-roots-and-issuance)). Each program therefore takes its root from `RegionRoots::grant`, a boundary requirement the domain names as its only issuer, and its Build accepts and selects the provider `TestRegionRoots` on every bound target. A cast that tries to form the root directly is refused with "fresh content needs an authorized introduction".
