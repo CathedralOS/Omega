@@ -44,27 +44,23 @@ def close(actual, expected):
             f"expected {expected}, observed {actual}")
 
 
-def check_capture(case, stdout, stderr, exit_code, expected):
-    require(stderr == b"", f"{case}: expected empty stderr, observed {stderr!r}")
-    require(exit_code == (64 if case == "empty" else 0), f"{case}: unexpected exit {exit_code}")
+def check_stdout(case, stdout, expected, checker):
+    wanted_exit = 64 if case == "empty" else 0
+    verified = subprocess.run([checker], input=stdout, capture_output=True, timeout=30)
+    require(verified.returncode == wanted_exit and not verified.stderr,
+            f"{case}: capture verifier exited {verified.returncode}: {verified.stderr!r}")
     if case == "empty":
-        require(stdout == b"error invalid input\n", f"{case}: invalid-input text")
-        return stdout
-    lines = stdout.decode("ascii").splitlines()
-    require(len(lines) == 1 + 2 * len(expected)
-            and lines[0] == "status ordinary-kriging; decimal scientific tokens", "unexpected rows")
-    for index, reference in enumerate(expected):
-        query = lines[1 + 2 * index].split()
-        weights = lines[2 + 2 * index].split()
-        require(len(query) == 5 and query[0] == "query" and len(weights) == 3
-                and weights[0] == "weights", f"malformed query {index}")
-        prediction, variance, residual, bias = map(Decimal, query[1:])
-        w1, w2 = map(Decimal, weights[1:])
+        require(not verified.stdout, "unexpected numeric output for invalid input")
+        return
+
+    # The filter preserves each original decimal token for the 80-digit oracle.
+    rows = verified.stdout.splitlines()
+    require(len(rows) == len(expected), f"expected {len(expected)} queries, observed {len(rows)}")
+    for row, reference in zip(rows, expected):
+        prediction, variance, w1, w2 = map(Decimal, row.decode("ascii").split())
         for actual, wanted in zip((prediction, variance, w1, w2), reference):
             close(actual, wanted)
-        for value in (residual, bias, abs(w1 + w2 - 1)):
-            require(value.is_finite() and 0 <= value <= Decimal("1e-9"), f"residual {value}")
-    return stdout
+        require(abs(w1 + w2 - 1) <= Decimal("1e-9"), f"weight sum {w1 + w2}")
 
 
 def checked_predictions():
@@ -80,17 +76,26 @@ def checked_predictions():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-oracle", action="store_true", help="compare analytic and frozen predictions only")
+    parser.add_argument("--checker", type=Path, help="published Omega capture verifier executable")
     parser.add_argument("native", type=Path, nargs="?", help="published native executable")
     parser.add_argument("psi", type=Path, nargs="?", help="Psi batch output directory")
     args = parser.parse_args()
     if args.check_oracle:
-        if args.native or args.psi:
+        if args.native or args.psi or args.checker:
             parser.error("--check-oracle accepts no executable or capture directory")
         for index, (prediction, variance, w1, w2) in enumerate(checked_predictions(), 1):
             print(f"query {index}: prediction={prediction:.15g} variance={variance:.15g} weights={w1:.15g},{w2:.15g}")
         return
     if not args.native or not args.psi:
         parser.error("provide the native executable and Psi batch output directory")
+    checker = args.checker
+    if checker is None:
+        checker = SAMPLE.parents[3] / "tests/support/kriging_two_point/build/omega-program"
+        if not checker.is_file():
+            checker = checker.with_suffix(".exe")
+    if not checker.is_file():
+        parser.error("build tests/support/kriging_two_point/build.omg or pass --checker <executable>")
+    checker = checker.resolve()
     expected = checked_predictions()
     with (args.psi / "results.tsv").open(newline="") as results:
         cases = sorted(csv.DictReader(results, delimiter="\t"), key=lambda row: row["case"])
@@ -98,12 +103,16 @@ def main():
     for row in cases:
         case = row["case"]
         require(row["termination"] == "exit", f"{case}: Psi termination {row['termination']}")
-        psi = check_capture(case, (args.psi / f"{case}.stdout").read_bytes(),
-                            (args.psi / f"{case}.stderr").read_bytes(), int(row["detail"]), expected)
+        psi = (args.psi / f"{case}.stdout").read_bytes()
         native = subprocess.run([args.native.resolve()], input=(SAMPLE / f"data/{case}.stdin").read_bytes(),
                                 capture_output=True, timeout=30)
-        check_capture(case, native.stdout, native.stderr, native.returncode, expected)
+        psi_stderr = (args.psi / f"{case}.stderr").read_bytes()
+        for engine, status, stderr in (("native", native.returncode, native.stderr),
+                                       ("Psi", int(row["detail"]), psi_stderr)):
+            require(status == (64 if case == "empty" else 0), f"{case}: {engine} exit {status}")
+            require(not stderr, f"{case}: {engine} stderr {stderr!r}")
         require(native.stdout == psi, f"{case}: native and Psi stdout differ")
+        check_stdout(case, psi, expected, checker)
 
 
 if __name__ == "__main__":
