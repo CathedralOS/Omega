@@ -250,12 +250,7 @@ data OmegaScalarCompiler {
     value_befores: [i32; 16384];
     local_befores: [i32; 16384];
     pattern_field_definitions: [i32; 16384];
-    effect_count: i32;
-    effect_states: [i32; 16384];
-    effect_befores: [i32; 16384];
-    effect_roots: [i32; 16384];
-    effect_offsets: [i32; 16384];
-    effect_sizes: [i32; 16384];
+    call_effects: OmegaCallEffects;
     parameter_types: [i32; 16384];
     transition_targets: [i32; 16384];
     terminal_loans: OmegaTerminalLoanUses;
@@ -3724,9 +3719,9 @@ machine OmegaScalarCompiler::check_case_transition(
     machine target(cursor: i32, wildcard: i32, row_index: i32) {
         // Every target terminates this activation. A sibling starts with the
         // effects already incurred by the subject and preceding statements.
-        let entry_effects: i32 = self.effect_count;
+        let entry_effects: i32 = self.call_effects.count;
         let checked: i32 = self.check_transition_target(source, owner, state_index, first, row_index);
-        self.effect_count = entry_effects;
+        self.call_effects.rewind(entry_effects);
         self.pattern_scope = 0;
         transition checked {
             1 -> arm(self.next_transition_offset(state_index, cursor), wildcard)
@@ -4328,7 +4323,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.storage_size = 0;
         self.bound_total = 0;
         self.equation_term_count = 0;
-        self.effect_count = 0;
+        self.call_effects.rewind(0);
         transition true { true -> reset_case_names(0) }
     }
     machine reset_case_names(index: i32) {
@@ -5662,7 +5657,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine released_unit() {
         self.cell_count = self.construction.parameter_cells;
-        self.effect_count = 0;
+        self.call_effects.rewind(0);
         transition true { true -> start_unit(self.parser.unit_index + 1) }
     }
     machine next_emitted_machine(index: i32) {
@@ -8705,7 +8700,7 @@ machine OmegaScalarCompiler::pure_arguments(@mutable self, first: i32, count: i3
 }
 
 machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i32, before: i32, root: i32, offset: i32) -> i32 {
-    transition self.entry_effects_preserve(state_index, before, root, offset) {
+    transition self.call_effects.preserves(state_index, before, root, offset) {
         1 -> binding(self.parser.machine_states[self.local_state_row(state_index)])
         _ -> return 0
     }
@@ -8851,63 +8846,33 @@ machine OmegaScalarCompiler::retain_call_effects(
     }
     machine borrowed(index: i32, expression: i32) {
         transition self.value_kinds[expression] {
-            OmegaCheckedValueKind::Borrow -> capacity(index, self.value_payloads[expression])
-            OmegaCheckedValueKind::ForwardedReference -> capacity(index, expression)
-            OmegaCheckedValueKind::SliceRange -> capacity(index, self.slice_ranges[expression].collection)
+            OmegaCheckedValueKind::Borrow -> place_range(index, self.value_payloads[expression])
+            OmegaCheckedValueKind::ForwardedReference -> place_range(index, expression)
+            OmegaCheckedValueKind::SliceRange -> place_range(index, self.slice_ranges[expression].collection)
             OmegaCheckedValueKind::SliceSubrange -> range(index, self.slice_subranges[expression].backing)
             _ -> unsupported()
         }
     }
     machine range(index: i32, backing: OmegaSliceBacking) {
         transition backing {
-            OmegaSliceBacking::Array{place, extent} -> capacity(index, place)
+            OmegaSliceBacking::Array{place, extent} -> place_range(index, place)
             OmegaSliceBacking::Descriptor{slot} -> descriptor(index, slot)
         }
     }
     machine descriptor(index: i32, slot: i32) {
-        transition self.effect_count < 16384 { true -> retain_range(index, slot, 0, 16) _ -> unsupported() }
+        transition true { true -> retain_range(index, slot, 0, 16) }
     }
-    machine capacity(index: i32, place: i32) {
-        transition self.effect_count < 16384 {
-            true -> retain(index, place)
-            _ -> unsupported()
-        }
-    }
-    machine retain(index: i32, place: i32) {
+    machine place_range(index: i32, place: i32) {
         transition true { true -> retain_range(index, self.place_roots[place],
             self.place_offsets[place], self.place_extent[place]) }
     }
     machine retain_range(index: i32, root: i32, offset: i32, size: i32) {
-        self.effect_states[self.effect_count] = state_index;
-        self.effect_befores[self.effect_count] = before;
-        self.effect_roots[self.effect_count] = root;
-        self.effect_offsets[self.effect_count] = offset;
-        self.effect_sizes[self.effect_count] = size;
-        self.effect_count = self.effect_count + 1;
-        transition true { true -> next(index + 1) }
+        transition self.call_effects.record(state_index, before, root, offset, size) {
+            1 -> next(index + 1)
+            _ -> unsupported()
+        }
     }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
-}
-
-machine OmegaScalarCompiler::entry_effects_preserve(
-    @mutable self, state_index: i32, before: i32, root: i32, offset: i32
-) -> i32 {
-    transition true { true -> next(0) }
-    machine next(index: i32) {
-        transition index < self.effect_count {
-            true -> event(index)
-            _ -> return 1
-        }
-    }
-    machine event(index: i32) {
-        transition (self.effect_states[index] == state_index) &&
-            (self.effect_befores[index] <= before) && (self.effect_roots[index] == root) &&
-            (self.effect_offsets[index] < offset + 8) &&
-            (offset < self.effect_offsets[index] + self.effect_sizes[index]) {
-            true -> return 0
-            _ -> next(index + 1)
-        }
-    }
 }
 
 // Inputs are a in r0 and b in r2. Zero and one always fit. Once those

@@ -8,3 +8,5 @@ forbidden-reach	refuse	1
 missing-block-acknowledgement	refuse	1
 overlapping-arguments	refuse	1
 imported	exit	42
+sibling-write	exit	42
+prior-write	refuse	2

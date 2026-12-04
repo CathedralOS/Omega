@@ -187,10 +187,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,812,810 bytes with SHA-256
-`d96f2764e711340b7ce3b066eac19793e6bab809e58a1f2784f7e52e9de7faaf`.
-The manifest itself is 11,445 bytes, SHA-256
-`2d0bba4be5013ed66bf898b797699da80a7e7b0c77a7331b896fd0bfb2d885ec`;
+The manifest materializes 1,813,789 bytes with SHA-256
+`49f006b84e3ca80f76e616d23f4477eef538211baa0c5ba1608439d976466953`.
+The manifest itself is 11,617 bytes, SHA-256
+`374d6129810f2c97c45bae012999e0a1af659dcbc135fad2177dfd8b862bb78c`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -943,6 +943,9 @@ the same expression; disjoint sibling ranges preserve their evidence. When a tra
 machine, its target may use independently established bounds that survived
 the call. The checker discards proof derived from the condition itself and
 checks retained writes before reusing an entry bound.
+The [call-effect history](checking/call_effects.epsilon) indexes these writes
+by caller state. A terminal match arm rewinds to its saved prefix before the
+checker visits its sibling.
 The collection is captured before
 the selector and the resulting destination before the RHS; selector mutation
 cannot redirect a pending store. A scoped collection loan remains live during
