@@ -65,17 +65,24 @@ impl<'a> Prover<'a> {
         le_proof: ProofNode,
         subject: &ScalarTerm,
         integer: IntegerType,
-        m_val: IntegerValue,
+        m_val: &BoundLiteral,
         delta: i128,
         direction: Direction,
     ) -> OffsetTranslation {
-        let Some(shifted) = shift_integer_value(integer, m_val, delta) else {
+        let shifted = m_val
+            .compact()
+            .and_then(|value| shift_integer_value(integer, value, delta))
+            .map(BoundLiteral::from)
+            .or_else(|| {
+                BoundLiteral::from_big(integer, m_val.big().sub(&bignum::BigInt::from_i128(delta)))
+            });
+        let Some(shifted) = shifted else {
             return OffsetTranslation::Original(le_proof);
         };
-        let Ok(m_term) = ScalarTerm::integer(integer, m_val) else {
+        let Some(m_term) = m_val.scalar(integer) else {
             return OffsetTranslation::Original(le_proof);
         };
-        let Ok(target_term) = ScalarTerm::integer(integer, shifted) else {
+        let Some(target_term) = shifted.scalar(integer) else {
             return OffsetTranslation::Original(le_proof);
         };
         let Proposition::LessOrEqual(le_left, le_right) = &le_proof.conclusion else {
@@ -114,7 +121,7 @@ impl<'a> Prover<'a> {
             },
         );
         OffsetTranslation::Translated(Bound {
-            literal: shifted.into(),
+            literal: shifted,
             proof: translation.apply(math_le),
         })
     }
@@ -127,7 +134,7 @@ impl<'a> Prover<'a> {
         le_proof: ProofNode,
         subject: &ScalarTerm,
         integer: IntegerType,
-        m_val: IntegerValue,
+        m_val: BoundLiteral,
         direction: Direction,
     ) -> Option<Bound> {
         let chained = match direction {
@@ -145,18 +152,14 @@ impl<'a> Prover<'a> {
         };
         if !matches!(chained.conclusion, Proposition::LessThan(..)) {
             return Some(Bound {
-                literal: m_val.into(),
+                literal: m_val,
                 proof: chained,
             });
         }
-        let adjacent = step(m_val, direction == Direction::Lower)?;
-        let conclusion = Self::oriented(
-            subject,
-            ScalarTerm::integer(integer, adjacent).ok()?,
-            direction,
-        );
+        let adjacent = m_val.stepped(integer, direction)?;
+        let conclusion = Self::oriented(subject, adjacent.scalar(integer)?, direction);
         Some(Bound {
-            literal: adjacent.into(),
+            literal: adjacent,
             proof: node(
                 conclusion,
                 ProofRule::IntegerOrderDiscreteness {
@@ -176,7 +179,7 @@ impl<'a> Prover<'a> {
         other: &ScalarTerm,
         integer: IntegerType,
         direction: Direction,
-        current: Option<IntegerValue>,
+        current: Option<&BoundLiteral>,
     ) -> Option<Bound> {
         let ScalarTerm::Value { id, .. } = other else {
             return None;
@@ -185,9 +188,7 @@ impl<'a> Prover<'a> {
         if matches!(self.facts[index].proposition(), Proposition::LessThan(..)) {
             literal = literal.stepped(integer, direction)?;
         }
-        if current
-            .is_some_and(|current| !direction.prefers(literal.compare(integer, &current.into())))
-        {
+        if current.is_some_and(|current| !direction.prefers(literal.compare(integer, current))) {
             return None;
         }
         let proof = self.facts[index].proof(&self.facts);

@@ -438,8 +438,8 @@ impl BoundLiteral {
     }
 
     fn from_scalar(term: &ScalarTerm) -> Option<Self> {
-        if let Some((_, value)) = term.integer_value() {
-            return Some(Self::Compact(value));
+        if let ScalarTerm::Integer { value, .. } = term {
+            return Some(Self::Compact(*value));
         }
         let (integer, value) = term.integer_big()?;
         Self::from_big(integer, value)
@@ -462,7 +462,13 @@ impl BoundLiteral {
     fn compare(&self, integer: IntegerType, other: &Self) -> Option<Ordering> {
         match (self, other) {
             (Self::Compact(left), Self::Compact(right)) => integer.compare(*left, *right),
-            _ => integer.compare_big_with(&self.big(), integer, &other.big()),
+            (Self::Compact(left), Self::Wide(right)) => {
+                integer.compare_big_with(&IntegerType::big_from_compact(*left), integer, right)
+            }
+            (Self::Wide(left), Self::Compact(right)) => {
+                integer.compare_big_with(left, integer, &IntegerType::big_from_compact(*right))
+            }
+            (Self::Wide(left), Self::Wide(right)) => integer.compare_big_with(left, integer, right),
         }
     }
 
