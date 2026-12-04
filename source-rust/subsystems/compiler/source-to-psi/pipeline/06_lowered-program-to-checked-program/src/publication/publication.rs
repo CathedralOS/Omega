@@ -56,17 +56,8 @@ pub fn judge_publication<Input: CompilationForPublication>(
         original_for_diagnostics = Some(accepted.closure);
         drop(accepted.additional);
         let optimized = optimization::apply(candidate, &selections)?;
-        accepted = accept_compilation(judge_compilation_with_policy(optimized, policy)).map_err(
-            |mut findings| {
-                for finding in &mut findings {
-                    finding.message = format!(
-                        "compiler defect: optimized Psi failed the lowered-form check: {}",
-                        finding.message
-                    );
-                }
-                findings
-            },
-        )?;
+        accepted = accept_compilation(judge_compilation_with_policy(optimized, policy))
+            .map_err(optimization_recheck_errors)?;
         let output = terminal_codec::terminal_psi_identity(&accepted.closure.elaboration.module)
             .map_err(|error| {
                 vec![
@@ -326,6 +317,30 @@ fn goal_form_provision(
     }
 }
 
+/// The original program already passed. A failed check of the rewrite belongs
+/// to the compiler. An unfinished proof still reports its own search limit.
+fn optimization_recheck_errors(mut findings: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    for finding in &mut findings {
+        if !finding.is_error()
+            || finding.exceeded_provision.is_some()
+            || matches!(
+                finding.refusal_kind,
+                Some(diagnostics::RefusalKind::Checking(
+                    CheckingRefusalKind::IncompleteLawProof | CheckingRefusalKind::IncompleteProof
+                ))
+            )
+        {
+            continue;
+        }
+        finding.refusal_kind = Some(CheckingRefusalKind::CheckerDefect.into());
+        finding.message = format!(
+            "compiler defect: optimized Psi failed the lowered-form check: {}",
+            finding.message
+        );
+    }
+    findings
+}
+
 fn route_defect(detail: &str) -> Diagnostic {
     Diagnostic::error(format!(
         "internal compiler error: checker could not verify this program ({detail})"
@@ -387,6 +402,10 @@ mod tests {
             "{}",
             diagnostic.message
         );
+        assert_eq!(
+            optimization_recheck_errors(diagnostics.clone()),
+            diagnostics
+        );
     }
 
     /// A goal of a form the prover has rules for, left unproved, is a
@@ -423,6 +442,19 @@ mod tests {
         );
         assert_eq!(diagnostic.exceeded_provision, None);
         assert!(!diagnostic.message.contains("coverage_proof_goal_forms"));
+
+        let optimized = optimization_recheck_errors(diagnostics.clone());
+        assert_eq!(
+            optimized[0].refusal_kind,
+            Some(CheckingRefusalKind::CheckerDefect.into())
+        );
+        assert!(optimized[0].message.ends_with(&diagnostic.message));
+        assert!(
+            optimized[0]
+                .message
+                .starts_with("compiler defect: optimized Psi")
+        );
+        assert_eq!(optimized[0].source_span, diagnostic.source_span);
     }
 
     #[test]
