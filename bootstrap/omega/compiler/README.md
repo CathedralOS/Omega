@@ -187,10 +187,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,817,830 bytes with SHA-256
-`8c25768d29ad6921d759579aeca7c19397892336444a528517b0d9ed161c3ee4`.
-The manifest itself is 11,099 bytes, SHA-256
-`d77fbfacfafa0a7f01646be12b8d4246284750653f73b9e80b7d96f2cc1316b4`;
+The manifest materializes 1,815,338 bytes with SHA-256
+`497061a8dba066f5079ab27f422ad6fd369a5d39621a521cf98bd6a07c821472`.
+The manifest itself is 11,445 bytes, SHA-256
+`79e910295a83e7289370877cfd95248dd5e4b7d090e3c475cab03a565b15ba8b`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1284,6 +1284,12 @@ the declared result type and exit predicates, including arms skipped at
 runtime. A transfer to another machine with an outstanding exit proof
 still reports incomplete.
 [Transition checking](checking/transition_blocks.epsilon)
+
+A transition arm can call a Unit machine before yielding its result. A call
+such as `reset(kernel);` resolves its target, checks arguments and effects,
+and executes only when its arm runs. A call can invalidate a guard over
+mutable storage. [Statement calls](checking/statement_calls.epsilon) ·
+[Regression cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_statement_calls)
 
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)
