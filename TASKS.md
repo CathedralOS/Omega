@@ -49,6 +49,10 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Carry `Build::service::<S>(builder)` unresolved until product dependencies are admitted (alongside `select_representation`, `exclude_service`, and `audit_service`) in `language-core` and Build evaluation so one Build can register a dependency and list that dependency's own boundary service in `max_reach`.
   - Update the 40 `opaque_closed_carrier_exchange` programs to name `|producer|::AddressParts` in `producer`'s `max_reach` ceiling.
 
+- **ASM-LOOP-RANKING.** Implement the ratified [assembly loop ranking](wiki/spec/language/assembly.md#contracts-and-clobbers) and [ranking scope](wiki/spec/language/termination.md#ranking) rule placing `terminates by` on cyclic nested `asm machine` blocks (never on enclosing Omega machine headers).
+  - Support `terminates by <register> -> <View>` on nested `asm machine` blocks across parsing, Stage 05 lowering, and Stage 06 backedge descent checking, keeping enclosing ordinary Omega machine headers free of assembly registers.
+  - Move `terminates by` onto `asm machine loop` in `checked_asm_rank_decrease`, and add `terminates by` clauses on `asm machine loop` in `checked_asm_countdown` and `checked_asm_zero_branch`.
+
 ## Rust compiler release closure
 
 - **WINDOWS-ARM64-TARGET.** The owner ruled on 2026-11-23 that `windows_arm64` (Windows on AArch64, PE/COFF) is the fifth hosted target. Make the compiler produce working Windows ARM64 programs by generalizing the existing AArch64 ([target-aarch64](source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64)) and Windows PE ([image-pe](source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-pe)) mechanisms, not by copying them. Follow [calling plans](wiki/spec/build/calling_plans.md), [entry roots](wiki/spec/build/entry_roots.md), [provider selection](wiki/spec/build/provider_selection.md#build-owned-target-selection) and [foreign bindings](wiki/spec/build/foreign_bindings.md).
