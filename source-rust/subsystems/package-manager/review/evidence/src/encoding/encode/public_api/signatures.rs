@@ -152,7 +152,7 @@ pub(in crate::encoding) fn machine_contract(
                 signature.return_type.as_ref(),
                 signature.lifetime_parameter_count
             );
-            encode_callable_behavior_tail!(encoder, signature)
+            encode_callable_behavior_tail!(encoder, signature, optional)
         }
         PackagePolicyMachineParameterContract::Nominal {
             trait_identity,
