@@ -94,7 +94,7 @@ domain u16::Small requires self <= 10;
 data Mode [copy] { case On; case Off; }
 
 machine local(v: u16) -> bool { v in Small }
-machine arithmetic(v: u16) -> bool { v + 0u16 in u16::Small }
+machine arithmetic(v: u16) -> bool { v % 16u16 in u16::Small }
 machine imported(v: u16) -> bool { v in |limits|::u16::Small }
 machine on(v: Mode) -> bool { v in Mode::On }
 machine borrowed(v: @Mode) -> bool { v in Mode::On }
@@ -103,7 +103,7 @@ machine main() crashes? Trap {
     let a: Mode = Mode::On;
     let b: Mode = Mode::Off;
     transition local(10u16) && !local(11u16)
-        && arithmetic(10u16) && !arithmetic(11u16)
+        && arithmetic(26u16) && !arithmetic(27u16)
         && imported(20u16) && !imported(21u16)
         && on(a) && !on(b) && borrowed(@a) && !borrowed(@b) {
         true -> ok(), _ -> bad()
