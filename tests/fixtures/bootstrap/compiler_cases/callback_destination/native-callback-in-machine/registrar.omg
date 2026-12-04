@@ -1,0 +1,1 @@
+machine install(native callback entry from Selected){} boundary trait Handler {machine run() reaches none;}

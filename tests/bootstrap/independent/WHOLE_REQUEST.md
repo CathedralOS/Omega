@@ -80,6 +80,11 @@ Each [constructor fixture suite](../../fixtures/bootstrap/compiler_cases/) check
 language feature against the independent constructor. Each row of
 `cases.tsv` names an Omega file by its stem, then gives either `exit` and the
 expected program status on Alpha, or `refuse` and the expected compiler status.
+A refusal can also name its diagnostic location with two more tab-separated
+fields. The first gives the zero-based unit index. The second gives the literal
+text at the error. The runner checks that the constructor reports the first byte
+of that text in the selected unit. The [static machine parameter cases](../../fixtures/bootstrap/compiler_cases/static_machine_parameters/)
+check diagnostics in both the entry and an imported file.
 For a single file the runner uses its exact bytes as `main.omg`. A case spanning
 several files uses a directory with the case name. The runner packages its
 `main.omg` first, then its sibling Omega files in filename order.
