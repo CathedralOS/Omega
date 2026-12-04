@@ -45,12 +45,10 @@ Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
 
-## Open owner question
+## Local view rebinding
 
-Each positive assigns `replacement` to `selected`, and the two parameters carry
-different elided lifetimes. Whether a binding may hold views of two unrelated
-input lifetimes is [owner question 8](../../../../../OWNER_QUESTIONS.md#open-questions).
-Until it is ruled, the compiler refuses all 18 programs at that assignment with
-"nothing relates two lifetimes of one machine". With one shared lifetime binder
-the positive runs (Psi exit 0) and the write twin is refused with
-"requires mutable source access".
+The samples still assign to a `mutable` parameter. The migration moves that
+binding into the body as `mutable cursor: @[u8] = selected`, then assigns
+`replacement` to `cursor`. The local can read either input on their common
+lifetime. The negative twin still needs mutable access to write the bytes.
+[Carried-loan transport](../../../../../wiki/spec/language/lifetimes.md#carried-loan-transport) · [Owned local mutability](../../../../../wiki/spec/language/ownership.md#owned-local-mutability)

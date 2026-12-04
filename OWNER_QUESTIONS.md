@@ -87,6 +87,8 @@ it instantiates. A reviewer verifies those citations before the framing.
   3. **Keep nonlinear order outside certificates:** programs state the fact themselves, for example `requires n * n >= n` or a cited lemma, and the probe adds that clause.
 - **Status:** Raised from the `invariant_recursion` probe (2026-12-04). Nothing is implemented; the probe stays refused until a ruling.
 
+<a id="generic-machine-callback-instantiation"></a>
+
 ### 3. May a generic machine fill a non-generic callback binder by instantiating its static parameters from the binder's signature?
 
 - **Customer:** A helper that takes one callback for buffers of a fixed length and is handed a general machine written for any length: a checksum over `[u8; N]` passed where `machine(value: @[u8; 16]) -> u64` is expected, or a codec stage selected per frame size. The facts family `named_const_callable_family` (18 programs) passes `measure<'borrow, const Length: u64>(value: @'borrow [u8; Length]) -> u64` to `apply<const Count: u64, const Callback: CountedCallback<Count>>`, where `data CountedCallback<const Count: u64> = machine(value: @[u8; Count]) -> u64`, written `apply::<FOUR, measure>(@four)`.

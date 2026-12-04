@@ -54,10 +54,8 @@ single-attempt exchange, universal fetch preservation, non-observing exchange,
 standalone atomic locations, relation/refinement checks, and the required
 TR3–TR8 concurrent runtime witnesses remain internal work. The named shared-store
 fixture executes at exit 70 in scoped corpus intake; its normal CLI project
-review awaits broader capability decisions. The [concurrency spec](../../../../../wiki/spec/language/concurrency.md)
-explicitly leaves complete formal/global-order axioms unfinished; the exact
-release-sequence and global-order owner question remains separate from these
-compiler repairs.
+review awaits broader capability decisions. A successful read-modify-write continues a publication sequence. A separate
+plain `NoOrdering` store breaks it. [Fences and participants](../../../../../wiki/spec/language/concurrency.md#fences-and-participants)
 
 ## Build-owned target-body migration
 
@@ -71,6 +69,10 @@ Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
 
-## Open owner question
+## Resident bound migration
 
-Whether `requires value <= 100` over an `AtomicU32` field bounds the cell's resident value is [owner question 2](../../../../../OWNER_QUESTIONS.md#open-questions). Until it is ruled, the checker refuses these programs as unsupported.
+These programs still put a scalar bound on an `AtomicU32` field. The resident
+bound belongs on `Atomic<u32 in AtMost<100>>`. Loads return the qualified
+value. Stores must supply one, and a fetch must preserve the bound for every
+permitted prior value. `ATOMIC-DOMAIN-RESIDENT` tracks the checker and sample
+migration. [Atomic operations](../../../../../wiki/spec/language/concurrency.md#atomic-operations)
