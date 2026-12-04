@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_conversion.omg;
 // Retain exact bounded decimal coefficients. Floating conversion happens once,
 // after the coefficient and decimal exponent are complete; boundary decisions
 // never depend on repeated floating-point digit addition or exponent scaling.
@@ -14,109 +15,110 @@ public data Input {
  active:bool; decimal:bool; exponent_mode:bool; negative_token:bool;
  exponent_negative:bool; exponent_sign:bool;
 }
-machine reset(input:@mutable Input) {
- input.coefficient=0; input.fraction=0; input.exponent=0;
- input.digits=0; input.exponent_digits=0;
+machine reset(input:@mutable Input) terminates? {
+ input.coefficient=(0 as + |numeric_policy|::Wrapping); input.fraction=(0 as + |numeric_policy|::Wrapping); input.exponent=(0 as + |numeric_policy|::Wrapping);
+ input.digits=(0 as + |numeric_policy|::Saturating); input.exponent_digits=(0 as + |numeric_policy|::Saturating);
  input.active=false; input.decimal=false; input.exponent_mode=false;
  input.negative_token=false; input.exponent_negative=false; input.exponent_sign=false;
 }
-public machine parse(input:@mutable Input) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? crashes? Trap {
- input.count=0; reset(input);
- transition { _ -> read(input,0) }
- machine read(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool {
-  transition bytes <= 4096 { true -> receive(input,bytes), false -> bad() }
+public machine parse(input:@mutable Input) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? crashes? Trap terminates? {
+ input.count=(0 as + |numeric_policy|::Saturating); reset(input);
+ transition { _ -> blocks? read(input,(0 as + |numeric_policy|::Saturating)) }
+ machine read(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool blocks? terminates? {
+  transition bytes <= 4096 { true -> blocks? receive(input,bytes), false -> bad() }
  }
- machine receive(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool {
+ machine receive(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool blocks? terminates? {
   let observed:|console|::ByteRead=blocks? |console|::Console::read_byte();
-  transition observed { |console|::ByteRead::Error -> bad(), |console|::ByteRead::Byte { value } -> classify(input,bytes,value), |console|::ByteRead::Eof -> finish(input) }
+  transition observed { |console|::ByteRead::Error -> bad(), |console|::ByteRead::Byte { value } -> blocks? classify(input,bytes,value), |console|::ByteRead::Eof -> blocks? finish(input) }
  }
- machine classify(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool {
-  transition bytes < 4096 { true -> byte(input,bytes,character), false -> bad() }
+ machine classify(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool blocks? terminates? {
+  transition bytes < 4096 { true -> blocks? byte(input,bytes,character), false -> bad() }
  }
- machine byte(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool {
-  transition character >= 48 && character <= 57 { true -> digit(input,bytes,character), false -> symbol(input,bytes,character) }
+ machine byte(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool blocks? terminates? {
+  transition character >= 48 && character <= 57 { true -> blocks? digit(input,bytes,character), false -> blocks? symbol(input,bytes,character) }
  }
- machine digit(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool {
+ machine digit(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool blocks? terminates? {
   let value:u64 in |numeric_policy|::Wrapping=(character as u64 + |numeric_policy|::Wrapping)-48;
   input.active=true;
-  transition input.exponent_mode { true -> exponent(input,bytes,value), false -> mantissa(input,bytes,value) }
+  transition input.exponent_mode { true -> blocks? exponent(input,bytes,value), false -> blocks? mantissa(input,bytes,value) }
  }
- machine mantissa(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,value:u64 in |numeric_policy|::Wrapping) -> bool {
-  transition input.digits < 18 { true -> append(input,bytes,value), false -> bad() }
+ machine mantissa(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,value:u64 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
+  transition input.digits < 18 { true -> blocks? append(input,bytes,value), false -> bad() }
  }
- machine append(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,value:u64 in |numeric_policy|::Wrapping) -> bool {
+ machine append(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,value:u64 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
   // At most18 decimal digits: coefficient <1e18, safely inside u64.
   input.coefficient=input.coefficient*10+value;
   input.digits=input.digits+1;
   input.fraction=match input.decimal { true -> input.fraction+1, false -> input.fraction };
-  transition { _ -> read(input,bytes+1) }
+  transition { _ -> blocks? read(input,bytes+1) }
  }
- machine exponent(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,value:u64 in |numeric_policy|::Wrapping) -> bool {
-  let next:i32 in |numeric_policy|::Wrapping=input.exponent*10+(value as - |numeric_policy|::Wrapping as i32 + |numeric_policy|::Wrapping);
-  transition input.exponent_digits < 3 && next <= 400 { true -> append_exponent(input,bytes,next), false -> bad() }
+ machine exponent(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,value:u64 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
+  let digit:i32=|numeric_conversion|::narrow_u64_to_i32_wrapping(value as - |numeric_policy|::Wrapping);
+  let next:i32 in |numeric_policy|::Wrapping=input.exponent*10+(digit as + |numeric_policy|::Wrapping);
+  transition input.exponent_digits < 3 && next <= 400 { true -> blocks? append_exponent(input,bytes,next), false -> bad() }
  }
- machine append_exponent(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,next:i32 in |numeric_policy|::Wrapping) -> bool {
+ machine append_exponent(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,next:i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
   input.exponent=next; input.exponent_digits=input.exponent_digits+1;
-  transition { _ -> read(input,bytes+1) }
+  transition { _ -> blocks? read(input,bytes+1) }
  }
- machine symbol(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool {
+ machine symbol(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool blocks? terminates? {
   transition character {
-   32 -> separate(input,bytes), 10 -> separate(input,bytes), 13 -> separate(input,bytes), 9 -> separate(input,bytes),
-   45 -> sign(input,bytes,true), 43 -> sign(input,bytes,false),
-   46 -> point(input,bytes), 101 -> power(input,bytes), 69 -> power(input,bytes),
+   32 -> blocks? separate(input,bytes), 10 -> blocks? separate(input,bytes), 13 -> blocks? separate(input,bytes), 9 -> blocks? separate(input,bytes),
+   45 -> blocks? sign(input,bytes,true), 43 -> blocks? sign(input,bytes,false),
+   46 -> blocks? point(input,bytes), 101 -> blocks? power_step(input,bytes), 69 -> blocks? power_step(input,bytes),
    _ -> bad()
   }
  }
- machine sign(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,negative:bool) -> bool {
-  transition !input.active { true -> leading_sign(input,bytes,negative), false -> exponent_sign(input,bytes,negative) }
+ machine sign(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,negative:bool) -> bool blocks? terminates? {
+  transition !input.active { true -> blocks? leading_sign(input,bytes,negative), false -> blocks? exponent_sign(input,bytes,negative) }
  }
- machine leading_sign(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,negative:bool) -> bool {
+ machine leading_sign(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,negative:bool) -> bool blocks? terminates? {
   input.active=true; input.negative_token=negative;
-  transition { _ -> read(input,bytes+1) }
+  transition { _ -> blocks? read(input,bytes+1) }
  }
- machine exponent_sign(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,negative:bool) -> bool {
-  transition input.exponent_mode && input.exponent_digits == 0 && !input.exponent_sign { true -> signed_exponent(input,bytes,negative), false -> bad() }
+ machine exponent_sign(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,negative:bool) -> bool blocks? terminates? {
+  transition input.exponent_mode && input.exponent_digits == 0 && !input.exponent_sign { true -> blocks? signed_exponent(input,bytes,negative), false -> bad() }
  }
- machine signed_exponent(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,negative:bool) -> bool {
+ machine signed_exponent(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,negative:bool) -> bool blocks? terminates? {
   input.exponent_sign=true; input.exponent_negative=negative;
-  transition { _ -> read(input,bytes+1) }
+  transition { _ -> blocks? read(input,bytes+1) }
  }
- machine point(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool {
-  transition !input.decimal && !input.exponent_mode { true -> decimal(input,bytes), false -> bad() }
+ machine point(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool blocks? terminates? {
+  transition !input.decimal && !input.exponent_mode { true -> blocks? decimal(input,bytes), false -> bad() }
  }
- machine decimal(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool {
+ machine decimal(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool blocks? terminates? {
   input.active=true; input.decimal=true;
-  transition { _ -> read(input,bytes+1) }
+  transition { _ -> blocks? read(input,bytes+1) }
  }
- machine power(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool {
-  transition input.digits > 0 && !input.exponent_mode { true -> scientific(input,bytes), false -> bad() }
+ machine power_step(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool blocks? terminates? {
+  transition input.digits > 0 && !input.exponent_mode { true -> blocks? scientific(input,bytes), false -> bad() }
  }
- machine scientific(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool {
+ machine scientific(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool blocks? terminates? {
   input.exponent_mode=true;
-  transition { _ -> read(input,bytes+1) }
+  transition { _ -> blocks? read(input,bytes+1) }
  }
- machine separate(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool {
-  transition input.active { true -> store(input,bytes,false), false -> read(input,bytes+1) }
+ machine separate(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating) -> bool blocks? terminates? {
+  transition input.active { true -> blocks? store(input,bytes,false), false -> blocks? read(input,bytes+1) }
  }
- machine finish(input:@mutable Input) -> bool {
-  transition input.active { true -> store(input,0,true), false -> good() }
+ machine finish(input:@mutable Input) -> bool blocks? terminates? {
+  transition input.active { true -> blocks? store(input,(0 as + |numeric_policy|::Saturating),true), false -> good() }
  }
- machine store(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,ending:bool) -> bool {
-  transition input.count < 69 && input.digits > 0 && (!input.exponent_mode || input.exponent_digits > 0) { true -> save(input,bytes,ending), false -> bad() }
+ machine store(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,ending:bool) -> bool blocks? terminates? {
+  transition input.count < 69 && input.digits > 0 && (!input.exponent_mode || input.exponent_digits > 0) { true -> blocks? save(input,bytes,ending), false -> bad() }
  }
- machine save(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,ending:bool) -> bool requires input.count < 69 {
+ machine save(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,ending:bool) -> bool blocks? terminates? requires input.count < 69 {
   let power:i32 in |numeric_policy|::Wrapping=(match input.exponent_negative { true -> -input.exponent, false -> input.exponent })-input.fraction;
   let magnitude:f64=|float_operations|::F64::from_u64(input.coefficient as - |numeric_policy|::Wrapping);
   let signed:f64=match input.negative_token { true -> -magnitude, false -> magnitude };
-  input.coefficients[input.count]=input.coefficient;
-  input.negative[input.count]=input.negative_token;
-  input.mantissas[input.count]=signed;
-  input.powers[input.count]=power;
-  input.values[input.count]=|scale|::apply(signed,power);
+  input.coefficients[(input.count) as - |numeric_policy|::Saturating]=input.coefficient;
+  input.negative[(input.count) as - |numeric_policy|::Saturating]=input.negative_token;
+  input.mantissas[(input.count) as - |numeric_policy|::Saturating]=signed;
+  input.powers[(input.count) as - |numeric_policy|::Saturating]=power;
+  input.values[(input.count) as - |numeric_policy|::Saturating]=|scale|::apply(signed,power);
   input.count=input.count+1;
   reset(input);
-  transition ending { true -> good(), false -> read(input,bytes+1) }
+  transition ending { true -> good(), false -> blocks? read(input,bytes+1) }
  }
- machine good() -> bool { true }
- machine bad() -> bool { false }
+ machine good() -> bool terminates? { true }
+ machine bad() -> bool terminates? { false }
 }
