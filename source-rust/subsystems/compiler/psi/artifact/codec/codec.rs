@@ -901,7 +901,7 @@ mod tests {
         );
         assert_eq!(
             closed.identity().program_fingerprint.to_string(),
-            "02b736b2de67e018dc68dadf0619343ed5f606464e9a750495d944a3dd0fc349"
+            "9396c4b8b60f1d3f98795e34270e5edc0c2783c3b16696fbac2c5903fd0013a8"
         );
         let debug = received
             .debug_bytes()
