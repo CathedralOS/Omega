@@ -14,7 +14,7 @@ Build a release `omega` binary, create an output directory, and run the suite:
 
 ```bash
 mkdir -p build/bench-out
-target/release/omega run \
+target/release/omega run --psi-work-budget 100000000 \
   --run-directories-readonly tools/bench/workloads::/workloads \
   --run-directories-readwrite build/bench-out::/out \
   --run-allow ProgramLaunch \
@@ -29,7 +29,7 @@ target/release/omega run \
 
 ```powershell
 New-Item -ItemType Directory -Force build/bench-out | Out-Null
-.\target\release\omega.exe run `
+.\target\release\omega.exe run --psi-work-budget 100000000 `
   --run-directories-readonly "$(Resolve-Path tools/bench/workloads)::/workloads" `
   --run-directories-readwrite "$(Resolve-Path build/bench-out)::/out" `
   --run-allow ProgramLaunch `
@@ -39,6 +39,8 @@ New-Item -ItemType Directory -Force build/bench-out | Out-Null
   --run-program-timeout 120000 `
   tools/bench/build.omg -- run --runs 3 --out /out/results.tsv
 ```
+
+The work budget applies to the interpreted runner. A full build-mode report includes native stages and can exhaust the default budget while formatting its rows.
 
 ## Subcommands (after `--`)
 
