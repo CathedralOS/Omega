@@ -301,6 +301,7 @@ field!(
         semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8 => bytes.u8(4),
         semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8 => bytes.u8(5),
         semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => bytes.u8(6),
+        semantic_vocabulary::PackedFloatBinaryOperation::StepUpF32x64 => bytes.u8(7),
     }
 );
 field!(

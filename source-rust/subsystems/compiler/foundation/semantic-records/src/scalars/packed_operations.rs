@@ -81,6 +81,7 @@ pub enum PackedFloatBinaryOperation {
     AddF32x8,
     SubF32x8,
     MulF32x8,
+    StepUpF32x64,
 }
 
 /// Ternary packed IEEE-754 binary32 operations (FMA and offset/strided dot products).
