@@ -25,7 +25,7 @@ mbx xtask sample-gate --filter <consumer>
 mbx xtask qualify --samples <consumer-path> --output <new-directory>
 ```
 
-Consumers stay at their paths. `samples/cli/scientific/w100`, for example,
+Consumers stay at their paths. `samples/programs/scientific/w100`, for example,
 contains separate build roots and rejection controls; its directory is not one
 program. [Sample discovery](../../samples/README.md#project-roles-and-discovery)
 defines those roles. Focused programs read by Rust tests live in `tests/fixtures/`.
@@ -173,7 +173,7 @@ instantiated from the supplied implementation. A service-free requirement writes
 `reaches none`, not a bare `reaches` clause. Broader callback behavior follows
 [published operational dependencies](../../wiki/spec/language/effects.md#static-callback-operational-dependencies).
 
-Hollow's [input routing](../../samples/gui/dungeon_crawler/engine/control/routing/routing.omg)
+Hollow's [input routing](../../samples/programs/gui/dungeon_crawler/engine/control/routing/routing.omg)
 is a consumer, not proof that every callback combination runs. Existing callback
 and iteration tasks own remaining coverage. Wrappers may use the
 [forwarded callback rule](../../wiki/spec/language/generics.md#forwarded-callback-requirements)

@@ -197,7 +197,7 @@ fn runtime_visitors_preserve_the_contexts_borrowed_storage() {
 
 #[test]
 fn the_wire_program_round_trips_thirteen_bytes_and_every_field() {
-    let project = support::repository_root().join("samples/cli/systems/wire_protocol");
+    let project = support::repository_root().join("samples/programs/systems/wire_protocol");
     for command in ["run", "build"] {
         let (status, report) = run_project(&[command], &project);
         assert_eq!(status, Some(70), "{report}");

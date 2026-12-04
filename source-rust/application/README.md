@@ -51,7 +51,7 @@ The [manifest](Cargo.toml) maps each test target to its source file. Grouped
 suites use a `main.rs` that lists their test modules.
 
 For repository samples with application entry points, run
-`mbx xtask sample-gate --filter samples/cli/basics/cli_mvp`. To inspect an
+`mbx xtask sample-gate --filter samples/programs/basics/cli_mvp`. To inspect an
 individual interpreted program, use `omega run --outputs <new-dir> app.omg`.
 The directory contains `termination.tsv`, guest stdout and stderr, and any
 requested private entry RAM.
@@ -149,8 +149,8 @@ supply confined mapped-directory filesystem adapters; targets without one (such
 as macOS or cross-target filesystem runs) are refused before guest effects.
 
 ```bash
-mbx run -p omega -- packages update --project samples/cli/basics/cli_mvp --target macos_arm64
-mbx run -p omega -- --check samples/cli/basics/cli_mvp/main.omg
+mbx run -p omega -- packages update --project samples/programs/basics/cli_mvp --target macos_arm64
+mbx run -p omega -- --check samples/programs/basics/cli_mvp/main.omg
 ```
 
 A hosted sample gets its target entry contract from std, an ordinary
