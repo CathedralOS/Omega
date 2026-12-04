@@ -16,6 +16,7 @@
 
 use {omega}/language/core/byte_observation/byte_observation.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/nat.omg;
 domain [u8; 8]::Ascii requires |byte_observation|::ascii_only(@self[..]);
 
 machine replace(at: u64, bytes: @mutable [u8; 8] in Ascii, value: u8) -> bool {
@@ -23,7 +24,7 @@ machine replace(at: u64, bytes: @mutable [u8; 8] in Ascii, value: u8) -> bool {
         true -> write(at, bytes, value, true),
         _ -> false
     }
-    machine write(at: u64, bytes: @mutable [u8; 8] in Ascii, value: u8, repeat: bool) -> bool {
+    machine write(at: u64, bytes: @mutable [u8; 8] in Ascii, value: u8, repeat: bool) -> bool terminates by (repeat as u8) -> |nat|::Nat::Descending {
         bytes[at] = value;
         transition repeat {
             true -> write(at, bytes, value, false),
@@ -36,9 +37,9 @@ data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
-    let mutable bytes: [u8; 8] in Ascii = [97u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let mutable bytes: [u8; 8] in Ascii = [97u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] as +Ascii;
     let wrote: bool = replace(2, @mutable bytes, 99);
-    let plain: [u8; 8] = bytes;
+    let plain: [u8; 8] = bytes as -Ascii;
     transition wrote && plain[2] == 99 {
         true -> pass(main),
         _ -> fail(main)

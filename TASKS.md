@@ -210,7 +210,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 13 samples: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `match_projected_product_custody` 9, `borrowed_case_result` 3, `nested_machine_invocation` 1.
   - 12 samples: "not supported yet: call a writable provider borrow needs its exact payload region". Families: `foreign_reference_result` 9, `computed_record_window` 2, `matched_field_windows` 1.
   - 12 samples: "not supported yet: call argument that names storage another argument lends". Families: `descriptor_replacement_order` 9, `float_first_case_zero` 1, `stage_vector_match` 1, `layered_particle_settling` 1.
-  - 11 samples: "<path> … is not a type property: Omega has no data property or generic bound for suspension, CPU affinity, host-thread affinity or address stability". Families: `suspension_transported_loan` 9, `carry_axes` 1, `carry_packet` 1.
+  - 9 samples: "<path> … is not a type property: Omega has no data property or generic bound for suspension, CPU affinity, host-thread affinity or address stability". Families: `suspension_transported_loan` 9.
   - 11 samples: "the evaluated call operand is not a runtime callable". Families: `phase_change_calorimetry` 2, `conservative_advection` 1, `d_optimal_calibration_design` 1, `laboratory_protocol` 1, `metabolic_flux_analysis` 1, `microphone_delay_beamforming` 1, and 4 more.
   - 10 samples: "… has no field … for this pattern to name". Families: `foreign_nested_record_backing` 9, `foreign_retained_shared_borrow` 1.
   - 10 samples: "boundary requirement … has no provider on target …: the Build selects none and the target package declares no default". Families: `foreign_indirect_float_record_result` 10.

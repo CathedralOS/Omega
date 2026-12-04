@@ -5,7 +5,7 @@
 // bounds — `ZeroRatio where value >= 0.0 && value < 0.5` zero-initializes too.
 //
 //   * `domain Counter::ReadyAlias = Ready` member alias.
-//   * `let zero_ratio: ZeroRatio;` + `ZeroRatio {}` elided.
+//   * `let zero_ratio: ZeroRatio;` + `ZeroRatio { .. }` zero-filled.
 //   * `zero_value<Choice<T>>() in Choice::Empty` — unused
 //     generic payload in another case can't invalidate the
 //     home case.
@@ -40,7 +40,7 @@ machine exercise(main: @mutable Main) {
     let observed: i32 = counter.code;
     let zero_ratio: ZeroRatio;
     let ratio: f32 = zero_ratio.value;
-    let omitted: ZeroRatio = ZeroRatio {};
+    let omitted: ZeroRatio = ZeroRatio { .. };
     let choice: Choice<u64>;
 }
 
