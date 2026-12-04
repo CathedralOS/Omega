@@ -2,6 +2,7 @@ use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "boundary_provider_call" };
     Build::select_provider::<|app|::Provider, |app|::Actual>(builder, linux_arm64);
+    Build::select_provider::<|app|::Provider, |app|::Actual>(builder, windows_arm64);
     Build::select_provider::<|app|::Provider, |app|::Actual>(builder, linux_x86_64);
     Build::select_provider::<|app|::Provider, |app|::Actual>(builder, macos_arm64);
     Build::select_provider::<|app|::Provider, |app|::Actual>(builder, macos_x86_64);
@@ -14,6 +15,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::arm_entry);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::x86_entry);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::arm_entry);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::arm_entry);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::x86_entry);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedCompute, |app|::X86Compute>(builder, macos_x86_64);
@@ -22,7 +24,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedCompute, |app|::X86Compute>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, windows_arm64);
     Build::select_provider::<|app|::SelectedCompute, |app|::ArmCompute>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedCompute, |app|::ArmCompute>(builder, windows_arm64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedCompute, |app|::X86Compute>(builder, windows_x86_64);
 }

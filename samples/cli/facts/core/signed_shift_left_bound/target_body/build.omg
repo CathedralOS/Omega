@@ -6,6 +6,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::arm_entry);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::x86_entry);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::arm_entry);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::arm_entry);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedShiftLeft, |app|::X86ShiftLeft>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, linux_x86_64);
@@ -15,5 +16,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedShiftLeft, |app|::ArmShiftLeft>(builder, macos_arm64);
     Build::select_provider::<|app|::SelectedShiftLeft, |app|::X86ShiftLeft>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, windows_arm64);
     Build::select_provider::<|app|::SelectedShiftLeft, |app|::ArmShiftLeft>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedShiftLeft, |app|::ArmShiftLeft>(builder, windows_arm64);
 }

@@ -3,6 +3,7 @@ machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "dynamic_selected_reach_match_join" };
     Build::select_provider::<|app|::Journal, |app|::InlineJournal>(builder, linux_x86_64);
     Build::select_provider::<|app|::Journal, |app|::InlineJournal>(builder, linux_arm64);
+    Build::select_provider::<|app|::Journal, |app|::InlineJournal>(builder, windows_arm64);
     Build::select_provider::<|app|::Journal, |app|::InlineJournal>(builder, windows_x86_64);
     Build::select_provider::<|app|::Journal, |app|::InlineJournal>(builder, macos_arm64);
     Build::select_provider::<|app|::Journal, |app|::InlineJournal>(builder, macos_x86_64);
@@ -10,4 +11,5 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }
