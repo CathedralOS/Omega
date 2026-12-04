@@ -1,0 +1,20 @@
+use {omega}/language/core/relation.omg;
+use {omega}/language/core/foundation.omg as proof;
+
+data Representative [copy] { value: i32; }
+
+proposition equivalent(a: Representative, b: Representative) = |proof|::Identity::<Representative>(a, b);
+
+trait KeepsMere<C, R: C -> C -> |proof|::Type> {
+    machine keep(a: C, b: C)
+    requires |relation|::IsMere(R(a, b))
+    ensures |relation|::IsMere(R(a, b));
+}
+
+RepresentativeKeeps satisfies KeepsMere<Representative, equivalent> {
+    machine keep(a: Representative, b: Representative)
+    requires |relation|::IsMere(equivalent(a, b))
+    ensures |relation|::IsMere(equivalent(a, b)) { }
+}
+
+machine main() {}

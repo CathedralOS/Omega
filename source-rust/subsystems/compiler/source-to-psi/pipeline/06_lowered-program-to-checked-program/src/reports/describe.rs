@@ -89,6 +89,17 @@ pub(crate) fn unproved(
                     }
                 });
             let callee_names = callee.and_then(|callee| elaboration.names.get(callee));
+            // The compiler makes this call where an owned value's lifetime
+            // ends. The author wrote no call and no arguments, so the
+            // statement must not borrow the arguments of whichever authored
+            // call shares the site, nor advise acting "before the call".
+            if tables
+                .invocations
+                .get(invocation)
+                .is_some_and(|row| matches!(row.site, InvocationSite::Cleanup { .. }))
+            {
+                return automatic_cleanup(names, callee_names, clause);
+            }
             let text = callee_names.and_then(|callee_names| {
                 let clause = callee_names.requires.get(usize::try_from(clause).ok()?)?;
                 let arguments = site
@@ -378,6 +389,35 @@ fn established_predicate_arrival(
          of this machine)",
         owner(names, site)
     ))
+}
+
+/// An unproved `requires` clause of the machine a `dropped by` declaration
+/// selects, at the edge where the compiler runs it. The call is an ordinary
+/// owned call (`wiki/spec/terminal-psi/ownership.md`, "Nominal cleanup"), so
+/// the statement opens as every call requirement does. The clause is stated
+/// over the cleanup machine's own formal, which stands for the value whose
+/// lifetime ends.
+fn automatic_cleanup(
+    names: Option<&MachineNames>,
+    hook: Option<&MachineNames>,
+    clause: u32,
+) -> String {
+    let authored = hook.and_then(|hook| {
+        let text = hook.requires.get(usize::try_from(clause).ok()?)?;
+        Some((hook, hook.authored(text)))
+    });
+    match (names, authored) {
+        (Some(names), Some((hook, fact))) => format!(
+            "cannot prove requires contract for call {} from {}: {fact} (automatic cleanup \
+             calls {} where the value's lifetime ends; establish the fact before then via a \
+             prior contract guarantee, domain membership, or guard) in state `{}`",
+            hook.machine, names.machine, hook.machine, names.state
+        ),
+        _ => format!(
+            "cannot prove requires clause {} of the automatic cleanup machine",
+            u64::from(clause) + 1
+        ),
+    }
 }
 
 /// An arrival into a loop head is a call of the head's member, and the

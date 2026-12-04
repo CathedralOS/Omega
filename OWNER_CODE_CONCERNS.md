@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### A clause that compares a domain-qualified value prints as the operator's machine, not as written
+- Category: 4. Re-deriving.
+- Where: `source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/clauses/contracts/bytes_and_comparisons.rs` (`write_clause_text`, the fall-through to `display_name`); stage 03 `expressions/operator_calls.rs` rewrites the `Binary` node into a `Call` and keeps no record of the operator.
+- Saw: `requires room.count == 10` over `count: u32 in Wrapping` is reported as `Wrapping::eq_plain_right(room.count, 10)`, with no open formal, so a call requirement cannot state it over the caller's argument. The same clause over a plain `u32` prints `room.count == 10`. `samples/cli/facts/core/nominal_loan_backing_cleanup` pins only `room.count` for that reason.
+- Cost: A refusal names a library machine the author never wrote. The repair is for stage 03 to keep the operator spelling on the call it selects (`OperatorDefinition::spelling` already holds it) and for `write_clause_text` to print the operands around it with their formals left open.
+- Reported: 2026-12-04, Claude Code, while repairing cleanup requirements over a `Wrapping` field.
+
 ### Two readers unfold a named formula: `proposition f(x) = ...` and `let f(x): Strict<0> = ...`
 - Category: 1. One idea, several implementations.
 - Where: `source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/clauses/contracts/reading.rs` (`named_proposition`) and `.../src/read/clauses/mathematics.rs` (`mathematical_predicate_definition`); stage 04 `passes/specialization/propositions.rs` copies generic propositions separately from generic definitions.

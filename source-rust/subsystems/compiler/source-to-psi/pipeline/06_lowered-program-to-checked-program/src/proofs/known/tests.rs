@@ -841,3 +841,55 @@ fn sibling_branches_share_ambient_transport_proof_arcs_and_isolate_local_assumpt
         "branch-local transported proof must still depend on the local assumption"
     );
 }
+
+/// A clause that calls a helper machine arrives as `argument == argument =>
+/// result`. Two such clauses about one field, a result guarantee and a
+/// borrowed call's `new == old`, must chain: each premise holds by
+/// reflexivity, so each result is a fact the kernel accepts.
+#[test]
+fn a_reflexive_premise_releases_its_conclusion() {
+    let value = |raw: u64| ScalarTerm::Value {
+        id: ValueId::new(raw).unwrap(),
+        scalar_type: ScalarType::Boolean,
+    };
+    let formed = |term: ScalarTerm| Proposition::Equal(term.clone(), term);
+    let earlier = Proposition::Equal(ScalarTerm::Boolean(true), value(1));
+    let unchanged = Proposition::Equal(value(2), value(1));
+    let assumptions = [
+        Proposition::Implication {
+            premise: Box::new(formed(value(1))),
+            conclusion: Box::new(earlier.clone()),
+        },
+        Proposition::Implication {
+            premise: Box::new(Proposition::Conjunction(vec![
+                formed(value(2)),
+                formed(value(1)),
+            ])),
+            conclusion: Box::new(unchanged.clone()),
+        },
+        // A premise that states more than a term's equality with itself
+        // stays a premise.
+        Proposition::Implication {
+            premise: Box::new(Proposition::Equal(value(3), value(1))),
+            conclusion: Box::new(Proposition::Equal(ScalarTerm::Boolean(false), value(3))),
+        },
+    ];
+    let context = PropositionContext::from_value_types(
+        [1, 2, 3].map(|raw| (ValueId::new(raw).unwrap(), ScalarType::Boolean)),
+    )
+    .unwrap();
+    let known = Known::new(&context, &assumptions, &[], &IdTable::default());
+    let holds = |proposition: &Proposition| {
+        known
+            .facts
+            .iter()
+            .any(|fact| fact.proposition() == proposition)
+    };
+    assert!(holds(&earlier));
+    assert!(holds(&unchanged));
+    assert!(!holds(&Proposition::Equal(
+        ScalarTerm::Boolean(false),
+        value(3)
+    )));
+    check_all(&known, &context, &assumptions, &[]);
+}
