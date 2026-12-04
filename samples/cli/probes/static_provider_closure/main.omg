@@ -11,15 +11,15 @@ public boundary trait PortableSource {
     machine read() -> i32 reaches none invokes RawSource;
 }
 data RawProvider {}
-data OtherRawProvider {}
-data PortableProvider {}
-machine raw_provider_read() -> i32 satisfies RawSource::read { 41 }
-machine raw_provider_fill(destination: @mutable Observation) satisfies RawSource::fill {
+machine raw_provider_read() -> i32 { 41 }
+machine raw_provider_fill(destination: @mutable Observation) {
     destination.value = 41;
 }
-machine other_raw_provider_read() -> i32 satisfies RawSource::read { 99 }
-machine other_raw_provider_fill(destination: @mutable Observation) satisfies RawSource::fill {
-    destination.value = 99;
+OtherRawProvider satisfies RawSource {
+    machine read() -> i32 reaches none { 99 }
+    machine fill(destination: @mutable Observation) reaches none {
+        destination.value = 99;
+    }
 }
 RawImplementation satisfies RawSource {
     machine read() -> i32 reaches none {
@@ -35,19 +35,21 @@ machine through_evidence<const Selected: RawSource>() -> i32 {
 machine fill_through_evidence<const Selected: RawSource>(destination: @mutable Observation) {
     RawSource::fill::<Selected>(destination);
 }
-machine portable_provider_read() -> i32 satisfies PortableSource::read {
-    let mutable observed: Observation;
-    RawSource::fill::<RawImplementation>(@mutable observed);
-    let mutable qualified_observation: Observation;
-    RawImplementation::fill(@mutable qualified_observation);
-    let mutable forwarded_observation: Observation;
-    fill_through_evidence::<RawImplementation>(@mutable forwarded_observation);
-    let direct: i32 = RawSource::read::<RawImplementation>();
-    let qualified: i32 = RawImplementation::read();
-    let forwarded: i32 = through_evidence::<RawImplementation>();
-    transition observed.value == 41 && qualified_observation.value == 41 && forwarded_observation.value == 41 && direct == 41 && qualified == 41 && forwarded == 41 {
-        true -> (41),
-        false -> (0)
+PortableProvider satisfies PortableSource {
+    machine read() -> i32 reaches none invokes RawSource {
+        let mutable observed: Observation;
+        RawSource::fill::<RawImplementation>(@mutable observed);
+        let mutable qualified_observation: Observation;
+        RawImplementation::fill(@mutable qualified_observation);
+        let mutable forwarded_observation: Observation;
+        fill_through_evidence::<RawImplementation>(@mutable forwarded_observation);
+        let direct: i32 = RawSource::read::<RawImplementation>();
+        let qualified: i32 = RawImplementation::read();
+        let forwarded: i32 = through_evidence::<RawImplementation>();
+        transition observed.value == 41 && qualified_observation.value == 41 && forwarded_observation.value == 41 && direct == 41 && qualified == 41 && forwarded == 41 {
+            true -> (41),
+            false -> (0)
+        }
     }
 }
 data Main { }
