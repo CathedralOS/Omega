@@ -2,36 +2,26 @@ use time_host.omg as time_host;
 use {omega}/language/core/numeric_conversion.omg as numeric;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
-// {system}/time.omg — Duration pure-value core (rung 3) + Instant and clock reads over the
-// TimeHost seam (rung 6) per TASKS_TIME.md D1-D7/D9/D13.
+// Monotonic and wall-clock time types (`Duration`, `Instant`, `SystemTime`) and
+// clock-read machines built on the `TimeHost` boundary trait.
 //
-// `Duration` is a normalized span: whole seconds plus subsecond nanoseconds,
-// whose data `requires` carries the normalization invariant at construction
-// and mutation boundaries — ZII zero IS the zero duration.
-// Everything here is a pure `[copy]` value with no authority; clock
-// READS are the `TimeHost`-reaching machines below, never these types.
+// `Duration` stores whole seconds plus subsecond nanoseconds (`<= 999_999_999`),
+// enforced by its `requires` clause. Zero-initialization produces `Duration::ZERO`.
+// The value types here are `[copy]` and hold no clock access; only the machines
+// at the bottom of this file reach `TimeHost`.
 //
-// Rust parity, differing where Omega is better (TASKS_TIME.md north star):
-// - No panicking `+`/`-`: the checked and saturating forms ARE the API.
-//   `case Overflow` is DurationResult's ZII-zero first case, so an
-//   uninitialized result reads as the failure case, never a fake success.
-// - `checked_subtract` reports underflow through the same `Overflow` case
-//   (one result vocabulary; the direction is unambiguous from the operation).
-// - Struct literals and the `duration_from_*` machines establish the same
-//   normalization predicate. Local bounds come from their computations,
-//   never from a scalar type suffix.
-//
-// Authoring shape (the de-Trapping house recipes):
-// - Overflow/underflow DETECTION is explicit guards; the arithmetic itself
-//   runs in |numeric_policy|::Wrapping-domained lets (obligation-free), whose values are only
-//   USED on the guard arms that prove them meaningful — the wrapped-compare
-//   idiom (`sum < a` iff the u64 add wrapped) needs no u64 maximum literal.
-// - Emission helpers receive their scalars explicitly and establish the data
-//   predicate at construction. A nested declaration does not inherit its
-//   caller's guard facts; bounds follow its parameters and checked expressions.
+// Arithmetic never panics: callers choose checked or saturating operations.
+// - `DurationResult::Overflow` is case 0 (the zero-initialized default), so an
+//   uninitialized result reads as failure rather than a valid duration.
+// - `duration_checked_subtract` also uses `Overflow` for underflow; the
+//   direction is clear from the operation.
+// - Checked arithmetic uses `Wrapping` lets guarded by explicit overflow checks
+//   (such as `sum < a` for unsigned addition) and only uses wrapped values on
+//   branches where they are proved in range.
 
-// The raw per-OS boundary (`TimeHost`) is declared once in the sibling system
-// module; the clock-read machines below wrap it (the filesystem.omg layering).
+// Raw OS clock calls live in the sibling `time_host.omg` module; the machines
+// at the bottom of this file normalize those raw readings into `Instant` and
+// `SystemTime`.
 
 public data Ordering [copy] {
     case Less;
@@ -49,29 +39,24 @@ public data DurationResult [copy] {
     case Ok(duration: Duration);
 }
 
-// Whole-duration totals (`checked_as_*`): one result vocabulary for all three
-// units. (The scoping sketch spelled this `NanosecondsResult { Ok(nanoseconds) }`;
-// one payload field cannot be unit-accurate for nanoseconds AND milliseconds,
-// so the field is the neutral `total` -- noted in TASKS_TIME.md.)
+// Result of converting a `Duration` to a whole-unit count (`checked_as_*`).
 public data TotalResult [copy] {
     case Overflow;
     case Ok(total: u64);
 }
 
 const Duration::ZERO: Duration = Duration { seconds: 0, subsecond_nanoseconds: 0 };
-// u64 maximum seconds: spellable since D14 fire D blessed u64-classed
-// struct-literal fields for u64-magnitude literals. MAX is public because it
-// is the exact saturation and checked-total boundary exposed by Duration.
+// Largest representable `Duration`; saturating operations clamp to this value.
 public const Duration::MAX: Duration = Duration { seconds: 18446744073709551615, subsecond_nanoseconds: 999999999 };
 
-// Unit constructors: ordinary static machines returning a Duration.
+// Unit constructors for `Duration`.
 public machine duration_from_seconds(seconds: u64) -> Duration {
     Duration { seconds: seconds, subsecond_nanoseconds: 0 }
 }
 
 public machine duration_from_milliseconds(milliseconds: u64) -> Duration {
-    // The remainder and scaling establish the narrowing bound; the final
-    // remainder establishes Duration's normalization predicate.
+    // `(milliseconds % 1000) * 1_000_000` fits in `u32`, and `% 1_000_000_000`
+    // satisfies `Duration`'s `subsecond_nanoseconds <= 999_999_999` invariant.
     let scaled_wide: u64 = (milliseconds % 1000) * 1000000;
     let scaled: u32 = |numeric|::narrow_u64_to_u32_exact(scaled_wide);
     let whole_seconds: u64 = milliseconds / 1000;
@@ -83,7 +68,7 @@ public machine duration_from_milliseconds(milliseconds: u64) -> Duration {
 }
 
 public machine duration_from_microseconds(microseconds: u64) -> Duration {
-    // The same initializer facts as from_milliseconds, at microsecond scale.
+    // Same range proof as `duration_from_milliseconds`, at microsecond scale.
     let scaled_wide: u64 = (microseconds % 1000000) * 1000;
     let scaled: u32 = |numeric|::narrow_u64_to_u32_exact(scaled_wide);
     let whole_seconds: u64 = microseconds / 1000000;
@@ -118,10 +103,10 @@ public machine duration_subsecond_microseconds(duration: @Duration) -> u32 {
     duration.subsecond_nanoseconds / 1000
 }
 
-// checked-as-<unit> shares this spine: bound-check the seconds magnitude,
-// fold the unit-scaled subsecond part into a wrapping total, and report
-// Overflow when the exact value no longer fits u64. `divisor` scales
-// nanoseconds down to the unit, so it is never zero.
+// Shared helper for `duration_checked_as_*`: checks the seconds bound, folds
+// the scaled subsecond part into a wrapping total, and returns `Overflow` when
+// the exact value does not fit in `u64`. `divisor` converts nanoseconds to the
+// target unit and is always positive.
 machine checked_as_scaled_total(duration: @Duration, multiplier: u64 in |numeric_policy|::Wrapping, divisor: u32, seconds_bound: u64, subsecond_bound: u32) -> TotalResult
 requires divisor > 0
 {
@@ -149,24 +134,23 @@ requires divisor > 0
     }
 }
 
-// The whole duration as a nanosecond count. u64 nanoseconds cap at
-// ~584 years: seconds above 18_446_744_073 (u64 maximum / 1e9) overflow, and at
-// exactly that threshold only subseconds up to 709_551_615 still fit
-// (18_446_744_073 * 1e9 + 709_551_615 == u64 maximum).
+// Whole duration in nanoseconds (`u64` holds up to ~584 years). Seconds above
+// 18_446_744_073 (`u64::MAX / 1e9`) overflow; at that threshold, subseconds up
+// to 709_551_615 still fit (`18_446_744_073 * 1e9 + 709_551_615 == u64::MAX`).
 public machine duration_checked_as_nanoseconds(duration: @Duration) -> TotalResult {
     checked_as_scaled_total(duration, 1000000000 as u64 + |numeric_policy|::Wrapping, 1, 18446744073, 709551615)
 }
 
-// The whole duration as a microsecond count (subseconds truncate to the
-// microsecond). Threshold 18_446_744_073_709 = u64 maximum / 1e6; at the edge
-// only microsecond parts up to 551_615 still fit.
+// Whole duration in microseconds (truncates sub-microsecond nanoseconds).
+// Threshold 18_446_744_073_709 = `u64::MAX / 1e6`; at that threshold,
+// microsecond parts up to 551_615 still fit.
 public machine duration_checked_as_microseconds(duration: @Duration) -> TotalResult {
     checked_as_scaled_total(duration, 1000000 as u64 + |numeric_policy|::Wrapping, 1000, 18446744073709, 551615)
 }
 
-// The whole duration as a millisecond count (subseconds truncate to the
-// millisecond). Threshold 18_446_744_073_709_551 = u64 maximum / 1e3; at the
-// edge only millisecond parts up to 615 still fit.
+// Whole duration in milliseconds (truncates sub-millisecond nanoseconds).
+// Threshold 18_446_744_073_709_551 = `u64::MAX / 1e3`; at that threshold,
+// millisecond parts up to 615 still fit.
 public machine duration_checked_as_milliseconds(duration: @Duration) -> TotalResult {
     checked_as_scaled_total(duration, 1000 as u64 + |numeric_policy|::Wrapping, 1000000, 18446744073709551, 615)
 }
@@ -175,10 +159,9 @@ public machine duration_is_zero(duration: @Duration) -> bool {
     duration.seconds == 0 && duration.subsecond_nanoseconds == 0
 }
 
-// duration + other; `Overflow` when the true sum exceeds the representable range.
+// `duration + other`; returns `Overflow` if the sum exceeds `Duration::MAX`.
 public machine duration_checked_add(duration: @Duration, other: Duration) -> DurationResult {
-    // EXACT-provable straight from the field ranges:
-    // [0..=999_999_999] + [0..=999_999_999] = [0..=1_999_999_998] fits u32.
+    // `[0..=999_999_999] + [0..=999_999_999] = [0..=1_999_999_998]` fits in `u32`.
     let nanoseconds_total: u32 = duration.subsecond_nanoseconds + other.subsecond_nanoseconds;
     let seconds_sum: u64 in |numeric_policy|::Wrapping =
         (duration.seconds as + |numeric_policy|::Wrapping) + (other.seconds as + |numeric_policy|::Wrapping);
@@ -216,10 +199,8 @@ public machine duration_checked_add(duration: @Duration, other: Duration) -> Dur
         }
     }
     machine add_emit(seconds_final: u64, nanoseconds_final: u32) -> DurationResult {
-        // `% 1000000000` INLINE in the field value: construction checks are
-        // flow-insensitive, and modulo bounds by the divisor, so the ranged
-        // store proves right here; the gate already ensured the mod is an
-        // identity at runtime.
+        // `% 1000000000` proves the `Duration` field bound locally; `add_gate`
+        // already verified `nanoseconds_final <= 999_999_999`, so it is a no-op.
         DurationResult::Ok {
             duration: Duration {
                 seconds: seconds_final,
@@ -232,8 +213,7 @@ public machine duration_checked_add(duration: @Duration, other: Duration) -> Dur
     }
 }
 
-// duration - other; `Overflow` (underflow) when other exceeds duration.
-// Nested helpers carry the arithmetic values they need, not either input borrow.
+// `duration - other`; returns `Overflow` when `other` exceeds `duration`.
 public machine duration_checked_subtract(duration: @Duration, other: Duration) -> DurationResult {
     let seconds_bigger: bool = duration.seconds > other.seconds;
     let seconds_equal: bool = duration.seconds == other.seconds;
@@ -241,10 +221,8 @@ public machine duration_checked_subtract(duration: @Duration, other: Duration) -
     let seconds_direct: u64 in |numeric_policy|::Wrapping =
         (duration.seconds as + |numeric_policy|::Wrapping) - (other.seconds as + |numeric_policy|::Wrapping);
     let seconds_borrowed: u64 in |numeric_policy|::Wrapping = (seconds_direct) - 1;
-    // The final `as u32` re-domains each wrapped result to Exact IN THE LET:
-    // a payload field value of shape `(cast) % literal` is silently dropped by
-    // the parallel write cascade (known landmine, filed in TASKS.md), so the
-    // emit states must see a BARE param (`nanoseconds_final % 1000000000`).
+    // Strip the `Wrapping` policy here so `subtract_emit` applies `% 1000000000`
+    // to a plain `u32` parameter.
     let nanoseconds_direct: u32 = ((duration.subsecond_nanoseconds as + |numeric_policy|::Wrapping)
         - (other.subsecond_nanoseconds as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
     let nanoseconds_borrowed: u32 = (((1000000000 as u32 + |numeric_policy|::Wrapping)
@@ -256,7 +234,7 @@ public machine duration_checked_subtract(duration: @Duration, other: Duration) -
     }
 
     machine subtract_bigger(nanoseconds_fit: bool, seconds_direct: u64, seconds_borrowed: u64, nanoseconds_direct: u32, nanoseconds_borrowed: u32) -> DurationResult {
-        // Seconds strictly bigger: a nanosecond borrow cannot underflow.
+        // `duration.seconds > other.seconds`, so borrowing one second cannot underflow.
         transition nanoseconds_fit {
             true -> subtract_emit(seconds_direct, nanoseconds_direct),
             false -> subtract_emit(seconds_borrowed, nanoseconds_borrowed)
@@ -269,8 +247,8 @@ public machine duration_checked_subtract(duration: @Duration, other: Duration) -
         }
     }
     machine subtract_emit(seconds_final: u64, nanoseconds_final: u32) -> DurationResult {
-        // Inline `%` bounds the ranged store flow-insensitively; the guarded
-        // arms above ensured it is an identity at runtime.
+        // `% 1000000000` proves the `Duration` field bound locally; the guards
+        // above already ensured the value is in range.
         DurationResult::Ok {
             duration: Duration {
                 seconds: seconds_final,
@@ -283,12 +261,11 @@ public machine duration_checked_subtract(duration: @Duration, other: Duration) -
     }
 }
 
-// duration * factor; `Overflow` when the true product exceeds the range.
+// `duration * factor`; returns `Overflow` if the product exceeds `Duration::MAX`.
 public machine duration_checked_multiply(duration: @Duration, factor: u32) -> DurationResult {
     let factor_wide: u64 = |numeric|::widen_u32_to_u64(factor);
-    // Subsecond product fits u64 by math ([0..=999_999_999] * [0..=u32 maximum])
-    // but the interval fold cannot multiply variable bounds -- Wrapping
-    // spelling, correctness carried by the bounds themselves.
+    // `[0..=999_999_999] * u32::MAX` fits in `u64`; use `Wrapping` because the
+    // checker does not multiply two variable bounds.
     let nano_product_wrapped: u64 in |numeric_policy|::Wrapping =
         (|numeric|::widen_u32_to_u64(duration.subsecond_nanoseconds) as + |numeric_policy|::Wrapping)
         * (factor_wide as + |numeric_policy|::Wrapping);
@@ -296,11 +273,9 @@ public machine duration_checked_multiply(duration: @Duration, factor: u32) -> Du
     let extra_seconds: u64 = nano_product / 1000000000;
     let nano_remainder_wide: u64 = nano_product % 1000000000;
     let nano_remainder: u32 = |numeric|::narrow_u64_to_u32_exact(nano_remainder_wide);
-    // Division-free u64 overflow detection for seconds * factor via the
-    // 32-bit split (the interpreter's div/mod on msb-set u64 was only just
-    // taught unsignedness; shifts and adds need no such care):
-    // seconds = hi<<32 | lo. Overflow iff hi*factor exceeds 32 bits or a
-    // carry wraps (wrapped-compare idiom).
+    // Multiply `seconds * factor` without division by splitting `seconds` into
+    // high and low 32-bit halves (`hi << 32 | lo`). The product overflows if
+    // `hi * factor` exceeds 32 bits or either addition wraps.
     let seconds_high: u64 = duration.seconds >> 32;
     let seconds_low: u64 = duration.seconds & 0xFFFF_FFFF;
     let high_product_wrapped: u64 in |numeric_policy|::Wrapping =
@@ -346,9 +321,8 @@ public machine duration_checked_multiply(duration: @Duration, factor: u32) -> Du
     }
 }
 
-// duration / divisor; the `Overflow` case doubles as the divisor-0 signal (a
-// guard, never a runtime fault -- per the settled surface). The subsecond
-// remainder of the seconds division redistributes into the nanoseconds.
+// `duration / divisor`; returns `Overflow` when `divisor == 0`. Any remainder
+// from dividing `seconds` is folded into `subsecond_nanoseconds`.
 public machine duration_divide(duration: @Duration, divisor: u32) -> DurationResult {
     transition divisor == 0 {
         true -> divide_by_zero(),
@@ -360,8 +334,8 @@ public machine duration_divide(duration: @Duration, divisor: u32) -> DurationRes
         let safe_divisor: u64 = |numeric|::widen_u32_to_u64(divisor);
         let seconds_quotient: u64 = duration.seconds / safe_divisor;
         let seconds_remainder: u64 = duration.seconds % safe_divisor;
-        // remainder < divisor <= u32 maximum, so this fits u64 by math; Wrapping
-        // spelling because the fold cannot multiply variable bounds.
+        // `seconds_remainder < divisor <= u32::MAX`, so this product and sum
+        // fit in `u64` without wrapping.
         let total_wrapped: u64 in |numeric_policy|::Wrapping = ((seconds_remainder as + |numeric_policy|::Wrapping)
             * 1000000000)
             + (|numeric|::widen_u32_to_u64(duration.subsecond_nanoseconds) as + |numeric_policy|::Wrapping);
@@ -382,7 +356,7 @@ public machine duration_divide(duration: @Duration, divisor: u32) -> DurationRes
     }
 }
 
-// duration + other, clamping at MAX instead of reporting overflow (total).
+// `duration + other`, clamping at `Duration::MAX` on overflow.
 public machine duration_saturating_add(duration: @Duration, other: Duration) -> Duration {
     let sum: DurationResult = duration_checked_add(duration, other);
     transition sum {
@@ -393,8 +367,7 @@ public machine duration_saturating_add(duration: @Duration, other: Duration) -> 
     machine saturate_add_max() -> Duration { Duration::MAX }
 }
 
-// duration - other, clamping at ZERO instead of reporting underflow (total, the
-// ZII-friendly default the wrapper types lean on).
+// `duration - other`, clamping at `Duration::ZERO` on underflow.
 public machine duration_saturating_subtract(duration: @Duration, other: Duration) -> Duration {
     let difference: DurationResult = duration_checked_subtract(duration, other);
     transition difference {
@@ -459,10 +432,9 @@ public machine duration_is_greater_than(duration: @Duration, other: Duration) ->
     machine greater_no() -> bool { false }
 }
 
-// A point on the MONOTONIC clock, normalized at `now()` (D6): whole seconds +
-// subsecond nanoseconds since an UNSPECIFIED epoch. Opaque-by-convention --
-// only differences between two Instants from the same process are meaningful.
-// Same field shapes as Duration, so the subtraction machinery mirrors it.
+// A point on the monotonic clock: whole seconds plus subsecond nanoseconds
+// since an unspecified epoch. Only differences between two `Instant` values
+// from the same process are meaningful.
 public data Instant [copy] requires subsecond_nanoseconds <= 999_999_999 {
     seconds: u64;
     subsecond_nanoseconds: u32;
@@ -473,15 +445,11 @@ public data InstantResult [copy] {
     case Ok(instant: Instant);
 }
 
-// The representable extremes the saturating forms clamp to. MAX's seconds
-// literal is D14 fire D (a u64-classed struct field accepts the u64
-// magnitude); EPOCH is the ZII zero spelled as itself.
+// Extremes for saturating `Instant` arithmetic; `EPOCH` is the zero value.
 const Instant::EPOCH: Instant = Instant { seconds: 0, subsecond_nanoseconds: 0 };
 const Instant::MAX: Instant = Instant { seconds: 18446744073709551615, subsecond_nanoseconds: 999999999 };
 
-// instant + duration as a later Instant; `Overflow` past the representable
-// range. Mirrors duration_checked_add -- identical field shapes, identical
-// carry idiom (wrapped-compare overflow detection).
+// `instant + duration`; returns `Overflow` past `Instant::MAX`.
 public machine instant_checked_add(instant: @Instant, duration: Duration) -> InstantResult {
     let nanoseconds_total: u32 = instant.subsecond_nanoseconds + duration.subsecond_nanoseconds;
     let seconds_sum: u64 in |numeric_policy|::Wrapping =
@@ -523,8 +491,7 @@ public machine instant_checked_add(instant: @Instant, duration: Duration) -> Ins
     machine instant_add_overflow() -> InstantResult { InstantResult::Overflow }
 }
 
-// instant - duration as an earlier Instant; `Overflow` on underflow below the
-// monotonic epoch. Mirrors duration_checked_subtract's borrow idiom.
+// `instant - duration`; returns `Overflow` on underflow below `Instant::EPOCH`.
 public machine instant_checked_subtract(instant: @Instant, duration: Duration) -> InstantResult {
     let seconds_bigger: bool = instant.seconds > duration.seconds;
     let seconds_equal: bool = instant.seconds == duration.seconds;
@@ -564,10 +531,9 @@ public machine instant_checked_subtract(instant: @Instant, duration: Duration) -
     machine instant_sub_overflow() -> InstantResult { InstantResult::Overflow }
 }
 
-// instant - earlier as a Duration; `Overflow` when `earlier` is later than instant
-// (the monotonic clock cannot run backwards, so this means the caller swapped
-// the operands or mixed instants across processes). Mirrors
-// duration_checked_subtract -- same borrow idiom, same authoring rules.
+// `instant - earlier` as a `Duration`; returns `Overflow` when `earlier` is
+// later than `instant` (for example, swapped arguments or instants from
+// different processes).
 public machine instant_checked_duration_since(instant: @Instant, earlier: Instant) -> DurationResult {
     let seconds_bigger: bool = instant.seconds > earlier.seconds;
     let seconds_equal: bool = instant.seconds == earlier.seconds;
@@ -609,9 +575,7 @@ public machine instant_checked_duration_since(instant: @Instant, earlier: Instan
     }
 }
 
-// instant + duration, clamping at Instant::MAX instead of reporting overflow
-// (total). Mirrors duration_saturating_add exactly; unblocked by D14
-// fires E+F (the MAX const's u64 seconds literal is fire D).
+// `instant + duration`, clamping at `Instant::MAX` on overflow.
 public machine instant_saturating_add(instant: @Instant, duration: Duration) -> Instant {
     let sum: InstantResult = instant_checked_add(instant, duration);
     transition sum {
@@ -622,8 +586,7 @@ public machine instant_saturating_add(instant: @Instant, duration: Duration) -> 
     machine saturate_add_max() -> Instant { Instant::MAX }
 }
 
-// instant - duration, clamping at the monotonic EPOCH instead of reporting
-// underflow (total). Mirrors duration_saturating_subtract.
+// `instant - duration`, clamping at `Instant::EPOCH` on underflow.
 public machine instant_saturating_subtract(instant: @Instant, duration: Duration) -> Instant {
     let difference: InstantResult = instant_checked_subtract(instant, duration);
     transition difference {
@@ -634,11 +597,8 @@ public machine instant_saturating_subtract(instant: @Instant, duration: Duration
     machine saturate_epoch() -> Instant { Instant::EPOCH }
 }
 
-// instant - earlier, clamping at ZERO instead of reporting the backwards case
-// (total, the ZII-friendly default -- Rust's `duration_since` panics here).
-// Mirrors duration_saturating_subtract (transitioning on a nested sibling
-// call's result is safe again since the guard-ZII slot-naming fix,
-// 2026-07-08 -- pinned by calls/runtime_nested_value_call_guard_exit).
+// `instant - earlier`, clamping at `Duration::ZERO` if `earlier` is later than
+// `instant`.
 public machine instant_duration_since(instant: @Instant, earlier: Instant) -> Duration {
     let since: DurationResult = instant_checked_duration_since(instant, earlier);
     transition since {
@@ -649,45 +609,39 @@ public machine instant_duration_since(instant: @Instant, earlier: Instant) -> Du
     machine since_zero() -> Duration { Duration::ZERO }
 }
 
-// A point on the WALL clock (D7): signed Unix-epoch seconds (pre-1970
-// timestamps exist -- filesystem metadata bridges here) + subsecond
-// nanoseconds. ZII zero IS the Unix epoch.
+// A point on the wall clock: signed seconds since the Unix epoch (allowing
+// pre-1970 timestamps, such as filesystem metadata) plus subsecond nanoseconds.
+// Zero-initialization produces `SystemTime::UNIX_EPOCH`.
 public data SystemTime [copy] requires subsecond_nanoseconds <= 999_999_999 {
     seconds_since_unix_epoch: i64;
     subsecond_nanoseconds: u32;
 }
 
 const SystemTime::UNIX_EPOCH: SystemTime = SystemTime { seconds_since_unix_epoch: 0, subsecond_nanoseconds: 0 };
-// The representable extremes the saturating forms clamp to (i64 seconds:
-// both literals sit inside the i64 window, no D14 fire needed).
+// Extremes for saturating `SystemTime` arithmetic.
 const SystemTime::MAX: SystemTime = SystemTime { seconds_since_unix_epoch: 9223372036854775807, subsecond_nanoseconds: 999999999 };
 const SystemTime::MIN: SystemTime = SystemTime { seconds_since_unix_epoch: -9223372036854775808, subsecond_nanoseconds: 0 };
 
-// `duration_since`'s result: the wall clock is NOT monotonic, so "earlier is
-// actually later" is an ORDINARY outcome (NTP step, manual clock set), not an
-// error -- the Backwards case carries the amount. The ZII zero case must be
-// payload-free, and `Unmeasured` is the honest reading of an untouched
-// result: never a fake Ok, never a fabricated Backwards(ZERO) measurement.
-// (Deviation from the TASKS_TIME.md sketch, which had no zero case -- noted
-// there.) `duration_since` itself never produces Unmeasured.
+// Result of `system_time_duration_since`. The wall clock is not monotonic, so
+// `earlier` being later than `time` (for example after an NTP step) is normal
+// and returns `Backwards(amount)`. `Unmeasured` is the payload-free zero value
+// for uninitialized storage; `system_time_duration_since` never returns it.
 public data SystemTimeDifference [copy] {
     case Unmeasured;
     case Backwards(amount: Duration);
     case Ok(duration: Duration);
 }
 
-// Bridge from filesystem `Metadata` timestamps (and any other i64 Unix
-// source): whole seconds, zero subseconds.
+// Construct a `SystemTime` from whole Unix-epoch seconds (for example from
+// filesystem `Metadata` timestamps) with zero subseconds.
 public machine system_time_from_unix_seconds(seconds: i64) -> SystemTime {
     SystemTime { seconds_since_unix_epoch: seconds, subsecond_nanoseconds: 0 }
 }
 
-// time - earlier as a Duration, or Backwards(earlier - time) when the wall
-// clock ran backwards. The seconds difference of two i64s always fits u64
-// (i64 maximum - i64 minimum == u64 maximum), computed as a u64 BIT-PATTERN wrapping
-// subtraction -- two's complement makes it the true difference whenever the
-// dominating compare proves the sign. Same borrow idiom as
-// duration_checked_subtract, both directions precomputed in entry lets.
+// `time - earlier` as `Ok(duration)`, or `Backwards(earlier - time)` when the
+// wall clock moved backwards. The difference of two `i64` values always fits in
+// `u64` (`i64::MAX - i64::MIN == u64::MAX`), so wrapping unsigned subtraction
+// produces the exact magnitude once the sign comparison chooses the direction.
 public machine system_time_duration_since(time: @SystemTime, earlier: SystemTime) -> SystemTimeDifference {
     let seconds_bigger: bool = time.seconds_since_unix_epoch > earlier.seconds_since_unix_epoch;
     let seconds_equal: bool = time.seconds_since_unix_epoch == earlier.seconds_since_unix_epoch;
@@ -763,13 +717,11 @@ public data SystemTimeResult [copy] {
     case Ok(time: SystemTime);
 }
 
-// time + duration; `Overflow` past i64 maximum seconds. The signed overflow
-// detection runs in BIASED u64 space: adding 2^63 (spelled `1 << 63` -- the
-// raw literal is not blessed in operand position) maps the whole i64 range
-// onto [0, 2^64) order-preserving, so "exceeds i64 maximum" becomes the plain
-// unsigned wrapped-compare idiom, uniformly for duration seconds above
-// i64 maximum too. The RESULT seconds compute in i64-domained Wrapping
-// bit-arithmetic (probe-verified incl. above-i64 maximum operands).
+// `time + duration`; returns `Overflow` past `i64::MAX` seconds. Adding `2^63`
+// (`1 << 63`) maps the signed `i64` range monotonically onto `[0, 2^64)`, so
+// signed overflow becomes a standard unsigned wrap check (`sum_biased < seconds_biased`),
+// even when `duration.seconds` exceeds `i64::MAX`. The resulting seconds value
+// is computed with wrapping `i64` arithmetic.
 public machine system_time_checked_add(time: @SystemTime, duration: Duration) -> SystemTimeResult {
     let nanoseconds_total: u32 = time.subsecond_nanoseconds + duration.subsecond_nanoseconds;
     let bias: u64 in |numeric_policy|::Wrapping = (1 as u64 + |numeric_policy|::Wrapping) << 63;
@@ -819,9 +771,8 @@ public machine system_time_checked_add(time: @SystemTime, duration: Duration) ->
     machine wall_add_overflow() -> SystemTimeResult { SystemTimeResult::Overflow }
 }
 
-// time - duration; `Overflow` below i64 minimum seconds. Same biased-space
-// idiom, subtraction direction: underflow iff the biased difference wrapped
-// UPWARD (difference > minuend, unsigned).
+// `time - duration`; returns `Overflow` below `i64::MIN` seconds. Uses the same
+// biased `u64` mapping: underflow occurs iff `difference_biased > seconds_biased`.
 public machine system_time_checked_subtract(time: @SystemTime, duration: Duration) -> SystemTimeResult {
     let nanoseconds_fit: bool = time.subsecond_nanoseconds >= duration.subsecond_nanoseconds;
     let bias: u64 in |numeric_policy|::Wrapping = (1 as u64 + |numeric_policy|::Wrapping) << 63;
@@ -875,8 +826,7 @@ public machine system_time_checked_subtract(time: @SystemTime, duration: Duratio
     machine wall_sub_overflow() -> SystemTimeResult { SystemTimeResult::Overflow }
 }
 
-// time + duration, clamping at SystemTime::MAX instead of reporting
-// overflow (total). Mirrors duration_saturating_add.
+// `time + duration`, clamping at `SystemTime::MAX` on overflow.
 public machine system_time_saturating_add(time: @SystemTime, duration: Duration) -> SystemTime {
     let sum: SystemTimeResult = system_time_checked_add(time, duration);
     transition sum {
@@ -887,9 +837,7 @@ public machine system_time_saturating_add(time: @SystemTime, duration: Duration)
     machine saturate_add_max() -> SystemTime { SystemTime::MAX }
 }
 
-// time - duration, clamping at SystemTime::MIN instead of reporting
-// underflow (total; wall time is signed, so the floor is i64 minimum seconds,
-// not the epoch). Mirrors duration_saturating_subtract.
+// `time - duration`, clamping at `SystemTime::MIN` (`i64::MIN` seconds) on underflow.
 public machine system_time_saturating_subtract(time: @SystemTime, duration: Duration) -> SystemTime {
     let difference: SystemTimeResult = system_time_checked_subtract(time, duration);
     transition difference {
@@ -900,12 +848,12 @@ public machine system_time_saturating_subtract(time: @SystemTime, duration: Dura
     machine saturate_min() -> SystemTime { SystemTime::MIN }
 }
 
-// The clock reads below are ordinary machines whose authority is the
-// `TimeHost` reach each declares (D9). Callers acknowledge that reach; no
-// capability value is passed, and the value types carry no clock access.
+// Clock-reading machines. Each declares `reaches |time_host|::TimeHost`;
+// callers acknowledge that reach directly, while the value types above carry no
+// clock access.
 
-// A host that reports zero degrades to one tick per second. The published
-// bound lets each normalization divide safely by the same calibrated value.
+// Fall back to 1 tick per second if the host reports 0, so division below is
+// always safe.
 machine nonzero_clock_frequency(raw: u64) -> u64
 ensures result > 0
 {
@@ -915,12 +863,12 @@ ensures result > 0
     }
 }
 
-// Read the monotonic clock and normalize ONCE (D6): raw ticks + calibration
-// in, (seconds, subsecond_nanoseconds) out. All conversion math lives here,
-// per D11 -- the lowering layer only delivers raw u64s.
+// Read the monotonic clock and normalize raw ticks into whole seconds and
+// subsecond nanoseconds. `TimeHost` supplies only raw `u64` values; all unit
+// conversion happens here.
 //
-// The calibration is read on each call. An absurdly large frequency can make
-// the scaled remainder saturate, so the reading degrades without faulting.
+// If the reported frequency is extremely large, scaling the remainder saturates
+// instead of wrapping or faulting.
 public machine instant_now() -> Instant
 reaches
     |time_host|::TimeHost
@@ -929,24 +877,19 @@ reaches
     let frequency: u64 = nonzero_clock_frequency(|time_host|::TimeHost::monotonic_ticks_per_second());
     let whole_seconds: u64 = ticks / frequency;
     let remainder: u64 = ticks % frequency;
-    // A remainder this large means an absurd frequency; the product saturates
-    // instead of wrapping, so the reading degrades without faulting.
+    // Saturate instead of wrapping if an extreme frequency makes the product overflow.
     let scaled_saturated: u64 in |numeric_policy|::Saturating = (remainder as + |numeric_policy|::Saturating) * 1000000000;
     let scaled: u64 = scaled_saturated as - |numeric_policy|::Saturating;
     let subnanos_wide: u64 = scaled / frequency;
-    // The remainder's initializer fact survives narrowing and establishes
-    // Instant's normalization predicate; the quotient is already < 10^9.
+    // `% 1000000000` proves the `Instant` field bound; the quotient is already `< 10^9`.
     let subsecond: u32 = (subnanos_wide % 1000000000) as u32;
     Instant { seconds: whole_seconds, subsecond_nanoseconds: subsecond }
 }
 
-// Read the wall clock: ONE raw read (D11, no second-boundary tearing) +
-// the two per-target calibration constants, all conversion math here.
-// `unix = raw / units - offset`; the subtraction is a u64 wrapping let whose
-// value is only USED on the after-epoch arm the dominating compare proves
-// (the checked_subtract idiom); `% i64 maximum` establishes the bound for the
-// i64 narrowing (real clocks sit ~1.7e9, the bound only tames the prover).
-// A host clock before 1970 reads as UNIX_EPOCH (degraded, never faulting).
+// Read the wall clock in a single raw call (avoiding second-boundary tearing)
+// and convert to Unix seconds (`raw / units - offset`). Timestamps before
+// 1970 clamp to `SystemTime::UNIX_EPOCH`. `% i64::MAX` bounds the value for
+// exact narrowing to `i64`.
 public machine system_time_now() -> SystemTime
 reaches
     |time_host|::TimeHost
@@ -979,16 +922,8 @@ reaches
     machine wall_now_before_epoch() -> SystemTime { SystemTime::UNIX_EPOCH }
 }
 
-// The stopwatch read: monotonic-now minus `start`, saturating at ZERO (a
-// start Instant from a different process/boot measures garbage; ZERO is the
-// honest total answer). This body combines now()'s normalization with the
-// checked_duration_since arithmetic.
-// The clock capability is an explicit borrowed parameter; arithmetic helpers
-// carry only the values they use, not the clock capability.
-//
-// Shares let names with `now()` deliberately: two same-named-let callees
-// from one caller state pinned the cross-callee collision (both flavors now
-// FIXED -- runtime_time_elapsed_since_exit is the live system tripwire).
+// Elapsed monotonic time since `start`, clamping to `Duration::ZERO` if `start`
+// is ahead of now (for example, an `Instant` from another process or boot).
 public machine elapsed_since(start: Instant) -> Duration
 reaches
     |time_host|::TimeHost
@@ -1036,17 +971,14 @@ reaches
             subsecond_nanoseconds: nanoseconds_final % 1000000000,
         }
     }
-    // A start Instant from a different process/boot can sit "ahead" of now:
-    // saturate at ZERO (total, never faulting).
+    // Clamp to zero if `start` is ahead of now.
     machine elapsed_backwards() -> Duration { Duration::ZERO }
 }
 
-// Sleep for (approximately, never less than the platform grants) the given
-// duration, through the millisecond host op. ONE saturated chunk: durations
-// above u32 maximum milliseconds (~49.7 days) saturate -- the saturated request
-// is RETURNED so the caller can observe it. All-entry lets; the Saturating
-// multiply and add cannot overflow, and the narrowing saturates at u32
-// maximum.
+// Sleep for at least `duration` (rounded down to whole milliseconds) in a
+// single `TimeHost::sleep` call. Durations above `u32::MAX` milliseconds
+// (~49.7 days) saturate to `u32::MAX`; returns the millisecond count passed to
+// the host.
 public machine sleep_for(duration: Duration) -> u32
 reaches
     |time_host|::TimeHost

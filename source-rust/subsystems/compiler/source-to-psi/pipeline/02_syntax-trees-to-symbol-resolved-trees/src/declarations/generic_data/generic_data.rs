@@ -86,6 +86,32 @@ pub(crate) fn materialize_authored_equations(
     syntax: &mut SyntaxTrees,
     selection: &ConstantSelection,
 ) -> Result<(), Vec<Diagnostic>> {
+    let positions = const_evaluation::collect_selected_type_reference_positions(
+        syntax,
+        syntax.root_item_handles(),
+    );
+    materialize_equation_applications(syntax, selection, positions)
+}
+
+/// Materialize the closed applications among `positions` whose data template
+/// declares type equations. An application of a template without equations
+/// stays an application, whether authored or produced by a call's equation
+/// completion, so both spellings of `Token<SEVEN>` keep one type identity.
+pub(crate) fn materialize_equation_applications(
+    syntax: &mut SyntaxTrees,
+    selection: &ConstantSelection,
+    positions: Vec<TypeReferenceHandle>,
+) -> Result<(), Vec<Diagnostic>> {
+    let type_roots = equation_applications(syntax, selection, positions);
+    materialize_type_roots(syntax, selection, &type_roots)
+}
+
+/// The positions among `positions` that apply a data template with type equations.
+pub(crate) fn equation_applications(
+    syntax: &SyntaxTrees,
+    selection: &ConstantSelection,
+    positions: Vec<TypeReferenceHandle>,
+) -> Vec<TypeReferenceHandle> {
     let templates = syntax
         .root_item_handles()
         .iter()
@@ -104,25 +130,21 @@ pub(crate) fn materialize_authored_equations(
         })
         .collect::<HashSet<_>>();
     if templates.is_empty() {
-        return Ok(());
+        return Vec::new();
     }
     let declarations = declaration_selection::RootDeclarations::of(syntax);
-    let type_roots = const_evaluation::collect_selected_type_reference_positions(
-        syntax,
-        syntax.root_item_handles(),
-    )
-    .into_iter()
-    .filter(|&reference| {
-        let TypeReferenceNode::Generic { base_name, .. } =
-            syntax.type_references.type_reference(reference)
-        else {
-            return false;
-        };
-        discovery::selected_data_item_in(&declarations, Some(selection), base_name)
-            .is_some_and(|declaration| templates.contains(&declaration))
-    })
-    .collect::<Vec<_>>();
-    materialize_type_roots(syntax, selection, &type_roots)
+    positions
+        .into_iter()
+        .filter(|&reference| {
+            let TypeReferenceNode::Generic { base_name, .. } =
+                syntax.type_references.type_reference(reference)
+            else {
+                return false;
+            };
+            discovery::selected_data_item_in(&declarations, Some(selection), base_name)
+                .is_some_and(|declaration| templates.contains(&declaration))
+        })
+        .collect()
 }
 
 pub(crate) fn materialize_type_roots(

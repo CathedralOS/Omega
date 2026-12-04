@@ -1,0 +1,1 @@
+machine value()->u8 {7} machine main()->u8 {value();42}

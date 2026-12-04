@@ -36,7 +36,6 @@ use placed_body::{PlacedFunctionText, RetainedFrameApplication};
 use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::{MachineId, OperationId};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 use target::Architecture;
 
 pub fn validate_optimized_fixed_frame_text_section<Contracts>(

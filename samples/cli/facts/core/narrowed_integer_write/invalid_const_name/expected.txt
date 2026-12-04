@@ -1,2 +1,2 @@
-IntegerAt call in main
-requires every performed value to fit its physical storage
+Exact integer cast
+to `i8` is not provably representable

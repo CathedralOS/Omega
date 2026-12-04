@@ -7,11 +7,11 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A three-species reaction has no fourth product. The match arms are calls,
 // and each call returns a fresh signature record.
 machine absent_signature(first: i64 in |numeric_policy|::Wrapping, second: i64 in |numeric_policy|::Wrapping, third: i64 in |numeric_policy|::Wrapping) -> |model|::Signature {
-    |model|::Signature { active: 3, fourth: 0 }
+    |model|::Signature { active: 3 as + |numeric_policy|::Wrapping, fourth: 0 as + |numeric_policy|::Wrapping }
 }
 
 machine present_signature(first: i64 in |numeric_policy|::Wrapping, second: i64 in |numeric_policy|::Wrapping, third: i64 in |numeric_policy|::Wrapping, fourth: i64 in |numeric_policy|::Wrapping) -> |model|::Signature {
-    |model|::Signature { active: 4, fourth: fourth }
+    |model|::Signature { active: 4 as + |numeric_policy|::Wrapping, fourth: fourth }
 }
 
 machine signature_of(species: i64 in |numeric_policy|::Wrapping, first: i64 in |numeric_policy|::Wrapping, second: i64 in |numeric_policy|::Wrapping, third: i64 in |numeric_policy|::Wrapping, fourth: i64 in |numeric_policy|::Wrapping) -> |model|::Signature {
@@ -58,8 +58,8 @@ ensures result.length == 2 {
 
 machine write_reactants(window: @mutable [i64 in |numeric_policy|::Wrapping])
 requires window.length >= 2 {
-    window[0] = 2;
-    window[1] = 1;
+    window[0] = 2 as + |numeric_policy|::Wrapping;
+    window[1] = 1 as + |numeric_policy|::Wrapping;
 }
 
 machine read_window(window: @[i64 in |numeric_policy|::Wrapping]) -> i64 in |numeric_policy|::Wrapping
@@ -85,13 +85,13 @@ machine conserved(atoms: @[i64 in |numeric_policy|::Wrapping; 4], coefficient_fi
 // primitive tuples count, so scalar multiples are not alternative balances.
 // Retaining the first tuple at coefficient_first minimum sum gives the declared tie break.
 machine solve(reaction: @|model|::Reaction, result: @mutable |model|::Balance) {
-    result.coefficients[0] = 0;
-    result.coefficients[1] = 0;
-    result.coefficients[2] = 0;
-    result.coefficients[3] = 0;
-    result.solutions = 0;
-    result.sum = 33;
-    transition { _ -> scan(reaction, result, 0) }
+    result.coefficients[0] = 0 as + |numeric_policy|::Wrapping;
+    result.coefficients[1] = 0 as + |numeric_policy|::Wrapping;
+    result.coefficients[2] = 0 as + |numeric_policy|::Wrapping;
+    result.coefficients[3] = 0 as + |numeric_policy|::Wrapping;
+    result.solutions = 0 as + |numeric_policy|::Wrapping;
+    result.sum = 33 as + |numeric_policy|::Wrapping;
+    transition { _ -> scan(reaction, result, 0 as + |numeric_policy|::Wrapping) }
     machine scan(reaction: @|model|::Reaction, result: @mutable |model|::Balance, ordinal: i64 in |numeric_policy|::Wrapping) {
         transition ordinal < 4096 {
             true -> decode(reaction, result, ordinal),
@@ -116,7 +116,7 @@ machine solve(reaction: @|model|::Reaction, result: @mutable |model|::Balance) {
     }
     machine absent(reaction: @|model|::Reaction, result: @mutable |model|::Balance, ordinal: i64 in |numeric_policy|::Wrapping, coefficient_first: i64 in |numeric_policy|::Wrapping, coefficient_second: i64 in |numeric_policy|::Wrapping, coefficient_third: i64 in |numeric_policy|::Wrapping, coefficient_fourth: i64 in |numeric_policy|::Wrapping) {
         transition coefficient_fourth == 1 {
-            true -> consider(reaction, result, ordinal, coefficient_first, coefficient_second, coefficient_third, 0),
+            true -> consider(reaction, result, ordinal, coefficient_first, coefficient_second, coefficient_third, 0 as + |numeric_policy|::Wrapping),
             false -> scan(reaction, result, ordinal + 1)
         }
     }

@@ -476,7 +476,7 @@ fn emit_foreign_shared_library_image(
         "initialized data",
     )?;
     let output = EmittedImageOutput {
-        bytes: container.contents().to_vec(),
+        bytes: image::ImageBytes::copy_from_slice(container.contents()),
         final_image_layout: image::FinalImageLayout::default(),
         text_bytes: final_text_bytes.len(),
         data_bytes: final_data_bytes.len(),
@@ -486,8 +486,8 @@ fn emit_foreign_shared_library_image(
         final_image_symbols: final_image.symbol_table.symbols.len(),
         final_image_imports: final_image.symbol_table.imports.len(),
         final_image_relocations: final_image.relocation_table.relocations.len(),
-        final_text_bytes,
-        final_data_bytes,
+        final_text_bytes: final_text_bytes.into(),
+        final_data_bytes: final_data_bytes.into(),
         final_import_data_bytes: Vec::new(),
         callback_placement_identity_report_fingerprint: 0,
         file_name: shared.file_name.clone(),

@@ -256,6 +256,7 @@ fn add_identity(table: &mut IdentityTable, identity: &ClauseIdentity) {
                 carrier(table, ClauseCarrier::Scalar(term.scalar_type()))
             }
             ClauseOperand::Input(_)
+            | ClauseOperand::ProjectedInput(_)
             | ClauseOperand::Formal(_)
             | ClauseOperand::MathematicalApplication { .. }
             | ClauseOperand::FloatMeaning(_) => {}
@@ -314,7 +315,7 @@ fn law(
                         .position(|formal| formal.id == *id)?
             }
             ClauseOperand::Scalar(term) if mentions_value(term) => return None,
-            ClauseOperand::Formal(_) => return None,
+            ClauseOperand::Formal(_) | ClauseOperand::ProjectedInput(_) => return None,
             _ => continue,
         };
         if formals[position]

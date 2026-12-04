@@ -11,14 +11,14 @@ boundary trait TimedWait {
         Clock;
 }
 
-data TimedWaitPoll {}
-
-machine timed_wait_poll_poll(descriptors: u64, descriptor_count: u64, timeout_milliseconds: i32) -> i32
-satisfies TimedWait::poll
-{
-    transition descriptors == 0 && descriptor_count == 0 && timeout_milliseconds == 20 {
-        true -> 0,
-        _ -> 1
+TimedWaitPoll satisfies TimedWait {
+    machine poll(descriptors: u64, descriptor_count: u64, timeout_milliseconds: i32) -> i32
+    reaches Clock
+    {
+        transition descriptors == 0 && descriptor_count == 0 && timeout_milliseconds == 20 {
+            true -> 0,
+            _ -> 1
+        }
     }
 }
 
@@ -28,7 +28,7 @@ machine wait() -> i32 reaches Clock {
     transition {
         _ -> at_once()
     }
-    machine at_once() -> i32 {
+    machine at_once() -> i32 reaches Clock {
         TimedWait::poll(0, 0, 20)
     }
 }
@@ -41,5 +41,5 @@ machine entry_start() reaches Clock crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

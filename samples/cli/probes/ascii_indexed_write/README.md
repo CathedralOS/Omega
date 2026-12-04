@@ -1,11 +1,13 @@
 # ascii_indexed_write
 
-Indexed write through a qualified byte owner:
-`bytes[at] = value` on `@mutable [u8; 8] in Ascii`
-succeeds because `value < 128` dominates the store and
-re-proves `ascii_only` per element. Also: nested machines
-declare `-> bool` results like machines, and a state
-re-enters itself on a `repeat` edge.
+Indexed write through a qualified byte owner: the
+`@mutable [u8; 8] in Ascii` borrow is indexed through a
+temporary `bytes as -Ascii` view, because a qualified
+collection has no builtin `[]`. The store succeeds because
+`value < 128` dominates it and re-proves `ascii_only`
+before the view hands back. Also: nested machines declare
+`-> bool` results like machines, and one state hands off
+to another that writes again.
 
 Compile-checked only: no standard-library dependency and
 no `Main::exit` — run a check target, not native.

@@ -1,1 +1,0 @@
-machine l(a:f32)->f32 { a }

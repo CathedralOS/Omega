@@ -41,20 +41,29 @@ pub(super) struct StackDemandFacts {
     pub entry: MachineId,
     pub ceiling_bytes: u64,
     pub stack_alignment: u32,
+    /// Hosted bindings whose unbounded frames run above the ceiling.
+    pub hosted_foreign_frames: usize,
 }
 
 impl StackDemandFacts {
     pub(super) fn obligation(self) -> InstallationObligation {
+        let mut identity = format!(
+            "stack-provision:{}:{}:{}",
+            self.entry.get(),
+            self.ceiling_bytes,
+            self.stack_alignment,
+        );
+        let detail = if self.hosted_foreign_frames == 0 {
+            "provision the exact selected-entry stack closure under a fresh profile"
+        } else {
+            identity.push_str(&format!(":hosted-{}", self.hosted_foreign_frames));
+            "provision the exact selected-entry stack closure and run it on a hosted stack \
+             with headroom for its hosted foreign frames"
+        };
         InstallationObligation {
             kind: ObligationKind::StackProvision,
-            identity: format!(
-                "stack-provision:{}:{}:{}",
-                self.entry.get(),
-                self.ceiling_bytes,
-                self.stack_alignment,
-            ),
-            detail: "provision the exact selected-entry stack closure under a fresh profile"
-                .to_string(),
+            identity,
+            detail: detail.to_string(),
         }
     }
 }

@@ -5,7 +5,6 @@ use super::{PackageCommandError, failure};
 use package_compilation::build_execution::{
     RestrictedBuildGrants, RestrictedBuildRequest, RestrictedBuildSite,
 };
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use target::TargetProfile;
@@ -31,7 +30,7 @@ pub(crate) fn dependency_subject(
     purpose: build_declarations::DependencyPurpose,
 ) -> Result<package_compilation::RestrictedBuildSubject, PackageCommandError> {
     let origin = acquired.acquisition_origin();
-    let mut digest = Sha256::new();
+    let mut digest = blake3::Hasher::new();
     frame(&mut digest, b"omega-dependency-build-occurrence-v1");
     origin.lineage.hash_canonical(&mut digest);
     frame(&mut digest, &origin.resolution.identity_digest());
@@ -68,7 +67,7 @@ impl BuildPhaseGrants {
         targets: &[TargetProfile],
         accepted: Requests,
     ) -> Result<Self, PackageCommandError> {
-        let mut scope = Sha256::new();
+        let mut scope = blake3::Hasher::new();
         frame(&mut scope, b"omega-package-root-build-review-v1");
         frame(&mut scope, root.as_os_str().as_encoded_bytes());
         frame(&mut scope, candidate);
@@ -118,7 +117,7 @@ impl BuildPhaseGrants {
     ) -> Result<Key, String> {
         let meaning = review_evidence::encoding::restricted_build_request_payload(request)
             .map_err(|error| error.to_string())?;
-        let mut hash = Sha256::new();
+        let mut hash = blake3::Hasher::new();
         frame(&mut hash, &self.context);
         if let Some(package_compilation::RestrictedBuildSubject::Dependency { digest, .. }) =
             &site.subject
@@ -177,8 +176,8 @@ fn describe(
     ))
 }
 
-fn frame(digest: &mut Sha256, bytes: &[u8]) {
-    digest.update((bytes.len() as u64).to_le_bytes());
+fn frame(digest: &mut blake3::Hasher, bytes: &[u8]) {
+    digest.update(&(bytes.len() as u64).to_le_bytes());
     digest.update(bytes);
 }
 

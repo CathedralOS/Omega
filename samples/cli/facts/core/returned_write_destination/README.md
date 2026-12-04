@@ -34,19 +34,19 @@ The exit code `0` is strictly discriminative. If `value` is not replaced with `4
 
 ## Reject Twins
 
-Each place has an `invalid/` reject twin (and corresponding `controls/read_destination/`) with authored `sample.json` (`"role": "intended-invalid"` and `"rejection_contains": ["write-only", "never observation"]`) and `expected.txt`. The twin changes only the store from `destination = 42` to `destination = destination` (the field case uses `destination.loan`), attempting prohibited observation of the write-only referent:
+Each place has an `invalid/` reject twin (and corresponding `controls/read_destination/`) with authored `sample.json` (`"role": "intended-invalid"` and `"rejection_contains": ["cannot read stored contents through write-only access"]`) and `expected.txt`. The twin changes only the store from `$destination = 42` to `$destination = $destination` (the field case uses `$destination.loan`), attempting prohibited observation of the write-only referent:
 
 | Place | Twin | Pinned Diagnostic Fragment |
 | --- | --- | --- |
-| local | [`invalid_local/main.omg`](invalid_local/main.omg) | `write-only` / `never observation` |
-| field | [`invalid_field/main.omg`](invalid_field/main.omg) | `write-only` / `never observation` |
-| parameter | [`invalid_parameter/main.omg`](invalid_parameter/main.omg) | `write-only` / `never observation` |
-| call result | [`invalid_call_result/main.omg`](invalid_call_result/main.omg) | `write-only` / `never observation` |
-| match join | [`invalid_match_join/main.omg`](invalid_match_join/main.omg) | `write-only` / `never observation` |
-| const name | [`invalid_const_name/main.omg`](invalid_const_name/main.omg) | `write-only` / `never observation` |
-| a nested machine | [`invalid_other_state/main.omg`](invalid_other_state/main.omg) | `write-only` / `never observation` |
-| another machine | [`invalid_other_machine/main.omg`](invalid_other_machine/main.omg) | `write-only` / `never observation` |
-| another target body | [`invalid_target_body/main.omg`](invalid_target_body/main.omg) | `write-only` / `never observation` |
+| local | [`invalid_local/main.omg`](invalid_local/main.omg) | `cannot read stored contents through write-only access` |
+| field | [`invalid_field/main.omg`](invalid_field/main.omg) | `cannot read stored contents through write-only access` |
+| parameter | [`invalid_parameter/main.omg`](invalid_parameter/main.omg) | `cannot read stored contents through write-only access` |
+| call result | [`invalid_call_result/main.omg`](invalid_call_result/main.omg) | `cannot read stored contents through write-only access` |
+| match join | [`invalid_match_join/main.omg`](invalid_match_join/main.omg) | `cannot read stored contents through write-only access` |
+| const name | [`invalid_const_name/main.omg`](invalid_const_name/main.omg) | `cannot read stored contents through write-only access` |
+| a nested machine | [`invalid_other_state/main.omg`](invalid_other_state/main.omg) | `cannot read stored contents through write-only access` |
+| another machine | [`invalid_other_machine/main.omg`](invalid_other_machine/main.omg) | `cannot read stored contents through write-only access` |
+| another target body | [`invalid_target_body/main.omg`](invalid_target_body/main.omg) | `cannot read stored contents through write-only access` |
 
 ## Requirements and Evidence
 
@@ -56,8 +56,8 @@ Each place has an `invalid/` reject twin (and corresponding `controls/read_desti
 
 1. **Establishment:** Returning or forwarding a `@write` write-only destination loan from a selector/callee (`lend_write(destination: @write i32) -> @write i32 { @write destination }`) and executing `destination = 42` establishes initialized backing storage and satisfies the post-write fact `value == 42` directly in caller storage. Backing initialization and the post-write value are established directly by the definite write without any post-hoc caller equality guard (`transition x == 100`) after the operation completes.
 2. **Identity and lifetime:** The returned `@write` loan preserves exact backing storage identity (`value`) across call boundaries and selection joins while maintaining disjointness from neighboring storage (`neighbor == 19`). Borrow rules forbid accessing the loaned backing storage (`value`) until the returned `@write` loan finishes, and write-only semantics strictly prohibit observing or reading the referent while the destination loan is active.
-3. **Composition:** Returned `@write` destination loans compose across all 9 places (`local`, `field`, `parameter`, `call_result`, `match_join`, `const_name`, `other_state`, `other_machine`, `target_body`) into the consuming write `destination = 42` and subsequent verification of caller storage (`value == 42 && neighbor == 19`). Each place's positive `<place>/main.omg` vs. its reject twin `<place>/invalid/main.omg` differs only in attempting to read the write-only destination (`destination = destination`), cleanly isolating the exact loan discipline under test without caller guard divergence.
-4. **Soundness boundaries:** All 9 reject twins (`<place>/invalid/main.omg` and `<place>/controls/read_destination/main.omg`) fail closed during typechecking with exit code 1 and diagnostic: `error: machine `main` state `entry` reads write-only parameter `destination`; `@write` permits replacement or exact `@write` forwarding, never observation`. Reading uninitialized or write-only destinations, conflicting concurrent borrows, and alias leakage are strictly caught at source checking before backend emission.
+3. **Composition:** Returned `@write` destination loans compose across all 9 places (`local`, `field`, `parameter`, `call_result`, `match_join`, `const_name`, `other_state`, `other_machine`, `target_body`) into the consuming write `$destination = 42` and subsequent verification of caller storage (`value == 42 && neighbor == 19`). Each place's positive `<place>/main.omg` vs. its reject twin `<place>/invalid/main.omg` differs only in attempting to read the write-only destination (`$destination = $destination`), cleanly isolating the exact loan discipline under test without caller guard divergence.
+4. **Soundness boundaries:** All 9 reject twins (`<place>/invalid/main.omg` and `<place>/controls/read_destination/main.omg`) fail closed during typechecking with exit code 1 and diagnostic: `error: cannot read stored contents through write-only access`. Reading uninitialized or write-only destinations, conflicting concurrent borrows, and alias leakage are strictly caught at source checking before backend emission.
 5. **Checked-to-Terminal Psi lowering (`Psi 06–08`):** Returned `@write` destination loans and definite-initialization proofs lower into canonical `PSITERM\0` pointer returns and stores. Borrow restoration windows (`reborrow restored call uses`) track active loans across call sites and joins while compile-time write-only checks are preserved in typing and erased for execution. The Terminal Psi interpreter executes every positive place in complete agreement with native execution.
 6. **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** `ProgramEntry` settles uniformly across all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`). Scalar types (`i32`, `u64`) and reference pointers (`@write T`) evaluate target layout geometry (`size_of` 8-byte pointer, 4-byte `i32`). `CallPlan` and `StatePlan` allocate `@write` destination pointer arguments and returns into standard ABI parameter/return registers according to target calling conventions.
 7. **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA instructions (`x86_64` and `arm64`) for pointer passing, address calculation, indirect store (`mov [rdi], 42` or `str w0, [x1]`), and subsequent direct loads of caller storage (`value`, `neighbor`). Lowering assigns register homes and disjoint activation stack-frame slots for caller locals, inserting standard entry prologues and epilogues honoring `StatePlan` frame ceilings.

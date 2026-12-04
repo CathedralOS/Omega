@@ -26,8 +26,8 @@ pub(crate) use expressions::scalar_clause_value;
 pub use expressions::{
     AppliedHead, AtomicAccess, AtomicOperation, CallTarget, CaseSelector, CollectionContract,
     DescriptorControlOperation, DesignatedOperands, Expression, ExpressionKind, MatchOperand,
-    PackedIntegerOperation, PassedMachine, ProofSupply, ReadResidentReference, Selector,
-    ValueIndexExpectation,
+    PackedIntegerOperation, PassedMachine, ProofSupply, ReadResidentReference,
+    ResidentEstablishment, Selector, ValueIndexExpectation,
 };
 pub use signatures::{
     Axis, Borrowed, BorrowedReferent, OperationalCeilings, RankRange, Ranking, RuntimeMembership,
@@ -43,37 +43,29 @@ use terminal_check_tables::values::RigidType;
 
 pub use terminal_check_tables::contracts::{Ceiling, CrashCeiling};
 
-/// The type of a formal, local, result or expression: a carrier (a builtin
-/// scalar, a record type by its dense identity in the module's record table,
-/// or a rigid type parameter) and the domains the type carries on it.
+/// Type of a formal, local, result, or expression: a base type (builtin scalar,
+/// record ID, or rigid type parameter) plus its domains.
 /// `wiki/spec/terminal-psi/calls_and_outcomes.md`: "Scalar values and
 /// structural places retain separate namespaces".
 ///
 /// `wiki/spec/language/domains.md`: "Qualification never selects or changes
-/// storage representation", so everything that stores, moves or lowers a
-/// value reads the carrier alone. The qualification is part of the type all
-/// the same: two types with the same carrier and different domains are
-/// different types, and every typing rule that compares two types (a `let`,
-/// an argument, a field initializer, a return, the arms of a join) tells
-/// them apart ("the supplied expression's static type must carry exactly the
-/// domains the destination declares").
+/// storage representation", so storage and lowering inspect only the base type.
+/// Typing still distinguishes domains on every comparison (`let`, arguments,
+/// field initializers, returns, join arms: "the supplied expression's static
+/// type must carry exactly the domains the destination declares").
 ///
-/// A record type also carries the regions its views are valid for
-/// (`Regions`). `wiki/spec/language/lifetimes.md`: "Lifetime arguments are
-/// erased regions, separate from runtime generic arity, layout and
-/// monomorphization. Erasure does not remove semantic lifetime relations or
-/// loan obligations." So the regions are part of the type every typing rule
-/// compares, and nothing that stores or lowers a value reads them: a
-/// `@'a [u8]` and a `@'b [u8]` are one structural row on the lowered form
-/// and two types here.
+/// Record types also carry `Regions` (`wiki/spec/language/lifetimes.md`:
+/// "Lifetime arguments are erased regions, separate from runtime generic arity,
+/// layout and monomorphization. Erasure does not remove semantic lifetime
+/// relations or loan obligations."). Typing compares regions while lowering
+/// erases them: `@'a [u8]` and `@'b [u8]` share one lowered type row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueType {
     Scalar(ScalarType, Qualification),
     Record(StructuralTypeId, Qualification, Regions),
-    /// A value of a type parameter that a generic check form leaves rigid.
-    /// It is neither a scalar nor a record: no operator, field or literal
-    /// applies to it, so every typing rule that asks for one refuses it. It
-    /// can be named, passed to a call and returned.
+    /// Value of a rigid type parameter in a generic check form: neither scalar
+    /// nor record, so operators, field access, and literals reject it; it can
+    /// only be named, passed, and returned.
     Rigid(RigidType),
 }
 
@@ -107,7 +99,7 @@ pub struct Qualification {
 }
 
 impl Qualification {
-    /// The bare carrier: no policy and no declared domain.
+    /// Unqualified base type: no arithmetic policy and no declared domains.
     pub const NONE: Self = Self {
         policy: None,
         domains: DomainSet::EMPTY,
@@ -138,9 +130,8 @@ pub struct DomainSet {
     members: [(u32, u32, u32); Self::CAPACITY],
 }
 
-/// A primitive byte domain actually used on this descriptor carrier. The
-/// reader has checked the complete declaration; lowering retains its identity
-/// and predicate beside every place and callable header that carries it.
+/// Primitive byte domain used on a descriptor type. The reader checked the
+/// declaration; lowering keeps its ID and predicate on each place and header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceByteDomain {
     pub source: DomainInstance,
@@ -205,17 +196,15 @@ impl DomainSet {
     }
 }
 
-/// An arithmetic policy a type can carry, or a suffixed operator selects for
-/// one operation. `Exact` is no policy.
+/// Arithmetic policy on a type or suffixed operator (`Exact` means no policy).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Policy {
-    /// Overflow reduces modulo the carrier.
+    /// Overflow wraps modulo the integer's bit width.
     Wrapping,
-    /// Overflow clamps to the carrier's bounds.
+    /// Overflow clamps to the integer's minimum or maximum value.
     Saturating,
-    /// The operation is its own `Trap` site under the primitive's exact
-    /// crash predicate, and on normal return computes the exact result
-    /// (numeric_values.md, "Overflow policies").
+    /// Acts as its own `Trap` site under the primitive's overflow predicate,
+    /// returning the exact result otherwise (numeric_values.md, "Overflow policies").
     Trapping,
 }
 
@@ -249,18 +238,17 @@ impl From<ScalarType> for ValueType {
 }
 
 impl ValueType {
-    /// The bare scalar carrier, with no domain.
+    /// Unqualified scalar type.
     pub const fn plain(scalar_type: ScalarType) -> Self {
         Self::Scalar(scalar_type, Qualification::NONE)
     }
 
-    /// The bare record carrier, with no domain and no region.
+    /// Unqualified record type with no regions.
     pub const fn record(record: StructuralTypeId) -> Self {
         Self::Record(record, Qualification::NONE, Regions::NONE)
     }
 
-    /// The regions a record type's views are valid for; none for anything
-    /// else.
+    /// Regions a record type's views are valid for, or `Regions::NONE` otherwise.
     pub const fn regions(self) -> Regions {
         match self {
             Self::Record(_, _, regions) => regions,
@@ -268,9 +256,7 @@ impl ValueType {
         }
     }
 
-    /// This type with its regions erased, as the lowered form sees it:
-    /// lowering compares carriers and domains, never regions, which the
-    /// reader has already judged.
+    /// Strips regions for lowering, which compares base types and domains only.
     pub const fn erased(self) -> Self {
         match self {
             Self::Record(record, qualification, _) => {
@@ -280,7 +266,7 @@ impl ValueType {
         }
     }
 
-    /// The scalar a value of this type is stored as, whatever it carries.
+    /// Underlying scalar type regardless of qualification.
     pub const fn scalar(self) -> Option<ScalarType> {
         match self {
             Self::Scalar(scalar_type, _) => Some(scalar_type),
@@ -288,7 +274,7 @@ impl ValueType {
         }
     }
 
-    /// The domains this type carries; a rigid type parameter carries none.
+    /// Domains carried by this type (`Qualification::NONE` for rigid parameters).
     pub const fn qualification(self) -> Qualification {
         match self {
             Self::Scalar(_, qualification) | Self::Record(_, qualification, _) => qualification,
@@ -296,8 +282,7 @@ impl ValueType {
         }
     }
 
-    /// This type's carrier with `qualification` in place of its own; a rigid
-    /// type parameter has no qualified form.
+    /// Replaces this type's qualification (`None` for rigid type parameters).
     pub const fn qualified(self, qualification: Qualification) -> Option<Self> {
         match self {
             Self::Scalar(scalar_type, _) => Some(Self::Scalar(scalar_type, qualification)),
@@ -321,6 +306,14 @@ impl ValueType {
             Self::Record(..) => None,
         }
     }
+}
+
+/// Construction must preserve all initializers together when a target can
+/// assign the same physical bits to more than one field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthoredLayout {
+    SeparateFields,
+    Overlay,
 }
 
 /// One structural type with its fields and declared multiplicity. Plain owned
@@ -358,13 +351,7 @@ pub struct RecordType {
     /// whether the place is that case, before it states a goal
     /// (`terminal-psi-to-terminal-psi`).
     pub requires: Vec<Proposition>,
-    /// The record is `LayoutStorage<T, Policy>` storage: its bytes follow a
-    /// selected plan and a byte view can observe all of them, padding
-    /// included. Construction therefore zeroes the storage before storing
-    /// its fields, as `let x: T;` followed by field stores does, so no byte
-    /// is left without contents (constants.md: "Semantically unobservable
-    /// padding is emitted as zero").
-    pub authored_layout: bool,
+    pub authored_layout: Option<AuthoredLayout>,
     /// Whether this record or sum declares at least one lifetime parameter that
     /// does not appear in any runtime reference or view field.
     pub has_erased_lifetimes: bool,
@@ -390,10 +377,8 @@ pub struct ErasedField {
     /// The plain scalar type of the term a literal supplies for it, or the
     /// erased Boolean that stands for evidence (`evidence`).
     pub value_type: ValueType,
-    /// The field holds evidence of data indexed by values. What it is
-    /// evidence of is the mathematical signature's to check
-    /// (`read::families`); a running machine passes it as a witness nothing
-    /// reads.
+    /// Holds proof evidence for value-indexed data (`read::families`); runtime
+    /// machines pass it as an unread erased value.
     pub evidence: bool,
     /// Mathematical type of an explicitly typed evidence field, when present.
     pub mathematical_type: Option<crate::source_state::mathematical::MathematicalTypeHandle>,
@@ -424,8 +409,8 @@ pub enum StorageShape {
     BorrowingOpaque {
         lifetime_count: std::num::NonZeroU32,
     },
-    /// Runtime storage of a rigid type parameter, not its logical type witness.
-    /// Whole transport preserves its unknown contents; no layout follows.
+    /// Runtime storage of a rigid type parameter (not its logical type proof).
+    /// Whole-value transport preserves its unknown contents without a layout.
     TypeParameter(terminal_check_tables::values::RigidType),
     Record(Vec<RecordField>),
     Sum(Vec<CaseType>),
@@ -449,7 +434,11 @@ pub enum StorageShape {
         qualification: Qualification,
         length: terminal_psi::ArrayExtent,
     },
-    AtomicCell(semantic_vocabulary::AtomicCellType),
+    /// A dedicated atomic cell and the complete qualification of its
+    /// resident: an `Atomic<u32 in D>` holds only `u32 in D` values, so
+    /// every event writes and observes that exact type
+    /// (concurrency.md, "Atomic operations").
+    AtomicCell(semantic_vocabulary::AtomicCellType, Qualification),
     /// Addressable storage of one scalar, such as an array element. It keeps
     /// the scalar's complete qualification: an element of `[u8 in Mark; 4]`
     /// is a `u8 in Mark` wherever it is read, and only such a value may be

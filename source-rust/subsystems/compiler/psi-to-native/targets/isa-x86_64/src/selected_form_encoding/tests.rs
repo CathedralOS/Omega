@@ -24,6 +24,138 @@ fn views(p: &ValidatedPhysicalRegisterModel, names: &[&str]) -> Vec<RegisterView
 }
 
 #[test]
+fn ordinary_memory_forms_preserve_width_and_use_the_shortest_fixed_displacement() {
+    let physical = phys();
+    for (kind, family, base, displacement, expected) in [
+        (
+            Kind::Load8 { byte_offset: 0 },
+            Family::Load8,
+            "rsi",
+            0,
+            &[0x48, 0x0f, 0xb6, 0x06][..],
+        ),
+        (
+            Kind::Load16 { byte_offset: 0 },
+            Family::Load16,
+            "rbp",
+            0,
+            &[0x48, 0x0f, 0xb7, 0x45, 0],
+        ),
+        (
+            Kind::Load32 { byte_offset: 0 },
+            Family::Load32,
+            "r13",
+            0,
+            &[0x41, 0x8b, 0x45, 0],
+        ),
+        (
+            Kind::Load64 { byte_offset: 0 },
+            Family::Load64,
+            "r12",
+            0,
+            &[0x49, 0x8b, 0x04, 0x24],
+        ),
+        (
+            Kind::AddressOffset { byte_offset: 128 },
+            Family::AddressOffset,
+            "r12",
+            128,
+            &[0x49, 0x8d, 0x84, 0x24, 0x80, 0, 0, 0],
+        ),
+        (
+            Kind::Store {
+                byte_offset: 0,
+                byte_size: 1,
+            },
+            Family::Store,
+            "rsi",
+            0,
+            &[0x40, 0x88, 0x06],
+        ),
+        (
+            Kind::Store {
+                byte_offset: 127,
+                byte_size: 2,
+            },
+            Family::Store,
+            "r12",
+            127,
+            &[0x66, 0x41, 0x89, 0x44, 0x24, 0x7f],
+        ),
+        (
+            Kind::Store {
+                byte_offset: 1,
+                byte_size: 4,
+            },
+            Family::Store,
+            "r13",
+            1,
+            &[0x41, 0x89, 0x45, 1],
+        ),
+        (
+            Kind::Store {
+                byte_offset: 128,
+                byte_size: 8,
+            },
+            Family::Store,
+            "rbp",
+            128,
+            &[0x48, 0x89, 0x85, 0x80, 0, 0, 0],
+        ),
+    ] {
+        let key = Key { family, variant: 0 };
+        let operands = views(physical, &[base, "rax"]);
+        let encoded =
+            encode_x86_64_selected_memory_form(physical, kind, key, &operands, displacement)
+                .unwrap();
+        assert_eq!(encoded.bytes(), expected);
+        assert_eq!(
+            validate_x86_64_selected_memory_form(
+                physical,
+                kind,
+                key,
+                &operands,
+                displacement,
+                expected
+            )
+            .unwrap(),
+            encoded
+        );
+        let mut changed = expected.to_vec();
+        *changed.last_mut().unwrap() ^= 1;
+        assert!(
+            validate_x86_64_selected_memory_form(
+                physical,
+                kind,
+                key,
+                &operands,
+                displacement,
+                &changed
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn base_displacement_handles_stack_and_signed_byte_boundaries() {
+    // RSP is reserved for the frame and cannot be passed as an ordinary virtual operand.
+    for (base, disp, expected) in [
+        (4, 0, &[0x04, 0x24][..]),
+        (4, -128, &[0x44, 0x24, 0x80]),
+        (4, -129, &[0x84, 0x24, 0x7f, 0xff, 0xff, 0xff]),
+        (5, 0, &[0x45, 0]),
+        (13, 0, &[0x45, 0]),
+        (12, 127, &[0x44, 0x24, 0x7f]),
+        (12, 128, &[0x84, 0x24, 0x80, 0, 0, 0]),
+    ] {
+        let mut bytes = Vec::new();
+        super::emit::append_base_displacement(&mut bytes, 0, base, disp);
+        assert_eq!(bytes, expected);
+    }
+}
+
+#[test]
 fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
     let p = phys();
     let op = OperationId::new(1).unwrap();
@@ -338,7 +470,7 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
         let planned = catalog
             .declarations
             .iter()
-            .flat_map(|declaration| &declaration.alternatives)
+            .flat_map(|declaration| declaration.alternatives.iter())
             .find(|alternative| alternative.key == key)
             .unwrap();
         assert_eq!(

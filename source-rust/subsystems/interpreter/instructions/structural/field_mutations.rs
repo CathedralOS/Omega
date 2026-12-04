@@ -163,6 +163,7 @@ impl TerminalExecution<'_> {
         }
         self.require_guest_storage_mutation(&cell.parent)?;
         self.invalidate_stored_provenance(&cell.parent);
+        self.materialize_zeroed_overlay(&cell)?;
         self.structural_scalar_fields.insert(cell, source)?;
         Ok(OperationFlow::Advance)
     }
@@ -843,6 +844,14 @@ impl TerminalExecution<'_> {
                 self.prune_subtree(retirement)?;
             }
             storage.publish(self)?;
+            // The frame's own binding for a view local still names the view
+            // it was first bound to, and a read of the whole place asks it
+            // before the stored descriptor. The store just published the
+            // replacement beside the home, so retire the stale binding.
+            if path.is_empty() && field.is_none() {
+                self.byte_sequence_values.remove(&destination);
+                self.element_view_values.remove(&destination);
+            }
         }
         for (frame_index, place, repaired) in memberships {
             if frame_index == self.call_stack.current() {

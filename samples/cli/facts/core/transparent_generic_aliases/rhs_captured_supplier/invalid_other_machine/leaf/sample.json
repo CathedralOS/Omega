@@ -1,0 +1,6 @@
+{
+  "role": "intended-invalid",
+  "rejection_contains": [
+    "expects an array with 5 elements but the supplied array has 4"
+  ]
+}

@@ -1,0 +1,1 @@
+machine sink(i:u32,fp:u32)->u8 requires i<fp{42}machine pass(i:u32,needed:u32,fp:u32,other:u32)->u8 requires i<=needed,needed<=other,other<=needed,other<=fp{sink(i,fp)} machine main()->u8{pass(1,2,4,2)}

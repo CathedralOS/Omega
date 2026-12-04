@@ -7,9 +7,10 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Fixed-width decimal keeps every output field easy to compare as raw bytes.
 machine number(value: i32 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput
 invokes |console|::Console
+terminates?
 {
-    |console|::Console::write_byte(((value / 100) % 10 + 48) as i32);
-    |console|::Console::write_byte(((value / 10) % 10 + 48) as i32);
+    |console|::Console::write_byte(((value / 100) % 10 + 48) as - |numeric_policy|::Saturating);
+    |console|::Console::write_byte(((value / 10) % 10 + 48) as - |numeric_policy|::Saturating);
     |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Saturating);
     |console|::Console::write_byte(10);
 }
@@ -18,15 +19,16 @@ invokes |console|::Console
 // Domain qualification alone does not authorize a narrowing conversion.
 machine route_event(event: u64) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 invokes |console|::Console
+terminates?
 {
     transition event < 4 {
         true -> emit(event),
         false -> corrupt()
     }
-    machine emit(event: u64) {
+    machine emit(event: u64) terminates? {
         number((event as i32 + |numeric_policy|::Saturating) + 1);
     }
-    machine corrupt() {
+    machine corrupt() terminates? {
         |console|::Console::write_line("INTERNAL: route event outside 0..3");
         |process_exit|::ProcessExit::exit_process(70);
     }
@@ -56,20 +58,21 @@ requires span.events.length >= 1
 
 public machine report(certificate: @|model|::Certificate) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 invokes |console|::Console
+terminates?
 {
     |console|::Console::write_line("sample_collection_routing: synthetic integer-minute model");
-    |console|::Console::write_line("explored_words"); number(256);
+    |console|::Console::write_line("explored_words"); number(256 as + |numeric_policy|::Saturating);
     |console|::Console::write_line("feasible_tours"); number(certificate.feasible);
     |console|::Console::write_line("optimal_ties"); number(certificate.ties);
     transition certificate.ties > 0 {
         true -> optimal(certificate),
         false -> infeasible()
     }
-    machine infeasible() {
+    machine infeasible() terminates? {
         |console|::Console::write_line("INFEASIBLE");
         |process_exit|::ProcessExit::exit_process(2);
     }
-    machine optimal(certificate: @|model|::Certificate) {
+    machine optimal(certificate: @|model|::Certificate) terminates? {
         let head: RouteSpan = chosen_span(@certificate.best.route, 0);
         let head_length: u64 = head.events.length;
         let nested: Shelf = Shelf { span: chosen_span(@certificate.best.route, 1) };
@@ -84,23 +87,23 @@ invokes |console|::Console
             false -> corrupt_span()
         }
     }
-    machine corrupt_span() {
+    machine corrupt_span() terminates? {
         |console|::Console::write_line("INTERNAL: route window");
         |process_exit|::ProcessExit::exit_process(70);
     }
-    machine emit_optimal(certificate: @|model|::Certificate) {
+    machine emit_optimal(certificate: @|model|::Certificate) terminates? {
         |console|::Console::write_line("OPTIMAL distance_then_completion lexicographic_route");
         |console|::Console::write_line("distance"); number(certificate.best.distance);
         |console|::Console::write_line("completion"); number(certificate.best.time);
         |console|::Console::write_line("waiting"); number(certificate.best.waiting);
         |console|::Console::write_line("peak_load"); number(certificate.best.peak);
         |console|::Console::write_line("route 000=depot 001=pickup_A 002=pickup_B 003=drop_A 004=drop_B");
-        number(0);
+        number(0 as + |numeric_policy|::Saturating);
         route_event(certificate.best.route[0]);
         route_event(certificate.best.route[1]);
         route_event(certificate.best.route[2]);
         route_event(certificate.best.route[3]);
-        number(0);
+        number(0 as + |numeric_policy|::Saturating);
         |console|::Console::write_line("service_starts");
         number(certificate.best.arrivals[0]);
         number(certificate.best.arrivals[1]);

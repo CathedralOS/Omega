@@ -12,6 +12,8 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.check_literal_partition();
+    self.check_instruction_boundaries();
+    self.check_instruction_appends();
     self.compiler.compile("machine helper() -> u8 { 1 } machine answer() -> u8 { self.helper(); 2 }", "answer");
     self.incomplete();
 
@@ -97,6 +99,16 @@ machine Main::incomplete(@mutable self) {
 // Literal payload bytes can spell arbitrary opcodes. A branch may land only
 // on code, and a literal span must have an unconditional jump around it.
 machine Main::check_literal_partition(@mutable self) {
+    self.compiler.tape.initialize();
+    let redirected: i32 = self.compiler.tape.new_label();
+    assert self.compiler.tape.emit_jump(12, 11) == 1;
+    assert self.compiler.tape.record_fixup(redirected, 0, 1) == 1;
+    self.literal_bytes();
+    assert self.compiler.tape.define_label(redirected) == 1;
+    assert self.compiler.tape.emit_ret() == 1;
+    assert self.compiler.tape.finalize() == 0;
+    assert self.compiler.tape.failure_offset == 9;
+
     self.literal_partition();
     assert self.compiler.tape.finalize() == 1;
 
@@ -114,6 +126,10 @@ machine Main::check_literal_partition(@mutable self) {
 machine Main::literal_partition(@mutable self) {
     self.compiler.tape.initialize();
     assert self.compiler.tape.emit_jump(12, 11) == 1;
+    self.literal_bytes();
+}
+
+machine Main::literal_bytes(@mutable self) {
     self.compiler.tape.literal_span_count = 1;
     self.compiler.tape.literal_starts[0] = 9;
     self.compiler.tape.literal_ends[0] = 11;
@@ -121,4 +137,74 @@ machine Main::literal_partition(@mutable self) {
     self.compiler.tape.write_reserved_byte(255);
     self.compiler.tape.write_reserved_byte(20);
     assert self.compiler.tape.emit_r(0, 0) == 1;
+}
+
+machine Main::check_instruction_boundaries(@mutable self) {
+    self.thirty_bytes();
+    assert self.compiler.tape.emit_r(0, 0) == 1;
+    assert self.compiler.tape.emit_ret() == 1;
+    assert self.compiler.tape.emit_jump(12, 32) == 1;
+    assert self.compiler.tape.finalize() == 1;
+
+    // The previous program had an instruction at 32. This one starts at 31,
+    // so 32 is now the register byte of an immediate.
+    self.thirty_bytes();
+    assert self.compiler.tape.emit_ret() == 1;
+    assert self.compiler.tape.emit_imm(0, 42, 0) == 1;
+    assert self.compiler.tape.emit_jump(12, 31) == 1;
+    assert self.compiler.tape.finalize() == 1;
+
+    self.thirty_bytes();
+    assert self.compiler.tape.emit_ret() == 1;
+    assert self.compiler.tape.emit_imm(0, 42, 0) == 1;
+    assert self.compiler.tape.emit_jump(12, 32) == 1;
+    assert self.compiler.tape.finalize() == 0;
+    assert self.compiler.tape.failure_offset == 41;
+
+    self.compiler.tape.initialize();
+    self.compiler.tape.length = 16777209;
+    self.compiler.tape.bytes[16777209] = 7;
+    self.compiler.tape.write_reserved_word(-1);
+    assert self.compiler.tape.status == 1;
+    assert self.compiler.tape.length == 16777209;
+    assert self.compiler.tape.bytes[16777209] == 7;
+}
+
+machine Main::thirty_bytes(@mutable self) {
+    self.compiler.tape.initialize();
+    assert self.compiler.tape.emit_imm(0, -1, 0) == 1;
+    assert self.compiler.tape.emit_imm(0, 1, 0) == 1;
+    assert self.compiler.tape.emit_imm(0, 2, 0) == 1;
+}
+
+machine Main::check_instruction_appends(@mutable self) {
+    self.compiler.tape.initialize();
+    assert self.compiler.tape.emit_imm(255, -1, -1) == 1;
+    self.compiler.tape.initialize();
+    assert self.compiler.tape.emit_rx(14, 254, 258) == 1;
+    assert self.compiler.tape.length == 10;
+    assert self.compiler.tape.bytes[0] == 14;
+    assert self.compiler.tape.bytes[1] == 254;
+    assert self.compiler.tape.bytes[2] == 2;
+    assert self.compiler.tape.bytes[3] == 1;
+    assert self.compiler.tape.decode_address(2) == 258;
+    assert self.compiler.tape.emit_rr(2, 0, 256) == 0;
+    assert self.compiler.tape.failure_requested == 256;
+    assert self.compiler.tape.emit_ret() == 0;
+    assert self.compiler.tape.length == 10;
+
+    self.compiler.tape.initialize();
+    assert self.compiler.tape.emit_rx(1, 0, 0) == 0;
+    assert self.compiler.tape.status == 2;
+    assert self.compiler.tape.length == 0;
+    assert self.compiler.tape.bytes[0] == 14;
+
+    self.compiler.tape.initialize();
+    self.compiler.tape.length = 16777210;
+    self.compiler.tape.bytes[16777210] = 173;
+    assert self.compiler.tape.emit_rr(3, 1, 2) == 0;
+    assert self.compiler.tape.status == 1;
+    assert self.compiler.tape.failure_requested == 3;
+    assert self.compiler.tape.length == 16777210;
+    assert self.compiler.tape.bytes[16777210] == 173;
 }

@@ -4,66 +4,66 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Lexicographic multiset successor. Each complete candidate is materialized;
 // admission comes from count-based verification of the actual treatment cells.
-public machine solve(request: @|model|::Request, allocation: @mutable |model|::Allocation) -> bool {
-    allocation.sequences = [0, 0, 0, 0, 0, 0];
+public machine solve(request: @|model|::Request, allocation: @mutable |model|::Allocation) -> bool terminates? {
+    allocation.sequences = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
     transition { _ -> candidate(request, allocation) }
-    machine candidate(request: @|model|::Request, allocation: @mutable |model|::Allocation) -> bool {
-        transition { _ -> scan_subject(request, allocation, 0) }
+    machine candidate(request: @|model|::Request, allocation: @mutable |model|::Allocation) -> bool terminates? {
+        transition { _ -> scan_subject(request, allocation, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine scan_subject(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine scan_subject(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition subject >= 0 && subject < 6 && subject < request.subjects {
-            true -> scan_period(request, allocation, subject, 0),
+            true -> scan_period(request, allocation, subject, 0 as + |numeric_policy|::Wrapping),
             false -> check(request, allocation)
         }
     }
-    machine scan_period(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine scan_period(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition period >= 0 && period < request.treatments && period < 3 && subject >= 0 && subject < 6 {
             true -> materialize(request, allocation, subject, period, subject * 3 + period),
             false -> scan_subject(request, allocation, subject + 1)
         }
     }
-    machine materialize(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine materialize(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index >= 0 && index < 18 && subject >= 0 && subject < 6 {
             true -> store(request, allocation, subject, period, index),
             false -> false
         }
     }
-    machine store(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping) -> bool {
-        allocation.cells[index] = |model|::treatment(request.treatments, allocation.sequences[subject], period);
+    machine store(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        allocation.cells[index as - |numeric_policy|::Wrapping] = |model|::treatment(request.treatments, allocation.sequences[subject as - |numeric_policy|::Wrapping], period);
         transition { _ -> scan_period(request, allocation, subject, period + 1) }
     }
-    machine check(request: @|model|::Request, allocation: @mutable |model|::Allocation) -> bool {
+    machine check(request: @|model|::Request, allocation: @mutable |model|::Allocation) -> bool terminates? {
         let valid: bool = |certificate|::certify(request, allocation);
         transition valid {
             true -> true,
             false -> successor(request, allocation, request.subjects - 1)
         }
     }
-    machine successor(request: @|model|::Request, allocation: @mutable |model|::Allocation, cursor: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine successor(request: @|model|::Request, allocation: @mutable |model|::Allocation, cursor: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition cursor >= 0 && cursor < 6 {
             true -> inspect(request, allocation, cursor),
             false -> false
         }
     }
-    machine inspect(request: @|model|::Request, allocation: @mutable |model|::Allocation, cursor: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine inspect(request: @|model|::Request, allocation: @mutable |model|::Allocation, cursor: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         let maximum: i32 in |numeric_policy|::Wrapping = sequence_maximum(request.treatments);
-        let next: i32 in |numeric_policy|::Wrapping = allocation.sequences[cursor] + 1;
-        transition allocation.sequences[cursor] < maximum {
+        let next: i32 in |numeric_policy|::Wrapping = allocation.sequences[cursor as - |numeric_policy|::Wrapping] + 1;
+        transition allocation.sequences[cursor as - |numeric_policy|::Wrapping] < maximum {
             true -> fill(request, allocation, cursor, next),
             false -> successor(request, allocation, cursor - 1)
         }
     }
-    machine fill(request: @|model|::Request, allocation: @mutable |model|::Allocation, cursor: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine fill(request: @|model|::Request, allocation: @mutable |model|::Allocation, cursor: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition cursor >= 0 && cursor < 6 && cursor < request.subjects {
             true -> write(request, allocation, cursor, value),
             false -> candidate(request, allocation)
         }
     }
-    machine write(request: @|model|::Request, allocation: @mutable |model|::Allocation, cursor: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool {
-        allocation.sequences[cursor] = value;
+    machine write(request: @|model|::Request, allocation: @mutable |model|::Allocation, cursor: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        allocation.sequences[cursor as - |numeric_policy|::Wrapping] = value;
         transition { _ -> fill(request, allocation, cursor + 1, value) }
     }
 }
-machine sequence_maximum(treatments: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
-    transition treatments == 2 { true -> 1, false -> 5 }
+machine sequence_maximum(treatments: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+    transition treatments == 2 { true -> 1 as + |numeric_policy|::Wrapping, false -> 5 as + |numeric_policy|::Wrapping }
 }

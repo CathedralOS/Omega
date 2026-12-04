@@ -1,0 +1,6 @@
+machine read(view:@[u13], index:u64)->u13
+            requires index < view.length {view[index]}
+        machine main()->u8 {
+            let mutable values:[u13;3]; values[1]=4097u13;
+            match read(@values[1..3],0)==4097u13 {true->42,_->7}
+        }

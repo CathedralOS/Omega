@@ -1,8 +1,7 @@
-//! Path-based program launch grants, launch tables, and forwarded files.
+//! Program launch permissions, launch tables, and forwarded files for Builds.
 //!
-//! Each grant binds a canonical Build-visible logical path (such as
-//! `"/tools/packer"`) to an executable image captured at grant creation, along
-//! with its readable/writable logical filesystem paths and finite timeout.
+//! Each grant maps a Build logical path (such as `"/tools/packer"`) to a
+//! captured executable, its readable/writable paths, and a timeout.
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
@@ -17,12 +16,12 @@ pub const MAX_PROGRAM_TIMEOUT_MS: u64 = 300_000;
 pub fn validate_logical_program_path(path: &str) -> Result<(), String> {
     let Some(tail) = path.strip_prefix('/') else {
         return Err(format!(
-            "invalid logical program path `{path}`: must be a canonical absolute path such as `/tools/packer`"
+            "invalid logical program path `{path}`: must be a normalized absolute path such as `/tools/packer`"
         ));
     };
     if tail.is_empty() || !valid_logical_segments(tail) {
         return Err(format!(
-            "invalid logical program path `{path}`: must be a canonical absolute path such as `/tools/packer`"
+            "invalid logical program path `{path}`: must be a normalized absolute path such as `/tools/packer`"
         ));
     }
     Ok(())
@@ -32,19 +31,18 @@ pub fn validate_logical_program_path(path: &str) -> Result<(), String> {
 pub fn validate_logical_directory_path(path: &str) -> Result<(), String> {
     let Some(tail) = path.strip_prefix('/') else {
         return Err(format!(
-            "invalid logical directory path `{path}`: must be a canonical absolute path"
+            "invalid logical directory path `{path}`: must be a normalized absolute path"
         ));
     };
     if !tail.is_empty() && !valid_logical_segments(tail) {
         return Err(format!(
-            "invalid logical directory path `{path}`: must be a canonical absolute path"
+            "invalid logical directory path `{path}`: must be a normalized absolute path"
         ));
     }
     Ok(())
 }
 
-/// Apply child directory remaps `(from, to)` to a canonical logical program path
-/// using longest-prefix matching.
+/// Remaps a logical program path using the longest matching `(from, to)` prefix.
 pub fn remap_logical_program_path(
     path: &str,
     remaps: &[(String, String)],
@@ -93,25 +91,27 @@ fn valid_logical_segments(tail: &str) -> bool {
         })
 }
 
-/// Root or child activation program-launch configuration.
+/// Program-launch settings for a root or child Build.
 #[derive(Clone, Debug, Default)]
 pub struct BuildProgramInvocation {
     pub allow: bool,
     pub worker: Option<PathBuf>,
-    /// Unpinned CLI bindings; pinned into `table` before Build execution.
+    /// Unpinned CLI bindings, resolved into `table` before the Build runs.
     pub bindings: Vec<BuildProgramBinding>,
-    /// Pinned launch table supplied directly by an embedding host or delegated by a parent Build.
+    /// Pinned launch table from an embedding host or parent Build.
     pub table: ProgramLaunchTable,
 }
 
 impl BuildProgramInvocation {
-    /// Resolve and pin every unpinned CLI binding into `self.table` at grant creation.
+    /// Captures and pins every pending CLI binding into `self.table`.
     pub fn pin_bindings(&mut self) -> Result<(), String> {
         if self.bindings.is_empty() {
             return Ok(());
         }
         if !self.allow {
-            return Err("program bindings require the root --allow ProgramLaunch ceiling".into());
+            return Err(
+                "program bindings require the root `--allow ProgramLaunch` permission".into(),
+            );
         }
         for binding in std::mem::take(&mut self.bindings) {
             let grant = ProgramGrant::capture_binding(&binding)?;
@@ -121,7 +121,7 @@ impl BuildProgramInvocation {
     }
 }
 
-/// One pinned executable grant mapped to a canonical logical path.
+/// Pinned executable permission mapped to a logical path.
 #[derive(Clone, Debug)]
 pub struct ProgramGrant {
     pub image: build_program_launch::ReviewedProgram,
@@ -130,7 +130,7 @@ pub struct ProgramGrant {
 }
 
 impl ProgramGrant {
-    /// Capture and pin the executable image immediately at grant creation.
+    /// Captures and pins the executable image on disk.
     pub fn bind(
         logical_path: String,
         executable: &Path,
@@ -171,8 +171,8 @@ impl ProgramGrant {
         &self.meaning.logical_path
     }
 
-    /// Produce an attenuated child grant keeping the exact same pinned executable
-    /// identity and limits under the child's (possibly remapped) logical path.
+    /// Clones this grant for a child Build under `child_logical_path`, keeping
+    /// the pinned image and limits.
     pub fn remapped(
         &self,
         child_logical_path: String,
@@ -198,7 +198,7 @@ impl ProgramGrant {
     }
 }
 
-/// Canonical logical-path launch table for one Build activation.
+/// Map of logical paths to pinned program grants for one Build.
 #[derive(Clone, Debug, Default)]
 pub struct ProgramLaunchTable {
     grants: BTreeMap<String, ProgramGrant>,
@@ -238,7 +238,7 @@ impl ProgramLaunchTable {
         Ok(())
     }
 
-    /// Capture an executable image now and insert it into the launch table.
+    /// Captures an executable image and inserts its grant into the table.
     pub fn bind(
         &mut self,
         logical_path: String,
@@ -261,8 +261,7 @@ impl ProgramLaunchTable {
             })
     }
 
-    /// Return the first logical path required by `required` that is missing or
-    /// incompatible in `self`.
+    /// Returns the first path in `required` missing or mismatched in `self`.
     pub fn missing_from<'a>(&self, required: &'a Self) -> Option<&'a str> {
         required.grants.iter().find_map(|(path, needed)| {
             let ok = self
@@ -274,8 +273,8 @@ impl ProgramLaunchTable {
     }
 }
 
-/// The activation's private staging service. A forwarded grant exposes only
-/// the paths retained in ProgramOutputBacking.
+/// Staging sink for program outputs; forwarded grants expose only paths in
+/// `ProgramOutputBacking`.
 pub trait ProgramOutputSink: Send + Sync {
     fn require_live(&self) -> Result<(), String>;
     fn write(&self, paths: &[Vec<u8>], files: Vec<Option<Vec<u8>>>) -> Result<(), String>;
@@ -328,7 +327,7 @@ impl ForwardedProgramFiles {
     }
 }
 
-/// Unpinned CLI specification for one `--program <logical-path> <executable>` grant.
+/// Unpinned CLI input for one `--program <logical-path> <executable>` grant.
 #[derive(Clone, Debug)]
 pub struct BuildProgramBinding {
     pub logical_path: String,
@@ -352,7 +351,7 @@ impl BuildProgramBinding {
 
     pub fn add_path(&mut self, value: Vec<u8>, write: bool) -> Result<(), String> {
         if !filesystem_authority::canonical_filesystem_metadata_path_is_canonical(&value, false) {
-            return Err("program resource requires a canonical relative logical file path".into());
+            return Err("program resource path must be a normalized relative path".into());
         }
         let paths = if write {
             &mut self.write

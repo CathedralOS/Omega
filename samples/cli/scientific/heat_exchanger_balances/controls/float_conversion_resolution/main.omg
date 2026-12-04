@@ -1,3 +1,6 @@
 // Reduced package-scoped module reproduction. This should check.
 use conversion/conversion.omg;
-machine main() { _ = |conversion|::convert(2.0); }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine main() {
+    let value: i32 in |numeric_policy|::Saturating = |conversion|::convert(2.0);
+}

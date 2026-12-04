@@ -64,7 +64,7 @@ fn fixture(
         },
         call: MachineCallEffect::NoneV1,
         cleanup: MachineCleanupEffect::NoneV1,
-        alternatives: vec![MachineAlternative {
+        alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: semantic.into(),
                 variant: 0,
@@ -73,7 +73,7 @@ fn fixture(
             size: MachineSizeKnowledge::ExactBytes(32),
             latency: MachineLatencyKnowledge::StableBaselineUnavailable,
             encoded,
-        }],
+        })]),
     };
     (constraint, declaration)
 }
@@ -85,7 +85,6 @@ fn float_result_policy_catalog_rejects_changed_dependencies_and_trap_surfaces() 
         validate_declaration(target::Architecture::X86_64, &constraint, &source).unwrap();
         for mutation in 0..10 {
             let mut changed = source.clone();
-            let alternative = &mut changed.alternatives[0];
             match mutation {
                 0 => {
                     changed.barrier = if form.can_trap() {
@@ -101,40 +100,48 @@ fn float_result_policy_catalog_rejects_changed_dependencies_and_trap_surfaces() 
                         MachineTrapBehavior::TrappingIntegerV1
                     }
                 }
-                2 => {
-                    alternative.encoded.trap = if form.can_trap() {
+                2 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.trap = if form.can_trap() {
                         MachineEncodedTrapBehavior::NeverV1
                     } else {
                         MachineEncodedTrapBehavior::TrappingIntegerV1
-                    }
-                }
-                3 => {
-                    alternative.encoded.control = if form.can_trap() {
+                    };
+                }),
+                3 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.control = if form.can_trap() {
                         MachineEncodedControlEffect::FallThroughV1
                     } else {
                         MachineEncodedControlEffect::FallThroughOrTrapV1
-                    }
-                }
-                4 => alternative.encoded.external_operand_reads.clear(),
-                5 => alternative.encoded.external_operand_writes.clear(),
-                6 => alternative.encoded.implicit_unit_clobbers.clear(),
-                7 => {
-                    alternative.key.family = MachineSemanticKind::FloatResultPolicy(
+                    };
+                }),
+                4 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.external_operand_reads.clear();
+                }),
+                5 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.external_operand_writes.clear();
+                }),
+                6 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.implicit_unit_clobbers.clear();
+                }),
+                7 => changed.edit_alternatives(|alts| {
+                    alts[0].key.family = MachineSemanticKind::FloatResultPolicy(
                         FloatResultPolicyForm::ALL
                             [(form.ordinal() as usize + 1) % FloatResultPolicyForm::COUNT],
                     )
-                    .into()
-                }
-                8 => alternative
-                    .encoded
-                    .external_operand_reads
-                    .push(form.operand_count() as u16),
-                _ => {
-                    alternative.encoded.external_operand_reads.reverse();
+                    .into();
+                }),
+                8 => changed.edit_alternatives(|alts| {
+                    alts[0]
+                        .encoded
+                        .external_operand_reads
+                        .push(form.operand_count() as u16);
+                }),
+                _ => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.external_operand_reads.reverse();
                     if form.can_trap() {
-                        alternative.encoded.external_operand_reads[0] = 1;
+                        alts[0].encoded.external_operand_reads[0] = 1;
                     }
-                }
+                }),
             }
             assert!(
                 validate_declaration(target::Architecture::X86_64, &constraint, &changed).is_err(),
@@ -146,10 +153,9 @@ fn float_result_policy_catalog_rejects_changed_dependencies_and_trap_surfaces() 
         wrong_constraint
             .operands
             .insert(0, wrong_constraint.operands[0]);
-        wrong_declaration.alternatives[0]
-            .encoded
-            .external_operand_reads
-            .insert(0, 0);
+        wrong_declaration.edit_alternatives(|alts| {
+            alts[0].encoded.external_operand_reads.insert(0, 0);
+        });
         assert!(
             validate_declaration(
                 target::Architecture::X86_64,

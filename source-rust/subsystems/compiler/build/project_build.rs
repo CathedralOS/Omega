@@ -1,4 +1,4 @@
-//! Run the admitted Build entry and retain its original activation through source settlement.
+//! Runs the accepted Build entry and keeps its original activation until sources resolve.
 
 mod planning;
 pub use planning::native_entry::NativeEntryLimits;
@@ -34,8 +34,8 @@ use diagnostics::{BuildDiagnosticContext, Diagnostic};
 use package_compilation::PackageCompilationInputs;
 use package_compilation::source_imports::ProductQueryDependency;
 
-/// The coordinator resolves each request against the services granted to this stage.
-/// The activation checks the answer against its own pending call before execution resumes.
+/// Resolves Build requests against the services granted to this stage. The activation
+/// checks each answer against its pending call before resuming.
 pub trait PlanningServices {
     fn query_dependencies(
         &mut self,
@@ -65,7 +65,7 @@ pub trait PlanningServices {
         .into())
     }
 
-    /// Resolve the exact registration chosen for a full check after the Build returns.
+    /// Resolves the registration chosen for a full check after the Build returns.
     fn validation_subject(
         &mut self,
         _issued: &[build_execution::host::requests::IssuedBuildRequest],
@@ -76,7 +76,7 @@ pub trait PlanningServices {
         ))
     }
 
-    /// Return the named root acquired from this activation when a later stage needs it.
+    /// Returns the named root acquired from this activation when a later stage needs it.
     fn declared_source(
         &mut self,
         _activation: &TerminalBuildActivation,
@@ -84,7 +84,7 @@ pub trait PlanningServices {
         Ok(None)
     }
 
-    /// Return the original settled Product that supplied this Build provider declaration.
+    /// Returns the resolved Product that supplied this Build provider declaration.
     fn provider_product(
         &mut self,
         _handoff: &package_compilation::PackageBuildHandoff,
@@ -97,15 +97,15 @@ pub trait PlanningServices {
 
 impl PlanningServices for () {}
 
-/// A dependency usually contributes the declarations its caller reaches. A registration
-/// can instead make the entire package a subject, including its own Build helpers.
+/// Controls whether a dependency contributes only declarations its caller reaches or
+/// checks the whole package, including its Build helpers.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DependencyCheck {
     DemandedClosure,
     FullPackage,
 }
 
-/// A named dependency's original Build has settled against this exact source graph.
+/// A named dependency whose Build has finished against this source graph.
 pub struct SettledDependency {
     evaluated: EvaluatedBuild,
     source: source::PlanningSource,
@@ -129,9 +129,8 @@ impl SettledDependency {
             .settle()
     }
 
-    /// Open the Product while this Build is checked again on the Product's
-    /// sources on an idle worker. Its handoff can be formed at once; the
-    /// Product itself is released only after that check passes.
+    /// Opens the Product while an idle worker rechecks this Build on the Product's
+    /// sources. Callers can build its handoff at once; the Product opens after the check passes.
     pub fn open_pending(
         &self,
         inputs: PackageCompilationInputs,
@@ -147,8 +146,8 @@ impl SettledDependency {
         self.source.clone().open_pending(evaluated, Some(&inputs))
     }
 
-    /// Open only the entry, operand, and imported files needed to form a
-    /// dependency Build handoff without seeding unimported package files.
+    /// Opens only the entry, operand, and imported files needed for a dependency Build
+    /// handoff, without loading unimported package files.
     pub fn open_pending_for_handoff(
         &self,
         inputs: PackageCompilationInputs,
@@ -169,7 +168,7 @@ impl SettledDependency {
     }
 }
 
-/// A normal return from the same invocation that admitted and checked this Build entry.
+/// Normal return from the invocation that accepted and checked this Build entry.
 pub struct ReturnedPlanningStage {
     evaluation: PreparedBuildEvaluation,
     source: source::PlanningSource,
@@ -177,8 +176,8 @@ pub struct ReturnedPlanningStage {
     preparations: BuildPreparations,
 }
 
-/// The stages of one package that returned another Build entry. Their chosen files
-/// and observations stay with the eventual Product, separate from its own settings.
+/// Earlier stages of one package that returned another Build entry. Their chosen files
+/// and recorded observations stay on the final Product, separate from its own settings.
 #[derive(Default)]
 struct BuildPreparations {
     file_imports: source_compiler::FileImportAdvisories,
@@ -197,7 +196,7 @@ struct BuildPreparations {
     )>,
 }
 
-/// Only the Build that returned this entry can issue its source view and incoming bindings.
+/// Next Build entry returned by a stage; only that Build may supply its source and bindings.
 pub struct PreparedSuccessor {
     directories: package_compilation::build_execution::BuildDirectoryMappings,
     issuer: package_compilation::CapturedLocalSource,
@@ -213,7 +212,7 @@ pub struct PreparedSuccessor {
 pub use source_compiler::{DeclarationUsageAdvisories, FileImportAdvisories};
 
 impl PreparedSuccessor {
-    /// Only the acquisition that issued this preparation may adopt its successor's source.
+    /// Returns the successor source capture only for the acquisition that issued it.
     pub fn capture_for(
         &self,
         issuer: &package_compilation::CapturedLocalSource,
@@ -330,7 +329,7 @@ impl ReturnedPlanningStage {
         self.evaluation.source_completion_accounting()
     }
 
-    /// The exact executable grants consumed by this Build, including preparations.
+    /// Returns all executable grants consumed by this Build and its earlier stages.
     pub fn used_programs(&self) -> package_compilation::ProgramLaunchTable {
         let mut combined = self.preparations.used_programs.clone();
         for grant in self.evaluation.used_programs().values() {
@@ -362,7 +361,7 @@ impl ReturnedPlanningStage {
         self.evaluation.settle_workspace_declaration(self.returned)
     }
 
-    /// Settle this activation and open only the Product held by its original capture.
+    /// Completes this activation and opens the Product held by its original capture.
     pub fn open_product(
         self,
         inputs: Option<&PackageCompilationInputs>,
@@ -371,9 +370,8 @@ impl ReturnedPlanningStage {
         source.open_product(evaluated, inputs)
     }
 
-    /// [`Self::open_product`], except that the returned Build is checked again
-    /// on the Product's sources on an idle worker; the Product is released by
-    /// [`PendingProduct::settle`] or [`PendingProduct::release_for_check`].
+    /// Like [`Self::open_product`], but rechecks the returned Build on an idle worker.
+    /// Call [`PendingProduct::settle`] or [`PendingProduct::release_for_check`] to open it.
     pub fn open_pending(
         self,
         inputs: Option<&PackageCompilationInputs>,
@@ -417,7 +415,7 @@ impl ReturnedPlanningStage {
         ))
     }
 
-    /// Retain this dependency's deferred Product after the one Build invocation returns.
+    /// Saves this dependency's deferred Product after its Build invocation returns.
     pub fn settle_dependency(
         mut self,
         inputs: PackageCompilationInputs,
@@ -435,7 +433,7 @@ impl ReturnedPlanningStage {
         })
     }
 
-    /// Join the exact acquired sources to the dependency requests that this Build issued.
+    /// Matches the acquired sources to the dependency requests this Build issued.
     pub fn source_result(&mut self) -> Result<BuildSourceResult<'_>, CompileFailure> {
         self.evaluation.source_result(&mut self.returned)
     }

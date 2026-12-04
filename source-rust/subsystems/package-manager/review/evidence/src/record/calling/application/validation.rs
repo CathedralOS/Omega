@@ -297,7 +297,9 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
             .count()
             != binder.static_machine_ordinal as usize
         {
-            return Err("calling callback binder changed its static telescope coordinate");
+            return Err(
+                "internal compiler error: callback binder changed its static parameter position",
+            );
         }
     }
     for (index, demand) in callbacks.demands.iter().enumerate() {

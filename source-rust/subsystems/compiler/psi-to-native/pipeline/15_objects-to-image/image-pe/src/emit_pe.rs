@@ -246,10 +246,10 @@ pub(crate) fn emit_pe(
         (0, 0)
     };
 
-    let mut bytes = Vec::new();
-    write_dos_header(&mut bytes);
+    let mut header = Vec::with_capacity(sections.text_raw);
+    write_dos_header(&mut header);
     write_pe_headers(
-        &mut bytes,
+        &mut header,
         PeHeaderInput {
             isa,
             section_count: sections.section_count,
@@ -280,7 +280,7 @@ pub(crate) fn emit_pe(
         },
     );
     write_section_header(
-        &mut bytes,
+        &mut header,
         ".text",
         sections.text_virtual_size,
         TEXT_RVA,
@@ -290,7 +290,7 @@ pub(crate) fn emit_pe(
     );
     if sections.has_rdata {
         write_section_header(
-            &mut bytes,
+            &mut header,
             ".rdata",
             sections.rdata_virtual_size,
             sections.rdata_rva,
@@ -301,7 +301,7 @@ pub(crate) fn emit_pe(
     }
     if sections.has_data {
         write_section_header(
-            &mut bytes,
+            &mut header,
             ".data",
             image.memory.data.len(),
             sections.data_rva,
@@ -312,7 +312,7 @@ pub(crate) fn emit_pe(
     }
     if sections.has_reloc {
         write_section_header(
-            &mut bytes,
+            &mut header,
             ".reloc",
             sections.reloc.bytes.len(),
             sections.reloc_rva,
@@ -323,7 +323,7 @@ pub(crate) fn emit_pe(
     }
     if sections.has_bss {
         write_section_header(
-            &mut bytes,
+            &mut header,
             ".bss",
             image.memory.bss_size,
             sections.bss_rva,
@@ -333,8 +333,13 @@ pub(crate) fn emit_pe(
         );
     }
 
-    bytes.resize(sections.text_raw, 0);
-    bytes.extend(&image.memory.text);
+    header.resize(sections.text_raw, 0);
+    let text = sections.text_raw..sections.text_raw + image.memory.text.len();
+    let data = sections.data_raw..sections.data_raw + image.memory.data.len();
+    let file_size = sections.reloc_raw + sections.reloc_raw_size;
+    let mut bytes = image.memory.text;
+    bytes.reserve_exact(file_size - bytes.len());
+    bytes.splice(..0, header);
     bytes.resize(sections.text_raw + sections.text_raw_size, 0);
     if sections.has_rdata {
         bytes.resize(sections.rdata_raw, 0);
@@ -352,13 +357,13 @@ pub(crate) fn emit_pe(
         bytes.resize(sections.reloc_raw + sections.reloc_raw_size, 0);
     }
 
-    // The writer owns the image, so the output takes its final section bytes.
-    let text_bytes = image.memory.text.len();
-    let data_bytes = image.memory.data.len();
+    let bytes = image::ImageBytes::from(bytes);
+    let text_bytes = text.len();
+    let data_bytes = data.len();
     Ok(ExecutableImageOutput {
         final_image_layout: layout,
-        final_text_bytes: std::mem::take(&mut image.memory.text),
-        final_data_bytes: std::mem::take(&mut image.memory.data),
+        final_text_bytes: bytes.slice(text),
+        final_data_bytes: bytes.slice(data),
         final_import_data_bytes: import_table.bytes,
         bytes,
         file_name: "omega-program.exe".to_owned(),

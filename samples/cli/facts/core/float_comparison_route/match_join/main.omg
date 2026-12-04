@@ -10,7 +10,7 @@ machine main() crashes? Trap {
         true -> bad(),
         _ -> second()
     }
-    machine second() {
+    machine second() crashes? Trap {
         transition equal_operands(212.0, 2.0, false) {
             true -> bad(),
             _ -> done()

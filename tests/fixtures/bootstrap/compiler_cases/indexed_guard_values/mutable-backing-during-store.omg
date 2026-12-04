@@ -1,0 +1,2 @@
+machine change(bytes:@mutable [u8;2])->u8 { bytes[0]=7;42 }
+        machine main()->u8 { let mutable bytes:[u8;2];bytes[0]=change(@mutable bytes);bytes[0] }

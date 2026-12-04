@@ -8,42 +8,42 @@ use {system}/console.omg;
 // Expected exit: 64.
 // Expected output contains: INVALID fractions_or_K
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? crashes? Trap {
     let mutable raw: |input|::Raw;
     let mutable feed: |input|::Feed;
     let mutable solution: |flash|::Solution;
     let parsed: bool = blocks? |input|::parse(@mutable raw);
     transition parsed {
-        true -> validate(@raw, @mutable feed, @mutable solution),
+        true -> blocks? validate(@raw, @mutable feed, @mutable solution),
         false -> invalid()
     }
-    machine validate(raw: @|input|::Raw, feed: @mutable |input|::Feed, solution: @mutable |flash|::Solution) {
-        transition |input|::validate(raw, feed) {
+    machine validate(raw: @|input|::Raw, feed: @mutable |input|::Feed, solution: @mutable |flash|::Solution) terminates? blocks? crashes? Trap {
+        transition blocks? |input|::validate(raw, feed) {
             true -> solve(feed, solution),
             false -> invalid()
         }
     }
-    machine solve(feed: @|input|::Feed, solution: @mutable |flash|::Solution) {
+    machine solve(feed: @|input|::Feed, solution: @mutable |flash|::Solution) terminates? crashes? Trap {
         |flash|::solve(feed, solution);
         transition solution.status == 3 {
             true -> ambiguous(feed, solution),
             false -> verify(feed, solution)
         }
     }
-    machine ambiguous(feed: @|input|::Feed, solution: @|flash|::Solution) { |report|::emit(feed, solution); |process_exit|::ProcessExit::exit_process(3); }
-    machine verify(feed: @|input|::Feed, solution: @|flash|::Solution) {
+    machine ambiguous(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? crashes? Trap { |report|::emit(feed, solution); |process_exit|::ProcessExit::exit_process(3); }
+    machine verify(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? crashes? Trap {
         transition |flash|::verify(feed, solution) {
             true -> done(feed, solution),
             false -> failed()
         }
     }
-    machine done(feed: @|input|::Feed, solution: @|flash|::Solution) { |report|::emit(feed, solution); |process_exit|::ProcessExit::exit_process(0); }
+    machine done(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? crashes? Trap { |report|::emit(feed, solution); |process_exit|::ProcessExit::exit_process(0); }
     machine failed() { |console|::Console::write_line("FAIL numerical_closure_or_composition"); |process_exit|::ProcessExit::exit_process(65); }
     machine invalid() { |console|::Console::write_line("INVALID fractions_or_K"); |process_exit|::ProcessExit::exit_process(64); }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

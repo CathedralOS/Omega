@@ -1,4 +1,4 @@
-//! Check named constants against their actual source invocations and canonical values.
+//! Validate evaluated named constants against their source calls and canonical values.
 mod arguments;
 mod initializers;
 mod providers;
@@ -21,8 +21,8 @@ pub(super) fn key(symbol: SymbolHandle) -> (u32, u64) {
     (symbol.arena_index(), u64::from(symbol.generation()))
 }
 
-// Sorted source-family rows preserve the full arena handle, including its
-// generation. Scratch below is sized to those rows, never a global symbol ID.
+// Sorted symbol lists keep full arena handles (including generation), so local
+// arrays index into those lists rather than by global symbol ID.
 fn family_position(family: &[SymbolHandle], symbol: SymbolHandle) -> Option<usize> {
     family
         .binary_search_by_key(&key(symbol), |symbol| key(*symbol))
@@ -48,9 +48,9 @@ fn insert_expression(family: &mut Vec<ExpressionHandle>, expression: ExpressionH
     }
 }
 
-/// The declarations each evaluated constant's computation reached, sorted by
-/// constant. The demand order computed each row once, before any value ran,
-/// and made the constant wait for every value those declarations hold.
+/// Declarations reached while evaluating each constant, sorted by constant.
+/// Demand ordering builds this map before evaluation and ensures each constant
+/// waits for every declaration it depends on.
 #[derive(Debug, Default)]
 pub struct ConstantReaches {
     rows: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
@@ -75,15 +75,13 @@ impl ConstantReaches {
     }
 }
 
-/// Requires every declaration in `reached` to read the same in `program` as
-/// in `source`, the program the constant was evaluated in: each type written
-/// in it, the selected storage layouts its computation used, its access plan
-/// as a domain, and its value as a constant.
+/// Verifies that every declaration in `reached` matches between `source` (at
+/// evaluation time) and `program`: written types, selected storage layouts,
+/// domain access plans, and constant values.
 ///
-/// The demand order evaluated the constant only after every value those
-/// declarations hold. If it missed one, a later round changed what the
-/// constant read and this refuses. Declarations outside `reached` may differ:
-/// later rounds settle their own values.
+/// Demand ordering evaluates a constant only after its dependencies finish. If
+/// a later round mutates something the constant read, this check rejects it.
+/// Declarations outside `reached` may change in later rounds.
 fn reached_declarations_unchanged(
     source: &TypedTrees,
     program: &TypedTrees,
@@ -107,9 +105,8 @@ fn reached_declarations_unchanged(
         }
     }
 
-    // A semantic data declaration can have several independently selected
-    // storage applications. Publication retains all those plans with the data.
-    // The constant observes only the applications used by its computation.
+    // A data declaration can have multiple storage layouts; check only the
+    // layouts this constant's computation actually used.
     if !source.plan_laid_layouts.is_empty() || !program.plan_laid_layouts.is_empty() {
         let inputs =
             crate::source_state::references::selected_storage_type_references(program, &selection);
@@ -153,15 +150,15 @@ fn reached_declarations_unchanged(
             && source.const_declaration_by_symbol(constant.symbol) != Some(constant)
         {
             return Err(
-                "constant receipt read a constant that changed after the constant was evaluated",
+                "internal compiler error: constant record read another constant that changed after evaluation",
             );
         }
     }
     Ok(())
 }
 
-/// Check each computed constant against the invocation that evaluated it.
-/// The requester, source program and returned value must agree.
+/// Verify each evaluated constant against its evaluation record: requester,
+/// source program, and returned value must match.
 pub fn validate_constant_evaluations(
     program: &TypedTrees,
     accounting: &SourceCompletionAccounting,
@@ -179,12 +176,11 @@ pub fn validate_constant_evaluations(
             return Err("constant source has a stale declaration".into());
         }
     }
-    // A target-independent constant has one receipt. One computed through an
-    // authored layout has one receipt per deployment that reads it.
+    // Target-independent constants have one record; layout-dependent constants
+    // have one record per target that reads them.
     let mut receipts = vec![Vec::new(); wanted.len()];
-    // A layout policy run for a constant's own storage type also names the
-    // constant as its requester, but runs a policy plan rather than a machine
-    // generated from a constant, so it supplies no constant value.
+    // Skip layout-policy runs that list the constant as requester; they run a
+    // policy plan rather than the constant's initializer machine.
     let initializer = |machine: SymbolHandle| {
         program.symbols.symbols().nodes().is_valid(machine)
             && family_position(&wanted, program.symbols.get(machine).generated_from).is_some()
@@ -195,7 +191,7 @@ pub fn validate_constant_evaluations(
         };
         if let Some(source) = accounting.constant_input(receipt)? {
             if program.identity.get() != source.identity.get() {
-                return Err("constant receipt belongs to another source owner".into());
+                return Err("internal compiler error: constant evaluation record belongs to a different source owner".into());
             }
             if family_position(&wanted, receipt.requester()).is_none() {
                 return Err("constant receipt lost its requesting declaration".into());
@@ -241,8 +237,8 @@ pub fn validate_constant_evaluations(
     {
         return Ok(());
     }
-    // A constant invocation may add expressions to materialize its result.
-    // All expressions from before the first invocation must stay intact.
+    // Constant evaluation may append expressions to materialize results, but
+    // earlier expressions must stay unchanged.
     let mut original_source = None;
     for record in accounting.receipts() {
         if let PureEvaluationRecord::Invocation(receipt) = record
@@ -258,7 +254,9 @@ pub fn validate_constant_evaluations(
             .expression_table
             .retains_input_storage(&source.expression_table)
     {
-        return Err("constant receipt has changed expression input storage".into());
+        return Err(
+            "internal compiler error: constant record has changed expression input storage".into(),
+        );
     }
     for constant in program.const_declarations() {
         let index =
@@ -276,8 +274,8 @@ pub fn validate_constant_evaluations(
             return Err("constant result has a stale initializer entry".into());
         }
         let entry = program.tables.machines.get(constant.evaluation_entry);
-        // An unclaimed request remains pending. It has no value to justify,
-        // and must not force evaluation merely because the source retained it.
+        // Skip unevaluated constants; retaining the initializer must not force
+        // evaluation when nothing reads it.
         if constant.evaluated_value.is_none() {
             if !receipts[index].is_empty() {
                 return Err("constant invocation receipt lost its materialized result".into());
@@ -285,7 +283,9 @@ pub fn validate_constant_evaluations(
             continue;
         }
         if receipts[index].is_empty() {
-            return Err("constant result has no accepted invocation receipt".into());
+            return Err(
+                "internal compiler error: constant result has no accepted invocation record".into(),
+            );
         }
         for receipt in &receipts[index] {
             if receipt.machine() != entry.symbol {
@@ -296,19 +296,18 @@ pub fn validate_constant_evaluations(
                 .ok_or("constant receipt lost its original requesting declaration")?
                 .as_ref();
             if program.identity.get() != source.identity.get() {
-                return Err("constant receipt belongs to another source owner".into());
+                return Err("internal compiler error: constant evaluation record belongs to a different source owner".into());
             }
-            // The receipt's source is the program of the round that evaluated
-            // this constant (`Initializers` ties the two when the receipt is
-            // recorded). Values that settled in later rounds changed their own
-            // types, layouts and plans since, so the two programs differ
-            // outside what this constant read. Inside it they must not: the
-            // declarations its computation reached, its own declaration, and
-            // every expression its initializer reaches are compared exactly.
+            // `source` is the program snapshot from the round that evaluated
+            // this constant (`Initializers` binds them). Later rounds may update
+            // unrelated declarations, so compare only this constant's reached
+            // declarations, its own declaration, and its initializer expressions.
             let reached = reaches
                 .of(constant.symbol)
                 .or_else(|| accounting.constant_reach(constant.symbol))
-                .ok_or("constant receipt has no recorded reach")?;
+                .ok_or(
+                    "internal compiler error: constant evaluation record has no recorded reach",
+                )?;
             reached_declarations_unchanged(source, program, reached)?;
             let original = source
                 .const_declaration_by_symbol(constant.symbol)
@@ -320,7 +319,7 @@ pub fn validate_constant_evaluations(
                 retained.evaluated_record_conformance = constant.evaluated_record_conformance;
             }
             if &retained != constant {
-                return Err("constant receipt belongs to another initializer request".into());
+                return Err("internal compiler error: constant evaluation record belongs to another initializer request".into());
             }
             if !program
                 .expression_table
@@ -339,7 +338,7 @@ pub fn validate_constant_evaluations(
                     || source.expression_table.source_span(expression)
                         != program.expression_table.source_span(expression)
                 {
-                    return Err("constant receipt has a stale authored computation".into());
+                    return Err("internal compiler error: constant evaluation record references a stale computation".into());
                 }
             }
             let source_completion_accounting::PureTerminalEvaluationOutcome::Materialized {
@@ -347,14 +346,14 @@ pub fn validate_constant_evaluations(
                 ..
             } = receipt.outcome()
             else {
-                return Err("constant receipt did not return a materialized value".into());
+                return Err("internal compiler error: constant evaluation record did not produce a constant value".into());
             };
             let value = decoded(program, constant.declared_type, value)?;
             let expected =
                 application_identity::const_value::CanonicalConstIdentity::from_declaration_value(
                     &value,
                 )
-                .ok_or("constant receipt result has no canonical encoding")?;
+                .ok_or("internal compiler error: constant evaluation result has no normalized encoding")?;
             if constant
                 .evaluated_value
                 .as_ref()
@@ -424,8 +423,8 @@ impl References {
     }
 }
 
-/// Decode the evaluator's snapshot against the constant's exact carrier.
-/// References and authority-bearing values have no constant representation.
+/// Decode an evaluated snapshot against the constant's declared type.
+/// Rejects references and capability-bearing types.
 pub(super) fn decoded(
     program: &TypedTrees,
     carrier: crate::source_state::types::TypeReferenceHandle,
@@ -436,7 +435,7 @@ pub(super) fn decoded(
         .contains_type_reference(carrier)
         || program.stored_value_multiplicity(carrier) != language_core::Multiplicity::Unrestricted
     {
-        return Err("constant result does not have an unrestricted carrier".into());
+        return Err("constant result must have an unrestricted type".into());
     }
     decode_snapshot(program, carrier, value)
 }
@@ -449,11 +448,9 @@ fn decode_snapshot(
     use crate::source_state::types::{PrimitiveType, TypeReferenceNode};
     let unsupported =
         || "no product route yet: constant result needs its pure snapshot materializer".to_owned();
-    // The snapshot keeps the value, not the evidence the invocation checked
-    // for each domain on it, so materialization re-establishes each domain
-    // with `as +D`. Anyone may write that only for a domain with
-    // unrestricted issuance; a restricted domain needs its issuer, and a
-    // constant grants no authority (constants.md).
+    // Snapshots store only raw values, not domain proofs, so materialization
+    // re-applies each domain via `as +D`. Only unrestricted domains allow that;
+    // restricted domains need an issuer, which a constant cannot grant (constants.md).
     for domain in program
         .constant_domain_qualifications(carrier)
         .ok_or_else(unsupported)?
@@ -472,10 +469,9 @@ fn decode_snapshot(
     }
     let underlying = program
         .unwrapped_type_reference(carrier)
-        .ok_or("constant result has no exact carrier")?;
-    // `LayoutStorage<T, Policy>` holds T's fields at the selected plan's
-    // offsets (layouts/plans.md, "Representation applications"). Its
-    // snapshot is T's value; the layout only places those fields.
+        .ok_or("constant result has no exact type")?;
+    // `LayoutStorage<T, Policy>` stores `T`'s fields at planned offsets
+    // (layouts/plans.md, "Representation applications"), so its snapshot holds `T`'s fields.
     if let Some(storage) = program.layout_storage_arguments(underlying) {
         let BuildTimeValue::Struct { type_name, fields } = value else {
             return Err("constant result is not a record of its declared layout storage".into());
@@ -518,8 +514,7 @@ fn decode_snapshot(
                 })
             }
             BuildTimeValue::Case { variant, payload } => {
-                // The invocation already checked the result carrier. Resolve
-                // its observed case only within that exact declaration.
+                // Match the variant name strictly within the declared enum.
                 let mut matching = members
                     .iter()
                     .filter_map(|member| member.as_variant())
@@ -562,9 +557,8 @@ fn decode_snapshot(
             });
         }
         TypeReferenceNode::Named { symbol, .. } => *symbol,
-        // A callable leaf keeps the exact declaration its value selected.
-        // Materialization resolves that identity back to one source machine
-        // and the reader checks the selection against the carrier.
+        // Keep the selected callable's declaration identity so materialization
+        // resolves it back to one source machine and checks its type.
         TypeReferenceNode::Callable { contract } => {
             let BuildTimeValue::StaticCallable {
                 owner,
@@ -641,8 +635,9 @@ fn decode_snapshot(
         .ok_or_else(unsupported)?;
     let primitive = match atom {
         symbols::BuiltinTypeAtom::Bool => PrimitiveType::Bool,
-        atom => PrimitiveType::from_builtin_atom(atom)
-            .ok_or("constant result has no builtin carrier")?,
+        atom => {
+            PrimitiveType::from_builtin_atom(atom).ok_or("constant result has no builtin type")?
+        }
     };
     match (primitive, value) {
         (PrimitiveType::Bool, BuildTimeValue::Bool(value)) => {
@@ -663,13 +658,13 @@ fn decode_snapshot(
             bits: *bits,
         }),
         (_, BuildTimeValue::UndeterminedNaN(_)) => {
-            Err("a floating constant with undetermined NaN bits cannot be materialized".into())
+            Err("cannot evaluate floating-point constant with undetermined NaN bits".into())
         }
         (primitive, BuildTimeValue::Int(value)) if primitive.accepts_integer_literal() => {
             Ok(DecodedCanonicalConstValue::Integer {
                 integer_type: primitive
                     .landed_landing()
-                    .ok_or("constant result has no integer carrier")?,
+                    .ok_or("constant result must have an integer type")?,
                 // BuildTimeValue::Int retains the complete u64 bit pattern.
                 value: if primitive.is_signed_integer() {
                     bignum::BigInt::from(*value)

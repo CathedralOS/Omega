@@ -1,0 +1,1 @@
+boundary trait Registrar { machine install<const Other: Handler::run>(value:u8, native callback entry from Selected) reaches none; machine another<const Selected: Handler::run>(); } boundary trait Handler {machine run() reaches none;}

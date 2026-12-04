@@ -562,6 +562,27 @@ fn record_geometry_carries_layout_values_through_copies_calls_and_arrivals() {
     assert!(matches!(result, RouteVerdict::Accepted(_)), "{result:?}");
 }
 
+/// The guard bounds `bytes`, a read the layout application defines, and the
+/// callee's inferred input cites that bound. A supplied `bytes == size_of`
+/// beside the read's own definition must not stop the guard's sum from
+/// being restated over the values the bound search follows.
+#[test]
+fn a_guard_over_a_layout_read_bounds_it_at_the_call_the_guard_selects() {
+    let sample =
+        include_str!("../../../../../../../../samples/cli/probes/record_geometry/main.omg");
+    let start = sample.find("    transition extent == 24").unwrap();
+    let end = start + sample[start..].find(" {\n        true -> finish").unwrap();
+    let source = format!(
+        "{}    transition extent == 24{}",
+        &sample[..start],
+        &sample[end..]
+    );
+    let typed = super::boundary_calls::typed(&source);
+    let typed = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let result = super::entryless::judged_typed_result(typed.trees(), false).unwrap();
+    assert!(matches!(result, RouteVerdict::Accepted(_)), "{result:?}");
+}
+
 #[test]
 fn conditional_target_arithmetic_owes_the_range_on_its_own_branch() {
     use bignum::BigInt;

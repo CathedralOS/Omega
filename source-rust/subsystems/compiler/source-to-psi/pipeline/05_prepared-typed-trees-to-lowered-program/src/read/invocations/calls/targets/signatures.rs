@@ -434,6 +434,14 @@ impl<'t> Program<'t> {
             self.unify(id, &free, result, expected, &mut bound)?;
         }
         if let Some(span) = source.span() {
+            let requires = match &callee {
+                CallTarget::Boundary { boundary, .. } => self
+                    .boundaries
+                    .row(*boundary)
+                    .filter(|row| !row.names.requires.is_empty())
+                    .map(|row| (row.names.formals.clone(), row.names.requires.clone())),
+                _ => None,
+            };
             // A boundary requirement has no `MachineNames` of its own, so
             // the caller records the name it called.
             let callee = match &callee {
@@ -447,6 +455,9 @@ impl<'t> Program<'t> {
             .map(|symbol| self.typed.symbols.name(symbol).to_owned());
             let typed = self.typed;
             if let Some(names) = self.machine_names_mut(id) {
+                names
+                    .callee_requires
+                    .extend(requires.map(|(formals, requires)| (span, formals, requires)));
                 let shown = arguments
                     .iter()
                     .map(|argument| typed.expression_table.display_name(*argument))
@@ -524,6 +535,33 @@ impl<'t> Program<'t> {
             if !free.is_empty()
                 && let Some(actual) = read.last().and_then(|argument| argument.result)
             {
+                // A by-value record argument: a borrowed formal's regions
+                // were already matched against the loan above.
+                if borrowed.is_none()
+                    && let Some((callee_lifetime, known, conflicting)) =
+                        self.conflicting_lifetime_parameters(&free, *declared, actual, &bound)
+                {
+                    let name = |parameter| {
+                        crate::source_state::type_identity::lifetime_parameter_name(
+                            self.typed, parameter,
+                        )
+                        .map_or_else(|| "_".to_owned(), |name| name.as_str().to_owned())
+                    };
+                    let argument = read.last().expect("the argument was just read");
+                    return Err(crate::reject(
+                        id,
+                        argument_source(argument),
+                        format!(
+                            "this call needs `{}`'s lifetime `'{}` to be both `'{}` and `'{}`, which are distinct lifetimes",
+                            self.typed
+                                .symbols
+                                .display_path(callee_lifetime.declaration, "::"),
+                            name(callee_lifetime).trim_start_matches('\''),
+                            name(known).trim_start_matches('\''),
+                            name(conflicting).trim_start_matches('\''),
+                        ),
+                    ));
+                }
                 self.unify(id, &free, *declared, actual, &mut bound)?;
             }
         }

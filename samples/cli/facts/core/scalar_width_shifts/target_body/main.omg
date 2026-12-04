@@ -49,7 +49,7 @@ ArmShiftRoundTrip satisfies SelectedShiftRoundTrip {
 
 
 machine probe(val: u32 in |numeric_policy|::Wrapping, shift: u32) -> u32 in |numeric_policy|::Wrapping
-    requires shift < 4
+    crashes? Trap requires shift < 4
 {
     SelectedShiftRoundTrip::shift_round_trip(val, shift)
 }

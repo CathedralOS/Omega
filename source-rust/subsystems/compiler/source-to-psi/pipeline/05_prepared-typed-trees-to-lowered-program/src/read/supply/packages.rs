@@ -1,6 +1,5 @@
-//! A package ties each field to the same tuple of hidden types. Check that
-//! relationship while both the authored field types and their concrete
-//! occurrences are available, before selecting any physical representation.
+//! Checks that every field of an existential package uses the same hidden
+//! types before lowering chooses a physical layout.
 use crate::Unserved;
 use crate::source_state::TypedTrees;
 use crate::source_state::data::{DataDefinition, DataMember};
@@ -148,8 +147,8 @@ pub(in crate::read) fn check_construction<'a>(
 }
 
 impl crate::read::Program<'_> {
-    /// The concrete initializer has already been checked against the entire
-    /// witness substitution. Retain the lifetimes that its public field exposes.
+    /// Verifies that a concrete initializer's storage matches the public field
+    /// lifetimes after checking the hidden-type substitution.
     pub(in crate::read) fn package_field_storage_agrees(
         &self,
         package: SymbolHandle,
@@ -168,8 +167,8 @@ impl crate::read::Program<'_> {
                 if pr == ar {
                     return true;
                 }
-                // @'a S exposes 'a. Any further regions belong to the selected
-                // concrete S. Only that binder and that actual witness may erase them.
+                // @'a S exposes 'a; extra regions belong to the concrete type chosen for S
+                // and can only be hidden by that binder and matching concrete type.
                 let reference = |row| match self.records.get(row)?.shape {
                     StorageShape::Reference { referent, access } => Some((referent, access)),
                     _ => None,
@@ -211,8 +210,8 @@ impl crate::read::Program<'_> {
             .binary_search_by_key(&symbol_key(symbol), |(binder, _)| symbol_key(*binder))
     }
 
-    /// Declaration binders and opened witnesses retain their source identity
-    /// even when their only occurrence is an index of a custody domain.
+    /// Returns true if `symbol` is a package hidden type parameter or opened
+    /// witness, even when used only as an index in an ownership domain.
     pub(in crate::read) fn is_package_witness_symbol(&self, symbol: SymbolHandle) -> bool {
         let typed = self.typed;
         if !typed.symbols.symbols().nodes().is_valid(symbol)
@@ -243,9 +242,9 @@ impl crate::read::Program<'_> {
         declared || opened()
     }
 
-    /// A declared hidden binder and each fresh opening have different
-    /// nominal types. Their storage rows have no readable fields or owned
-    /// contents. Only a reference to the sized witness has public geometry.
+    /// Interns an opaque record row for a hidden binder or opened witness.
+    /// Each gets a distinct nominal type with no readable fields; only
+    /// references to it have known layout.
     pub(in crate::read) fn package_witness_type(
         &mut self,
         machine: MachineId,
@@ -297,7 +296,7 @@ impl crate::read::Program<'_> {
                 cleanup: None,
                 shape: StorageShape::Opaque,
                 requires: Vec::new(),
-                authored_layout: false,
+                authored_layout: None,
                 has_erased_lifetimes: false,
                 erased: Vec::new(),
             },
@@ -341,9 +340,8 @@ impl crate::read::Program<'_> {
             {
                 return Err(missing());
             }
-            // The sole use may be an index such as Resident<P, S>. Its value
-            // field has the Extent carrier, so reading that field need not
-            // have requested a separate opaque row for S.
+            // Ensure S has an opaque row even when used only as an index
+            // (such as Resident<P, S>), where reading the field never created one.
             let Some(crate::body::ValueType::Record(witness, ..)) =
                 self.package_witness_type(machine, reference)?
             else {
@@ -365,8 +363,8 @@ mod tests {
     use crate::source_symbols::SymbolTableBuilder;
     use symbols::{SymbolKind, SymbolNameRef};
 
-    // Stage 03 has already decided the witness here. Corrupt only one of the
-    // two field types on its handoff, keeping the witness and owner unchanged.
+    // Stage 03 chose the hidden type. Corrupt one field type in the handoff
+    // while keeping the hidden type and owner unchanged.
     #[test]
     fn two_readers_keep_their_own_state_and_read_types() {
         let mut symbols = SymbolTableBuilder::with_sources(None);

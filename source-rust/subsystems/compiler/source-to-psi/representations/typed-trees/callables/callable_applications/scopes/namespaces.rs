@@ -195,8 +195,19 @@ impl TypedTrees {
             .conformance_by_symbol(receiver.symbol)
             .ok_or("named application lost its implementation")?;
         let parameters = self.conformance_type_parameters(selected);
+        let duplicate_lifetime =
+            selected
+                .lifetime_parameters
+                .iter()
+                .enumerate()
+                .any(|(index, name)| {
+                    name.as_str().is_empty()
+                        || selected.lifetime_parameters[..index]
+                            .iter()
+                            .any(|earlier| earlier.as_str() == name.as_str())
+                });
         if parameters.is_empty() != selected.type_parameters.is_empty()
-            || !selected.lifetime_parameters.is_empty()
+            || duplicate_lifetime
             || parameters.iter().any(|parameter| {
                 !matches!(
                     parameter.kind,
@@ -216,23 +227,26 @@ impl TypedTrees {
         {
             return Err("named application changed its retained map or source application");
         }
-        let arguments = match self.type_reference_node(call.requirement_application) {
+        let source = self.static_machine_application(call.authored_machine_application);
+        let (lifetimes, arguments) = match self.type_reference_node(call.requirement_application) {
             crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
-                if *symbol == receiver.symbol && parameters.is_empty() =>
+                if *symbol == receiver.symbol
+                    && parameters.is_empty()
+                    && selected.lifetime_parameters.is_empty() =>
             {
-                &[][..]
+                (&[][..], &[][..])
             }
             crate::source_state::types::TypeReferenceNode::Generic {
                 base_symbol,
                 lifetime_arguments,
                 arguments,
                 ..
-            } if *base_symbol == receiver.symbol && lifetime_arguments.is_empty() => {
-                self.type_reference_handles(*arguments)
-            }
+            } if *base_symbol == receiver.symbol => (
+                lifetime_arguments.as_slice(),
+                self.type_reference_handles(*arguments),
+            ),
             _ => return Err("named application changed its complete map constructor"),
         };
-        let source = self.static_machine_application(call.authored_machine_application);
         let closed = self.closed_requirement_application(call.target_symbol);
         let template = closed
             .as_ref()
@@ -254,7 +268,17 @@ impl TypedTrees {
         {
             return Err("named application changed its requirement or supplying owner");
         }
-        if arguments.len() != parameters.len()
+        let supplier = self.named_receiver_supplier(call, source.lexical_owner)?;
+        if lifetimes.len() != selected.lifetime_parameters.len()
+            || lifetimes.iter().any(|argument| {
+                crate::source_state::type_identity::lifetime_parameter_identity(
+                    self,
+                    supplier,
+                    argument.as_str(),
+                )
+                .is_none()
+            })
+            || arguments.len() != parameters.len()
             || arguments.iter().any(|argument| {
                 !self.type_reference_table.contains_type_reference(*argument)
                     || self
@@ -263,7 +287,7 @@ impl TypedTrees {
                                 *argument,
                             ),
                             &[],
-                            source.lexical_owner,
+                            supplier,
                         )
                         .is_none()
             })
@@ -271,7 +295,7 @@ impl TypedTrees {
             return Err("named application lost a complete map argument in its supplying scope");
         }
         let scope = self
-            .applied_requirement_scope(source.lexical_owner, call.requirement_application)
+            .applied_requirement_scope(supplier, call.requirement_application)
             .ok_or("named application lost its complete trait application")?;
         self.named_conformance_member_at(receiver.symbol, call.target_symbol, Some(scope))
     }
@@ -295,16 +319,38 @@ impl TypedTrees {
             return Ok(None);
         }
         let source = self.static_machine_application(call.authored_machine_application);
+        let supplier = self.named_receiver_supplier(call, source.lexical_owner)?;
         let identity = crate::source_state::type_identity::portable_applied_index_identity(
             self,
             crate::source_state::type_identity::IndexIdentityArgument::TypeReference(
                 call.requirement_application,
             ),
-            source.lexical_owner,
+            supplier,
             &[],
         )
         .ok_or("named application lost its complete capture identity")?;
-        Ok(Some((source.lexical_owner, identity)))
+        Ok(Some((supplier, identity)))
+    }
+
+    fn named_receiver_supplier(
+        &self,
+        call: &TableCallExpression,
+        lexical_owner: SymbolHandle,
+    ) -> Result<SymbolHandle, &'static str> {
+        let receiver = self
+            .expression_table
+            .name_path_node(call.receiver)
+            .ok_or("named application lost its receiver")?;
+        if !receiver.static_application.is_valid() {
+            return Ok(lexical_owner);
+        }
+        let mut operand = self
+            .expression_table
+            .static_member(receiver.static_application)
+            .cloned()
+            .ok_or("named application lost its retained receiver operand")?;
+        operand.type_reference = call.requirement_application;
+        self.static_operand_region_supplier(&operand, lexical_owner)
     }
 
     /// Retain the actual map constructor bindings and source scope before
@@ -315,7 +361,7 @@ impl TypedTrees {
         call: &TableCallExpression,
     ) -> Result<Option<crate::source_state::ClosedConformanceApplication>, &'static str> {
         use crate::source_state::static_applications::{
-            StaticMachineBinding, StaticMachineBindingValue,
+            StaticMachineBinding, StaticMachineBindingValue, StaticMachineLifetimeBinding,
         };
         let Some((owner, identity)) = self.named_conformance_capture_key(call)? else {
             return Ok(None);
@@ -325,6 +371,7 @@ impl TypedTrees {
             .ok_or("named application lost its canonical encoding")?;
         let crate::source_state::types::TypeReferenceNode::Generic {
             base_symbol,
+            lifetime_arguments,
             arguments,
             ..
         } = self.type_reference_node(call.requirement_application)
@@ -336,6 +383,15 @@ impl TypedTrees {
         let selected = self
             .conformance_by_symbol(declaration)
             .ok_or("named application lost its source declaration")?;
+        let lifetimes = selected
+            .lifetime_parameters
+            .iter()
+            .zip(lifetime_arguments)
+            .map(|(parameter, argument)| StaticMachineLifetimeBinding {
+                parameter: parameter.clone(),
+                argument: argument.clone(),
+            })
+            .collect::<Vec<_>>();
         let parameters = self
             .conformance_type_parameters(selected)
             .iter()
@@ -384,6 +440,8 @@ impl TypedTrees {
                 .retain_static_machine_application(declaration, name, &operands);
         self.expression_table
             .set_static_machine_application_bindings(application, &bindings);
+        self.expression_table
+            .set_static_machine_application_lifetimes(application, declaration, &lifetimes);
         let source = self
             .expression_table
             .static_machine_application_mut(application);
@@ -394,7 +452,10 @@ impl TypedTrees {
             trait_scope: scope,
             callable_application: application,
             arguments: operands.into_boxed_slice(),
-            lifetime_arguments: Vec::new(),
+            lifetime_arguments: lifetimes
+                .iter()
+                .map(|binding| binding.argument.as_str().to_owned())
+                .collect(),
             type_arguments,
             const_arguments: Vec::new(),
             machine_arguments: Vec::new(),

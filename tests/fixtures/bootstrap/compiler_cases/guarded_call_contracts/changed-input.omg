@@ -1,0 +1,6 @@
+machine small(x:u32,y:u32)->u8 requires x<=32,y<=32 {42}
+        machine test(mutable x:u32,y:u32)->u8 {
+            let ok:bool=x<=32 && y<=32; x=100;
+            match ok {true->small(x,y),_->7}
+        }
+        machine main()->u8 {test(4,8)}

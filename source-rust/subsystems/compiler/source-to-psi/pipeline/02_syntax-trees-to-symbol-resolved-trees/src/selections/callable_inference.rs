@@ -1004,7 +1004,28 @@ pub(crate) fn same_type_values(
     right: Vec<TypeReference>,
     source: SourceSpan,
 ) -> Result<bool, Diagnostic> {
-    if left.len() != right.len() {
+    same_type_values_in_binders(program, left, right, &[], &[], source)
+}
+
+/// Types in separate declarations can name corresponding local binders.
+/// Only their declared positions correspond. Free nominal symbols keep their identity.
+pub(super) fn same_type_values_in_binders(
+    program: &SymbolResolvedTrees,
+    left: Vec<TypeReference>,
+    right: Vec<TypeReference>,
+    left_binders: &[TypeParameter],
+    right_binders: &[TypeParameter],
+    source: SourceSpan,
+) -> Result<bool, Diagnostic> {
+    if left.len() != right.len()
+        || left_binders.len() != right_binders.len()
+        || left_binders
+            .iter()
+            .zip(right_binders)
+            .any(|(required, supplied)| {
+                std::mem::discriminant(&required.kind) != std::mem::discriminant(&supplied.kind)
+            })
+    {
         return Ok(false);
     }
     let mut pending = left.into_iter().zip(right).collect::<Vec<_>>();
@@ -1061,7 +1082,14 @@ pub(crate) fn same_type_values(
                         "an inferred nominal type argument has no exact selected declaration",
                     ));
                 }
-                if left != right {
+                if left != right
+                    && !left_binders
+                        .iter()
+                        .zip(right_binders)
+                        .any(|(required, supplied)| {
+                            required.symbol == left && supplied.symbol == right
+                        })
+                {
                     return Ok(false);
                 }
             }

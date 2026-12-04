@@ -42,6 +42,11 @@ static struct slot *lookup(uint64_t token, enum state state) {
     if (slot->state != state || generation != (token >> 2)) invalid();
     return slot;
 }
+/* Issues Buffer::Owned content for a caller-built root. Every Buffer shape
+   passes its root address; the provider only requires that one exists. */
+RETENTION_EXPORT void nestlease_adopt(void *root) {
+    if (root == NULL) invalid();
+}
 RETENTION_EXPORT uint64_t nestlease_acquire(void) {
     for (size_t i = 0; i < 2; i++) {
         struct slot *slot = &slots[i];

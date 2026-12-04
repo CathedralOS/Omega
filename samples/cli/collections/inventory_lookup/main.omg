@@ -24,7 +24,9 @@ data Main<'view> {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main)
+terminates? blocks?
+reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("inventory_lookup: searching a struct table for the item named Shield");
     main.items[0].id = 10;
     main.items[0].name = @"Sword"[..] as +Utf8;
@@ -38,32 +40,32 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? check1(main)
     }
 
-    machine check1(main: @mutable Main) blocks? {
+    machine check1(main: @mutable Main) terminates? blocks? {
         transition (main.items[1].name as -Utf8) == @"Shield"[..] { true -> blocks? found1(main), _ -> blocks? check2(main) }
     }
-    machine check2(main: @mutable Main) blocks? {
+    machine check2(main: @mutable Main) terminates? blocks? {
         transition (main.items[2].name as -Utf8) == @"Shield"[..] { true -> blocks? found2(main), _ -> blocks? missing(main) }
     }
 
-    machine found0(main: @mutable Main) blocks? {
+    machine found0(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: matched the wrong slot 0, Sword (exits its id, 10)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.items[0].id);
     }
-    machine found1(main: @mutable Main) blocks? {
+    machine found1(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: found Shield at slot 1, id 20 (exit 20)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.items[1].id);
     }
-    machine found2(main: @mutable Main) blocks? {
+    machine found2(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: matched the wrong slot 2, Potion (exits its id, 30)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.items[2].id);
     }
-    machine missing(main: @mutable Main) blocks? {
+    machine missing(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: Shield not found in the table (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -72,7 +74,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start()
+terminates? blocks?
+reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let pause: [u8; 256];
     let mutable entry_storage: Main = Main {
         items: [

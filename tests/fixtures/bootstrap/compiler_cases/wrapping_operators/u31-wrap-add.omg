@@ -1,0 +1,2 @@
+machine apply(left:u31,right:u31)->u31 {left +% right}
+    machine main()->u8 {match apply(2147483647u31,1u31)==0u31 {true->42,_->7}}

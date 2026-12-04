@@ -1,5 +1,10 @@
 use invalid.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "dose_response_fit_invalid_bounds" };
-    Build::bind(builder, linux_x86_64::ProgramEntry, |invalid|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |invalid|::entry_start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |invalid|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |invalid|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |invalid|::entry_start);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |invalid|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |invalid|::entry_start);
 }

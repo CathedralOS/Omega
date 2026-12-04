@@ -17,11 +17,11 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     machine negative(bytes: @mutable [u8; 21], value: f64) {
         bytes[0] = 45;
         let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64((0.0 - value) * 1000000.0 + 0.5);
-        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20) }
+        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20 as + |numeric_policy|::Wrapping) }
     }
     machine positive(bytes: @mutable [u8; 21], value: f64) {
         let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0 + 0.5);
-        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20) }
+        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20 as + |numeric_policy|::Wrapping) }
     }
     machine digits(bytes: @mutable [u8; 21],
                  remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
@@ -90,7 +90,7 @@ crashes? Trap
     machine endpoints(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
         transition position >= 0 && position < 8 {
             true -> endpoint(observations, fit, position),
-            _ -> samples(observations, fit, 0)
+            _ -> samples(observations, fit, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine endpoint(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {

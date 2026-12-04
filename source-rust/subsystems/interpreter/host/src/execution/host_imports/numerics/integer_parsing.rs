@@ -208,9 +208,8 @@ impl TerminalEffectHandler for IntegerParsingImport {
         byte_buffers: &mut [TerminalBoundaryByteBuffer],
         buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid = super::super::refusal(
-            "strtol invocation differs from its admitted storage/ABI contract",
-        );
+        let invalid =
+            super::super::refusal("strtol call does not match the expected ABI signature");
         let call = super::super::call_operands(effect, invalid)?;
         let [
             TerminalScalarValue::Integer {

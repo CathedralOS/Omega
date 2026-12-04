@@ -1,0 +1,571 @@
+// Pure byte-buffer formatting, ASCII parsing, slice matching, and sorting
+// primitives for the Omega Psi benchmark runner.
+//
+// All arithmetic is exact and overflow-checked: rate and percentage helpers
+// guard their multiplication bounds before scaling, falling back to pre-scaled
+// division when inputs are huge.
+
+public const TEXT_BUF_CAP: u64 = 16384;
+
+public data TextBuf requires len <= 16384 {
+    bytes: [u8; 16384];
+    len: u64;
+}
+
+public data ParsedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public machine buf_clear(buf: @mutable TextBuf) terminates? {
+    buf.len = 0;
+}
+
+public machine buf_push(buf: @mutable TextBuf, b: u8) terminates? {
+    let n: u64 = buf.len;
+    transition n < TEXT_BUF_CAP {
+        true -> put(buf, n, b),
+        false -> {}
+    }
+    machine put(buf: @mutable TextBuf, n: u64, b: u8)
+    requires n < TEXT_BUF_CAP terminates? {
+        buf.bytes[n] = b;
+        buf.len = n + 1;
+    }
+}
+
+public machine buf_push_bytes(buf: @mutable TextBuf, src: @[u8]) terminates? {
+    let start: u64 = buf.len;
+    let avail: u64 = TEXT_BUF_CAP - start;
+    let count: u64 = match src.length < avail {
+        true -> src.length,
+        false -> avail
+    };
+    copy_loop(buf, src, start, 0, count);
+    buf.len = start + count;
+
+    machine copy_loop(buf: @mutable TextBuf, src: @[u8], dst_base: u64, i: u64, count: u64)
+    requires dst_base <= TEXT_BUF_CAP && count <= TEXT_BUF_CAP - dst_base && count <= src.length && i <= count
+    terminates? {
+        transition i < count {
+            true -> step(buf, src, dst_base, i, count),
+            false -> {}
+        }
+    }
+    machine step(buf: @mutable TextBuf, src: @[u8], dst_base: u64, i: u64, count: u64)
+    requires dst_base <= TEXT_BUF_CAP && count <= TEXT_BUF_CAP - dst_base && count <= src.length && i < count
+    terminates? {
+        buf.bytes[dst_base + i] = src[i];
+        transition { _ -> copy_loop(buf, src, dst_base, i + 1, count) }
+    }
+}
+
+public machine buf_push_spaces(buf: @mutable TextBuf, count: u64) terminates? {
+    let start: u64 = buf.len;
+    let avail: u64 = TEXT_BUF_CAP - start;
+    let n: u64 = match count < avail {
+        true -> count,
+        false -> avail
+    };
+    fill_loop(buf, start, 0, n);
+    buf.len = start + n;
+
+    machine fill_loop(buf: @mutable TextBuf, dst_base: u64, i: u64, n: u64)
+    requires dst_base <= TEXT_BUF_CAP && n <= TEXT_BUF_CAP - dst_base && i <= n
+    terminates? {
+        transition i < n {
+            true -> step(buf, dst_base, i, n),
+            false -> {}
+        }
+    }
+    machine step(buf: @mutable TextBuf, dst_base: u64, i: u64, n: u64)
+    requires dst_base <= TEXT_BUF_CAP && n <= TEXT_BUF_CAP - dst_base && i < n
+    terminates? {
+        buf.bytes[dst_base + i] = 32;
+        transition { _ -> fill_loop(buf, dst_base, i + 1, n) }
+    }
+}
+
+public machine buf_push_padded_left(buf: @mutable TextBuf, src: @[u8], width: u64) terminates? {
+    buf_push_bytes(buf, src);
+    transition src.length < width {
+        true -> pad(buf, width - src.length),
+        false -> {}
+    }
+    machine pad(buf: @mutable TextBuf, n: u64) terminates? {
+        buf_push_spaces(buf, n);
+    }
+}
+
+public machine buf_push_padded_right(buf: @mutable TextBuf, src: @[u8], width: u64) terminates? {
+    transition src.length < width {
+        true -> pad_then_copy(buf, src, width - src.length),
+        false -> buf_push_bytes(buf, src)
+    }
+    machine pad_then_copy(buf: @mutable TextBuf, src: @[u8], n: u64) terminates? {
+        buf_push_spaces(buf, n);
+        buf_push_bytes(buf, src);
+    }
+}
+
+public machine buf_push_u64(buf: @mutable TextBuf, value: u64) terminates? {
+    let mutable digits: [u8; 24];
+    let count: u64 = format_u64_digits(value, @mutable digits);
+    emit_rev(buf, @digits, count)
+
+    machine emit_rev(buf: @mutable TextBuf, digits: @[u8; 24], rem: u64)
+    requires rem <= 24 terminates? {
+        transition rem > 0 {
+            true -> step_rev(buf, digits, rem),
+            false -> {}
+        }
+    }
+    machine step_rev(buf: @mutable TextBuf, digits: @[u8; 24], rem: u64)
+    requires rem > 0 && rem <= 24 terminates? {
+        buf_push(buf, digits[rem - 1]);
+        transition { _ -> emit_rev(buf, digits, rem - 1) }
+    }
+}
+
+machine format_u64_digits(value: u64, digits: @mutable [u8; 24]) -> u64
+ensures result >= 1 && result <= 24
+terminates? {
+    transition value == 0 {
+        true -> zero_digit(digits),
+        false -> loop_digits(value, digits, 0)
+    }
+    machine zero_digit(digits: @mutable [u8; 24]) -> u64
+    ensures result == 1 terminates? {
+        digits[0] = 48;
+        1
+    }
+    machine loop_digits(v: u64, digits: @mutable [u8; 24], n: u64) -> u64
+    requires n <= 24 && (v > 0 || n >= 1)
+    ensures result >= 1 && result <= 24
+    terminates? {
+        transition v > 0 && n < 24 {
+            true -> take_digit(v, digits, n),
+            false -> done(n)
+        }
+    }
+    machine take_digit(v: u64, digits: @mutable [u8; 24], n: u64) -> u64
+    requires v > 0 && n < 24
+    ensures result >= 1 && result <= 24
+    terminates? {
+        let d: u64 = v % 10;
+        digits[n] = (48 + d) as u8;
+        transition { _ -> loop_digits(v / 10, digits, n + 1) }
+    }
+    machine done(n: u64) -> u64
+    requires n >= 1 && n <= 24
+    ensures result >= 1 && result <= 24
+    terminates? {
+        n
+    }
+}
+
+// Format a `u64` into a small caller buffer and return its byte length (`<= 24`).
+public machine format_u64_into(value: u64, out: @mutable [u8; 24]) -> u64
+ensures result <= 24
+terminates? {
+    let mutable rev: [u8; 24];
+    let count: u64 = format_u64_digits(value, @mutable rev);
+    copy_rev(@rev, out, 0, count)
+
+    machine copy_rev(rev: @[u8; 24], out: @mutable [u8; 24], i: u64, count: u64) -> u64
+    requires count <= 24 && i <= count
+    ensures result <= 24
+    terminates? {
+        transition i < count {
+            true -> step(rev, out, i, count),
+            false -> count
+        }
+    }
+    machine step(rev: @[u8; 24], out: @mutable [u8; 24], i: u64, count: u64) -> u64
+    requires count <= 24 && i < count
+    ensures result <= 24
+    terminates? {
+        out[i] = rev[count - 1 - i];
+        transition { _ -> copy_rev(rev, out, i + 1, count) }
+    }
+}
+
+// Format tenths (`scaled = value * 10`, e.g. `123` -> `"12.3"`).
+public machine buf_push_tenths(buf: @mutable TextBuf, scaled: u64) terminates? {
+    let whole: u64 = scaled / 10;
+    let frac: u64 = scaled % 10;
+    buf_push_u64(buf, whole);
+    buf_push(buf, 46);
+    buf_push(buf, (48 + frac) as u8);
+}
+
+// Format hundredths (`scaled = value * 100`, e.g. `123` -> `"1.23"`).
+public machine buf_push_hundredths(buf: @mutable TextBuf, scaled: u64) terminates? {
+    let whole: u64 = scaled / 100;
+    let rem: u64 = scaled % 100;
+    let d1: u64 = rem / 10;
+    let d2: u64 = rem % 10;
+    buf_push_u64(buf, whole);
+    buf_push(buf, 46);
+    buf_push(buf, (48 + d1) as u8);
+    buf_push(buf, (48 + d2) as u8);
+}
+
+// Format tenths into a fixed scratch buffer so callers can right-align it.
+public machine format_tenths_into(scaled: u64, out: @mutable [u8; 32]) -> u64
+ensures result <= 26
+terminates? {
+    let whole: u64 = scaled / 10;
+    let frac: u64 = scaled % 10;
+    let mutable wbuf: [u8; 24];
+    let wlen: u64 = format_u64_into(whole, @mutable wbuf);
+    copy_whole(@wbuf, wlen, frac, out, 0)
+
+    machine copy_whole(wbuf: @[u8; 24], wlen: u64, frac: u64, out: @mutable [u8; 32], i: u64) -> u64
+    requires wlen <= 24 && frac < 10 && i <= wlen
+    ensures result <= 26
+    terminates? {
+        transition i < wlen {
+            true -> step(wbuf, wlen, frac, out, i),
+            false -> finish(wlen, frac, out)
+        }
+    }
+    machine step(wbuf: @[u8; 24], wlen: u64, frac: u64, out: @mutable [u8; 32], i: u64) -> u64
+    requires wlen <= 24 && frac < 10 && i < wlen
+    ensures result <= 26
+    terminates? {
+        out[i] = wbuf[i];
+        transition { _ -> copy_whole(wbuf, wlen, frac, out, i + 1) }
+    }
+    machine finish(wlen: u64, frac: u64, out: @mutable [u8; 32]) -> u64
+    requires wlen <= 24 && frac < 10
+    ensures result <= 26
+    terminates? {
+        out[wlen] = 46;
+        out[wlen + 1] = (48 + frac) as u8;
+        wlen + 2
+    }
+}
+
+// Format signed tenths of a percent (`+12.3%` or `-4.5%` or `+0.0%`).
+public machine format_signed_pct_into(positive: bool, abs_tenths: u64, out: @mutable [u8; 32]) -> u64
+ensures result <= 32
+terminates? {
+    let sign: u8 = match positive { true -> 43, false -> 45 };
+    let mutable tbuf: [u8; 32];
+    let tlen: u64 = format_tenths_into(abs_tenths, @mutable tbuf);
+    out[0] = sign;
+    copy_body(@tbuf, tlen, out, 0)
+
+    machine copy_body(tbuf: @[u8; 32], tlen: u64, out: @mutable [u8; 32], i: u64) -> u64
+    requires tlen <= 30 && i <= tlen
+    ensures result <= 32
+    terminates? {
+        transition i < tlen {
+            true -> step(tbuf, tlen, out, i),
+            false -> finish(tlen, out)
+        }
+    }
+    machine step(tbuf: @[u8; 32], tlen: u64, out: @mutable [u8; 32], i: u64) -> u64
+    requires tlen <= 30 && i < tlen
+    ensures result <= 32
+    terminates? {
+        out[i + 1] = tbuf[i];
+        transition { _ -> copy_body(tbuf, tlen, out, i + 1) }
+    }
+    machine finish(tlen: u64, out: @mutable [u8; 32]) -> u64
+    requires tlen <= 30
+    ensures result <= 32
+    terminates? {
+        out[tlen + 1] = 37;
+        tlen + 2
+    }
+}
+
+// Compute `(num * 10) / den` safely without `u64` overflow. Returns 0 if `den == 0`.
+public machine scaled_tenths(num: u64, den: u64) -> u64 terminates? {
+    transition den == 0 {
+        true -> 0,
+        false -> compute(num, den)
+    }
+    machine compute(num: u64, den: u64) -> u64
+    requires den > 0 terminates? {
+        transition num <= 1800000000000000000 {
+            true -> ((num * 10) / den),
+            false -> fallback(num / den)
+        }
+    }
+    machine fallback(q: u64) -> u64 terminates? {
+        transition q <= 1800000000000000000 {
+            true -> (q * 10),
+            false -> 18446744073709551615
+        }
+    }
+}
+
+// Compute `(num * 100) / den` safely without `u64` overflow. Returns 0 if `den == 0`.
+public machine scaled_hundredths(num: u64, den: u64) -> u64 terminates? {
+    transition den == 0 {
+        true -> 0,
+        false -> compute(num, den)
+    }
+    machine compute(num: u64, den: u64) -> u64
+    requires den > 0 terminates? {
+        transition num <= 180000000000000000 {
+            true -> ((num * 100) / den),
+            false -> fallback(num / den)
+        }
+    }
+    machine fallback(q: u64) -> u64 terminates? {
+        transition q <= 180000000000000000 {
+            true -> (q * 100),
+            false -> 18446744073709551615
+        }
+    }
+}
+
+// Compute `(num * 1000) / den` (tenths of a percent) safely. Returns 0 if `den == 0`.
+public machine scaled_per_mille(num: u64, den: u64) -> u64 terminates? {
+    transition den == 0 {
+        true -> 0,
+        false -> compute(num, den)
+    }
+    machine compute(num: u64, den: u64) -> u64
+    requires den > 0 terminates? {
+        transition num <= 18000000000000000 {
+            true -> ((num * 1000) / den),
+            false -> fallback(num / den)
+        }
+    }
+    machine fallback(q: u64) -> u64 terminates? {
+        transition q <= 18000000000000000 {
+            true -> (q * 1000),
+            false -> 18446744073709551615
+        }
+    }
+}
+
+// Compute `units / (elapsed_us / 1_000_000) = (units * 1_000_000) / elapsed_us`.
+public machine units_per_second(units: u64, elapsed_us: u64) -> u64 terminates? {
+    transition elapsed_us == 0 {
+        true -> 0,
+        false -> compute(units, elapsed_us)
+    }
+    machine compute(units: u64, elapsed_us: u64) -> u64
+    requires elapsed_us > 0 terminates? {
+        transition units <= 18000000000000 {
+            true -> ((units * 1000000) / elapsed_us),
+            false -> fallback(units / elapsed_us)
+        }
+    }
+    machine fallback(q: u64) -> u64 terminates? {
+        transition q <= 18000000000000 {
+            true -> (q * 1000000),
+            false -> 18446744073709551615
+        }
+    }
+}
+
+// Push human-readable throughput denominated in `input_units / wall_s`.
+public machine buf_push_throughput(buf: @mutable TextBuf, input_units: u64, elapsed_us: u64, kind: @[u8]) terminates? {
+    transition elapsed_us == 0 {
+        true -> buf_push_bytes(buf, "-"),
+        false -> format_rate(buf, units_per_second(input_units, elapsed_us), kind)
+    }
+    machine format_rate(buf: @mutable TextBuf, rate: u64, kind: @[u8]) terminates? {
+        transition rate >= 1000000 {
+            true -> emit_mega(buf, rate, kind),
+            false -> check_kilo(buf, rate, kind)
+        }
+    }
+    machine emit_mega(buf: @mutable TextBuf, rate: u64, kind: @[u8]) terminates? {
+        let tenths: u64 = rate / 100000;
+        buf_push_tenths(buf, tenths);
+        buf_push_bytes(buf, " M ");
+        buf_push_bytes(buf, kind);
+        buf_push_bytes(buf, "/s");
+    }
+    machine check_kilo(buf: @mutable TextBuf, rate: u64, kind: @[u8]) terminates? {
+        transition rate >= 1000 {
+            true -> emit_kilo(buf, rate, kind),
+            false -> emit_plain(buf, rate, kind)
+        }
+    }
+    machine emit_kilo(buf: @mutable TextBuf, rate: u64, kind: @[u8]) terminates? {
+        let tenths: u64 = rate / 100;
+        buf_push_tenths(buf, tenths);
+        buf_push_bytes(buf, " k ");
+        buf_push_bytes(buf, kind);
+        buf_push_bytes(buf, "/s");
+    }
+    machine emit_plain(buf: @mutable TextBuf, rate: u64, kind: @[u8]) terminates? {
+        buf_push_u64(buf, rate);
+        buf_push_bytes(buf, " ");
+        buf_push_bytes(buf, kind);
+        buf_push_bytes(buf, "/s");
+    }
+}
+
+public machine bytes_eq(a: @[u8], b: @[u8]) -> bool terminates? {
+    transition a.length == b.length {
+        true -> walk(a, b, 0),
+        false -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length terminates? {
+        transition i < a.length {
+            true -> step(a, b, i),
+            false -> true
+        }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length && i < a.length terminates? {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            false -> false
+        }
+    }
+}
+
+public machine bytes_starts_with(haystack: @[u8], prefix: @[u8]) -> bool terminates? {
+    transition prefix.length <= haystack.length {
+        true -> walk(haystack, prefix, 0),
+        false -> false
+    }
+    machine walk(h: @[u8], p: @[u8], i: u64) -> bool
+    requires p.length <= h.length terminates? {
+        transition i < p.length {
+            true -> step(h, p, i),
+            false -> true
+        }
+    }
+    machine step(h: @[u8], p: @[u8], i: u64) -> bool
+    requires p.length <= h.length && i < p.length terminates? {
+        transition h[i] == p[i] {
+            true -> walk(h, p, i + 1),
+            false -> false
+        }
+    }
+}
+
+public machine find_byte(src: @[u8], start: u64, needle: u8) -> u64
+requires start <= src.length
+ensures result >= start && result <= src.length
+terminates? {
+    let found: u64 = walk(src, start, needle);
+    transition found >= start && found <= src.length {
+        true -> found,
+        false -> src.length
+    }
+    machine walk(src: @[u8], i: u64, needle: u8) -> u64
+    requires i <= src.length terminates? {
+        transition i < src.length {
+            true -> step(src, i, needle),
+            false -> i
+        }
+    }
+    machine step(src: @[u8], i: u64, needle: u8) -> u64
+    requires i < src.length terminates? {
+        transition src[i] == needle {
+            true -> i,
+            false -> walk(src, i + 1, needle)
+        }
+    }
+}
+
+public machine parse_u64(src: @[u8]) -> ParsedU64 terminates? {
+    transition src.length > 0 && src.length <= 20 {
+        true -> walk(src, 0, 0),
+        false -> ParsedU64 { ok: false, value: 0 }
+    }
+    machine walk(src: @[u8], i: u64, acc: u64) -> ParsedU64
+    requires i <= src.length terminates? {
+        transition i < src.length {
+            true -> step(src, i, acc),
+            false -> ParsedU64 { ok: true, value: acc }
+        }
+    }
+    machine step(src: @[u8], i: u64, acc: u64) -> ParsedU64
+    requires i < src.length terminates? {
+        let ch: u8 = src[i];
+        transition ch >= 48 && ch <= 57 && acc <= 1844674407370955160 {
+            true -> advance(src, i, acc, ch),
+            false -> ParsedU64 { ok: false, value: 0 }
+        }
+    }
+    machine advance(src: @[u8], i: u64, acc: u64, ch: u8) -> ParsedU64
+    requires i < src.length && ch >= 48 && ch <= 57 && acc <= 1844674407370955160 terminates? {
+        let digit: u64 = (ch - 48) as u64;
+        transition { _ -> walk(src, i + 1, (acc * 10) + digit) }
+    }
+}
+
+public machine copy_slice_clamped(src: @[u8], dst: @mutable [u8]) -> u64
+ensures result <= dst.length
+terminates? {
+    let limit: u64 = match src.length < dst.length {
+        true -> src.length,
+        false -> dst.length
+    };
+    walk(src, dst, 0, limit);
+    limit
+
+    machine walk(src: @[u8], dst: @mutable [u8], i: u64, limit: u64)
+    requires limit <= src.length && limit <= dst.length && i <= limit
+    terminates? {
+        transition i < limit {
+            true -> step(src, dst, i, limit),
+            false -> {}
+        }
+    }
+    machine step(src: @[u8], dst: @mutable [u8], i: u64, limit: u64)
+    requires limit <= src.length && limit <= dst.length && i < limit
+    terminates? {
+        dst[i] = src[i];
+        transition { _ -> walk(src, dst, i + 1, limit) }
+    }
+}
+
+// Insertion sort a small `u64` array prefix `[0..n]` in ascending order for median selection.
+public machine sort_u64_prefix(values: @mutable [u64; 16], n: u64)
+requires n <= 16
+terminates? {
+    outer(values, 1, n)
+
+    machine outer(values: @mutable [u64; 16], i: u64, n: u64)
+    requires n <= 16 && i <= 16 terminates? {
+        transition i < n {
+            true -> insert_elem(values, i, n),
+            false -> {}
+        }
+    }
+    machine insert_elem(values: @mutable [u64; 16], i: u64, n: u64)
+    requires n <= 16 && i < n terminates? {
+        let key: u64 = values[i];
+        transition { _ -> shift_loop(values, i, i, key, n) }
+    }
+    machine shift_loop(values: @mutable [u64; 16], i: u64, j: u64, key: u64, n: u64)
+    requires n <= 16 && i < n && j <= i terminates? {
+        transition j > 0 {
+            true -> check_prev(values, i, j, key, n),
+            false -> place(values, i, 0, key, n)
+        }
+    }
+    machine check_prev(values: @mutable [u64; 16], i: u64, j: u64, key: u64, n: u64)
+    requires n <= 16 && i < n && j > 0 && j <= i terminates? {
+        transition values[j - 1] > key {
+            true -> do_shift(values, i, j, key, n),
+            false -> place(values, i, j, key, n)
+        }
+    }
+    machine do_shift(values: @mutable [u64; 16], i: u64, j: u64, key: u64, n: u64)
+    requires n <= 16 && i < n && j > 0 && j <= i terminates? {
+        values[j] = values[j - 1];
+        transition { _ -> shift_loop(values, i, j - 1, key, n) }
+    }
+    machine place(values: @mutable [u64; 16], i: u64, pos: u64, key: u64, n: u64)
+    requires n <= 16 && i < n && pos <= i terminates? {
+        values[pos] = key;
+        transition { _ -> outer(values, i + 1, n) }
+    }
+}

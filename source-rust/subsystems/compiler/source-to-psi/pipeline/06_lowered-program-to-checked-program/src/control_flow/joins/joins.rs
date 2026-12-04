@@ -35,6 +35,21 @@ Demanded entry snapshots of structural formals also gain candidate equalities
 to the contents supplied by each incoming edge. The ordinary arrival check
 substitutes those snapshots again and proves every alternative before use.
 
+A read at the top of a join, before the block writes any storage, sees what
+its place held when control arrived. When the arrivals leave different
+contents there, the read has no equation of its own, and each arrival states
+the value the storage walk finds in the place on its edge (`EntryRead`). The
+read's result is in the predicate's scope like a parameter. After
+`let first = ready && bump(@mutable counter);` the arrival that skipped
+`bump` states `counter == 0` and the arrival from `bump` states nothing
+about it. Cleanup on an edge can write after the edge's point, so such an
+edge states nothing and cannot prove another arrival's statement.
+
+An arrival whose own facts denote `Falsehood` is impossible
+(state_contracts.md, "Unreachable branches"), so its disjunct is `Falsehood`
+and the predicate describes the other arrivals alone. That arrival's
+obligation still proves the predicate, from the same contradiction.
+
 An exact storage snapshot has the same scope as the formal that owns it.
 A block formal's snapshot is rebound at every entry. A read with no
 overlapping store sees that snapshot, so a guard over a field crosses the
@@ -276,8 +291,9 @@ impl JoinPlan {
     }
 
     pub(crate) fn discard_checked(&self) {
-        artifacts::compile_timings::counters::record_join_plan_discard();
-        self.checked.lock().expect("join facts").take();
+        if self.checked.lock().expect("join facts").take().is_some() {
+            artifacts::compile_timings::counters::record_join_plan_discard();
+        }
     }
 
     /// Drop inference caches once final discharge has taken its verdicts so

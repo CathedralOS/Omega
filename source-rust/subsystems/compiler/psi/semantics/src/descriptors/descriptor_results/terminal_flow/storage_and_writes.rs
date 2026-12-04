@@ -3,18 +3,30 @@ use crate::descriptors::descriptor_lifetimes::descriptor_location;
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::ScalarTerm;
 
-// Owned access also presents unrestricted copies. Only a call's
-// retained affine/linear formal transfers its source custody.
+// Owned access also presents unrestricted copies, except that an owned
+// reference-containing carrier still transfers its tracked permission custody
+// at a call (matching `plain_affine::walk`).
 fn consume_call(
+    module: &TerminalModule,
     arguments: &[StructuralArgument],
-    mut parameters: impl Iterator<Item = (StructuralAccess, StructuralMultiplicity)>,
+    mut parameters: impl Iterator<
+        Item = (
+            StructuralAccess,
+            StructuralMultiplicity,
+            semantic_vocabulary::StructuralTypeId,
+        ),
+    >,
     mut consume: impl FnMut(&StructuralArgument) -> Option<()>,
 ) -> Option<()> {
     for argument in arguments {
-        let (access, multiplicity) = parameters.next()?;
+        let (access, multiplicity, structural_type) = parameters.next()?;
         if argument.access == StructuralAccess::Owned
             && access == StructuralAccess::Owned
-            && multiplicity != StructuralMultiplicity::Unrestricted
+            && (multiplicity != StructuralMultiplicity::Unrestricted
+                || terminal_psi::structural_type_contains_reference_by(
+                    |id| module.structural_type(id),
+                    structural_type,
+                ))
         {
             consume(argument)?;
         }
@@ -89,10 +101,15 @@ pub(super) fn record_owned_consumption(
         let parameters = module
             .invocation_structural_parameters(invocation.callee, invocation.required_contract)?;
         consume_call(
+            module,
             invocation.structural_arguments,
-            parameters
-                .iter()
-                .map(|parameter| (parameter.access, parameter.multiplicity)),
+            parameters.iter().map(|parameter| {
+                (
+                    parameter.access,
+                    parameter.multiplicity,
+                    parameter.structural_type,
+                )
+            }),
             &mut consume,
         )?;
     } else if let OperationKind::BoundaryCall {
@@ -103,10 +120,15 @@ pub(super) fn record_owned_consumption(
     {
         let parameters = &module.boundary_machine(*boundary)?.structural_parameters;
         consume_call(
+            module,
             structural_arguments,
-            parameters
-                .iter()
-                .map(|parameter| (parameter.access, parameter.multiplicity)),
+            parameters.iter().map(|parameter| {
+                (
+                    parameter.access,
+                    parameter.multiplicity,
+                    parameter.structural_type,
+                )
+            }),
             &mut consume,
         )?;
     }
@@ -518,9 +540,14 @@ impl FlowAdapter<'_> {
             } => {
                 payload_writes.push(self.payload_query(*destination, path, *field));
             }
-            OperationKind::ByteSequenceWrite { destination, .. }
-            | OperationKind::ByteSequenceStore { destination, .. } => {
-                step.byte_write = Some(*destination);
+            OperationKind::ByteSequenceWrite { destination, .. } => {
+                step.byte_write = self.payload_query(destination.place, &destination.path, None);
+                payload_writes.push(None);
+            }
+            OperationKind::ByteSequenceStore { destination, .. } => {
+                step.byte_write = Some(DescriptorContentsQuery::from_location(
+                    &DescriptorLocation::whole(*destination),
+                ));
                 payload_writes.push(None);
             }
             OperationKind::ElementViewWrite {

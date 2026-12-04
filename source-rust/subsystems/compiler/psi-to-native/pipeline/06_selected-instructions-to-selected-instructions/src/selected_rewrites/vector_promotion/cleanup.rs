@@ -790,6 +790,7 @@ fn merge_provenance_into(
     target: &mut SelectedInstructionProvenance,
     source: SelectedInstructionProvenance,
 ) {
+    let source = source.into_data();
     let mut ops = source.operations;
     ops.extend(std::mem::take(&mut target.operations));
     target.operations = ops;
@@ -1347,6 +1348,27 @@ pub(super) fn dce_and_copy_prop(
             }
         }
 
+        // Protect every instruction belonging to a NormalizedForeignCall operation
+        // (argument setup, stack restore, and scalar/structural result normalization
+        // CopyI64) so Stage 09 foreign-call return_transport::resolve always sees the
+        // intact contiguous normalization instruction even when the result is unused.
+        // A function holds few foreign calls, so a sorted slice answers
+        // membership without a map keyed by dense operation IDs.
+        let mut protected_foreign_ops: Vec<semantic_vocabulary::OperationId> = function
+            .blocks
+            .iter()
+            .flat_map(|b| b.instructions.iter())
+            .filter(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                )
+            })
+            .flat_map(|inst| inst.provenance.operations.iter().copied())
+            .collect();
+        protected_foreign_ops.sort_unstable();
+        protected_foreign_ops.dedup();
+
         // Propagate CopyI64 and CSE identical Load64/PackedLoad128 from immutable FrameAddress
         // slots within each single block.
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
@@ -1362,6 +1384,11 @@ pub(super) fn dce_and_copy_prop(
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
                     && is_pure_scalar_provenance(&inst.provenance)
+                    && !inst
+                        .provenance
+                        .operations
+                        .iter()
+                        .any(|op| protected_foreign_ops.binary_search(op).is_ok())
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -1520,32 +1547,84 @@ pub(super) fn dce_and_copy_prop(
 
         for block in &mut function.blocks {
             let orig_len = block.instructions.len();
-            block.instructions.retain(|inst| {
-                if protected_origin_insts.contains(&inst.id) {
-                    return true;
-                }
-                let removable = match register_op_purity(&inst.kind) {
-                    Some(true) => is_pure_scalar_provenance(&inst.provenance),
-                    Some(false) => is_pure_provenance(&inst.provenance),
-                    None => {
-                        pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
-                            && is_pure_provenance(&inst.provenance)
-                            && ((!inst.operands.is_empty()
-                                && frame_slot_ptr.contains_key(&inst.operands[0].virtual_register))
-                                || folded_ext_loads.contains(&inst.id))
-                    }
-                };
-                if !removable {
-                    return true;
-                }
-                inst.operands.iter().any(|op| {
+            let can_transfer_to_term = !matches!(
+                block.terminator,
+                SelectedTerminator::OperationInvokeNoNormal { .. }
+                    | SelectedTerminator::OperationTrap { .. }
+            ) && !terminator_successors(&block.terminator).iter().any(|s| {
+                matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. })
+            });
+            let mut transferred_provs: Vec<SelectedInstructionProvenance> = Vec::new();
+            let mut keep = Vec::with_capacity(orig_len);
+            for inst in std::mem::take(&mut block.instructions) {
+                let protected = protected_origin_insts.contains(&inst.id)
+                    || inst
+                        .provenance
+                        .operations
+                        .iter()
+                        .any(|op| protected_foreign_ops.binary_search(op).is_ok());
+                let has_live_def = inst.operands.iter().any(|op| {
                     matches!(
                         op.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     ) && (used.contains(&op.virtual_register)
                         || multi_def_vregs.contains(&op.virtual_register))
-                })
-            });
+                });
+                if protected || has_live_def {
+                    keep.push(inst);
+                    continue;
+                }
+                let removable_action = match register_op_purity(&inst.kind) {
+                    Some(true) => {
+                        if is_pure_scalar_provenance(&inst.provenance) {
+                            Some(false)
+                        } else if can_transfer_to_term
+                            && inst.provenance.edges.is_empty()
+                            && inst.provenance.obligations.is_empty()
+                        {
+                            Some(true)
+                        } else {
+                            None
+                        }
+                    }
+                    Some(false) => {
+                        if is_pure_provenance(&inst.provenance) {
+                            Some(false)
+                        } else if can_transfer_to_term
+                            && inst.provenance.edges.is_empty()
+                            && inst.provenance.obligations.is_empty()
+                        {
+                            Some(true)
+                        } else {
+                            None
+                        }
+                    }
+                    None => {
+                        if pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
+                            && is_pure_provenance(&inst.provenance)
+                            && ((!inst.operands.is_empty()
+                                && frame_slot_ptr.contains_key(&inst.operands[0].virtual_register))
+                                || folded_ext_loads.contains(&inst.id))
+                        {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    }
+                };
+                match removable_action {
+                    Some(true) => transferred_provs.push(inst.provenance),
+                    Some(false) => {}
+                    None => keep.push(inst),
+                }
+            }
+            block.instructions = keep;
+            if !transferred_provs.is_empty() {
+                let tp = term_prov_mut(&mut block.terminator);
+                for p in transferred_provs {
+                    merge_provenance_into(tp, p);
+                }
+            }
             if block.instructions.len() != orig_len {
                 changed = true;
             }

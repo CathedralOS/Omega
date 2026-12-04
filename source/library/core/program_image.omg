@@ -1,8 +1,7 @@
-// Numeric observation of this executing program image's private residence.
-// This grants neither a borrow nor storage ownership. The loader/provider must
-// independently establish correspondence to this actual image invocation.
-// Exclude the entire suffix, including alignment and image padding, before
-// passing the remaining image extent to the semantic continuation.
+// Address and byte length of the currently executing program image's private
+// memory region. Reading these numbers grants no borrow or ownership; loaders
+// exclude this suffix (including padding) before handing the remaining image
+// extent to the program.
 public boundary trait ProgramImage {
     machine retained_suffix_start() -> address reaches none;
 }

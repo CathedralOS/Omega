@@ -80,3 +80,20 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Upper endpoint control
+
+On Linux x86-64, the compiler accepted 5 at the upper bound of `Small`.
+A scratch copy of [local](local/main.omg) assigned `value = 5u64 as +Small`
+and changed the final guard to `remaining == 0`. The existing subtraction
+`5u64 - (value as -Small)` reached the success branch. The native executable
+exited 0 and Psi returned unit. Both produced empty stdout and stderr.
+
+Changing only the assignment input to 6 made source checking exit 1 at the
+cast on line 6 with both [authored diagnostic fragments](invalid_local/expected.txt).
+The checker also reported the unprovable subtraction on line 7.
+
+The scratch pair and all nine maintained pairs used the release compiler from
+`f98ac2c2c64a8023e728ec1f636960fcba3b2f41` on host `31e28c28376a`.
+All nine maintained positives exited 0 natively and returned unit in Psi.
+Each negative reported the authored cast diagnostic at its assignment.

@@ -1,0 +1,1 @@
+data u651=u8;machine main()->u8{42}

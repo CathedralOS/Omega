@@ -1,0 +1,1 @@
+use {bounds}/api.omg;machine main()->u8{match |api|::total(30,12,42)==42 {true->42,_->7}}

@@ -19,7 +19,7 @@ machine exercise() -> bool {
     let mutable message: Message = Message { body: @mutable original };
     let replaced: bool = replace(@mutable message, @mutable incoming);
     let mutable selected: Message = relay(message);
-    let written: bool = store(@mutable selected.body, 41);
+    let written: bool = store(selected.body, 41);
     replaced && written && original.value == 17 && incoming.value == 41 && sibling.value == 7
 }
 machine main() crashes? Trap {

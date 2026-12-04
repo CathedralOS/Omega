@@ -571,11 +571,32 @@ pub(crate) fn validate_accessor_container_completeness(
     if let terminal_psi::AccessorValue::Structural(ty) = demand.value {
         let extent =
             terminal_semantics::reference_storage_layout(module.types.structural_types.iter(), ty);
+        let field_extent = placement
+            .fields
+            .iter()
+            .find(|field| field.access_slot == demand.access_slot)
+            .and_then(|field| {
+                let terminal_psi::StructuralTypeShape::Record { fields, .. } =
+                    &module.structural_type(placement.schema)?.shape
+                else {
+                    return None;
+                };
+                let source_field = fields
+                    .iter()
+                    .find(|candidate| candidate.identity == field.schema_field)?;
+                let source_ty = source_field.field_type.as_structural()?;
+                terminal_semantics::reference_storage_layout(
+                    module.types.structural_types.iter(),
+                    source_ty,
+                )
+            });
         let region = placement.placement.access().field_region(entry.key());
         if demand.uses_stable_observation()
-            && let (Some((bytes, alignment)), Some(region)) = (extent, region)
-            && bytes == region.byte_length()
-            && region.byte_alignment() >= alignment
+            && let (Some((bytes, alignment)), Some((field_bytes, field_alignment)), Some(region)) =
+                (extent, field_extent, region)
+            && field_bytes == region.byte_length()
+            && field_bytes.is_multiple_of(bytes)
+            && region.byte_alignment() >= alignment.max(field_alignment)
             && region.transfer_width_bits() == demand.transfer_width_bits
         {
             return Ok(());

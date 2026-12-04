@@ -1,0 +1,6 @@
+data Cursor {index:u32; cells:[u8;3];}
+        machine change(cursor:@mutable Cursor)->u8 {cursor.index=3;0}
+        machine found(cursor:@mutable Cursor)->bool {
+            cursor.index<3 && change(cursor)==cursor.cells[cursor.index]
+        }
+        machine main()->u8 {42}

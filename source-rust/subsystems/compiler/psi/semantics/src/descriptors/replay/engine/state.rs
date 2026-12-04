@@ -187,7 +187,25 @@ pub(crate) enum StorageResolution {
 }
 
 pub(super) enum TransferDestination {
+    /// Exact local or parameter storage slot.
     Slot(DescriptorLocation),
+    /// Singular projected address carrying tracked slots whose underlying
+    /// storage targets were resolved (for example an indexed element of a
+    /// caller view or local array).
+    ProjectedSlot {
+        slot: DescriptorLocation,
+        targets: BTreeSet<DescriptorPayloadTarget>,
+        relative_slots: Vec<Vec<DescriptorPathSegment>>,
+    },
+    /// Singular projected address carrying tracked slots whose underlying
+    /// targets could not be resolved; keeps local slot tracking and marks
+    /// `contents_invalidated` so stored effects stay conservative.
+    UnresolvedProjectedSlot(DescriptorLocation),
+    /// Multiple captured addresses carrying tracked slots.
+    TargetFamily {
+        targets: BTreeSet<DescriptorPayloadTarget>,
+        relative_slots: Vec<Vec<DescriptorPathSegment>>,
+    },
     /// A write to one of several captured addresses, whose value has no
     /// descriptor slots. It can change a case, but cannot replace a loan.
     UntrackedFamily,

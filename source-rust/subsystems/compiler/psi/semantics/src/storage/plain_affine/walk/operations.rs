@@ -38,11 +38,16 @@ impl<'a> Analysis<'a> {
                 let machine = self
                     .body
                     .ok_or(Error::malformed("decomposition has no machine"))?;
-                crate::content_transformations::partition::require_decomposition_laws(
-                    module, machine, subject,
+                let entry = crate::content_transformations::partition::require_decomposition_laws(
+                    module,
+                    machine,
+                    subject,
+                    self.claim_flow.as_ref().is_some_and(|flow| flow.verifies()),
                 )
                 .map_err(Error::unsupported)?;
-                if self.claim_flow.is_some() && !state.claims.original_content_at(machine, subject)
+                if entry
+                    && self.claim_flow.is_some()
+                    && !state.claims.original_content_at(machine, subject)
                 {
                     return Err(Error::unsupported(
                         "qualified decomposition lost its original content claim",
@@ -668,7 +673,12 @@ impl<'a> Analysis<'a> {
                 actions.push(TerminalAffineCleanupAction::InvokeOwned(cleanup));
                 return Ok(());
             }
-            if declaration.no_code_affine_cleanup && declaration.descriptor_cleanup {
+            let disposable_parameter =
+                matches!(declaration.shape, StructuralTypeShape::TypeParameter)
+                    && declaration.multiplicity != terminal_psi::StructuralMultiplicity::Linear;
+            if disposable_parameter
+                || (declaration.no_code_affine_cleanup && declaration.descriptor_cleanup)
+            {
                 if actions.len() >= max_residuals {
                     return Err(Error::malformed(
                         "component cleanup exceeds its supplied action bound",
@@ -965,7 +975,8 @@ impl<'a> Analysis<'a> {
                 }));
             }
             StructuralTypeShape::Sum { cases } => (&[][..], cases),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => (fields.as_slice(), cases),
             _ => return Ok(None),
         };
         let root = self
@@ -1048,25 +1059,30 @@ impl<'a> Analysis<'a> {
         {
             return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
         }
-        let copyable_parameter = matches!(declaration.shape, StructuralTypeShape::TypeParameter)
-            && info.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted;
-        if !copyable_parameter
+        let disposable_parameter = matches!(declaration.shape, StructuralTypeShape::TypeParameter)
+            && info.multiplicity != terminal_psi::StructuralMultiplicity::Linear;
+        if !disposable_parameter
             && (region.contains_partition(&[])
                 || declaration.nominal_cleanup.is_some()
                 || !declaration.no_code_affine_cleanup
                 || !declaration.descriptor_cleanup)
         {
             let mut actions = Vec::new();
+            let whole_nominal_cleanup = region.whole && declaration.nominal_cleanup.is_some();
             // Components mode can only be reached by the checked consuming
             // operation on this exact root. Its content obligations survive
             // retirement of the storage that held the opened wrapper.
+            // Whole-value nominal cleanup transfers the intact root to its
+            // declared `dropped by` machine rather than decomposing components.
             match &info.decomposition {
-                Decomposition::QualifiedRoot if region.mode != Mode::Components => {
+                Decomposition::QualifiedRoot
+                    if region.mode != Mode::Components && !whole_nominal_cleanup =>
+                {
                     return Err(Error::unsupported(
                         "component cleanup cannot settle qualifications or independent content custody",
                     ));
                 }
-                Decomposition::QualifiedFields(fields) => {
+                Decomposition::QualifiedFields(fields) if !whole_nominal_cleanup => {
                     for field in fields.iter() {
                         let survives = region.qualification_survives(field, |prefix| {
                             let mut path = Vec::with_capacity(prefix.len());

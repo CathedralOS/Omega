@@ -1,7 +1,5 @@
-use std::sync::Arc;
-
 use register_homes::PostAllocationSelectedTransformation;
-use selected_instructions::SelectedInstructionPlan;
+use selected_instructions::SelectedInstructionPlanHandle;
 
 /// What earlier selected-instruction rewrites did to the program a stage
 /// receives: the program each completed Omega 04 phase ended with, and the
@@ -12,8 +10,8 @@ use selected_instructions::SelectedInstructionPlan;
 /// named here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectedOptimizationRecord {
-    pub selected_lowering_output: Option<Arc<SelectedInstructionPlan>>,
-    pub pre_allocation_output: Option<Arc<SelectedInstructionPlan>>,
+    pub selected_lowering_output: Option<SelectedInstructionPlanHandle>,
+    pub pre_allocation_output: Option<SelectedInstructionPlanHandle>,
     pub transformations: Vec<PostAllocationSelectedTransformation>,
 }
 

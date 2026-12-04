@@ -1,0 +1,1 @@
+machine main()->u8{let items:[u8;3]=[3,42,7];let i:u32=1;items[i]}

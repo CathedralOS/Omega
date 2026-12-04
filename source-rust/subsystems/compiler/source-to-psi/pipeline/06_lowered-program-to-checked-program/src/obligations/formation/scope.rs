@@ -20,7 +20,7 @@ pub(super) struct Root {
     pub(super) ty: StructuralTypeId,
     pub(super) access: StructuralAccess,
     pub(super) result: bool,
-    pub(super) has_entry: bool,
+    pub(super) parameter_position: Option<u32>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -38,6 +38,12 @@ pub(super) enum Observation {
         usize,
         Vec<Segment>,
         semantic_vocabulary::ByteSequencePredicate,
+    ),
+    Case(
+        Version,
+        usize,
+        Vec<Segment>,
+        semantic_vocabulary::StructuralCaseId,
     ),
     Computed(ScalarTerm),
 }
@@ -94,6 +100,7 @@ pub(super) struct Scope<'a, 'activity> {
     pub(super) subject_root: Option<(PlaceId, usize)>,
     pub(super) subject_prefix: Vec<Segment>,
     pub(super) completion: bool,
+    pub(super) connective_premises: bool,
     pub(super) facts: Facts,
     pub(super) activity: &'activity mut crate::ProofSearchActivity,
 }
@@ -114,7 +121,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
                 ty: result.structural_type,
                 access: StructuralAccess::Owned,
                 result: true,
-                has_entry: false,
+                parameter_position: None,
             });
         }
         Self {
@@ -126,6 +133,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
+            connective_premises: true,
             facts: Facts::default(),
             activity,
         }
@@ -148,11 +156,12 @@ impl<'a, 'activity> Scope<'a, 'activity> {
                 ty: carrier,
                 access: StructuralAccess::Owned,
                 result: false,
-                has_entry: false,
+                parameter_position: None,
             }],
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
+            connective_premises: true,
             facts: Facts::default(),
             activity,
         }
@@ -198,7 +207,7 @@ impl Scope<'_, '_> {
         // before a completion clause can use it as an index bound.
         let stable = root.access == StructuralAccess::SharedBorrow
             || (root.access == StructuralAccess::Owned && !path.contains(&Segment::Referent));
-        let version = if root.has_entry && (!self.completion || stable) {
+        let version = if root.parameter_position.is_some() && (!self.completion || stable) {
             Version::Entry
         } else {
             Version::Current
@@ -264,9 +273,22 @@ impl Scope<'_, '_> {
     ) -> Result<(), BindingError> {
         let unproved = |error| BindingError::Unproved { error, requirement };
         let context =
-            PropositionContext::from_value_types(self.facts.values.iter().enumerate().map(
-                |(index, value)| (ValueId::new(index as u64 + 1).expect("nonzero"), value.ty),
-            ))
+            PropositionContext::from_value_types_and_places(
+                self.facts.values.iter().enumerate().map(|(index, value)| {
+                    (ValueId::new(index as u64 + 1).expect("nonzero"), value.ty)
+                }),
+                self.roots.iter().filter_map(|root| {
+                    use semantic_vocabulary::StructuralPlaceKind;
+                    let kind = if let Some(position) = root.parameter_position {
+                        StructuralPlaceKind::Parameter { position }
+                    } else if root.result && self.completion {
+                        StructuralPlaceKind::Result
+                    } else {
+                        return None;
+                    };
+                    Some((root.place, kind))
+                }),
+            )
             .map_err(|_| {
                 BindingError::Unsupported("contract logical inputs have unsupported scalar types")
             })?;

@@ -1,0 +1,37 @@
+// Save the subject once. Only the selected result runs, including any calls
+// it makes. Coverage allows the last arm to finish an exhaustive match.
+machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    let done: i32 = self.tape.new_label();
+    transition (done >= 0) && (self.emit_value(row.payload2) == 1) &&
+        (self.emit_value_store(49152 + row.payload2) == 1) {
+        true -> arm(row.payload0, row.payload1, row.payload2, done)
+        _ -> return 0
+    }
+    machine arm(index: i32, fallback: i32, subject: i32, done: i32) {
+        transition index >= 0 {
+            true -> branch(index, fallback, subject, done, self.parser.match_arms[index])
+            _ -> finish(fallback, done)
+        }
+    }
+    machine branch(index: i32, fallback: i32, subject: i32, done: i32, item: OmegaValueMatchArm) {
+        transition (item.next_arm < 0) && (fallback < 0) {
+            true -> finish(item.value, done)
+            _ -> compare(index, fallback, subject, done, item, self.tape.new_label())
+        }
+    }
+    machine compare(index: i32, fallback: i32, subject: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition (next >= 0) && (self.emit_value_load(49152 + subject) == 1) &&
+            (self.tape.emit_rr(10, 0, 0) == 1) &&
+            (self.tape.emit_imm(2, self.match_arm_cases[index], 0) == 1) &&
+            (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) &&
+            (self.emit_value(item.value) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(next) == 1) {
+            true -> arm(item.next_arm, fallback, subject, done)
+            _ -> return 0
+        }
+    }
+    machine finish(value: i32, done: i32) {
+        return (value >= 0) && (self.emit_value(value) == 1) && (self.tape.define_label(done) == 1);
+    }
+}

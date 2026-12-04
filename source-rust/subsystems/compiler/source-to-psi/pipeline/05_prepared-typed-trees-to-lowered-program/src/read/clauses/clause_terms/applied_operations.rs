@@ -33,6 +33,199 @@ impl Program<'_> {
             .map(|row| (row.requirement, conformance.symbol))
     }
 
+    /// The member a closed, non-generic implementation supplies for a
+    /// requirement a clause calls as a proposition, such as
+    /// `Proof::holds(kept)` copied for `YesKept`: the selected realization
+    /// is the admitted computation the clause names (contracts.md,
+    /// "User-written comparisons expose consequences only through checked
+    /// contracts, cited evidence, or admitted computation"). Only a
+    /// requirement written `reaches none` with no crash route, termination
+    /// and no suspension vouches for its member: a generic body proves
+    /// those conditions from its requirement ("A generic proof calling a
+    /// static callable or conformance member must prove those conditions
+    /// from its requirement"), never from the implementation a copy
+    /// happens to select. `None` when the call names no such member.
+    pub(in crate::read) fn realized_requirement_member(
+        &mut self,
+        id: MachineId,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Checked<Option<SymbolHandle>> {
+        let typed = self.typed;
+        let realization = if let Some(dispatch) = &call.static_requirement_dispatch {
+            dispatch.realization_machine
+        } else if call.receiver.is_valid() {
+            let Some(receiver) = typed
+                .expression_table
+                .name_path_node(call.receiver)
+                .map(|name| name.symbol)
+            else {
+                return Ok(None);
+            };
+            let requirement = typed
+                .closed_requirement_application(call.target_symbol)
+                .map_or(call.target_symbol, |row| row.template);
+            let Some(row) = typed
+                .conformance_by_symbol(receiver)
+                .and_then(|conformance| {
+                    conformance
+                        .rows
+                        .iter()
+                        .find(|row| row.requirement == requirement && row.source.owns_realization())
+                })
+            else {
+                return Ok(None);
+            };
+            row.realization_machine
+        } else {
+            return Ok(None);
+        };
+        let Some((conformance, row)) = typed.owned_conformance_realization(realization) else {
+            return Ok(None);
+        };
+        if row.source == crate::source_state::trait_definition::ConformanceRowSource::Synthesized
+            || !conformance.type_parameters.is_empty()
+            || !conformance.lifetime_parameters.is_empty()
+            || !typed
+                .machine_by_symbol(realization)
+                .is_some_and(|machine| machine.body_is_present)
+        {
+            return Ok(None);
+        }
+        Ok(self
+            .requirement_vouches(id, row.requirement)?
+            .then_some(realization))
+    }
+
+    /// Record, for the machine `id` whose clause unfolded the vouched member
+    /// `member`, what a call of that member returns: its Boolean result is
+    /// true exactly when its body holds of its own formals. A copy that
+    /// calls the member then reads its result as the computation the clause
+    /// read, as `record_applied_operation` does for an abstract row. Only a
+    /// member over unqualified scalar formals with no precondition records
+    /// a statement; any other member's calls keep its interface contract.
+    pub(in crate::read) fn record_realized_definition(
+        &mut self,
+        id: MachineId,
+        member: SymbolHandle,
+    ) -> Checked<()> {
+        let typed = self.typed;
+        let Some((conformance, row)) = typed.owned_conformance_realization(member) else {
+            return Ok(());
+        };
+        let (supplier, requirement) = (conformance.symbol, row.requirement);
+        if self.applied_operations.iter().any(|known| {
+            known.owner == id && known.realization == member && known.supplier == supplier
+        }) {
+            return Ok(());
+        }
+        let (declaration, state) = self.declaration(id, member)?;
+        let Some(body) = state.returned_expression(typed) else {
+            return Ok(());
+        };
+        let has_precondition = typed
+            .machine_contracts(declaration)
+            .iter()
+            .chain(typed.state_contracts(state).iter())
+            .any(|contract| {
+                !matches!(
+                    contract.kind,
+                    crate::source_state::signature::SignatureContractKind::Ensures
+                )
+            });
+        if has_precondition {
+            return Ok(());
+        }
+        let mut bound = Vec::new();
+        for parameter in typed.state_parameters(state) {
+            let (value_type, erased, borrowed) = self.formal(id, parameter)?;
+            let ValueType::Scalar(scalar, qualification) = value_type else {
+                return Ok(());
+            };
+            if erased
+                || borrowed.is_some()
+                || parameter.is_mutable
+                || qualification != crate::body::Qualification::NONE
+            {
+                return Ok(());
+            }
+            let value = semantic_vocabulary::ValueId::new(bound.len() as u64 + 1)
+                .ok_or_else(|| refuse_at(id, Unserved::Contract("formal value identity")))?;
+            bound.push((parameter.symbol, ScalarTerm::value(value, scalar)));
+        }
+        let result = semantic_vocabulary::ValueId::new(bound.len() as u64 + 1)
+            .ok_or_else(|| refuse_at(id, Unserved::Contract("result identity")))?;
+        let returned = Proposition::Equal(
+            ScalarTerm::value(result, ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        );
+        let calls = self.reading_clause_calls.take();
+        let read = self.within_unfolding(
+            id,
+            crate::read::clause_calls::Unfolding::new(member, bound.len(), Vec::new()),
+            |program| {
+                let callee = ClauseScope {
+                    slots: &[],
+                    values: &[],
+                    bound: &bound,
+                    owner: member,
+                    result: ResultTerm::Absent("result in a called machine's body"),
+                    subject: None,
+                    formal_fields: false,
+                    logical: None,
+                };
+                program.clause(id, &callee, body)
+            },
+        );
+        self.reading_clause_calls = calls;
+        let (holds, _) = read?;
+        let statement = Proposition::Conjunction(vec![
+            Proposition::Implication {
+                premise: Box::new(holds.clone()),
+                conclusion: Box::new(returned.clone()),
+            },
+            Proposition::Implication {
+                premise: Box::new(returned),
+                conclusion: Box::new(holds),
+            },
+        ]);
+        let declaration = self.selected_clause_declaration(id, supplier, requirement, member)?;
+        self.applied_operations.push(crate::read::AppliedOperation {
+            owner: id,
+            supplier,
+            requirement,
+            realization: member,
+            declaration,
+            statement,
+        });
+        Ok(())
+    }
+
+    /// Whether a requirement promises that every member admitted for it is
+    /// pure and total: written `reaches none`, with no crash route,
+    /// suspension or block, terminating without premises.
+    pub(in crate::read) fn requirement_vouches(
+        &self,
+        id: MachineId,
+        requirement: SymbolHandle,
+    ) -> Checked<bool> {
+        let Some((_, required)) = self.typed.trait_machine_signature(requirement) else {
+            return Ok(false);
+        };
+        let envelope = self.static_envelope(id, required, false)?;
+        Ok(matches!(
+            envelope.service_reach,
+            crate::callables::static_contracts::SourceServiceCeiling::Closed(ref row) if row.is_empty()
+        ) && envelope.invocations.is_empty()
+            && required.contract_axes.declares_no_crash_route()
+            && matches!(
+                envelope.termination,
+                terminal_psi::TerminalCallableTermination::Terminates { ref premises }
+                    if premises.is_empty()
+            )
+            && !envelope.suspends
+            && !envelope.blocks)
+    }
+
     /// The realization of a synthesized structural `equals` row a clause
     /// call names, however it names the row: the member itself, its
     /// requirement read for a member of the same implementation, or an
@@ -520,7 +713,7 @@ impl Program<'_> {
             for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
                 let operand = if req_sig.borrowed(position).is_some() {
                     let (_, (root, path)) =
-                        self.bind_shared_borrowed_clause_argument(id, scope, target, ty, actual)?;
+                        self.shared_borrowed_clause_projection(id, scope, target, ty, actual)?;
                     let ValueType::Record(record, ..) =
                         self.callback_subject_type(id, &req_sig, position, ty)?
                     else {
@@ -530,9 +723,7 @@ impl Program<'_> {
                         .map_err(|_| unavailable("clause term table overflow"))?;
                     values.push(ClauseValue {
                         carrier: ClauseCarrier::Structural(record),
-                        operand: ClauseOperand::Input(
-                            semantic_vocabulary::StructuralCaseSubject::new(root, path),
-                        ),
+                        operand: semantic_vocabulary::ProjectedClauseInput { root, path }.operand(),
                     });
                     index
                 } else {
@@ -600,8 +791,8 @@ impl Program<'_> {
         for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
             if selected_sig.borrowed(position).is_some() {
                 let (_, (root, path)) =
-                    self.bind_shared_borrowed_clause_argument(id, scope, target, ty, actual)?;
-                structural_values.push(semantic_vocabulary::StructuralCaseSubject::new(root, path));
+                    self.shared_borrowed_clause_projection(id, scope, target, ty, actual)?;
+                structural_values.push(semantic_vocabulary::ProjectedClauseInput { root, path });
                 continue;
             }
             match ty {
@@ -631,7 +822,7 @@ impl Program<'_> {
                                 ));
                             }
                         };
-                    structural_values.push(place);
+                    structural_values.push(place.into());
                 }
                 ValueType::Rigid(_) => {
                     return Err(unavailable(

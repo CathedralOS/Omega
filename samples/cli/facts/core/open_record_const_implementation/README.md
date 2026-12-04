@@ -53,3 +53,14 @@ rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
 
 [Closed record call results](local/closed_call/README.md) carry the same fact through an ordinary checked function producing the const argument. Its nine places retain exact call and nominal result custody, selected-argument twins, neighbor canaries and distinct match-arm tags.
+
+## macOS x86_64 qualification
+
+Measured on `macos_x86_64` with the current-source release producer built from
+`d9dc29006c78` plus the `macos_x86_64` `target_body` / `invalid_target_body`
+provider selection fix (`X86BodyCheck` and `X86TargetValue` in place of
+`ArmBodyCheck` and `ArmTargetValue`):
+`mbx xtask sample-gate --filter samples/cli/facts/core/open_record_const_implementation`
+passed all 19 samples (10/10 positives passed with native wait status 0 and Psi
+returned unit, giving native/Psi agreement; 9/9 `invalid_*` twins rejected at
+their pinned obligation).

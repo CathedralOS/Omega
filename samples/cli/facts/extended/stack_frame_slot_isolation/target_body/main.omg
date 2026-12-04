@@ -68,7 +68,7 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine run_check(a: SlotPair, b: SlotPair, c: SlotPair)
-    requires a.left == 10 && a.right == 20 && b.left == 15 && b.right == 25 && c.left == 10 && c.right == 20
+    crashes? Trap requires a.left == 10 && a.right == 20 && b.left == 15 && b.right == 25 && c.left == 10 && c.right == 20
     {
         let sum: u64 = a.left + a.right + b.left + b.right + c.left + c.right;
         let res: u64 = SelectedEvaluate::evaluate(sum);

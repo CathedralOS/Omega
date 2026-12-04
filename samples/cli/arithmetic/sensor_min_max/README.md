@@ -15,7 +15,7 @@ If update requests review, inspect the generated source findings and
 `samples/cli/arithmetic/sensor_min_max/build/package-manager/review-macos_arm64.txt`,
 record each pending decision, then run
 `mbx run -p omega -- packages update --resume --project samples/cli/arithmetic/sensor_min_max`.
-Use Cargo when `mbx` is unavailable. These commands also work in PowerShell;
+These commands also work in PowerShell;
 select the matching Windows or Linux target during update. `omega run` interprets for the host target by default. Enter or EOF closes the program.
 
 The required stdout is exactly these three LF-terminated lines, with exit 33:
@@ -26,4 +26,12 @@ result: range(8) + clamp(peak,0,25)=25 -> 33 (the exit code)
 [press Enter to close]
 ```
 
-Linux and Windows runs remain unverified.
+On Linux x86_64, the native executable and Psi each exited 33, printed the
+164 bytes above and left stderr empty at revision
+`48fc8692f0ca8a557092bea936960af2317b540c`. To repeat the check:
+
+```sh
+mbx xtask sample-gate --exact --filter samples/cli/arithmetic/sensor_min_max < /dev/null
+```
+
+Windows execution remains unverified.

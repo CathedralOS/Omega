@@ -374,7 +374,7 @@ impl<'module> AcceptedDeclarations<'module> {
         self.services
             .binary_search_by_key(&id, |row| row.id)
             .map(|index| &self.services[index])
-            .map_err(|_| unavailable("the checked source and application of a published service"))
+            .map_err(|_| unavailable("the checked source and application of an exported service"))
     }
 
     fn surface_service_name(&self, id: ServiceId) -> Result<String, Vec<Diagnostic>> {
@@ -385,7 +385,7 @@ impl<'module> AcceptedDeclarations<'module> {
         let source = self.accepted.source();
         let declaration = source
             .trait_definition_by_symbol(service.owner)
-            .ok_or_else(|| unavailable("the service's authored declaration"))?;
+            .ok_or_else(|| unavailable("the service's declared definition"))?;
         Ok(source.trait_declaration_path(declaration))
     }
 }

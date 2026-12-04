@@ -770,7 +770,7 @@ fn malformed_or_forged_operational_metadata_is_not_a_program_rejection() {
         crate::operational::judge(&elaboration)
             .unwrap_err()
             .detail
-            .contains("published operational contract")
+            .contains("exported operational contract")
     );
     let mut elaboration = invocation(BLOCKING).unwrap();
     let row = &mut elaboration.module.machines[0].call_formations;

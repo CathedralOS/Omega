@@ -1,0 +1,15 @@
+borrow-array-of-records	exit	42
+resume-owning-loan	exit	42
+nested-shared-transfer	exit	42
+shared-siblings	exit	42
+array-view	exit	42
+affine-record-elements	refuse	2
+other-record-declaration	refuse	1
+other-record-array-extent	refuse	1
+shared-cannot-upgrade	refuse	2
+different-referent	refuse	2
+conflicting-child-loans	refuse	1
+write-during-arguments	refuse	1
+write-through-shared	refuse	1
+different-array-extent	refuse	2
+different-array-element	refuse	2

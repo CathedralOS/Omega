@@ -1,0 +1,140 @@
+// A literal upper endpoint is inclusive after normalization. The subject is
+// an exact unsigned expression over formals, retained across source units.
+machine OmegaScalarCompiler::decode_term_ceiling(@mutable self, source: @[u8], state: i32,
+    expression: i32, limit: OmegaExpressionSyntax, strict: i32, start: i32) -> i32 {
+    transition (strict < 2) && (self.bound_total < 16384) { true -> scan() _ -> unsupported() }
+    machine scan() {
+        self.scan_integer(source, limit, 32);
+        transition (self.literal_status == 1) && (self.literal_high == 0) && (self.literal_value >= strict) {
+            true -> capture(self.literal_value - strict)
+            _ -> unsupported()
+        }
+    }
+    machine capture(maximum: i32) {
+        let term: i32 = self.capture_equation_term(source, state, expression, 0);
+        transition term >= 0 { true -> save(term, maximum) _ -> unsupported() }
+    }
+    machine save(term: i32, maximum: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::TermCeiling(term);
+        self.entry_bounds[self.bound_total].root = -1;
+        self.entry_bounds[self.bound_total].maximum = maximum;
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, start); return 0; }
+}
+
+machine OmegaScalarCompiler::prove_term_ceiling(@mutable self, state: i32, term: i32, maximum: i32,
+    first: i32, count: i32, target: i32, guard: i32, truth: i32) -> i32 {
+    let grounded: i32 = self.evaluate_equation_term(term, first, count, target);
+    transition (grounded >= 0) && (grounded <= maximum) { true -> return 1 _ -> path() }
+    machine path() {
+        let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
+        transition self.guard_implies(OmegaGuardGoal::TermCeiling(state, term, bindings, maximum), guard, truth) {
+            1 -> return 1
+            _ -> next(0)
+        }
+    }
+    machine next(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine fact(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::TermCeiling{prior} -> compare(index, prior, bound.maximum)
+            _ -> next(index + 1)
+        }
+    }
+    machine compare(index: i32, prior: i32, ceiling: i32) {
+        let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
+        transition (ceiling <= maximum) &&
+            (self.match_equation_term(state, term, OmegaEquationValue::Captured(prior), bindings) == 1) {
+            true -> return 1
+            _ -> next(index + 1)
+        }
+    }
+}
+
+// An exact argument can itself be the subject of a retained bound. Check the
+// bound against its current operands, or combine their independent ceilings.
+machine OmegaScalarCompiler::checked_term_below(@mutable self, state: i32, expression: i32, maximum: i32) -> i32 {
+    let upper: i32 = self.checked_unsigned_ceiling(state, expression, 0);
+    transition (upper >= 0) && (upper <= maximum) { true -> return 1 _ -> next(0) }
+    machine next(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine fact(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::TermCeiling{term} -> matches(index, term, bound.maximum)
+            _ -> next(index + 1)
+        }
+    }
+    machine matches(index: i32, term: i32, upper: i32) {
+        transition (upper <= maximum) && (self.match_equation_term(state, term,
+            OmegaEquationValue::Checked(expression), OmegaEquationBindings::Current) == 1) {
+            true -> return 1
+            _ -> next(index + 1)
+        }
+    }
+}
+
+// Walk the checked expression tree once. Local initializers are handled by
+// prove_bound at the use site; recursively expanding them here would duplicate
+// work when the same local occurs on both sides of an operator.
+machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32, expression: i32, depth: i32) -> i32 {
+    transition depth < 128 { true -> inspect() _ -> return -1 }
+    machine inspect() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Literal -> return self.interval_literal(expression)
+            OmegaCheckedValueKind::Place -> formal(self.sum_operand(state, expression))
+            OmegaCheckedValueKind::ExactAddition -> binary()
+            OmegaCheckedValueKind::ExactWordArithmetic -> binary()
+            OmegaCheckedValueKind::WidthBoundArithmetic -> binary()
+            _ -> return -1
+        }
+    }
+    machine binary() {
+        let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> return omega_small_unsigned_sum(self.checked_unsigned_ceiling(state, row.left, depth + 1),
+                self.checked_unsigned_ceiling(state, row.right, depth + 1))
+            OmegaBinaryOperatorKind::Multiply -> return omega_small_unsigned_product(self.checked_unsigned_ceiling(state, row.left, depth + 1),
+                self.checked_unsigned_ceiling(state, row.right, depth + 1))
+            _ -> return -1
+        }
+    }
+    machine formal(slot: i32) {
+        transition (slot >= 0) && (slot < 16384) { true -> bounds(slot, 0, -1) _ -> return -1 }
+    }
+    machine bounds(slot: i32, index: i32, best: i32) {
+        transition index < self.bound_count[state] {
+            true -> candidate(slot, index, best, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return best
+        }
+    }
+    machine candidate(slot: i32, index: i32, best: i32, bound: OmegaEntryBound) {
+        transition (bound.root == slot) && (bound.offset == 0) && (bound.field < 0) &&
+            (bound.maximum >= 0) && ((best < 0) || (bound.maximum < best)) {
+            true -> kind(slot, index, best, bound)
+            _ -> bounds(slot, index + 1, best)
+        }
+    }
+    machine kind(slot: i32, index: i32, best: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::Interval -> bounds(slot, index + 1, bound.maximum)
+            OmegaEntryBoundKind::UnsignedCeiling -> wide(slot, index, best, bound)
+            _ -> bounds(slot, index + 1, best)
+        }
+    }
+    machine wide(slot: i32, index: i32, best: i32, bound: OmegaEntryBound) {
+        transition bound.ceiling_high == 0 {
+            true -> bounds(slot, index + 1, bound.maximum)
+            _ -> bounds(slot, index + 1, best)
+        }
+    }
+}

@@ -235,31 +235,33 @@ fn saturating_catalog_binds_key_size_and_effects_for_every_carrier() {
                 }
                 for corruption in 0..4 {
                     let mut changed = catalog.clone();
-                    let alternative = &mut changed
+                    changed
                         .declaration_by_semantic_mut(semantic)
                         .unwrap()
-                        .alternatives[0];
-                    match corruption {
-                        0 if division => alternative.encoded.external_operand_reads.truncate(2),
-                        0 if three_operand => {
-                            alternative.encoded.external_operand_reads.truncate(1);
-                        }
-                        0 => alternative.encoded.external_operand_writes.truncate(1),
-                        1 => alternative.encoded.implicit_unit_clobbers.clear(),
-                        2 => alternative.size = Size::ExactBytes(size + 1),
-                        _ => {
-                            let sibling = SaturatingCarrier::ALL[(usize::from(carrier.ordinal())
-                                + 1)
-                                % SaturatingCarrier::ALL.len()];
-                            alternative.key.family = match operation {
-                            Add => selected_instructions::MachineAlternativeFamily::SaturatingAdd(sibling),
-                            Subtract => selected_instructions::MachineAlternativeFamily::SaturatingSubtract(sibling),
-                            Divide => selected_instructions::MachineAlternativeFamily::SaturatingDivide(sibling),
-                            Remainder => selected_instructions::MachineAlternativeFamily::SaturatingRemainder(sibling),
-                            Multiply => selected_instructions::MachineAlternativeFamily::SaturatingMultiply(sibling),
-                        };
-                        }
-                    }
+                        .edit_alternatives(|alts| {
+                            let alternative = &mut alts[0];
+                            match corruption {
+                                0 if division => alternative.encoded.external_operand_reads.truncate(2),
+                                0 if three_operand => {
+                                    alternative.encoded.external_operand_reads.truncate(1);
+                                }
+                                0 => alternative.encoded.external_operand_writes.truncate(1),
+                                1 => alternative.encoded.implicit_unit_clobbers.clear(),
+                                2 => alternative.size = Size::ExactBytes(size + 1),
+                                _ => {
+                                    let sibling = SaturatingCarrier::ALL[(usize::from(carrier.ordinal())
+                                        + 1)
+                                        % SaturatingCarrier::ALL.len()];
+                                    alternative.key.family = match operation {
+                                        Add => selected_instructions::MachineAlternativeFamily::SaturatingAdd(sibling),
+                                        Subtract => selected_instructions::MachineAlternativeFamily::SaturatingSubtract(sibling),
+                                        Divide => selected_instructions::MachineAlternativeFamily::SaturatingDivide(sibling),
+                                        Remainder => selected_instructions::MachineAlternativeFamily::SaturatingRemainder(sibling),
+                                        Multiply => selected_instructions::MachineAlternativeFamily::SaturatingMultiply(sibling),
+                                    };
+                                }
+                            }
+                        });
                     assert!(
                         validate_x86_64_machine_effect_catalog(target, &constraints, changed)
                             .is_err(),
@@ -347,18 +349,27 @@ fn trapping_catalog_binds_row_size_and_trap_effects_for_every_form() {
             let corruption = form.carrier.ordinal();
             let mut changed = catalog.clone();
             let row = changed.declaration_by_semantic_mut(semantic).unwrap();
-            let alternative = &mut row.alternatives[0];
             match corruption {
-                0 => alternative.encoded.external_operand_writes.truncate(1),
-                1 => alternative.encoded.implicit_unit_clobbers.clear(),
-                2 => alternative.size = Size::ExactBytes(size + 1),
-                3 => alternative.encoded.trap = MachineEncodedTrapBehavior::NeverV1,
-                4 => alternative.encoded.control = MachineEncodedControlEffect::FallThroughV1,
-                5 => {
-                    alternative.key.family = MachineAlternativeFamily::TrappingInteger(
+                0 => row.edit_alternatives(|alts| {
+                    alts[0].encoded.external_operand_writes.truncate(1);
+                }),
+                1 => row.edit_alternatives(|alts| {
+                    alts[0].encoded.implicit_unit_clobbers.clear();
+                }),
+                2 => row.edit_alternatives(|alts| {
+                    alts[0].size = Size::ExactBytes(size + 1);
+                }),
+                3 => row.edit_alternatives(|alts| {
+                    alts[0].encoded.trap = MachineEncodedTrapBehavior::NeverV1;
+                }),
+                4 => row.edit_alternatives(|alts| {
+                    alts[0].encoded.control = MachineEncodedControlEffect::FallThroughV1;
+                }),
+                5 => row.edit_alternatives(|alts| {
+                    alts[0].key.family = MachineAlternativeFamily::TrappingInteger(
                         TrappingForm::ALL[(usize::from(form.ordinal()) + 1) % TrappingForm::COUNT],
                     );
-                }
+                }),
                 6 => row.trap = MachineTrapBehavior::NeverV1,
                 _ => row.barrier = MachineBarrier::None,
             }
@@ -392,15 +403,17 @@ fn wrapping_remainder_catalog_defines_scratch_and_clobbers_flags() {
         );
         for corruption in 0..3 {
             let mut changed = catalog.clone();
-            let alternative = &mut changed
+            changed
                 .declaration_by_semantic_mut(Semantic::WrappingRemainderI64)
                 .unwrap()
-                .alternatives[0];
-            match corruption {
-                0 => alternative.encoded.external_operand_writes.truncate(1),
-                1 => alternative.encoded.implicit_unit_clobbers.clear(),
-                _ => alternative.size = Size::ExactBytes(3),
-            }
+                .edit_alternatives(|alts| {
+                    let alternative = &mut alts[0];
+                    match corruption {
+                        0 => alternative.encoded.external_operand_writes.truncate(1),
+                        1 => alternative.encoded.implicit_unit_clobbers.clear(),
+                        _ => alternative.size = Size::ExactBytes(3),
+                    }
+                });
             assert!(validate_x86_64_machine_effect_catalog(target, &constraints, changed).is_err());
         }
     }
@@ -435,11 +448,11 @@ fn integer_normalization_catalog_binds_identity_size_and_effects() {
             for corruption in 0..3 {
                 let mut changed = catalog.clone();
                 let row = changed.declaration_by_semantic_mut(semantic).unwrap();
-                match corruption {
-                    0 => row.alternatives[0].key.family = Semantic::CopyI64.into(),
-                    1 => row.alternatives[0].size = Size::ExactBytes(1),
-                    _ => row.alternatives[0].encoded.external_operand_reads.clear(),
-                }
+                row.edit_alternatives(|alts| match corruption {
+                    0 => alts[0].key.family = Semantic::CopyI64.into(),
+                    1 => alts[0].size = Size::ExactBytes(1),
+                    _ => alts[0].encoded.external_operand_reads.clear(),
+                });
                 assert!(
                     validate_x86_64_machine_effect_catalog(target, &constraints, changed).is_err()
                 );
@@ -688,8 +701,9 @@ fn semantic_validator_rejects_structural_and_target_specific_corruption() {
     wrong_size
         .declaration_by_semantic_mut(Semantic::ExactSubtractI64)
         .unwrap()
-        .alternatives[0]
-        .size = Size::ExactBytes(4);
+        .edit_alternatives(|alts| {
+            alts[0].size = Size::ExactBytes(4);
+        });
     assert_eq!(
         validate_x86_64_machine_effect_catalog(target, &constraints, wrong_size),
         Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch)
@@ -699,11 +713,12 @@ fn semantic_validator_rejects_structural_and_target_specific_corruption() {
     bad_alias
         .declaration_by_semantic_mut(Semantic::ExactSubtractI64)
         .unwrap()
-        .alternatives[0]
-        .applicability = MachineAlternativeApplicability::ResultAliasesOperand {
-        result: 9,
-        operand: 0,
-    };
+        .edit_alternatives(|alts| {
+            alts[0].applicability = MachineAlternativeApplicability::ResultAliasesOperand {
+                result: 9,
+                operand: 0,
+            };
+        });
     assert!(matches!(
         validate_x86_64_machine_effect_catalog(target, &constraints, bad_alias),
         Err(X86_64MachineEffectCatalogValidationError::Structural(
@@ -718,9 +733,9 @@ fn semantic_validator_rejects_structural_and_target_specific_corruption() {
     wrong_memory
         .declaration_by_semantic_mut(Semantic::Store64)
         .unwrap()
-        .alternatives[0]
-        .encoded
-        .memory = MachineEncodedMemoryEffect::NoneV1;
+        .edit_alternatives(|alts| {
+            alts[0].encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+        });
     assert!(validate_x86_64_machine_effect_catalog(target, &constraints, wrong_memory).is_err());
 }
 

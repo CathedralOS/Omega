@@ -64,6 +64,11 @@ pub(crate) fn hypotheses(
             )
         })?;
         concrete(tables, id, Construct::Obligation(obligation), &proposition)?;
+        if super::knowledge_index::is_definition(tables, knowledge_row) {
+            axiom_rows.push(row);
+            axioms.push(proposition);
+            continue;
+        }
         match knowledge_row.justification {
             Justification::OperationSemantics(_) => {
                 axiom_rows.push(row);

@@ -22,7 +22,7 @@ data Main {
 
 machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
-    transition measure(3 as u64 + |units|::u64::Distance, 4) {
+    transition measure(3 as u64 + |units|::u64::Distance, 4 as u64 + |units|::u64::Distance) {
         true -> pass(main),
         _ -> fail(main)
     }

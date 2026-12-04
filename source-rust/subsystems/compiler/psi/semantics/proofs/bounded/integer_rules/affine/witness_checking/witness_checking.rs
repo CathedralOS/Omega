@@ -1,6 +1,7 @@
-use crate::integer_rules::fixed_integer::{fixed_integer_as_i128, integer_value_as_i128};
+use crate::integer_rules::fixed_integer::fixed_integer_as_i128;
 use crate::integer_rules::integer_affine::bound_mapping::direct_math_leaf;
 use crate::term_matchers::*;
+use bignum::BigInt;
 use semantic_vocabulary::{
     IntegerCarrier, IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext,
     ScalarTerm, ScalarType,
@@ -40,8 +41,8 @@ pub(crate) enum CheckedIntegerEndpointStep {
         operand: ScalarTerm,
         literal: i128,
     },
-    BitwiseAndMask(i128),
-    BitwiseOrLiteralImage(i128),
+    BitwiseAndMask(BigInt),
+    BitwiseOrLiteralImage(BigInt),
     CorrelatedAdd {
         endpoint: ScalarTerm,
     },
@@ -88,8 +89,7 @@ impl CheckedIntegerEndpointStep {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LandedInteger {
     term: ScalarTerm,
-    integer_type: IntegerType,
-    value: IntegerValue,
+    literal: ScalarTerm,
 }
 
 impl CheckedIntegerAffineForm {
@@ -128,6 +128,12 @@ impl CheckedIntegerAffineForm {
             self.endpoint_steps.as_slice(),
             [CheckedIntegerEndpointStep::QuotientAtMostDividend { .. }]
         )
+    }
+
+    /// Whether this form and child are the provisional
+    /// bitwise-within-prefix form (`bitwise_prefix::map`).
+    pub(crate) fn is_bitwise_within_prefix(&self, root_bound: &Proposition) -> bool {
+        super::bitwise_prefix::applies(self, root_bound)
     }
 
     /// Whether this is the provisional integer-multiple remainder form.
@@ -174,7 +180,7 @@ fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<Intege
             left,
             right,
         } if left.as_ref() == root => (*scalar_type, left, right),
-        // Two-variable policy add/subtract and exact division use the direct
+        // Two-variable policy add/subtract, exact division and remainder use the direct
         // multi-bound routes; a literal second operand stays on the single-step
         // endpoint chain.
         ScalarTerm::WrappingIntegerAdd {
@@ -198,6 +204,11 @@ fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<Intege
             right,
         }
         | ScalarTerm::ExactIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::ExactIntegerRemainder {
             scalar_type,
             left,
             right,
@@ -243,6 +254,9 @@ pub fn check_integer_affine_witness(
     }
     if let Some(form) = super::remainder::check_multiple_witness(context, semantic_axioms, witness)?
     {
+        return Ok(form);
+    }
+    if let Some(form) = super::bitwise_prefix::check_direct_witness(context, witness)? {
         return Ok(form);
     }
     if let Some(form) = check_correlated_add_witness(context, semantic_axioms, witness)? {
@@ -321,7 +335,13 @@ pub fn check_integer_affine_witness(
             value_type,
             count_type,
             value,
-            count: _,
+            ..
+        }
+        | ScalarTerm::ExactIntegerShiftRight {
+            value_type,
+            count_type,
+            value,
+            ..
         } = &witness.target
         && value.as_ref() == &witness.root
         && value_type.carrier() == IntegerCarrier::Fixed
@@ -342,8 +362,7 @@ pub fn check_integer_affine_witness(
         return Err(IntegerAffineWitnessError::TargetTypeMismatch);
     }
     if witness.definition_axioms.is_empty()
-        && apply_policy_expression_target(&witness.target, &witness.root, integer_type, 1, 0)
-            .is_none()
+        && apply_expression_target(&witness.target, &witness.root, integer_type, 1, 0).is_none()
     {
         return Err(IntegerAffineWitnessError::EmptyDefinitionChain);
     }
@@ -441,14 +460,9 @@ pub fn check_integer_affine_witness(
         endpoint_steps.push(endpoint_step);
     }
     if current != witness.target {
-        let (next_coefficient, next_offset, endpoint_step) = apply_policy_expression_target(
-            &witness.target,
-            &current,
-            integer_type,
-            coefficient,
-            offset,
-        )
-        .ok_or(IntegerAffineWitnessError::TargetMismatch)??;
+        let (next_coefficient, next_offset, endpoint_step) =
+            apply_expression_target(&witness.target, &current, integer_type, coefficient, offset)
+                .ok_or(IntegerAffineWitnessError::TargetMismatch)??;
         coefficient = next_coefficient;
         offset = next_offset;
         endpoint_steps.push(endpoint_step);
@@ -481,13 +495,16 @@ fn policy_add_step(
     }
 }
 
-fn apply_policy_expression_target(
+fn apply_expression_target(
     target: &ScalarTerm,
     current: &ScalarTerm,
     integer_type: IntegerType,
     coefficient: i128,
     offset: i128,
 ) -> Option<Result<(i128, i128, CheckedIntegerEndpointStep), IntegerAffineWitnessError>> {
+    if let Some(step) = literal_bitwise_step(target, current, integer_type, None) {
+        return Some(step.map(|(_, step)| (coefficient, offset, step)));
+    }
     let (operand, literal) = match target {
         ScalarTerm::WrappingIntegerAdd {
             scalar_type,
@@ -542,17 +559,23 @@ fn apply_policy_expression_target(
     )
 }
 
+fn literal_operand<'a>(
+    term: &'a ScalarTerm,
+    landed: Option<&'a LandedInteger>,
+) -> (&'a ScalarTerm, bool) {
+    match landed {
+        Some(landing) if landing.term == *term => (&landing.literal, true),
+        _ => (term, false),
+    }
+}
+
 fn signed_literal(
     term: &ScalarTerm,
     integer_type: IntegerType,
     landed: Option<&LandedInteger>,
 ) -> Option<(i128, bool)> {
-    if let Some(value) = fixed_integer_as_i128(term, integer_type) {
-        return Some((value, false));
-    }
-    landed
-        .filter(|landed| landed.term == *term && landed.integer_type == integer_type)
-        .and_then(|landed| integer_value_as_i128(landed.value).map(|value| (value, true)))
+    let (literal, used_landing) = literal_operand(term, landed);
+    Some((fixed_integer_as_i128(literal, integer_type)?, used_landing))
 }
 
 fn landed_integer(
@@ -573,16 +596,25 @@ fn landed_integer(
             literal_index,
         ));
     };
-    for (value, literal) in [(left, right), (right, left)] {
-        if matches!(value, ScalarTerm::Value { .. })
-            && let Some((integer_type, literal)) = literal.integer_value()
-        {
-            return Ok(LandedInteger {
-                term: value.clone(),
-                integer_type,
-                value: literal,
-            });
+    for (value, term) in [(left, right), (right, left)] {
+        if !matches!(value, ScalarTerm::Value { .. }) {
+            continue;
         }
+        let literal = match term {
+            semantic_vocabulary::scalar_integer_literal!() => term.clone(),
+            _ => {
+                let Some((integer, value)) = term.integer_big() else {
+                    continue;
+                };
+                ScalarTerm::integer_literal(integer, value).map_err(|_| {
+                    IntegerAffineWitnessError::LiteralAxiomShapeMismatch(literal_index)
+                })?
+            }
+        };
+        return Ok(LandedInteger {
+            term: value.clone(),
+            literal,
+        });
     }
     Err(IntegerAffineWitnessError::LiteralAxiomShapeMismatch(
         literal_index,

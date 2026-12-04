@@ -178,7 +178,7 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
         if parameters.is_empty() {
             if !header_arguments.is_empty() {
                 return Err(Diagnostic::error(format!(
-                    "domain `{}` supplies index arguments but declares no generic carrier/const telescope",
+                    "domain `{}` takes no index arguments",
                     definition.name.as_str(syntax)
                 ))
                 .with_refusal_kind(
@@ -190,7 +190,7 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
 
         let Some(index_parameters) = domain_index_parameters(syntax, definition) else {
             return Err(Diagnostic::error(format!(
-                "indexed domain `{}` must use its carrier binder directly before `::{}`",
+                "indexed domain `{}` must refer to its base type parameter directly before `::{}`",
                 definition.name.as_str(syntax),
                 definition.name.as_str(syntax)
             ))
@@ -369,7 +369,7 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
                             })?;
                         if value.type_name != required {
                             return Err(Diagnostic::error(format!(
-                                "index argument for `{}::{parameter_name}` has canonical type `{}`, expected `{required}`",
+                                "index argument for `{}::{parameter_name}` has type `{}`, expected `{required}`",
                                 family_name, value.type_name
                             ))
                             .with_refusal_kind(
@@ -388,7 +388,7 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
                             })?;
                         if required != "bool" {
                             return Err(Diagnostic::error(format!(
-                            "index argument for `{family_name}::{parameter_name}` has canonical type `bool`, expected `{required}`"
+                            "index argument for `{family_name}::{parameter_name}` has type `bool`, expected `{required}`"
                         ))
                         .with_source_span(name.source_span())
                         .with_refusal_kind(

@@ -9,5 +9,6 @@ passes that borrow through the binding named `context`.
   roster for this invocation.
 - `invalid_param_immutable` tries to declare the application through a shared
   Build reference.
-- `invalid_no_build_machine` declares only `setup`.
+- `invalid_no_build_machine` declares only `setup`, whose `BuildPlan`
+  parameter has no declaration outside a `build` machine.
 - `invalid_no_kind` returns without declaring a project role.

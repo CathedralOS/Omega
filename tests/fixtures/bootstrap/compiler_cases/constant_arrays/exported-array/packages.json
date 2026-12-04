@@ -1,0 +1,17 @@
+[
+  {
+    "name": "app",
+    "uses": [
+      "table"
+    ],
+    "files": [
+      "main.omg"
+    ]
+  },
+  {
+    "name": "table",
+    "files": [
+      "values.omg"
+    ]
+  }
+]

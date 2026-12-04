@@ -203,7 +203,7 @@ pub(crate) fn prepare_in_cohort(
         let site = preparation.declaration_site(conformance);
         if let Some(path) = preparation.validate(application, site, evidence, &mut Vec::new())? {
             return Err(Diagnostic::error(format!(
-                "`{}` cannot synthesize its law for `{}`: field `{path}` compares IEEE floats, whose `==` is not identity, so write `equals` and the law yourself",
+                "`{}` cannot derive equality for `{}`: field `{path}` is a float; write `equals` and its law manually",
                 preparation.program.symbols.display_path(conformance, "::"),
                 preparation.program.display_type_reference(application),
             ))
@@ -462,7 +462,7 @@ fn complete_expanded_equality(
                     )
                     .map_err(|error| {
                         Diagnostic::error(format!(
-                            "expanded equality cannot retain its meaning: {error:?}"
+                            "internal compiler error: failed to preserve expanded equality resolution: {error:?}"
                         ))
                         .with_source_span(span)
                         .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
@@ -943,7 +943,7 @@ impl Preparation<'_> {
             .is_some_and(|data| data.quotient.is_some())
         {
             return Err(Diagnostic::error(
-                "quotient equality needs a named lifted operation with its checked equivalence decision law; an ordinary Equatable row cannot bind the operator",
+                "quotient equality requires a lifted operation with an equivalence law, not an `Equatable` binding",
             )
             .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientEqualityRequiresLiftedLaw));
         }

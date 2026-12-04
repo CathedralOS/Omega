@@ -249,15 +249,16 @@ impl<'a> Storage<'a> {
                     )
                     .expect("u64 is valid"),
                 )),
-                (Shape::View, Segment::RuntimeIndex { .. } | Segment::AnyElement) => {
-                    Shape::Scalar(ScalarType::Integer(
-                        semantic_vocabulary::IntegerType::new(
-                            semantic_vocabulary::IntegerSign::Unsigned,
-                            8,
-                        )
-                        .expect("u8 is valid"),
-                    ))
-                }
+                (
+                    Shape::View,
+                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } | Segment::AnyElement,
+                ) => Shape::Scalar(ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        8,
+                    )
+                    .expect("u8 is valid"),
+                )),
                 (Shape::View, _) => {
                     return Err(self.foreign(concerns, "a place lies beneath a stored view"));
                 }
@@ -314,8 +315,7 @@ impl<'a> Storage<'a> {
                     return Err(self.foreign(concerns, "an extent is applied to a case namespace"));
                 }
                 (Shape::Typed(owner), Segment::Field(field)) => {
-                    let StructuralTypeShape::Record { fields, .. } =
-                        &self.declaration(owner, concerns)?.shape
+                    let Some(fields) = self.declaration(owner, concerns)?.shape.direct_fields()
                     else {
                         return Err(
                             self.unsupported(concerns, "a field of storage that is no record")
@@ -324,9 +324,7 @@ impl<'a> Storage<'a> {
                     self.field_shape(fields, *field, concerns)?
                 }
                 (Shape::Typed(owner), Segment::Case(case)) => {
-                    let StructuralTypeShape::Sum { cases } =
-                        &self.declaration(owner, concerns)?.shape
-                    else {
+                    let Some(cases) = self.declaration(owner, concerns)?.shape.sum_cases() else {
                         return Err(self.unsupported(concerns, "a case of storage that is no sum"));
                     };
                     Shape::Payload(
@@ -358,19 +356,22 @@ impl<'a> Storage<'a> {
                         unreachable!()
                     };
                     if let Segment::FixedIndex(index) = segment {
-                        let terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. } =
-                            carrier
-                        else {
-                            return Err(self.foreign(
-                                concerns,
-                                "a fixed byte index needs a declared fixed extent",
-                            ));
-                        };
-                        if *index >= capacity {
-                            return Err(self.foreign(
-                                concerns,
-                                "a literal byte index exceeds its declared extent",
-                            ));
+                        match carrier {
+                            terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. } => {
+                                if *index >= capacity {
+                                    return Err(self.foreign(
+                                        concerns,
+                                        "a literal byte index exceeds its declared extent",
+                                    ));
+                                }
+                            }
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. } => {}
+                            _ => {
+                                return Err(self.foreign(
+                                    concerns,
+                                    "a fixed byte index needs a declared fixed extent",
+                                ));
+                            }
                         }
                     }
                     Shape::Scalar(ScalarType::Integer(
@@ -410,14 +411,7 @@ impl<'a> Storage<'a> {
                         {
                             element
                         }
-                        StructuralTypeShape::ElementView { element, .. }
-                            if matches!(
-                                segment,
-                                Segment::RuntimeIndex { .. } | Segment::AnyElement
-                            ) =>
-                        {
-                            element
-                        }
+                        StructuralTypeShape::ElementView { element, .. } => element,
                         _ => {
                             return Err(self.foreign(
                                 concerns,
@@ -1173,20 +1167,15 @@ impl<'a> Storage<'a> {
                 length,
                 ..
             } => {
-                self.readable_byte_view(operation, *source, &[])?;
-                if operation.result.scalar_ref().is_none_or(|result| {
-                    result.scalar_type != byte || result.qualifications != Default::default()
-                }) {
+                self.readable_byte_view(operation, source.place, &source.path)?;
+                if source.access == terminal_psi::StructuralAccess::WriteOnlyBorrow
+                    || operation.result.scalar_ref().is_none_or(|result| {
+                        result.scalar_type != byte || result.qualifications != Default::default()
+                    })
+                {
                     return Err(self.foreign(concerns, "a byte read must produce a plain u8"));
                 }
-                (
-                    StructuralArgument::whole(
-                        *source,
-                        terminal_psi::StructuralAccess::SharedBorrow,
-                    ),
-                    *index,
-                    *length,
-                )
+                (source.clone(), *index, *length)
             }
             OperationKind::StructuralByteSequenceFieldRead {
                 source,
@@ -1212,7 +1201,7 @@ impl<'a> Storage<'a> {
                 length,
                 ..
             } => {
-                self.writable_byte_view(operation, *destination)?;
+                self.writable_byte_view(operation, destination)?;
                 if !matches!(operation.result, terminal_psi::OperationResult::Unit)
                     || types.get(*value).copied() != Some(byte)
                 {
@@ -1220,14 +1209,7 @@ impl<'a> Storage<'a> {
                         self.foreign(concerns, "a byte store requires a u8 value and Unit result")
                     );
                 }
-                (
-                    StructuralArgument::whole(
-                        *destination,
-                        terminal_psi::StructuralAccess::MutableBorrow,
-                    ),
-                    *index,
-                    *length,
-                )
+                (destination.clone(), *index, *length)
             }
             OperationKind::ElementViewRead {
                 source,

@@ -264,7 +264,7 @@ fn indirect_calls_retain_selector_and_pointer_effects() {
             assert_eq!(call.memory, MachineMemoryEffect::ReadPointerV1);
             assert_eq!(call.trap, MachineTrapBehavior::MayArchitecturalFaultV1);
             assert!(!call.alternatives.is_empty());
-            for alternative in &call.alternatives {
+            for alternative in call.alternatives.iter() {
                 assert_eq!(
                     alternative.encoded.memory,
                     MachineEncodedMemoryEffect::ReadPointerV1 {

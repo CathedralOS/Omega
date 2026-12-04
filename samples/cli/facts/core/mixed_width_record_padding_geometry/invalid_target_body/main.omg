@@ -49,7 +49,7 @@ ArmComputeGeometry satisfies SelectedComputeGeometry {
     }
 }
 
-machine probe() -> u64 {
+machine probe() -> u64 crashes? Trap {
     SelectedComputeGeometry::compute_geometry()
 }
 

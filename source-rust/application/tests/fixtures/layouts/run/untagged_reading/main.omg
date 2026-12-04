@@ -1,0 +1,29 @@
+use {omega}/language/core/layout.omg;
+
+public data Reading [copy] {
+    #1 code: u8;
+    #2 temperature: i8;
+}
+
+ReadingLayout satisfies |layout|::FixedLayout<Reading> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::Overlay { group: 7 } };
+        entries[3] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::Overlay { group: 7 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 4, size_fixed: 1, size_is_dynamic: false, align: 1 }
+    }
+}
+
+public machine main() crashes? Trap {
+    let mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
+    reading.code = 255u8;
+    let cold: bool = reading.temperature == -1i8;
+    reading.temperature = 3i8;
+    transition cold && reading.code == 3u8 {
+        true -> done(), false -> bad(),
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

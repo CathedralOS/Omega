@@ -93,13 +93,13 @@ impl<'a> Storage<'a> {
         site: InvocationSite,
         concerns: Construct,
     ) -> Checked<AtCall<'s, 'a>> {
-        let (block, before) = match site {
+        let (block, before, call_site) = match site {
             InvocationSite::Operation(operation) => {
                 let (block, after) = self.graph.locate(ProgramPoint::AfterOperation(operation))?;
                 let before = after
                     .checked_sub(1)
                     .ok_or_else(|| self.foreign(concerns, "a call has no point before it"))?;
-                (block, before)
+                (block, before, terminal_psi::CallSite::Operation(operation))
             }
             InvocationSite::Cleanup { .. } => {
                 return Err(self.unsupported(
@@ -109,7 +109,11 @@ impl<'a> Storage<'a> {
             }
             InvocationSite::InvokeNoNormal(edge) | InvocationSite::ExternalCompletion(edge) => {
                 let (block, _) = self.graph.locate(ProgramPoint::Edge(edge))?;
-                (block, self.block(block)?.operations.len())
+                (
+                    block,
+                    self.block(block)?.operations.len(),
+                    terminal_psi::CallSite::Edge(edge),
+                )
             }
         };
         let mut places = Vec::new();
@@ -126,6 +130,7 @@ impl<'a> Storage<'a> {
             places,
             callee_formals,
             extent_owner,
+            site: Some(call_site),
             block,
             up_to: before,
             concerns,
@@ -166,6 +171,7 @@ impl<'a> Storage<'a> {
                     .collect(),
                 callee_formals: formals,
                 extent_owner: None,
+                site: None,
                 block,
                 up_to: self.block(block)?.operations.len(),
                 concerns,
@@ -274,11 +280,14 @@ impl<'a> Storage<'a> {
                 places,
                 callee_formals: formals,
                 extent_owner: None,
+                site: None,
                 block,
                 up_to,
                 concerns,
             },
             renaming,
+            entry_reads: &[],
+            entry_reads_observable: true,
         })
     }
 
@@ -293,6 +302,34 @@ impl<'a> Storage<'a> {
             self.machine,
             terminal_psi::CallSite::Operation(site),
             terminal_psi::generic_calls::CallTypePosition::Result,
+        );
+        self.nominal_calls
+            .binary_search_by_key(&key, |row| row.key())
+            .ok()
+            .and_then(|index| self.nominal_calls.get(index))
+            .is_some_and(|row| {
+                row.callee == callee && row.actual == actual && row.expected == expected
+            })
+    }
+
+    /// Whether this invocation's checked nominal correspondence relates the
+    /// actual's const-generic record type to the callee's own instance at
+    /// that parameter position. Nested machines lower `Room<Rooms>` once per
+    /// machine, so the two ids differ while naming the same application;
+    /// `nominal_calls::validate` has already authenticated each row's const
+    /// actuals against the emitted arguments.
+    pub(super) fn nominal_parameter_matches(
+        &self,
+        site: terminal_psi::CallSite,
+        callee: MachineId,
+        position: u32,
+        actual: StructuralTypeId,
+        expected: StructuralTypeId,
+    ) -> bool {
+        let key = (
+            self.machine,
+            site,
+            terminal_psi::generic_calls::CallTypePosition::Parameter(position),
         );
         self.nominal_calls
             .binary_search_by_key(&key, |row| row.key())
@@ -588,16 +625,58 @@ impl<'a> Storage<'a> {
         for read in names.found {
             let access = self.backing_access(references, &read, block, before, concerns)?;
             if stored.iter().any(|row| {
-                overlap(&row.backing, &access.storage)
-                    || access
-                        .pointers
-                        .iter()
-                        .any(|pointer| overlap(&row.backing, pointer))
+                crate::places::overlap(&self.field_overlaps, &row.backing, &access.storage)
+                    || access.pointers.iter().any(|pointer| {
+                        crate::places::overlap(&self.field_overlaps, &row.backing, pointer)
+                    })
             }) {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// A relation on an entry borrow describes the contents held at entry.
+    /// Writes to an overlapping element retire it before a later use.
+    pub(crate) fn entry_borrow_is_current(
+        &self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+        point: ProgramPoint,
+    ) -> Checked<bool> {
+        let Some(formal) = self.lowered.structural_parameter(subject.root) else {
+            return Ok(true);
+        };
+        if formal.access != StructuralAccess::MutableBorrow {
+            return Ok(true);
+        }
+        let mut segments = Vec::with_capacity(subject.path.len());
+        for part in &subject.path {
+            use semantic_vocabulary::ScalarReadProjection as Projection;
+            let segment = match part {
+                Projection::Static(CanonicalStructuralPathSegment::Field(field)) => {
+                    Segment::Field(*field)
+                }
+                Projection::Static(CanonicalStructuralPathSegment::Case(case)) => {
+                    Segment::Case(*case)
+                }
+                Projection::Static(CanonicalStructuralPathSegment::FixedIndex(index)) => {
+                    Segment::FixedIndex(*index)
+                }
+                Projection::Index(term) => match term.as_ref() {
+                    ScalarTerm::Value { id, .. } => Segment::RuntimeIndex { selector: *id },
+                    _ => break,
+                },
+                // A pointer may lead outside its container. An entry premise
+                // cannot vouch for later observations through a changed backing.
+                _ => return Ok(self.log.is_empty()),
+            };
+            segments.push(segment);
+        }
+        let watched = Backing::direct(Lineage {
+            root: subject.root,
+            segments,
+        });
+        self.payloads_unchanged_at(&[watched], None, point)
     }
 
     /// Whether no logged write other than `invocation` touches `root`, either
@@ -609,7 +688,8 @@ impl<'a> Storage<'a> {
         };
         !self.log.iter().any(|row| {
             row.operation != invocation
-                && (row.destination.root == root || overlap(&row.backing, &target))
+                && (row.destination.root == root
+                    || crate::places::overlap(&self.field_overlaps, &row.backing, &target))
         })
     }
 }

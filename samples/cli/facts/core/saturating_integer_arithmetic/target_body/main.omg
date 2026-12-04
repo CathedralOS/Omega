@@ -67,7 +67,7 @@ ArmCompute satisfies SelectedCompute {
 }
 
 machine probe(val: u64) -> u64
-    requires val >= 10u64 && val <= 100u64
+    crashes? Trap requires val >= 10u64 && val <= 100u64
 {
     SelectedCompute::compute(val)
 }

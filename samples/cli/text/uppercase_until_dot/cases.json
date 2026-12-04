@@ -54,5 +54,12 @@
     "expected_exit": 0,
     "stdout_hex": "",
     "stderr_hex": ""
+  },
+  {
+    "id": "ascii_edges_then_dot_and_suffix",
+    "input_hex": "60617a7b2e6200ff",
+    "expected_exit": 4,
+    "stdout_hex": "60415a7b",
+    "stderr_hex": ""
   }
 ]

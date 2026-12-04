@@ -1,0 +1,79 @@
+// Replaying a closed file needs its complete import syntax before the body.
+// A leading run of imports has only root, use and member rows. Preserve those
+// exact rows while this validated source is indexed. A full cache simply
+// leaves the remaining source for the ordinary parser to read on each visit.
+machine OmegaScalarCompiler::retain_import_prefix(@mutable self, unit: i32) {
+    self.construction.import_prefixes[unit].first = self.construction.prefix_import_count;
+    self.construction.import_prefixes[unit].count = 0;
+    self.construction.import_prefixes[unit].end = self.parser.sources.units[unit].start;
+    transition true { true -> root(0) }
+    machine root(index: i32) {
+        transition (index < self.parser.root_count) && (self.construction.prefix_import_count < 8192) {
+            true -> item(index, self.parser.roots[index])
+            _ -> return
+        }
+    }
+    machine item(index: i32, row: OmegaRootSyntax) {
+        transition row.kind {
+            OmegaRootKind::Use -> capture(index, self.parser.uses[row.item_index])
+            _ -> return
+        }
+    }
+    machine capture(index: i32, row: OmegaUseSyntax) {
+        transition row.member_count <= 32768 - self.construction.prefix_member_count {
+            true -> members(index, row, 0)
+            _ -> return
+        }
+    }
+    machine members(index: i32, row: OmegaUseSyntax, offset: i32) {
+        transition offset < row.member_count {
+            true -> copy(index, row, offset)
+            _ -> saved(index, row, self.construction.prefix_import_count)
+        }
+    }
+    machine copy(index: i32, row: OmegaUseSyntax, offset: i32) {
+        self.construction.prefix_members[self.construction.prefix_member_count + offset] = self.parser.members[row.first_member + offset];
+        transition true { true -> members(index, row, offset + 1) }
+    }
+    machine saved(index: i32, row: OmegaUseSyntax, slot: i32) {
+        self.construction.prefix_imports[slot] = row;
+        self.construction.prefix_imports[slot].first_member = self.construction.prefix_member_count;
+        self.construction.prefix_member_count = self.construction.prefix_member_count + row.member_count;
+        self.construction.prefix_import_count = slot + 1;
+        self.construction.import_prefixes[unit].end = row.end;
+        self.construction.import_prefixes[unit].count = index + 1;
+        transition true { true -> root(index + 1) }
+    }
+}
+
+// The destination is a fresh unit-local syntax arena. Every copied row
+// previously fit in this arena during the first parse of this same file.
+machine OmegaScalarCompiler::restore_import_prefix(@mutable self, unit: i32) -> i32 {
+    transition true { true -> item(0) }
+    machine item(index: i32) {
+        transition index < self.construction.import_prefixes[unit].count {
+            true -> members(index, self.construction.prefix_imports[self.construction.import_prefixes[unit].first + index], 0)
+            _ -> return self.construction.import_prefixes[unit].end
+        }
+    }
+    machine members(index: i32, row: OmegaUseSyntax, offset: i32) {
+        transition offset < row.member_count {
+            true -> copy(index, row, offset)
+            _ -> publish(index, row)
+        }
+    }
+    machine copy(index: i32, row: OmegaUseSyntax, offset: i32) {
+        self.parser.members[self.parser.member_count + offset] = self.construction.prefix_members[row.first_member + offset];
+        transition true { true -> members(index, row, offset + 1) }
+    }
+    machine publish(index: i32, row: OmegaUseSyntax) {
+        self.parser.uses[index] = row;
+        self.parser.uses[index].first_member = self.parser.member_count;
+        self.parser.roots[index].kind = OmegaRootKind::Use;
+        self.parser.roots[index].item_index = index;
+        self.parser.member_count = self.parser.member_count + row.member_count;
+        self.parser.use_count = index + 1;
+        self.parser.root_count = index + 1;
+        transition true { true -> item(index + 1) }
+    }
+}

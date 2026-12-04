@@ -25,7 +25,7 @@ crashes? Trap
         true -> member_fail(),
         _ -> member_succeed()
     }
-    machine member_fail() -> bool { crash Trap; }
+    machine member_fail() -> bool crashes Trap { crash Trap; }
     machine member_succeed() -> bool { false }
 }
 
@@ -37,7 +37,7 @@ crashes? Trap
         true -> scalar_fail(),
         _ -> scalar_succeed()
     }
-    machine scalar_fail() -> bool { crash Trap; }
+    machine scalar_fail() -> bool crashes Trap { crash Trap; }
     machine scalar_succeed() -> bool { false }
 }
 

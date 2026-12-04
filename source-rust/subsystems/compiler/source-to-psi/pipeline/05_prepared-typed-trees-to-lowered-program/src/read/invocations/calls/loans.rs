@@ -626,8 +626,8 @@ impl<'t> Program<'t> {
 
 /// Arguments run left to right, but this lowering forms loans together at
 /// the call. An argument read or newly evaluated selector that touches
-/// storage this call lends is refused, including reads before the loan,
-/// until loan timing is represented.
+/// storage this call lends is refused unless an owned copy finishes before
+/// the overlapping loan forms. Its independent home fixes the evaluation order.
 ///
 /// Storage is judged by field path, not by root (AGENTS.md rule 3), with
 /// the checker's own relation (`place_paths::may_overlap`, which
@@ -658,6 +658,7 @@ pub(super) fn lent_storage_is_untouched<'a>(
         Expression,
     )],
     holds_view: impl Fn(&Expression) -> bool,
+    copied_value: impl Fn(&Expression) -> bool,
     shared_reference: impl Fn(usize) -> bool,
     field_identity: impl Fn(ValueType, usize) -> Option<StructuralFieldId>,
 ) -> Checked<()> {
@@ -666,12 +667,13 @@ pub(super) fn lent_storage_is_untouched<'a>(
         .map(|(capture, subject)| (*capture, subject))
         .collect();
     let mut lent = Vec::new();
-    for argument in arguments {
+    for (position, argument) in arguments.iter().enumerate() {
         if let ExpressionKind::Borrow { place, access, .. } = &argument.kind
             && !holds_view(place)
             && let Some((slot, path)) = place_path(id, place, &captures, &field_identity)?
         {
             lent.push(Lent {
+                position,
                 slot,
                 path,
                 mutable: *access != ReferenceAccess::Shared,
@@ -681,13 +683,21 @@ pub(super) fn lent_storage_is_untouched<'a>(
     if lent.is_empty() {
         return Ok(());
     }
-    let touches = Touches {
-        id,
-        lent: &lent,
-        shared_reference: &shared_reference,
-        field_identity: &field_identity,
-    };
-    for argument in arguments {
+    for (position, argument) in arguments.iter().enumerate() {
+        // Lowering captures an owned copy in its own home before it
+        // evaluates the next argument. Only earlier loans can overlap that read.
+        let active =
+            if copied_value(argument) && !matches!(argument.kind, ExpressionKind::Borrow { .. }) {
+                &lent[..lent.partition_point(|loan| loan.position < position)]
+            } else {
+                &lent
+            };
+        let touches = Touches {
+            id,
+            lent: active,
+            shared_reference: &shared_reference,
+            field_identity: &field_identity,
+        };
         if let ExpressionKind::Borrow { place, .. } = &argument.kind {
             if touches.selectors(place, &mut captures)? {
                 return Err(refuse_at(
@@ -716,6 +726,7 @@ pub(super) type SavedSubjects<'a> = Vec<(
 /// A path stops at its first index or case payload, so it covers the whole
 /// collection or sum: case payloads overlay one another.
 pub(super) struct Lent {
+    position: usize,
     slot: usize,
     path: Vec<Segment>,
     mutable: bool,
@@ -775,7 +786,11 @@ impl Touches<'_> {
         self.lent.iter().any(|lent| {
             lent.slot == slot
                 && (lent.mutable || changes)
-                && terminal_semantics::storage::place_paths::may_overlap(&lent.path, path)
+                && terminal_semantics::storage::place_paths::may_overlap(
+                    &Default::default(),
+                    &lent.path,
+                    path,
+                )
         })
     }
 

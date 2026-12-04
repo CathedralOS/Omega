@@ -5,7 +5,6 @@
 
 mod entry_contract;
 pub use entry_contract::entry_contract_digest;
-use sha2::{Digest, Sha256};
 
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
@@ -198,10 +197,10 @@ pub fn append_canonical_consumed_unit(bytes: &mut Vec<u8>, unit: &ConsumedSource
 /// descriptions and their exact toolchain owners must commit to the same
 /// revision using the producer's existing framing.
 pub fn toolchain_source_revision_digest(custody_entry: &[u8]) -> [u8; 32] {
-    let mut digest = Sha256::new();
+    let mut digest = blake3::Hasher::new();
     digest.update(b"OMEGA-PACKAGE-REVIEW-TOOLCHAIN-SOURCE\0");
     digest.update(
-        u64::try_from(custody_entry.len())
+        &u64::try_from(custody_entry.len())
             .expect("canonical source custody entry length fits u64")
             .to_le_bytes(),
     );
@@ -220,9 +219,9 @@ fn append_field(output: &mut Vec<u8>, bytes: &[u8]) {
 
 pub fn source_content_digest(source: &[u8]) -> [u8; 32] {
     let byte_count = u64::try_from(source.len()).expect("source byte length fits u64");
-    let mut digest = Sha256::new();
+    let mut digest = blake3::Hasher::new();
     digest.update(SOURCE_CONTENT_DOMAIN);
-    digest.update(byte_count.to_le_bytes());
+    digest.update(&byte_count.to_le_bytes());
     digest.update(source);
     digest.finalize().into()
 }

@@ -1,41 +1,16 @@
 # Compiler storage
 
-A build keeps its compiler working state in memory and leaves none of it behind
-for a later build to recover. The filesystem holds only what someone
-deliberately keeps: acquired sources, `omega.lock`, pending review transactions,
-requested outputs and explicitly published artifacts. So an old compiler-cache
-directory, whether stale, damaged or unwritable, cannot affect a build, and no
-build needs a cache cleared before it behaves predictably.
+A build keeps all compiler working state in memory and leaves none on disk for later builds. The filesystem holds only explicit state: acquired sources, `omega.lock`, pending review transactions, requested outputs, and explicitly published artifacts. A stale, damaged, or unwritable cache directory can never affect a build, and users never need to clear a cache to get predictable results.
 
 ## The rule
 
-Named decision: `no-implicit-compiler-storage`, ratified 2026-11-14. It settles
-the owner question `native-cache-producer-authorization` by retiring the native
-component cache rather than deciding who may write to it.
+Compiler memoization and intermediate reuse live in memory for a single build invocation, covering its dependencies, Build execution, and target work. A long-running compiler process or daemon does not extend this lifetime: every invocation starts with fresh working state and never reads prior cache contents to recover intermediates. Explicit inputs, published artifacts, and recovery transactions keep their own lifecycles below.
 
-Compiler memoization and intermediate reuse are in memory and scoped to one
-complete build invocation, including its dependency, Build and target work. A
-long-running compiler process or daemon does not extend that scope: each
-invocation starts with fresh compiler working state, and previous compiler-cache
-contents are neither consulted nor used to recover intermediate results.
-Explicit inputs, published artifacts and recovery transactions keep their own
-lifecycles, listed below.
+A build never creates or consults an implicit disk-backed compiler cache—per-user, per-project, or local to the invocation. This bans caching compiled native components, package review results, source-derived metadata, Build execution results, and proof-search results. The compiler keeps no cross-invocation dependency checking cache for `packages update` and ships no pre-checked results for bundled packages such as `system` ([bundled packages](../packages/toolchain.md#selecting-a-bundled-package)). Explicit reuse across invocations belongs to programmable staged Builds under [staged package inputs](../packages/staged_inputs.md) and staged reach admission, not implicit compiler storage.
 
-A build neither creates nor consults an implicit disk-backed compiler cache,
-whether per-user, per-project or local to the invocation. This covers compiled
-native components, package review results, metadata derived from sources, Build
-execution results and proof-search results. Within one invocation, identical
-compilation requests still share their work under the exact-input and
-execution-context [reuse rules](scoped_execution.md#execution-contexts-and-reuse).
-Requests that differ in a relevant input or context, such as Build versus
-Product purpose, target, configuration or provider selection, are not merged
-merely because they select the same dependency. This rule does not choose
-between whole-package and per-machine compilation.
+Within one invocation, identical compilation requests still share work under the [reuse rules](scoped_execution.md#execution-contexts-and-reuse). Requests that differ in any relevant input or context—such as Build versus Product purpose, target, configuration, or provider selection—never merge simply because they select the same dependency. This rule leaves the choice between whole-package and per-machine compilation open.
 
-A temporary file needs a concrete implementation requirement. It lives in
-scratch space the invocation owns, apart from requested outputs, and is removed
-on normal completion and on handled failure. Anything left after a forced
-termination is safe to delete and is never read by a later build.
+Temporary files require a concrete implementation need. They live in invocation-owned scratch space separate from requested outputs and are deleted on normal exit and handled failure. Anything left behind after a crash is safe to delete and is never read by a later build.
 
 ## What is unchanged
 
@@ -43,21 +18,12 @@ termination is safe to delete and is never read by a later build.
 | --- | --- |
 | Acquired dependency sources and their offline copies | [Source selection](../packages/sources.md) and [resolver security](../packages/resolver_security.md) |
 | `omega.lock` and lock acceptance, including skipping package review when the lock matches | [Acceptance](../packages/acceptance.md#ordinary-compilation) |
-| Pending review and publication transactions, which are recovered after an interruption and never deleted as disposable state | [Review transaction](../packages/acceptance.md#review-transaction) |
+| Pending review and publication transactions, recovered after interruption and never deleted as disposable state | [Review transaction](../packages/acceptance.md#review-transaction) |
 | Requested outputs and explicitly published products | [Component publication](component_publication.md) |
-| How bundled and fetched libraries are distributed and selected | [Toolchain](../packages/toolchain.md) and [package sources](../packages/sources.md) |
+| Distribution and selection of bundled and fetched libraries | [Toolchain](../packages/toolchain.md) and [package sources](../packages/sources.md) |
 
-An explicitly published artifact is an intentional output and a later declared
-input, not hidden state found by path. A later build consumes it only under
-[receiving-host admission](../terminal-psi/product.md#publication-and-separate-consumption);
-its byte identity never authorizes its producer. Removing the cache closes one
-way in, not that boundary.
+An explicitly published artifact is a deliberate output and a later declared input, not hidden state discovered by path. Later builds consume it only under [receiving-host admission](../terminal-psi/product.md#publication-and-separate-consumption); its byte digest never authorizes its producer. The absence of implicit caches closes one side channel without replacing that admission boundary.
 
 ## Why
 
-Persistent compiler state carries its own ownership, cleanup, invalidation and
-recovery problems. A stale or damaged entry can change a build its user believes
-is clean, and the user may not know the entry exists. Authorizing the cache's
-writers would make it trustworthy but not wanted. The cost of this rule is that
-work repeats across builds; measure that cost rather than reintroduce implicit
-storage.
+Persistent compiler caches bring ownership, cleanup, invalidation, and recovery hazards. Stale or corrupt entries silently alter builds the user believes are clean, often without the user knowing the cache exists. Authorizing cache writers would make the cache trustworthy, not desirable. The trade-off is repeated work across builds rather than implicit storage.

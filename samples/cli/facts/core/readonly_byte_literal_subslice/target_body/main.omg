@@ -51,7 +51,7 @@ ArmEvaluateWindow satisfies SelectedEvaluateWindow {
     }
 }
 
-machine probe() -> u64 {
+machine probe() -> u64 crashes? Trap {
     SelectedEvaluateWindow::evaluate_window()
 }
 

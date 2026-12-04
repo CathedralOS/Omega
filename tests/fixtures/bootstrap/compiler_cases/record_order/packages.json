@@ -1,0 +1,17 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "records"
+    ]
+  },
+  {
+    "name": "records",
+    "files": [
+      "api.omg"
+    ]
+  }
+]

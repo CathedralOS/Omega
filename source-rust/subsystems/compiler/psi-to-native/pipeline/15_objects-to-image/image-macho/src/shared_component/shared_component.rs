@@ -27,8 +27,8 @@ pub struct MachoComponentExport {
 pub struct MachoSharedComponentImage {
     image: FinalImage,
     exports: Vec<MachoComponentExport>,
-    contents: Vec<u8>,
-    final_text_bytes: Vec<u8>,
+    contents: image::ImageBytes,
+    final_text_bytes: image::ImageBytes,
 }
 
 impl MachoSharedComponentImage {
@@ -71,8 +71,8 @@ pub struct MachoForeignSharedLibraryImage {
     image: FinalImage,
     install_name: Vec<u8>,
     exports: Vec<SharedLibraryExport>,
-    contents: Vec<u8>,
-    final_text_bytes: Vec<u8>,
+    contents: image::ImageBytes,
+    final_text_bytes: image::ImageBytes,
 }
 
 impl MachoForeignSharedLibraryImage {
@@ -229,7 +229,7 @@ pub fn emit_macho_shared_component(
             Some(&install_name),
             &shared_exports,
         )
-        .map(|emitted| (emitted.bytes, emitted.image.memory.text))
+        .map(|emitted| (emitted.bytes, emitted.final_text_bytes))
     })();
     match result {
         Ok((contents, final_text_bytes)) => Ok(MachoSharedComponentImage {
@@ -270,7 +270,7 @@ pub fn emit_macho_foreign_shared_library(
             Some(&identity),
             &exports,
         )
-        .map(|emitted| (emitted.bytes, emitted.image.memory.text))
+        .map(|emitted| (emitted.bytes, emitted.final_text_bytes))
     })();
     match result {
         Ok((contents, final_text_bytes)) => Ok(MachoForeignSharedLibraryImage {

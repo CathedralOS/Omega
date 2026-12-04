@@ -135,10 +135,12 @@ pub(crate) fn replace(
         8,
         root,
         extent,
-        SelectedInstructionProvenance {
-            operations: vec![row.operation],
-            work: row.work.clone(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![row.operation],
+                work: row.work.clone(),
+                ..Default::default()
+            },
+        ),
     )
 }

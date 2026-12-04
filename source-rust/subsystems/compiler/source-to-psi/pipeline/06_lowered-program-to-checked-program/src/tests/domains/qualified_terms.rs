@@ -543,9 +543,9 @@ fn a_bare_qualified_comparison_does_not_become_a_builtin_comparison() {
     );
     assert_eq!(
         typing_error(&consumer(7, "handle != 0")),
-        "builtin operator `!=` takes unqualified operands only, but `handle` has type \
-         `i64 in Classified` and no operator `!=` is declared for it; remove the domain with a \
-         cast first, such as `(handle as -Classified)`"
+        "builtin operator `!=` requires unqualified operands, but `handle` has type \
+         `i64 in Classified` with no declared `!=`; strip the domain first, e.g. \
+         `(handle as -Classified)`"
     );
 }
 
@@ -573,9 +573,9 @@ machine entry() -> bool {{ farther(issue(8), issue(7)) }}
     );
     assert_eq!(
         typing_error(&source("left", "(right as -Classified)")),
-        "builtin operator `>` takes unqualified operands only, but `left` has type \
-         `i64 in Classified` and no operator `>` is declared for it; remove the domain with a \
-         cast first, such as `(left as -Classified)`"
+        "builtin operator `>` requires unqualified operands, but `left` has type \
+         `i64 in Classified` with no declared `>`; strip the domain first, e.g. \
+         `(left as -Classified)`"
     );
 }
 
@@ -644,7 +644,7 @@ machine entry(handle: i64 in Classified & Other) {{
     ));
     assert!(
         refused.starts_with(
-            "builtin operator `!=` takes unqualified operands only, but `handle as -Classified"
+            "builtin operator `!=` requires unqualified operands, but `handle as -Classified"
         ) && refused.contains("has type `i64 in Other`")
             && refused.ends_with("as -Other)`"),
         "{refused}"
@@ -879,9 +879,9 @@ machine entry() -> i64 {{ observe(issue(7)) }}
 
     assert_eq!(
         typing_error(&source("result == old(handle)", "handle as -Classified")),
-        "builtin operator `==` takes unqualified operands only, but `old(handle)` has type \
-         `i64 in Classified` and no operator `==` is declared for it; remove the domain with a \
-         cast first, such as `(old(handle) as -Classified)`"
+        "builtin operator `==` requires unqualified operands, but `old(handle)` has type \
+         `i64 in Classified` with no declared `==`; strip the domain first, e.g. \
+         `(old(handle) as -Classified)`"
     );
 
     let wrong_value = judge(invocation(&source(guarantee, "0"))).unwrap();
@@ -1384,4 +1384,31 @@ fn a_scalar_cast_must_establish_each_required_membership_on_its_own_arrival() {
         judge(Ok(elaboration)).unwrap(),
         RouteVerdict::Accepted(_)
     ));
+}
+
+#[test]
+fn literal_arms_over_a_policy_qualified_subject_compare_their_carrier_values() {
+    // A scalar value pattern tests `subject == literal`. Over `i32 in
+    // Wrapping` that test calls the generic `Wrapping::eq_plain_right<T>`,
+    // which preparation must apply as it applies the same comparison written
+    // in a guard. The arms then check like any transition: the result
+    // contract holds, and an arm value outside it fails.
+    let source = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine entry(value: i32 in |numeric_policy|::Wrapping) -> i32
+ensures result == 10i32 || result == 20i32
+{
+    transition value {
+        1 -> 10,
+        _ -> 20
+    }
+}
+"#;
+    let verdict = judged_invocation(source);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let verdict = judged_invocation(&source.replace("1 -> 10", "1 -> 11"));
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "an arm value outside the contract must fail it: {verdict:?}"
+    );
 }

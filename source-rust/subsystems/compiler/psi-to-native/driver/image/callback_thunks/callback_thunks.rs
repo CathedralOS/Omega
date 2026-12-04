@@ -124,6 +124,10 @@ pub(super) struct PrivateBodyObject {
 }
 
 impl LaidOutPrivateBody {
+    pub(super) fn text_byte_count(&self) -> u64 {
+        self.callable.text_byte_count()
+    }
+
     pub(super) fn construct_object(self) -> Result<PrivateBodyObject, Vec<Diagnostic>> {
         let emitted = self.callable.construct_object()?;
         let object = image_emission::bind_private_function_entry(

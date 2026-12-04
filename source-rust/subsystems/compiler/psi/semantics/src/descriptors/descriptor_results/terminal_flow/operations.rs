@@ -577,7 +577,7 @@ impl FlowAdapter<'_> {
         );
         let shape = &self.module.structural_type(result.structural_type)?.shape;
         let cases = match shape {
-            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => cases,
+            terminal_psi::sum_or_mixed_shape_pattern!(cases) => cases,
             _ => return None,
         };
         terminal_psi::find_structural_case(cases, result_case)?;

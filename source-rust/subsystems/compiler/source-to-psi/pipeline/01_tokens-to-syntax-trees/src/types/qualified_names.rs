@@ -85,7 +85,7 @@ fn value_casts_require_explicit_domain_entries() {
         let source = format!("machine m(x: u64) {{ let y: {target} = x as {target}; }}");
         let error = crate::tests::parse_error(&source);
         assert!(
-            error.message.contains("`as T in D` is retired"),
+            error.message.contains("`as T in D` has been removed"),
             "{error:?}"
         );
     }

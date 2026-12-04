@@ -73,13 +73,16 @@ impl<'a> Storage<'a> {
                     is_call = true;
                     (may_upgrade, _) = self.native_write_ceiling(operation, concerns)?;
                     // A checked upgrade can turn a shared window into a writable one.
+                    // A write-only argument cannot recover the descriptors it
+                    // holds, so the callee cannot reach their payloads.
                     for argument in
                         operation
                             .kind
                             .structural_arguments()
                             .iter()
                             .filter(|argument| {
-                                may_upgrade || argument.access != StructuralAccess::SharedBorrow
+                                (may_upgrade || argument.access != StructuralAccess::SharedBorrow)
+                                    && argument.access != StructuralAccess::WriteOnlyBorrow
                             })
                     {
                         let actual = self.argument(argument, concerns)?;
@@ -102,7 +105,8 @@ impl<'a> Storage<'a> {
                         }
                         let affected = regions
                             .into_iter()
-                            .map(|region| {
+                            .map(|write| {
+                                let region = write.region;
                                 let root = region.root.ok_or_else(|| {
                                     self.foreign(
                                         concerns,
@@ -138,19 +142,22 @@ impl<'a> Storage<'a> {
                                 position,
                                 concerns,
                             )?;
-                            if affected
-                                .iter()
-                                .any(|region| super::super::overlap(region, &home))
-                            {
+                            if affected.iter().any(|region| {
+                                crate::places::overlap(&self.field_overlaps, region, &home)
+                            }) {
                                 descriptors.push(descriptor);
                                 continue;
                             }
                             let backing =
                                 self.payload_backings(references, &descriptor, at, concerns)?;
                             if affected.iter().any(|region| {
-                                backing
-                                    .iter()
-                                    .any(|source| super::super::overlap(region, source.place()))
+                                backing.iter().any(|source| {
+                                    crate::places::overlap(
+                                        &self.field_overlaps,
+                                        region,
+                                        source.place(),
+                                    )
+                                })
                             }) {
                                 descriptors.push(descriptor);
                             }
@@ -165,18 +172,17 @@ impl<'a> Storage<'a> {
                                 position,
                                 concerns,
                             )?;
-                            if affected
-                                .iter()
-                                .any(|region| super::super::overlap(region, &carrier))
-                            {
+                            if affected.iter().any(|region| {
+                                crate::places::overlap(&self.field_overlaps, region, &carrier)
+                            }) {
                                 written.push(pending);
                             }
                         }
                         inventory.unknown_contents = written;
                         inventory.descriptors.retain(|descriptor| {
-                            affected
-                                .iter()
-                                .any(|region| super::super::overlap(region, descriptor))
+                            affected.iter().any(|region| {
+                                crate::places::overlap(&self.field_overlaps, region, descriptor)
+                            })
                         });
                     }
                 } else {
@@ -254,7 +260,14 @@ impl<'a> Storage<'a> {
                     });
                 }
             }
-            for descriptor in write.inventory.descriptors {
+            // A view whose elements hold views of their own, such as
+            // `partitions` holding each partition's `records`, lends the
+            // callee those inner views too: each joins this list once its
+            // element's inline backing is known.
+            let mut descriptors = write.inventory.descriptors;
+            let mut followed = 0;
+            while let Some(descriptor) = descriptors.get(followed).cloned() {
+                followed += 1;
                 let carries_referents = write.carried_view_referents
                     && self.element_view_carries_writable_referents(
                         &descriptor,
@@ -304,8 +317,18 @@ impl<'a> Storage<'a> {
                                         });
                                     }
                                 }
-                                if !carried.element_views.is_empty() {
-                                    fallback_aliases = true;
+                                for view in carried.element_views {
+                                    let mut full = base.path.clone();
+                                    full.extend(view);
+                                    let Some(path) = descriptor_path(self.types, root_type, &full)
+                                    else {
+                                        fallback_aliases = true;
+                                        continue;
+                                    };
+                                    let inner = self.stored_at(base.root, &path, concerns)?;
+                                    if !descriptors.contains(&inner) {
+                                        descriptors.push(inner);
+                                    }
                                 }
                             } else {
                                 fallback_aliases = true;
@@ -644,7 +667,7 @@ impl<'a> Storage<'a> {
     ) -> Checked<PayloadInventory> {
         let inventory = match self.shape(region, concerns)? {
             Shape::Typed(row) => DescriptorSlotKind::Views
-                .inventory(self.types, region.root, row)
+                .inventory_indexed(self.type_index, region.root, row)
                 .ok_or_else(|| {
                     self.unsupported(
                         concerns,

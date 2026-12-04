@@ -198,7 +198,7 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
             let (pattern, bindings) = decomposition.into_parts(syntax_trees, cursor)?;
             if !pattern.proof_selectors().is_empty() {
                 return Err(cursor.error_here(
-                    "outcome proof selectors are admitted only on a single exact result-case arm",
+                    "outcome proof selectors are only allowed on a single exact result-case arm",
                 ));
             }
             patterns.push(pattern);

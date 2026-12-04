@@ -17,7 +17,7 @@ use target_vocabulary::LegalizedStructuralCasePayload;
 pub struct SelectedStructuralCaseEdge {
     pub source: SelectedCaseDispatchSource,
     pub case: StructuralCaseId,
-    pub case_tag: i32,
+    pub case_tag: u64,
     pub payloads: Vec<SelectedCasePayloadBinding>,
     pub cleanup_actions: Vec<terminal_psi::TerminalAffineCleanupAction>,
 }

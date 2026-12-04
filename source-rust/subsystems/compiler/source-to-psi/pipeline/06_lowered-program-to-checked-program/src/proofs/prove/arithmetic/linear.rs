@@ -70,12 +70,14 @@ impl Form {
             {
                 Self::of_scalar(operand)
             }
+            // An exact cast keeps the integer between a count and an address
+            // too, as the kernel's lift reads it.
             ScalarTerm::IntegerExactCast {
                 source_type,
                 target_type,
                 operand,
-            } if exact_ring(source_type)
-                && exact_ring(target_type)
+            } if (exact_ring(source_type) || source_type.is_address())
+                && (exact_ring(target_type) || target_type.is_address())
                 && source_type != target_type
                 && source_type.can_exact_cast_to(*target_type) =>
             {

@@ -2,7 +2,7 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 
 trait Arithmetic<Value> {
-    machine + combine(left: Value, right: Value) -> Value blocks?;
+    machine + combine(left: Value, right: Value) -> Value;
 }
 
 ConstantThree satisfies Arithmetic<i32> {
@@ -32,7 +32,7 @@ machine exercise(main: @mutable Main) blocks? reaches |process_authority|::Stand
         true -> combined(main, seven, eight),
         _ -> bad()
     }
-    machine combined(main: @mutable Main, first: i32, second: i32)
+    machine combined(main: @mutable Main, first: i32, second: i32) crashes? Trap
     requires 0 <= first && first <= 9 && 0 <= second && second <= 9
     {
         let combined: i32 = first * 10 + second;
@@ -42,7 +42,7 @@ machine exercise(main: @mutable Main) blocks? reaches |process_authority|::Stand
         transition combined == 78 { true -> done(), _ -> bad() }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

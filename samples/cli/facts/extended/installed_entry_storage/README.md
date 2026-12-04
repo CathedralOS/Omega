@@ -8,7 +8,9 @@ Today's hosted contract supplies zero arguments. These sources therefore cannot
 demonstrate installed lending through that binding. A new run needs an installed
 entry or embedding caller that actually lends the record. Its acceptance is
 status 41 on ingress and `29 00 00 00 09 00 00 00` in the caller's original
-allocation after return. The commands and observations below document the
+allocation after return. Which entry should lend the record is an open
+[owner question](../../../../../OWNER_QUESTIONS.md) ("Which installed entry
+lends a caller-owned record to a program that `omega run` starts?"). The commands and observations below document the
 earlier compiler revisions listed in the qualification table.
 
 ## Historical qualification

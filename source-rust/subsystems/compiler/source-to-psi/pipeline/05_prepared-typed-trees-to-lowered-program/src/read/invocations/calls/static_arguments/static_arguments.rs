@@ -379,6 +379,118 @@ impl<'t> Program<'t> {
 
     /// Generic calls retain one complete application. Each binder contributes
     /// its own type or value input without choosing a separate tuple-shaped path.
+    /// A generic body calls a boundary requirement through its applied
+    /// owner and with the method's own type arguments, as in
+    /// `Identity::<Outer>::paired::<Inner>(value)`. The owner application
+    /// selects the applied header (`Identity<Outer>`); the method arguments
+    /// then bind that header's own type binders. Both stay rigid in the
+    /// generic body; closed applications dispatch through their selected
+    /// boundary instead.
+    fn applied_owner_method_call(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        expression: &crate::source_state::expression::TableCallExpression,
+        call: &StaticInvocation<'_>,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        use crate::source_state::data::TypeParameterKind;
+        if !expression.requirement_application.is_valid()
+            || call.authored_arguments.is_empty()
+            || self
+                .typed
+                .closed_requirement_application(call.target)
+                .is_some()
+        {
+            return Ok(None);
+        }
+        let Some((owner, method)) = self.typed.trait_machine_signature(call.target) else {
+            return Ok(None);
+        };
+        if !owner.is_boundary || method.type_parameters.is_empty() {
+            return Ok(None);
+        }
+        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        if expression.runtime_call.is_some()
+            || expression.build_selection.is_valid()
+            || expression.quotient_operation.is_some()
+            || expression.private_layout_operation.is_some()
+            || expression.installed_interrupt_operation.is_some()
+            || expression.layout_query.is_some()
+            || expression.native_code_layout.is_some()
+            || expression.static_requirement_dispatch.is_some()
+            || expression.exact_coercion_target.is_valid()
+            || expression.static_machine_parameter.is_valid()
+            || !expression.evidence_arguments.is_empty()
+            || !method.lifetime_parameters.is_empty()
+            || self
+                .typed
+                .state_signature_type_parameters(method)
+                .iter()
+                .any(|parameter| parameter.kind != TypeParameterKind::Type)
+        {
+            return Err(unserved(
+                "applied requirement call with its own non-type static arguments or another call feature",
+            ));
+        }
+        if !self
+            .typed
+            .expression_table
+            .static_machine_application_is_valid(expression.authored_machine_application)
+        {
+            return Err(unserved(
+                "requirement call has no live supplying application",
+            ));
+        }
+        let lexical_owner = self
+            .typed
+            .expression_table
+            .static_machine_application(expression.authored_machine_application)
+            .lexical_owner;
+        let scope = self
+            .typed
+            .applied_requirement_scope(lexical_owner, expression.requirement_application)
+            .ok_or_else(|| unserved("requirement call lost its declaring application"))?;
+        self.direct_selection(id, call.target, call.selection, call.binding)?;
+        self.visible_to(id, call.target)?;
+        // Typing keeps the method's own arguments as authored type
+        // references in the caller's scope; it prepares no binding row for a
+        // requirement whose owner is still open, so read them directly in
+        // declared binder order.
+        let parameters = self.typed.state_signature_type_parameters(method);
+        if parameters.len() != call.authored_arguments.len() {
+            return Err(unserved(
+                "applied requirement call needs one type argument per method binder",
+            ));
+        }
+        let mut types = Vec::with_capacity(parameters.len());
+        let mut type_sources = Vec::with_capacity(parameters.len());
+        for (parameter, argument) in parameters.iter().zip(call.authored_arguments) {
+            if !argument.type_reference.is_valid()
+                || argument.application.is_some()
+                || argument.const_literal.is_some()
+                || argument.evidence_projection.is_some()
+            {
+                return Err(unserved(
+                    "applied requirement method argument must be one plain type",
+                ));
+            }
+            types.push(self.value_type(id, argument.type_reference)?);
+            type_sources.push((parameter.symbol, argument.type_reference));
+        }
+        let header =
+            self.applied_service_requirement_at(id, call.target, &scope, types, type_sources)?;
+        self.call_of(
+            id,
+            slots,
+            (header.into(), None),
+            call.arguments,
+            source,
+            None,
+        )
+        .map(Some)
+    }
+
     pub(super) fn generic_application_call(
         &mut self,
         id: MachineId,
@@ -895,6 +1007,12 @@ impl<'t> Program<'t> {
             });
         if (self.checking_generic_entry(id) || logical_header) && !build_selection {
             if let Some(read) = self.read_rigid_call(id, slots, invocation, source)? {
+                return Ok(CallBinding::Generic(read));
+            }
+            if let StaticArgumentCall::Expression(_, expression) = call
+                && let Some(read) =
+                    self.applied_owner_method_call(id, slots, expression, &invocation, source)?
+            {
                 return Ok(CallBinding::Generic(read));
             }
             if let Some(read) = self.generic_application_call(id, slots, &invocation, source)? {

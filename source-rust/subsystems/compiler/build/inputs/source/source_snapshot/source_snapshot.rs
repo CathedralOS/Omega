@@ -129,7 +129,7 @@ fn retained_entries_input(
     for entry in entries {
         if rows.len() >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
             return Err(format!(
-                "canonical Source metadata exceeds its {CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT}-row ceiling"
+                "Source metadata exceeds the {CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT}-row limit"
             ));
         }
         let (relative_path, entry) = entry?;
@@ -139,7 +139,7 @@ fn retained_entries_input(
             false,
         ) {
             return Err(format!(
-                "captured Source path is not canonical metadata: {relative_path:?}"
+                "internal compiler error: captured Source path is not a normalized relative path: {relative_path:?}"
             ));
         }
         let kind = match &entry {
@@ -173,7 +173,7 @@ fn retained_entries_input(
         };
         if rows.insert(relative_path.clone(), row).is_some() {
             return Err(format!(
-                "captured Source duplicated a path: {relative_path:?}"
+                "source snapshot contains duplicate path: {relative_path:?}"
             ));
         }
         retained.push((relative_path, entry));
@@ -194,7 +194,7 @@ pub(crate) fn capture_relative_path_bytes(path: &Path) -> Result<Vec<u8>, String
     for component in path.components() {
         let std::path::Component::Normal(name) = component else {
             return Err(format!(
-                "source member {} is not a canonical relative path",
+                "source path {} must be a normalized relative path",
                 path.display()
             ));
         };
@@ -292,9 +292,8 @@ fn capture_rows<T>(
     let mut aggregate_content_bytes = 0u64;
 
     while let Some((path, relative_path)) = stack.pop() {
-        let physical = std::fs::symlink_metadata(&path).map_err(|error| {
-            format!("could not inspect canonical Source metadata path: {error}")
-        })?;
+        let physical = std::fs::symlink_metadata(&path)
+            .map_err(|error| format!("could not inspect source metadata path: {error}"))?;
         if admit_capture_row(
             &path,
             &relative_path,
@@ -336,9 +335,7 @@ fn capture_scoped_rows<T>(
             match std::fs::symlink_metadata(path) {
                 Ok(metadata) => Ok(Some(metadata)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(format!(
-                    "could not inspect canonical Source metadata path: {error}"
-                )),
+                Err(error) => Err(format!("could not inspect source metadata path: {error}")),
             }
         },
         std::fs::Metadata::is_dir,
@@ -351,7 +348,7 @@ fn capture_scoped_rows<T>(
             for child in children {
                 if child_paths.len() >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
                     return Err(format!(
-                        "canonical Source metadata exceeds its {CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT}-row ceiling"
+                        "Source metadata exceeds the {CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT}-row limit"
                     ));
                 }
                 let child = child.map_err(|error| {
@@ -402,13 +399,13 @@ fn admit_capture_row<T>(
 ) -> Result<bool, String> {
     if rows.len() >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
         return Err(format!(
-            "canonical Source metadata exceeds its {CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT}-row ceiling"
+            "Source metadata exceeds the {CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT}-row limit"
         ));
     }
     let (captured, entry) = row_for(path, physical, aggregate_content_bytes)?;
     if rows.insert(relative_path.to_vec(), captured).is_some() {
         return Err(format!(
-            "physical Source traversal duplicated a path: {relative_path:?}"
+            "source directory scan found duplicate path: {relative_path:?}"
         ));
     }
     if !relative_path.is_empty() {
@@ -444,7 +441,7 @@ fn enqueue_capture_children(
             false,
         ) {
             return Err(format!(
-                "physical Source path is not canonical metadata: {child_relative:?}"
+                "internal compiler error: physical Source path is not a normalized relative path: {child_relative:?}"
             ));
         }
         stack.push((child.path(), child_relative));
@@ -625,7 +622,7 @@ fn canonical_build_source_content_commitment(
                 digest.u64(logical_byte_length);
                 digest.raw(
                     &row.content_digest
-                        .ok_or_else(|| "canonical Source file omits content digest".to_owned())?,
+                        .ok_or_else(|| "source file is missing a content digest".to_owned())?,
                 );
             }
             CanonicalFilesystemMetadataRowKind::Symlink {

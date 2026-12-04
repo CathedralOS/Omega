@@ -61,8 +61,7 @@ pub(in crate::names) fn validate_from(
             let owner = symbols.name(receiver);
             diagnostics.push(
                 Diagnostic::error(format!(
-                    "call `{owner}::{}` names a nested machine private to `{owner}`; a nested machine is \
-                     called by its bare name inside its enclosing machine and is unavailable outside it",
+                    "`{owner}::{}` is a nested machine private to `{owner}`; call it by its bare name inside that machine",
                     target.as_str(),
                 ))
                 .with_source_span(target.source_span())

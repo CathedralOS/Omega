@@ -2,12 +2,25 @@
 // Expected exit: 0
 use {omega}/language/core/content.omg;
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
 data Units {}
 domain u64::StoredValue requires self >= 100 && self <= 1000;
 data Token [linear] dropped by drop_token { value: u64 in StoredValue; }
 machine drop_token(token: Token) { let Token { value as _ } = move token; }
-domain Token::Owned;
+domain Token::Owned access |layout|::IssuedBy<|reflect|::callable(TokenRoots::grant)>;
+// Fresh `Owned` content enters only through this admitted provider, which the Build selects.
+boundary trait TokenRoots {
+    machine grant(root: Token) -> Token
+    reaches none
+    ensures result in Owned;
+}
+TestTokenRoots satisfies TokenRoots {
+    machine grant(root: Token) -> Token
+    reaches none
+    { root }
+}
 machine Owned::content(token: @Token) -> |content|::CountedQuantity<Units>
 satisfies |content|::Content<Token, |content|::CountedQuantity<Units>>::project {
     |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
@@ -24,30 +37,33 @@ ReadField satisfies FieldReader {
     requires Width == 16 || Width == 32
     ensures result >= 100
     {
-        let observed: u64 = input.owned.value;
+        let observed: u64 = input.owned.value as -StoredValue;
         |drop|::drop(input.owned);
         observed
     }
 }
-machine dispatch(selected: dyn FieldReader, prefix: u64, input: Packet, width: u32) -> u64
+machine dispatch(prefix: u64, input: Packet, width: u32) -> u64
 requires width == 16 || width == 32
 ensures result >= 100
 {
-    FieldReader::read::<width>(selected, prefix, input)
+    transition width == 16 {
+        true -> (ReadField::read::<16>(prefix, input)),
+        false -> (ReadField::read::<32>(prefix, input))
+    }
 }
 machine exercise(value: u64 in StoredValue, width: u32, expected: u64) crashes? Trap
 requires width == 16 || width == 32
 {
     let packet: Packet = Packet {
         before: 17,
-        owned: Token { value: value },
+        owned: TokenRoots::grant(Token { value: value }) as +Owned,
         after: 23,
     };
     transition { _ -> consume(packet, width, expected) }
     machine consume(packet: Packet, width: u32, expected: u64) crashes? Trap
     requires width == 16 || width == 32
     {
-        let result: u64 = dispatch(ReadField as dyn FieldReader, 29, packet, width);
+        let result: u64 = dispatch(29, packet, width);
         let difference: u64 = result - 100;
         transition difference == expected { true -> done(), _ -> bad() }
     }
@@ -55,8 +71,8 @@ requires width == 16 || width == 32
     machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap {
-    exercise(103, 16, 3);
-    exercise(107, 16, 7);
-    exercise(103, 32, 3);
-    exercise(107, 32, 7);
+    exercise(103 as +StoredValue, 16, 3);
+    exercise(107 as +StoredValue, 16, 7);
+    exercise(103 as +StoredValue, 32, 3);
+    exercise(107 as +StoredValue, 32, 7);
 }

@@ -72,17 +72,26 @@ pub fn ensure_x86_target(
 
 pub type FunctionRelativeLayoutRuleCatalogEntry = OptimizationCatalogDescriptor<Architecture>;
 
-pub const FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG: [FunctionRelativeLayoutRuleCatalogEntry; 1] =
-    [FunctionRelativeLayoutRuleCatalogEntry::new(
+/// Thread destinations before choosing their branch widths. Elide jumps after shortening.
+pub const FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG: [FunctionRelativeLayoutRuleCatalogEntry; 3] = [
+    FunctionRelativeLayoutRuleCatalogEntry::new(
+        Optimization::X86ThreadDirectBranches,
+        Architecture::X86_64,
+    ),
+    FunctionRelativeLayoutRuleCatalogEntry::new(
         Optimization::X86RelaxConditionalBranchesToRel8,
         Architecture::X86_64,
-    )];
+    ),
+    FunctionRelativeLayoutRuleCatalogEntry::new(
+        Optimization::X86ElideFallthroughJumps,
+        Architecture::X86_64,
+    ),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FunctionRelativeLayoutCatalogError {
     WrongPhase(OptimizationPhaseMismatch),
     UnsupportedSelection(Optimization),
-    UnsupportedComposition,
     UnsupportedTarget {
         optimization: Optimization, // Optimization rule rejected for the target architecture.
         required: Architecture,     // Architecture required by the catalog entry.
@@ -106,32 +115,84 @@ impl std::fmt::Display for ResolvedLayoutOptimizationError {
 
 impl std::error::Error for ResolvedLayoutOptimizationError {}
 
-/// Replay the run from the original baseline layout: the current form and its
-/// relaxation trace must be what the selections and budget produce from it.
-pub fn x86_rel8_selected(
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SelectedLayoutRules {
+    pub relax_conditional_branches: bool,
+    pub thread_direct_branches: bool,
+    pub elide_fallthrough_jumps: bool,
+}
+
+/// Check every selected layout rule against the target before transforming a body.
+pub fn selected_layout_rules(
     selections: &OptimizationPhaseSelections,
     architecture: Architecture,
-) -> Result<bool, FunctionRelativeLayoutCatalogError> {
+) -> Result<SelectedLayoutRules, FunctionRelativeLayoutCatalogError> {
     let phase = selections
         .require_phase(OptimizationExecutionPhase::FunctionRelativeLayout)
         .map_err(FunctionRelativeLayoutCatalogError::WrongPhase)?;
-    match phase.as_slice() {
-        [] => Ok(false),
-        [Optimization::X86RelaxConditionalBranchesToRel8] => {
-            let descriptor = FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG[0];
-            let required = *descriptor.payload();
-            if architecture != required {
-                return Err(FunctionRelativeLayoutCatalogError::UnsupportedTarget {
-                    optimization: descriptor.optimization(),
-                    required,
-                    actual: architecture,
-                });
-            }
-            Ok(true)
+    for &optimization in phase.as_slice() {
+        let descriptor = FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG
+            .iter()
+            .find(|entry| entry.optimization() == optimization)
+            .ok_or(FunctionRelativeLayoutCatalogError::UnsupportedSelection(
+                optimization,
+            ))?;
+        let required = *descriptor.payload();
+        if architecture != required {
+            return Err(FunctionRelativeLayoutCatalogError::UnsupportedTarget {
+                optimization,
+                required,
+                actual: architecture,
+            });
         }
-        [unsupported] => Err(FunctionRelativeLayoutCatalogError::UnsupportedSelection(
-            *unsupported,
-        )),
-        _ => Err(FunctionRelativeLayoutCatalogError::UnsupportedComposition),
+    }
+    Ok(SelectedLayoutRules {
+        relax_conditional_branches: phase.contains(Optimization::X86RelaxConditionalBranchesToRel8),
+        thread_direct_branches: phase.contains(Optimization::X86ThreadDirectBranches),
+        elide_fallthrough_jumps: phase.contains(Optimization::X86ElideFallthroughJumps),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use optimization_core::OptimizationSelections;
+
+    #[test]
+    fn layout_rules_are_independently_selectable_and_reject_an_unsupported_target() {
+        let rules = [
+            Optimization::X86RelaxConditionalBranchesToRel8,
+            Optimization::X86ThreadDirectBranches,
+            Optimization::X86ElideFallthroughJumps,
+        ];
+        for bits in 0..8 {
+            let selected = rules
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, rule)| (bits & (1 << index) != 0).then_some(rule));
+            let phase = OptimizationSelections::new(selected)
+                .unwrap()
+                .project_phase(OptimizationExecutionPhase::FunctionRelativeLayout);
+            assert_eq!(
+                selected_layout_rules(&phase, Architecture::X86_64),
+                Ok(SelectedLayoutRules {
+                    relax_conditional_branches: bits & 1 != 0,
+                    thread_direct_branches: bits & 2 != 0,
+                    elide_fallthrough_jumps: bits & 4 != 0,
+                })
+            );
+            let expected = match phase.selections().as_slice().first() {
+                Some(&optimization) => Err(FunctionRelativeLayoutCatalogError::UnsupportedTarget {
+                    optimization,
+                    required: Architecture::X86_64,
+                    actual: Architecture::Aarch64,
+                }),
+                None => Ok(SelectedLayoutRules::default()),
+            };
+            assert_eq!(
+                selected_layout_rules(&phase, Architecture::Aarch64),
+                expected
+            );
+        }
     }
 }

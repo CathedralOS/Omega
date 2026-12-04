@@ -1,0 +1,1 @@
+public data Decl { kind:u8; body:u32; }

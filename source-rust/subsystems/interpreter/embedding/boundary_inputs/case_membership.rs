@@ -47,11 +47,7 @@ pub(crate) fn stored_case_at_projection(
     let selected = project_structural_value(types, root, path).ok()?;
     let contents = cases.selected(types, &StructuralRuntimePlace::from(&selected))?;
     let declaration = types.get(&selected.structural_type)?;
-    let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-        &declaration.shape
-    else {
-        return None;
-    };
+    let cases = declaration.shape.sum_cases()?;
     (contents.structural_type == selected.structural_type
         && terminal_psi::find_structural_case(cases, contents.case).is_some())
     .then_some(contents.case)
@@ -80,11 +76,7 @@ impl TerminalExecution<'_> {
     {
         let declaration = self.structural_declaration(parent_type)?;
         if let Some(case) = case {
-            let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-                &declaration.shape
-            else {
-                return Err(malformed());
-            };
+            let cases = declaration.shape.sum_cases().ok_or(malformed())?;
             let contents = self.require_case(parent)?;
             if contents.structural_type != parent_type || contents.case != case {
                 return Err(malformed());
@@ -315,11 +307,7 @@ impl TerminalExecution<'_> {
                     if selected_case.is_some() {
                         return Err(malformed());
                     }
-                    let (StructuralTypeShape::Sum { cases }
-                    | StructuralTypeShape::Mixed { cases, .. }) = &declaration.shape
-                    else {
-                        return Err(malformed());
-                    };
+                    let cases = declaration.shape.sum_cases().ok_or(malformed())?;
                     let actual = self.require_case(&parent)?;
                     if actual.structural_type != structural_type || actual.case != *case {
                         return Err(malformed());
@@ -411,11 +399,7 @@ impl TerminalExecution<'_> {
                     if case_fields.is_some() {
                         return Err(malformed());
                     }
-                    let (StructuralTypeShape::Sum { cases }
-                    | StructuralTypeShape::Mixed { cases, .. }) = &declaration.shape
-                    else {
-                        return Err(malformed());
-                    };
+                    let cases = declaration.shape.sum_cases().ok_or(malformed())?;
                     let contents = self
                         .case_at(&StructuralRuntimePlace::from(&leaf))
                         .ok_or(malformed())?;
@@ -602,14 +586,7 @@ pub(crate) fn case_projection_with_checked_membership_is_active(
         let selected_type = resolve_structural_path_type(types, structural_type, prefix)?;
         let stored = membership(prefix)?.ok_or(malformed())?;
         let declaration = types.declaration(&selected_type)?;
-        let (StructuralTypeShape::Sum {
-            cases: declared_cases,
-        }
-        | StructuralTypeShape::Mixed {
-            cases: declared_cases,
-            ..
-        }) = &declaration.shape
-        else {
+        let Some(declared_cases) = declaration.shape.sum_cases() else {
             return Err(malformed());
         };
         if terminal_psi::find_structural_case(declared_cases, stored).is_none() {

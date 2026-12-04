@@ -1,0 +1,1 @@
+machine intersect(a:u13,b:u13)->u13 {a & b} machine combine(a:u13,b:u13)->u13 {a | b} machine exclusive(a:u13,b:u13)->u13 {a ^ b} machine main()->u8 {match intersect(7093,3121)==2097u13 && combine(7093,3121)==8117u13 && exclusive(7093,3121)==6020u13 {true->42,_->7}}

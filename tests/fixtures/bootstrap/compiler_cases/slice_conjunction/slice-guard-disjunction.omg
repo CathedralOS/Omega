@@ -1,0 +1,1 @@
+machine choose(left:@[u8],right:@[u8],index:u64)->u8{transition index<left.length || index<right.length{true->read(left,right,index),_ ->0}machine read(left:@[u8],right:@[u8],index:u64)->u8 requires index<left.length && index<right.length {left[index]}} machine main()->u8{let left:[u8;1]=[42];let right:[u8;1]=[9];let answer:u8=choose(@left[..],@right[..],0);answer}

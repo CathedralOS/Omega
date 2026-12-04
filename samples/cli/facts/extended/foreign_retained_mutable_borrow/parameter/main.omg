@@ -31,8 +31,8 @@ public boundary trait Writer {
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 
-machine finish<'a>(pending: Pending<'a> in Pending::Retained, observed: @mutable u64) -> Capacity
-ensures result in Capacity::Available reaches Writer crashes? Trap { Writer::complete(pending, observed) }
+machine finish<'a>(pending: Pending<'a> in Pending::Retained, observed: @mutable u64) -> Capacity in Capacity::Available
+reaches Writer crashes? Trap { Writer::complete(pending, observed) as +Capacity::Available }
 data Main {}
 machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
@@ -40,7 +40,7 @@ machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let original: u64 = buffer.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let mutable observed: u64 = 0;
-    let returned: Capacity in Capacity::Available = finish(pending, @mutable observed);
+    let returned: Capacity in Capacity::Available = finish(pending as +Pending::Retained, @mutable observed);
     Writer::release(returned);
     let value: u64 = buffer.value;
     |drop|::drop(buffer);

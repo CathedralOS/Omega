@@ -1,7 +1,7 @@
-//! Placed access views: join an evaluated `LayoutStorage<Schema, Layout>` with an
-//! evaluated `AccessPolicy` domain into a canonical `AccessView` carrier, its per-field
-//! `Accessor` leaf types and generated boundary operations, and publish `TerminalAccessViewPlan`
-//! and `TerminalAccessViewInput` onto the lowered `TerminalModule`.
+//! Placed access views: joins an evaluated `LayoutStorage<Schema, Layout>` with an
+//! evaluated `AccessPolicy` domain into an `AccessView` record, its per-field
+//! `Accessor` leaf types and boundary operations, and publishes `TerminalAccessViewPlan`
+//! and `TerminalAccessViewInput` onto `TerminalModule`.
 
 use access_admission::{AccessFields, ValidatedPlacement, validate_placement};
 use access_vocabulary::{
@@ -91,7 +91,7 @@ pub(crate) struct ReadAccessAccessor {
 }
 
 impl Program<'_> {
-    /// Returns the placed access view metadata when `record` is an `AccessView` carrier.
+    /// Returns placed access view metadata when `record` is an `AccessView` record.
     pub(super) fn access_view_for_carrier(
         &self,
         record: StructuralTypeId,
@@ -117,8 +117,8 @@ impl Program<'_> {
             .any(|op| op.boundary == boundary)
     }
 
-    /// Returns `true` if `record` is an `AccessView` carrier, an `Accessor` leaf,
-    /// or a fixed array wrapping an `Accessor` leaf.
+    /// Returns `true` if `record` is an `AccessView`, an `Accessor` leaf, or a
+    /// fixed array of `Accessor` leaves.
     pub(super) fn is_access_projection_record(&self, mut record: StructuralTypeId) -> bool {
         if self.access_view_for_carrier(record).is_some() {
             return true;
@@ -193,8 +193,7 @@ impl Program<'_> {
         false
     }
 
-    /// Returns the domains logically carried by `value_type`, including the
-    /// domain absorbed into an `AccessView` carrier.
+    /// Returns `value_type`'s domains, including any domain absorbed into an `AccessView`.
     pub(super) fn effective_qualification(&self, value_type: ValueType) -> Qualification {
         let mut qualification = value_type.qualification();
         if let ValueType::Record(record, _, _) = value_type
@@ -207,7 +206,7 @@ impl Program<'_> {
         qualification
     }
 
-    /// Locate the `(base, length)` geometry field IDs of an `Extent` carrier record.
+    /// Returns the `(base, length)` field IDs of an `Extent` record.
     pub(super) fn extent_geometry_fields(
         &self,
         id: MachineId,
@@ -237,9 +236,8 @@ impl Program<'_> {
         }
     }
 
-    /// If `carrier` is a `LayoutStorage<Schema, Layout>` record qualified by a domain
-    /// whose evaluated `AccessPolicy` demands observation backing, materialize (or reuse)
-    /// the canonical `AccessView` carrier and return it with that domain absorbed.
+    /// Materializes or reuses an `AccessView` record when `carrier` is a
+    /// `LayoutStorage<Schema, Layout>` qualified by an observation-backed `AccessPolicy`.
     pub(super) fn try_placed_access_view(
         &mut self,
         id: MachineId,
@@ -366,7 +364,11 @@ impl Program<'_> {
                 .all(|geometry| geometry == Some(first))
                 .then_some(first)
         };
-        let layout_report = geometry.validated_layout;
+        let layout_report = geometry
+            .validated_layout
+            .record()
+            .map_err(unavailable)?
+            .clone();
         let layout_size = layout_report
             .size
             .ok_or_else(|| unavailable("placed access view layout has no fixed byte size"))?;
@@ -507,7 +509,7 @@ impl Program<'_> {
             )
         })?;
 
-        // 6. Mint Accessor leaf types, array wrappers, generated boundaries, and AccessView fields.
+        // 6. Create Accessor leaves, array wrappers, boundaries, and AccessView fields.
         let view_index = self.access_views.len();
         let mut view_record_fields = Vec::new();
         let mut view_field_symbols = Vec::new();
@@ -566,7 +568,7 @@ impl Program<'_> {
                     identity: accessor_leaf_identity.clone(),
                     shape: StorageShape::Record(Vec::new()),
                     requires: Vec::new(),
-                    authored_layout: false,
+                    authored_layout: None,
                     has_erased_lifetimes: false,
                     erased: Vec::new(),
                 },
@@ -598,7 +600,7 @@ impl Program<'_> {
                             length: ArrayExtent::Literal(length),
                         },
                         requires: Vec::new(),
-                        authored_layout: false,
+                        authored_layout: None,
                         has_erased_lifetimes: false,
                         erased: Vec::new(),
                     },
@@ -615,7 +617,7 @@ impl Program<'_> {
                 );
             }
 
-            // An observation may permit repeatable reads only when the resident can be copied.
+            // Repeatable reads require a copyable resident value.
             let copyable = match leaf_value {
                 ValueType::Record(record, _, _) => {
                     self.data_type(id, record)?.multiplicity == StructuralMultiplicity::Unrestricted
@@ -670,7 +672,7 @@ impl Program<'_> {
             });
         }
 
-        // Push the AccessView carrier record LAST (after all its Accessor fields).
+        // Push the AccessView record last (after all Accessor fields).
         let _ = (layout_size, layout_align);
         let carrier = self.push_record_row(
             RecordType {
@@ -679,7 +681,7 @@ impl Program<'_> {
                 identity: view_identity.clone(),
                 shape: StorageShape::Record(view_record_fields),
                 requires: Vec::new(),
-                authored_layout: false,
+                authored_layout: None,
                 has_erased_lifetimes: false,
                 erased: Vec::new(),
             },
@@ -981,6 +983,7 @@ impl Program<'_> {
                 identity,
                 owner_identity,
             }),
+            names: crate::MachineNames::default(),
         })
     }
 
@@ -1077,10 +1080,8 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// If `expr` projects an `Accessor` leaf (e.g., `view.value` or `view.words[i]`) in
-    /// rvalue position, lower it to a `BoundaryCall` to that field's `Read` boundary.
-    /// If `expr` is an `AccessView` carrier or `[Accessor; N]` array in rvalue position,
-    /// refuse copying it by value.
+    /// Lowers an rvalue `Accessor` leaf (`view.value`, `view.words[i]`) to a `Read`
+    /// boundary call, and rejects copying an `AccessView` or `[Accessor; N]` by value.
     pub(super) fn maybe_read_access_leaf(
         &self,
         id: MachineId,
@@ -1112,8 +1113,7 @@ impl Program<'_> {
         Ok(expr)
     }
 
-    /// Lower an assignment (`view.value = x` or `view.words[i] = x`) targeting an
-    /// `Accessor` leaf into a `BoundaryCall` to that field's `Write` boundary.
+    /// Lowers an `Accessor` leaf assignment (`view.value = x`) to a `Write` boundary call.
     pub(super) fn make_accessor_write_call(
         &self,
         id: MachineId,
@@ -1378,7 +1378,7 @@ impl Program<'_> {
         }
     }
 
-    /// Reject accessing an inaccessible field of an `AccessView` carrier with a clear message.
+    /// Rejects accessing a field forbidden by an `AccessView`'s access policy.
     pub(super) fn check_inaccessible_access_view_field(
         &self,
         id: MachineId,
@@ -1632,9 +1632,9 @@ impl Program<'_> {
         result
     }
 
-    /// Record a specialized resident `PlacementLifecycle` boundary (`view_from_profile`,
-    /// `view_mut_from_profile`, `initialize_from_profile`, `extract_resident`) together
-    /// with its validated `AccessView` placement, extent/profile carriers, and profile `Role`.
+    /// Records a specialized `PlacementLifecycle` boundary (`view_from_profile`,
+    /// `view_mut_from_profile`, `initialize_from_profile`, `extract_resident`) with
+    /// its placement, extent/profile types, and `Role`.
     pub(in crate::read) fn record_access_lifecycle(
         &mut self,
         context: MachineId,

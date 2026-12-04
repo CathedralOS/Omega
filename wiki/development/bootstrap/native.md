@@ -1,205 +1,197 @@
 # Standalone-language construction experiment
 
-This peer constructs standalone Linux x86-64 compiler executables from Gamma
-source. Generated successors execute their own native instructions and Linux
-system calls: they carry no Alpha interpreter, seed container, bytecode dispatch
-loop, or host compiler. The first customer is the actual Gamma compiler from
-[the shared Gamma compiler](../../../bootstrap/gamma/compiler/), compiled into a native executable
-that emits the ordinary Alpha compiler tape.
+This route builds standalone Linux x86-64 compiler executables directly from Gamma
+source. Generated binaries execute native x86-64 instructions and Linux syscalls
+directly—no Alpha interpreter, seed container, bytecode loop, or host compiler
+runs inside them. The first target built this way is the
+[shared Gamma compiler](../../../bootstrap/gamma/compiler/) itself, compiled into
+a native executable that emits the standard Alpha compiler tape.
 
-`../../../bootstrap/gamma/compiler/linux_x86_64/native.gamma` supplies the assembler for the shared Gamma lowering. The
-compiler source concatenates these three files in order.
+`../../../bootstrap/gamma/compiler/linux_x86_64/native.gamma` supplies the native assembler for the shared Gamma lowering. The
+compiler source concatenates these files in order:
 
-1. `../../../bootstrap/gamma/compiler/compiler.gamma` owns declaration validation, scoped expression
+1. `../../../bootstrap/gamma/compiler/compiler.gamma` handles declaration validation, scoped expression
    lowering, tagged values, call frames, runtime checks, and label resolution.
-2. `../../../bootstrap/gamma/compiler/frontend.gamma` owns the Gamma source grammar and parsing.
-3. `../../../bootstrap/gamma/compiler/linux_x86_64/native.gamma` emits ELF64 headers, startup, and native instruction sequences.
+2. `../../../bootstrap/gamma/compiler/frontend.gamma` implements the Gamma grammar and parser.
+3. `../../../bootstrap/gamma/compiler/linux_x86_64/native.gamma` emits ELF64 headers, startup code, and x86-64 instructions.
+4. The selected [pair storage policy](../../../bootstrap/gamma/compiler/linux_x86_64/pairs/) controls collection and exhaustion. The default charges cumulative allocation. The live-storage profile bounds the pairs retained during evacuation. [Construct either profile](../../../tests/bootstrap/linux_x86_64/README.md#pair-storage)
 
-No source text is rewritten or recognized as a special customer. The same
-frontend and lowering serve the Alpha and native realizations. Each named
-operation appends its native fields, and labels identify positions in the code.
-The compiler validates all functions and branches before buffered publication.
-The public [Gamma semantics](../../../bootstrap/gamma/LANGUAGE.md) and existing
-compiler's explicit accepted subset govern both realizations.
+No source text is rewritten or special-cased. The same frontend and lowering
+drive both the Alpha and native backends. Each named operation appends its
+target bytes, and labels mark code positions. The compiler validates every
+function and branch before writing output. [Gamma semantics](../../../bootstrap/gamma/LANGUAGE.md)
+and the compiler's accepted subset govern both backends.
 
 ## Delta syntax for the emitted Omega compiler
 
 The Epsilon compiler emitted a complete 18,365,364-byte Delta program with
 its storage runtime and entry (SHA-256
-`f662e1a8007b819bd02fc1571d6314e49c1fac9785247ed58e278a16ca46dcab`).
-It contains 7,774 top-level forms, 468,044 lists and 1,172,126 atoms.
-Applying the parser's production allocation ledger gives 384,199,320 bytes
-for balanced parsing. A diagnostic build that reported the ledger after
-grammar measured 529,276,120 bytes in total, including 145,076,800 for
-grammar.
+`f662e1a8007b819bd02fc1571d6314e49c1fac9785247ed58e278a16ca46dcab`),
+containing 7,774 top-level forms, 468,044 lists, and 1,172,126 atoms.
+The parser's allocation model charges 384,199,320 bytes for balanced parsing;
+a diagnostic build measured 529,276,120 bytes total, including 145,076,800
+bytes for grammar.
 [Syntax representation and charges](../../../bootstrap/delta/compiler/implementation/checking/syntax/README.md)
 
-The ConstructionBytesV1 Delta compiler now provisions 1 GiB for syntax. On
-this program it completed grammar, resolution, type checking and lowering.
-With the earlier 16,777,212-byte Gamma output limit, its emission preflight
-returned code 12 in emitted-payload space and requested 26,398,215 bytes.
+The ConstructionBytesV1 Delta compiler now reserves 1 GiB for syntax and
+completed grammar, resolution, type checking, and lowering on this program.
+Under the older 16,777,212-byte Gamma output cap, emission preflight returned
+code 12 and requested 26,398,215 bytes.
 [Emission preflight](../../../bootstrap/delta/compiler/implementation/pipeline.gamma)
 
 The frozen 4,107,257-byte Omega signature-checking program
-(`3a726430d1e02a312dba9a8d68ec54331a474f1dab671c5e6ad3bc394ebebbc6`) takes
-90,118,000 bytes to parse and 31,712,800 for grammar. Its original 114,294,752-byte syntax provision ran out
-during grammar at byte 3,132,226. With the construction provision the compiler
-published 5,819,889 bytes of Gamma (SHA-256
-`5bfd4417a851ca411730364a88935511494847cd8a80392e110ec895273a1e11`).
-The reconstructed Gamma interpreter ran that receipt. Its eight-byte
-observation, `002a000000010200`, matched both direct Delta execution and
-the Epsilon evaluator, including guest exit 42.
+(`3a726430d1e02a312dba9a8d68ec54331a474f1dab671c5e6ad3bc394ebebbc6`) needs
+90,118,000 bytes to parse and 31,712,800 bytes for grammar. The older
+114,294,752-byte syntax budget ran out during grammar at byte 3,132,226. With
+the construction budget, the compiler emitted 5,819,889 bytes of Gamma (SHA-256
+`5bfd4417a851ca411730364a88935511494847cd8a80392e110ec895273a1e11`). The
+rebuilt Gamma interpreter ran that output and produced `002a000000010200`
+(including guest exit 42), matching both direct Delta execution and the Epsilon
+evaluator.
 [Signature customer](../../../tests/bootstrap/independent/epsilon/signature_main.epsilon)
 
-To exercise the last complete parser frame and the next frame in each profile,
+To test the last valid parser frame and the next frame in each profile,
 run `python3 tests/bootstrap/independent/delta_syntax.py DELTA_EXECUTABLE PACKED_SUPPORT`.
 
 ## Construction and acceptance
 
-On Linux x86-64, build the native Gamma compiler in a new output directory:
+On Linux x86-64, build the native Gamma compiler in a fresh output directory:
 
 ```sh
 tests/bootstrap/linux_x86_64/bootstrap . /tmp/omega-gamma-native
 ```
 
-The checked-in driver takes the five source inputs described in the [Linux construction guide](../../../tests/bootstrap/linux_x86_64/README.md).
+The checked-in driver reads the five source inputs described in the
+[Linux construction guide](../../../tests/bootstrap/linux_x86_64/README.md).
 
 ## Host checks
 
-The native suite reconstructs the compiler, compares the generations, and exercises its Alpha-targeting customer:
+The native test suite rebuilds the compiler, verifies self-rebuild identity,
+and compiles the Alpha-targeting compiler with it:
 
 ```sh
 python3 tests/bootstrap/independent/source_test.py
 ```
 
-The cold route starts with the audited Alpha seed and separately admitted Beta
-tape from `interpreted.md`. It reconstructs Beta from source byte for byte,
-constructs the Gamma evaluator from Beta source byte for byte, then executes the
-native compiler source through that evaluator. This constructs `compiler0.elf`.
-Its successors rebuild the native compiler source into identical `compiler1.elf`
-and `compiler2.elf`. These executions require neither the evaluator nor Alpha.
+The cold build starts from the audited Alpha seed and trusted Beta tape from
+`interpreted.md`. It rebuilds Beta from source byte for byte, builds the Gamma
+evaluator from Beta source byte for byte, and runs the native compiler source
+on that evaluator to produce `compiler0.elf`. Two native self-rebuilds produce
+byte-identical `compiler1.elf` and `compiler2.elf` without the evaluator or
+Alpha.
 
-The native compiler then compiles the actual Alpha-targeting Gamma compiler
-source into another ELF executable. That executable emits the Alpha compiler
-tape from its real source; the stamped tape reconstructs the same tape exactly.
-Each realization runs the existing 32 semantic and 15 rejected-source controls,
-including wrapping arithmetic, signed division, scalar/pair separation, mixed
-arity proper tail calls, complete source validation, sealed input, and atomic
-publication. Five additional native controls cover exact/adjacent emitted-image
-capacity and returned mapping/read/write errors. Capacity exhaustion returns 254
-with no image, distinctly from a source refusal. The compiler fixed point is an intermediate construction check,
-not the final Omega acceptance.
+The native compiler then compiles the Alpha-targeting Gamma compiler source
+into a native ELF binary. That binary emits the Alpha compiler tape from source,
+and stamping and running that tape reproduces the same tape byte for byte. Both
+backends run all 32 semantic tests and 15 source-rejection tests (wrapping
+arithmetic, signed division, scalar/pair separation, mixed-arity tail calls,
+full validation, sealed input, and atomic output). Five extra native tests check
+exact and off-by-one image size limits plus `mmap`, read, and write errors.
+Running out of output space exits 254 with no file written, distinct from a
+source error. A compiler fixed point is an intermediate milestone, not final
+Omega acceptance.
 
-The test suite's `--accelerated` mode uses the Python Gamma compiler as a development comparator. The offline command above uses the Gamma evaluator constructed by Beta.
+Passing `--accelerated` runs the Python Gamma compiler as a development
+comparator; the default command uses the Beta-built Gamma evaluator.
 
-Artifacts, exact requests, and `report.json` go to ignored
+Outputs, requests, and `report.json` go to ignored
 `build/independent-native-reference/` (or `-accelerated`). `--seconds N` sets a
-positive process watchdog. A timeout is an observation failure. A source refusal
-must exit 249 without output. Successful compiler results are complete images;
-the harness writes retained artifacts only after successful construction.
+process timeout (timeouts fail the test). Rejected source must exit 249 with
+empty output. The harness saves output binaries only after a full successful
+build.
 
 ## Runtime and audit boundary
 
-The ELF has one read/execute load segment and no dynamic interpreter or shared
-libraries. Startup zeros 256 word slots on the process stack and reserves a
-128-GiB private anonymous virtual region using `mmap(MAP_NORESERVE)`. Host `r14`
-points to the register slots and `r15` to that region. Every instruction loads
-its known slots into scratch registers, computes directly, and stores its result.
-Native calls and returns use the process stack; source tail calls use native
-jumps. Decimal emission constants carry their exact little-endian hex bytes in
-comments for review.
+Each ELF has a single read/execute `LOAD` segment and no dynamic linker or
+shared libraries. Startup clears 256 word slots on the stack and reserves a
+128 GiB private anonymous region via `mmap(MAP_NORESERVE)`. `r14` holds the
+register slots and `r15` holds the memory base. Instructions load slots into
+scratch registers, compute directly, and write results back. Native calls use
+the process stack; tail calls jump directly. Decimal emission constants carry
+their little-endian hex bytes in comments for review.
 
 The shared compiler's disjoint frame, sealed-input, buffered-output, immutable
-pair and call-depth guards remain authoritative. Pair handles retain a separate
-unforgeable tag. The backend receives memory operations only through the
-compiler's checked lowering. The 128-MiB output limit includes the 128-byte
-ELF header and 88-byte startup.
-The Alpha backend separately retains its audited 16-MiB seed-hole limit.
+pair, and call-depth guards stay in force. Pair handles keep an unforgeable tag,
+and the backend only receives memory ops through checked lowering. The 128 MiB
+output cap includes the 128-byte ELF header and 88-byte startup code; the Alpha
+backend keeps its 16 MiB seed-hole limit.
 
-The Linux runtime reuses the first 8 MiB of its pair area. At allocation,
-both operands are still on the tagged value stack. When the area fills, the
-runtime walks that stack and copies reachable young pairs into the rest of
-the area. It then visits the children of each copy. A forwarding address
-preserves shared children. Older pairs are immutable, so they cannot point
-back into a later allocation batch.
+The Linux runtime reuses the first 8 MiB of its pair arena as a nursery. At
+allocation, both operands remain on the tagged value stack. When the nursery
+fills, the runtime scans the stack, copies reachable young pairs into the
+promoted area, and scans their children using forwarding pointers to preserve
+sharing. Because older pairs are immutable, they never point into newer batches.
 
-When the promoted region has grown by at least 64 MiB and doubled its
-surviving size since the last full scan, the Linux runtime traces it as well.
-It copies live pairs into the unused upper half of the arena, then copies
-them back to the old base. Once the promoted region reaches the midpoint,
-the runtime uses the whole remaining capacity for nursery survivors. The
-lifetime allocation limit counts each full nursery once. The seed-construction
-test keeps a shared tree alive while discarding successive 290,000-pair
-lists, and checks the last permitted allocation against its adjacent refusal.
+When the promoted area grows by at least 64 MiB and doubles its live size since
+the last full collection, the runtime runs a full copying collection: it copies
+live pairs into the upper half of the arena and copies them back to the base.
+In the default profile, once the promoted area passes the midpoint, the remaining space holds nursery
+survivors. The lifetime allocation limit counts each full nursery once. The
+seed-construction test keeps a shared tree live while discarding repeated
+290,000-pair lists and checks the last allowed allocation against the next
+refusal.
 
-On the same 25,733,081-byte Gamma source for the Epsilon-written Omega
-compiler at `bcf71f0bbfc`, peak resident memory for native code generation
-fell from 4,660,772 to 1,690,456 KiB. The resulting constructor checked the
-same Omega package lacking its required process provider in 27,232 KiB,
-down from 354,848 KiB. Both returned the same nine bytes, reporting the
-missing provider at source byte 904.
+On the 25,733,081-byte Gamma source for the Epsilon-written Omega compiler at
+`bcf71f0bbfc`, peak RSS for native code generation dropped from 4,660,772 to
+1,690,456 KiB. Running the resulting compiler on an Omega package missing its
+process provider dropped from 354,848 to 27,232 KiB, returning the same nine
+bytes reporting the missing provider at source byte 904.
 [Allocation code](../../../bootstrap/gamma/compiler/linux_x86_64/native.gamma) ·
 [Seed-construction tests](../../../tests/bootstrap/linux-seed-construction.py)
 
-Storage limits and authored traps retain the shared compiler's distinct statuses.
-Returned `mmap`, read or write system-call errors exit 3. Host signals can
-terminate execution separately: a pipe with no reader has the ordinary default
-`SIGPIPE` behavior, rather than guaranteeing status 3. Physical memory and sufficient
-process stack remain host dependencies; `MAP_NORESERVE` does not promise physical
-memory availability. With the shared 131,072 call-depth limit, native return
-addresses use at most 1,048,592 bytes plus the 2,048-byte register file and one
-8-byte I/O scratch slot. Existing source bounds protect Gamma data accesses;
-this experiment does not claim a machine-checked implementation proof.
+Storage limits and program traps keep their distinct exit codes. `mmap`, read,
+or write syscall errors exit 3. OS signals still terminate normally (for
+example, a broken pipe triggers `SIGPIPE` instead of exiting 3). Physical RAM
+and stack space remain host requirements because `MAP_NORESERVE` does not
+guarantee physical pages. With the 131,072 call-depth limit, native return
+addresses take at most 1,048,592 bytes plus the 2,048-byte register file and an
+8-byte I/O scratch slot. Source bounds guard Gamma memory accesses; this
+experiment does not claim a machine-checked implementation proof.
 
-A generated call site uses a five-byte native call for a Gamma primitive,
-a push or a pop. Frame-slot access passes the byte offset in register 11
-to a shared load or store routine. A tail call passes its argument word count
-to a loop that copies them in their original order. The compiler generates the
-same tag checks and allocation bounds in these shared routines. A primitive
-can call a stack routine or the buffered writer, so at most two helper return
-addresses are live beneath a Gamma call. The call-depth test executes the
-last admitted frame and checks the adjacent refusal on both compiled targets.
+Each generated call site uses a five-byte native call for a Gamma primitive,
+push, or pop. Frame-slot access passes the byte offset in register 11 to a
+shared load or store helper. Tail calls pass their argument count to a shared
+copy loop that preserves order. Shared helpers keep the same tag and bounds
+checks. Because a primitive may call a stack helper or buffered writer, at most
+two helper return addresses sit below a Gamma call. The call-depth test runs the
+last allowed frame and verifies rejection on the next frame for both backends.
 [Shared operations](../../../bootstrap/gamma/compiler/compiler.gamma) ·
 [Native helpers](../../../bootstrap/gamma/compiler/linux_x86_64/native.gamma)
 
-The shared Gamma compiler indexes declarations with the same balanced tree it
-uses for assembler labels. Function keys compare identifier length, then their
-exact source bytes. Duplicate names reject on insertion. The compiler still
-checks and emits each body in source order, including unused bodies and forward
-calls. The 26,398,215-byte constructor source has 7,597 functions and 103,173
-calls. Scanning the old declaration list required 733,309,253 name comparisons
-at those calls. Each unsuccessful comparison allocated a new list tail, consuming
-more than 23 GB on the native host. The indexed lookup traverses the tree
-without allocating list tails. [Gamma source](../../../bootstrap/gamma/compiler/compiler.gamma)
+The shared Gamma compiler indexes declarations in the same balanced tree used
+for assembler labels, ordering keys by identifier length then exact bytes and
+rejecting duplicates on insertion. It still checks and emits bodies in source
+order, including unused functions and forward calls. The 26,398,215-byte
+constructor source has 7,597 functions and 103,173 calls; the old linear scan
+needed 733,309,253 name comparisons and allocated a list tail on every miss,
+burning over 23 GB on Linux. Tree lookup avoids those allocations.
+[Gamma source](../../../bootstrap/gamma/compiler/compiler.gamma)
 
-The native assembler uses x86-64 direct branches and calls. For `i_jz`,
-`test rax,rax` sets the flags and `0f 84` jumps on zero. The next four
-bytes hold a signed displacement from the end of that instruction. To
-compute it, the assembler subtracts the target's distance from the code
-end from the number of bytes following the field. Zero selects the following
-instruction. Positive and negative displacements select later and earlier
-addresses. The distance between any two positions in a 128 MiB image fits
-within the signed 32-bit range. Calls and unconditional jumps use the same
-calculation.
+The native assembler emits direct x86-64 branches and calls. For `i_jz`,
+`test rax,rax` sets flags and `0f 84` jumps on zero with a four-byte signed
+displacement from the end of the instruction, computed by subtracting the
+target's distance from code end from the bytes remaining after the field. Zero
+targets the next instruction; positive and negative values jump forward or
+backward. Every offset inside a 128 MiB image fits in signed 32-bit range.
+Calls and unconditional jumps use the same formula.
 [Native assembler](../../../bootstrap/gamma/compiler/linux_x86_64/native.gamma)
 
 ## Delivery continuation
 
-No peer is selected by this experiment. The remaining delivery path is to use
-native Gamma to construct the actual bootstrap compiler implementation, then
-compile the shared Omega product source outside this directory and reproduce
-its self-rebuild. Source/compiler/runtime size, execution and memory costs, and
-failure observations must stay tied to their exact source closures. Intermediate
-self-hosting and small language controls do not complete that path. Additional
-facilities must serve that actual successor; a second source recognizer,
-precomputed compiler image, or proof-certificate subsystem is not part of it.
+No route is selected yet. The remaining work is to use native Gamma to build
+the bootstrap compiler, compile the shared Omega product compiler outside this
+directory, and reproduce its self-rebuild. Sizes, runtime/memory costs, and
+failures must stay tied to exact source bundles. Intermediate self-hosting and
+small tests do not finish this goal. New features must serve that compiler;
+second parsers, prebuilt compiler binaries, and proof-certificate systems are
+out of scope.
 
 ## Construction evidence
 
-Before the assembler refactor, a Linux x86-64 cold run constructed the
-following source closures and artifacts. Two native compiler rebuilds matched byte for byte; the native Alpha
-compiler's output also matched its Alpha-executed self-rebuild. The disclosed
-Python-assisted development route independently produced the same native image.
+Before the assembler refactor, a Linux x86-64 cold run built these artifacts.
+Both native rebuilds matched byte for byte, the native Alpha compiler matched
+its Alpha self-rebuild, and the Python-assisted route produced the same native
+binary.
 
 | Subject | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -209,19 +201,17 @@ Python-assisted development route independently produced the same native image.
 | Native Alpha compiler ELF | 1,453,814 | `c157f919ea2cc0b53f2826e817262ff8217233be77f114d5910facb108867a06` |
 | Alpha compiler tape | 458,402 | `25b8c1875dd866f885654c5344a16153f3a434eff9555196657f5f0249ef1af1` |
 
-All 32 semantic and 15 refused-source observations passed for each realization,
-along with all five native capacity and returned-system-call-error controls.
-Reference construction took 155.649 seconds; the largest child-process resident
-set reported by Linux `getrusage` across the complete run was 48,384 KiB. This is
-a measured largest child RSS, not total simultaneous memory or the 128-GiB
-virtual reservation. These are functional observations on a shared host, not a
-controlled speed comparison or a compiler-correctness proof. None constructs
-the Omega compiler source or closes its self-rebuild acceptance.
+All 32 semantic tests, 15 rejection tests, and five native capacity and syscall
+error tests passed on each backend. Cold construction took 155.649 seconds with
+a peak child RSS (`getrusage`) of 48,384 KiB (single largest child, not combined
+memory or the 128 GiB virtual reservation). These are shared-host test runs, not
+benchmarks or correctness proofs, and they do not build or self-host the Omega
+compiler.
 
 ## Native successor customers
 
-The next construction check uses the real Delta compiler and Epsilon evaluator,
-then optionally runs the actual bootstrap Omega compiler on its existing fixture:
+The next test builds the Delta compiler and Epsilon evaluator natively, and
+optionally runs the bootstrap Omega compiler on its fixture:
 
 ```sh
 python3 tests/bootstrap/independent/successor_test.py --omega
@@ -231,28 +221,25 @@ python3 tests/bootstrap/independent/successor_test.py --omega
 python3 tests/bootstrap/independent/successor_test.py --reuse-constructed --omega
 ```
 
-Default execution first repeats the cold construction above. Reuse does not
-invoke another compiler; it accepts only the retained reference construction
-whose exact source and executable match. The retained differential Gamma
-evaluator must also match a freshly stamped image of the audited Alpha seed
-and the bound Gamma tape reconstructed during cold construction. This extra
-stamping is an identity check, not a semantic construction shortcut. The test
-compiles Delta to native ELF,
-compares its real Bytes-transformer receipt with the constructed Gamma evaluator,
-and executes the native receipt on empty, ASCII and all-byte inputs. Native Delta
-then reconstructs the bound canonical Epsilon Gamma receipt, and native Gamma
-compiles that receipt to ELF. Existing Console exit/stdin/trap/refusal and
-malformed-envelope controls run unchanged. Both peers share these actual
-customers; the compiled VM peer retains Alpha stamping by default.
+By default this repeats the cold build. `--reuse-constructed` verifies that the
+saved reference compiler matches its source and ELF hashes instead of invoking
+another compiler, and verifies the saved Gamma evaluator against a freshly
+stamped image of the Alpha seed and Gamma tape. The test compiles Delta to
+native ELF, compares its Bytes-transformer output with the Gamma evaluator, and
+runs the native output on empty, ASCII, and all-byte inputs. Native Delta then
+rebuilds the pinned Epsilon Gamma output, and native Gamma compiles it to ELF
+and runs all Console exit, stdin, trap, refusal, and malformed-envelope tests.
+Both routes share these inputs; the compiled VM route stamps Alpha tapes by
+default.
 
-This is a construction steppingstone: Epsilon remains the existing evaluator,
-including its explicitly documented [implementation profile](../../../bootstrap/epsilon/interpreter/README.md).
-The bootstrap compiler's Epsilon source still executes through that evaluator.
-These results do not establish a standalone compiled bootstrap compiler, the
-full normative Epsilon language, or an Omega compiler self-rebuild.
+This is a steppingstone: Epsilon still runs via the existing evaluator and its
+[implementation profile](../../../bootstrap/epsilon/interpreter/README.md), and
+the bootstrap compiler still runs inside that evaluator. These results do not
+prove a compiled bootstrap compiler, full Epsilon support, or an Omega
+self-rebuild.
 
-A retained-source-constructed-compiler run passed all those customers and the
-Omega fixture with these identities:
+A run reusing the source-built native compiler passed all stages and the Omega
+fixture with these hashes:
 
 | Subject | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -263,124 +250,105 @@ Omega fixture with these identities:
 | Exact Epsilon/Omega request | 734,042 | `326a8730e5aacf0880e638adaf16ecadbc5ae367c1318316d0885e001bba9e02` |
 | Emitted Omega Alpha program | 50 | `7f22a6c26b9c2876da3ccba9c62fe1cc071cde61fb31399b0d35fb1fa7ca9cae` |
 
-The Epsilon image exceeds Alpha's 16-MiB seed hole and serves the native backend's
-larger image profile. The exact request includes the 714,400-byte bootstrap
-compiler (`30e6ea13e8ccab73633af4887dfb3d5ef00d1c25a114f01496aa2290cd6c9511`)
-and the existing OCREQ entry. It produced a 55-byte Epsilon observation; the
-actual emitted program executed with exit 42 and empty output. That Omega stage
-took 41.196 seconds. The largest child RSS across successor construction and
-execution was 663,552 KiB. These are individual shared-host functional runs,
-not a controlled performance comparison.
+The Epsilon ELF exceeds Alpha's 16 MiB hole and relies on the native backend's
+larger limit. The request packs the 714,400-byte bootstrap compiler
+(`30e6ea13e8ccab73633af4887dfb3d5ef00d1c25a114f01496aa2290cd6c9511`) and the
+OCREQ entry, producing a 55-byte result whose emitted program exited 42 with
+empty output. That Omega step took 41.196 seconds; peak child RSS across the
+run was 663,552 KiB (shared-host test run, not a benchmark).
 
-Exact sources, requests, artifacts and stage checkpoints go to ignored
-`build/independent-successors/`. The current invocation starts a fresh preflight checkpoint with its PID and
-start time before construction or identity checks. The report names passed
-stages before starting the next, and marks the complete run passed only after
-all requested checks.
-A surviving `running` checkpoint is incomplete evidence. Invocation watchdogs
-retain the existing customer-specific limits; `--seconds` bounds native Gamma
-compilation and the optional Omega observation, while smaller controls retain
-60-second process watchdogs. Host processes and resources remain execution
-dependencies as documented above.
+Inputs, artifacts, and stage checkpoints go to ignored
+`build/independent-successors/`. Each run writes a fresh preflight checkpoint
+with its PID and start time, logs each completed stage, and marks the run passed
+only when every requested check finishes. A leftover `running` checkpoint means
+the run did not finish. `--seconds` bounds native Gamma compilation and the
+optional Omega run; smaller checks keep 60-second timeouts.
 
-The next compiler's source encoder now uses Delta byte literals rather than
-packed numeric text templates. Run its facility and actual encoder controls
-with `successor_test.py --literals` (and optionally `--omega`). The encoder
-consumes existing semantic name/input records; this remains an encoding module,
-now used by the checked scalar lowering below. Its emitted Delta function is compiled
-to native code and executed; generated-function runtime needs shared semantic
-types, not the Epsilon parser or expression/state dispatcher.
+The next compiler's source encoder now emits Delta byte literals instead of
+packed numeric text templates. Run its tests with `successor_test.py --literals`
+(optionally with `--omega`). The encoder reads existing semantic name/input
+records and is used by the scalar lowering below. Its generated Delta function
+compiles to native code and runs using only shared semantic types—no Epsilon
+parser or dispatcher.
 
-The changed Delta closure is 151,525 bytes,
-`de94946dd946c90c3311dba52aa4622a3c80a18866d5483531de1312cc62e0c6`.
-Its native ELF is 3,984,546 bytes,
-`fce5a6eb20973f6801309579b336b111e38d22d1cedb388b2fa35b4f86671a39`;
-source-owned Alpha construction produced 1,219,139 tape bytes,
-`6fde052af5b348f3b83f29635aaaedbd6959343352da3a3af1442000a102b1d0`,
-matching the independent development producer. A focused all-escape/1,024-byte
-literal and malformed twin agreed byte for byte through the selected Gamma
-evaluator and Alpha Delta; the positive generated program also executed as
-Alpha. Seven literal positives, ten malformed literals, three role/type refusals,
-and the actual encoder/compiled-output controls passed. Existing frontend,
-request, and Alpha customer controls passed; the canonical Epsilon receipt,
-native Epsilon image and Omega fixture artifact above remained byte-identical.
-These observations do not discharge the auditability debt or the existing open
-whole-compiler cumulative arena-containment obligation.
+The updated Delta bundle is 151,525 bytes
+(`de94946dd946c90c3311dba52aa4622a3c80a18866d5483531de1312cc62e0c6`). Its native
+ELF is 3,984,546 bytes
+(`fce5a6eb20973f6801309579b336b111e38d22d1cedb388b2fa35b4f86671a39`), and the
+source-built Alpha tape is 1,219,139 bytes
+(`6fde052af5b348f3b83f29635aaaedbd6959343352da3a3af1442000a102b1d0`), matching
+the independent development compiler. An all-escape 1,024-byte literal and its
+malformed twin matched byte for byte on the Gamma evaluator and Alpha Delta,
+and the valid output ran on Alpha. Seven valid literals, ten malformed literals,
+three role/type rejections, and all encoder tests passed, while the canonical
+Epsilon output, native Epsilon binary, and Omega fixture stayed byte-identical.
+These runs do not settle the auditability debt or whole-compiler arena-containment
+requirements.
 
 The [shared native correspondence record](compiled-alpha.md#native-epsilon-correspondence-for-the-same-storage-customer)
-now includes the full frozen SourceUnit storage customer through this same
-native Epsilon evaluator: all 13 executable artifacts and 36 refusals matched
-the Alpha VM observation. That record owns exact input/artifact provenance,
-reused-runtime disclosure, allocation samples and shared-host timing limits;
-it is stronger evaluator workload evidence, not compiled-Epsilon or Omega
-self-rebuild acceptance.
+also covers the frozen SourceUnit storage suite on this same native Epsilon
+evaluator: all 13 runnable tapes and 36 rejections matched the Alpha VM run.
+That page records exact hashes, reused-binary details, allocation samples, and
+timing limits; it is evaluator test coverage, not compiled-Epsilon or Omega
+self-rebuild proof.
 
 ## Checked Epsilon compilation
 
-`successor_test.py --compile-epsilon --literals --omega` constructs a
-Delta-written compiler using the source-constructed native predecessors, then
-compiles and executes the complete unchanged production
-`source-to-tokens/byte_classes.epsilon` with its `OmegaNumericBase` declaration. This is a compiled source
-customer: the generated executable contains direct functions and lifted states,
-with no Epsilon parser, checker, expression tree or AST dispatcher in its runtime.
-The default invocation repeats cold construction; `--reuse-constructed` retains
-the earlier explicitly checked reuse meaning.
+`successor_test.py --compile-epsilon --literals --omega` builds a Delta-written
+Epsilon compiler using the source-built native tools, then compiles and runs
+the unchanged production `source-to-tokens/byte_classes.epsilon` with its
+`OmegaNumericBase` declaration. The generated binary contains direct functions
+and lifted states, with no Epsilon parser, checker, expression tree, or AST
+dispatcher. By default it runs a cold build; `--reuse-constructed` verifies and
+reuses the saved predecessors.
 
-The compiler first applies the complete existing Epsilon body-checking boundary,
-including its [legacy arm-return admission profile](../../../bootstrap/epsilon/interpreter/README.md).
-It then lowers
-every machine and state body, including unreachable bodies. The current pure
-capability is scalar and payload-free enum parameters, literals, checked scalar
-operators, free calls, scalar returns, and scalar or explicitly exhaustive enum
-state transitions. Parameter identity and call/control
-identity come from the checker's retained records. Storage reads/writes,
-receiver access, Console operations, payload-bearing sums, enum returns,
-enum wildcards, arrays, views and ordinary statements
-remain explicit `unsupported` results. Invalid source returns `rejected` with
-the existing reason and packed offset; contradictions return `internal`.
-Success is `compiled` followed by a newline and one complete Delta module.
-Rejected, unsupported and internal responses contain no module. This is an experimental module compiler,
-not a standalone compiled bootstrap compiler or full Epsilon implementation.
+The compiler runs the full Epsilon body checker first, including its
+[legacy arm-return rules](../../../bootstrap/epsilon/interpreter/README.md),
+then lowers every machine and state body (including unreachable ones). Pure
+mode handles scalar and payload-free enum parameters, literals, checked scalar
+ops, free calls, scalar returns, and scalar or exhaustive enum transitions,
+using the checker's saved parameter and call records. Storage reads/writes,
+receiver access, Console ops, payload sums, enum returns, enum wildcards,
+arrays, views, and statements return `unsupported`. Invalid source returns
+`rejected` with the reason and offset; internal contradictions return
+`internal`. Success returns `compiled`, a newline, and a complete Delta module;
+error responses emit no module. This is an experimental module compiler, not a
+complete Epsilon or bootstrap compiler.
 
-Pure functions use direct `Int` parameters under the checked Epsilon scalar
-contract and a named scalar/resultless/trap/internal outcome. Literal and typed
-parameter reads lower directly; operations that can trap retain outcome
-propagation and short-circuit evaluation order. The shared Epsilon I32 helpers
-own overflow, division, remainder, shifts and bitwise meaning. Delta primitive
-failure is not an Epsilon trap. The storage runtime wraps these scalar results
-when a stored expression uses one of the shared arithmetic leaves. Omega's
-full-u64 `Wrapping` customers are not implemented by this I32 capability.
-Named `EvaluateBoth`, `ShortOnTrue` and `ShortOnFalse` compiler cases express
-eager and short-circuit control.
+Pure functions take direct `Int` parameters and return a scalar, resultless,
+trap, or internal outcome. Literals and parameter reads lower directly; trapping
+ops preserve outcome propagation and short-circuit order. Shared Epsilon I32
+helpers handle overflow, division, remainder, shifts, and bitwise ops (Delta
+primitive failure is not an Epsilon trap). The storage runtime wraps these
+scalar results when stored expressions call shared arithmetic leaves. Omega's
+64-bit `Wrapping` operations are outside this I32 subset. Compiler cases
+`EvaluateBoth`, `ShortOnTrue`, and `ShortOnFalse` express eager and
+short-circuit evaluation.
 
-Extracting the shared binary operator and scalar outcome declarations preserved
-the 617,354-byte Epsilon source and the canonical Gamma and native evaluator
-artifacts measured for that experiment.
+Extracting shared binary operators and scalar outcomes kept the 617,354-byte
+Epsilon source and its canonical Gamma and native evaluator outputs unchanged.
 The [test source packer](../../../tests/bootstrap/independent/epsilon/composition.py)
-takes whole files from the verified Epsilon manifest in declaration order.
-The Epsilon-to-Delta compiler uses the source view, representations, lexer,
-parser and checker. Its literal emitter also uses the byte decoder in
-`execution/views/strings.delta`. The reference evaluator includes the
-remaining execution functions and its entry. Compiled programs receive the runtime files required by
-their calling convention. The Delta compiler checks each assembled program.
+concatenates whole files from the Epsilon manifest in order. The Epsilon-to-Delta
+compiler includes the source view, representations, lexer, parser, checker, and
+(for literals) the byte decoder in `execution/views/strings.delta`. The
+reference evaluator adds the execution functions and entry; compiled programs
+link the runtime files for their calling convention, and Delta checks every
+assembled program.
 
-The PR2737 scalar milestone first compiled four lexical machines. An initial implementation threaded generic runtime values and stores through
-every scalar node. Its lexical target was 123,827 Delta source bytes and
-5,308,895 native bytes, with 68,837 bytes of fixed runtime. The direct scalar
-lowering reduced the marginal generated functions to 11,105 bytes and the
-native target to 882,941 bytes; its shared runtime is 5,429 bytes. These are
-source/artifact sizes, not runtime speed measurements. Exact current identities,
-requests, Gamma receipts, images and observations are retained in
-`build/independent-successors/compiled-epsilon/`.
+The PR2737 scalar milestone first compiled four lexical machines. An early
+prototype threaded generic values and stores through every scalar node (123,827
+Delta bytes, 5,308,895 native bytes, 68,837-byte runtime). Direct scalar
+lowering cut the generated functions to 11,105 bytes, the native ELF to 882,941
+bytes, and the shared runtime to 5,429 bytes (size measurements only, not speed
+benchmarks). Outputs stay under `build/independent-successors/compiled-epsilon/`.
 
-The focused customer checks all 256 byte values against the canonical Epsilon
-evaluator and an independent expected observation. Twenty scalar controls cover
-call/state arguments, I32 overflow, division/remainder traps, shift bounds,
-logical guards/short-circuiting, scalar transition fallthrough, comparisons and
-bitwise operations. Invalid-name and valid unsupported twins cover refusal
-publication; empty input and byte 255 distinguish EOF. These controls do not discharge the native auditability debt above
-or the remaining path through actual storage/Console customers, the complete
-bootstrap compiler, shared Omega compiler and Omega self-rebuild.
+The lexical test checks all 256 byte values against the Epsilon evaluator and
+expected bytes. Twenty scalar tests check call/state arguments, I32 overflow,
+division/remainder traps, shift bounds, logical guards and short-circuiting,
+scalar transition fallthrough, comparisons, and bitwise ops. Invalid-name and
+unsupported twins verify error output; empty input and byte 255 distinguish EOF.
+These tests do not close native auditability debt or the remaining path to
+storage/Console code, the full bootstrap compiler, and Omega self-rebuilds.
 
 | PR2737 scalar artifact (historical) | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -390,38 +358,32 @@ bootstrap compiler, shared Omega compiler and Omega self-rebuild.
 | Generated lexical functions | 11,105 | `feb75abbca7ec4ad5d97a676f2e065edfab3c9f5e7bdcc03d5d10ade71b7a5ea` |
 | Lexical native ELF | 882,941 | `d54ea84617373d07691ea6d8bf166e78d10ace940a39c3c1fce9c679ca43aac7` |
 
-Validation retained the complete cold run, including native/Alpha compiler
-controls and the Omega fixture. Final shared-file separators were revalidated
-with explicit predecessor reuse, and the named-control refinement repeated the
-focused compiled customer and all its controls. The last focused run took
-45.526 seconds with 716,928 KiB maximum child RSS on the shared host. Cold native
-compiler construction took 149.653 seconds and rebuilt byte-identically twice.
-These observations are functional receipts, not controlled speed comparisons.
+Validation included a full cold run (native/Alpha compiler checks and the Omega
+fixture), followed by reused-predecessor runs for final file-separator and
+control changes. The last focused run took 45.526 seconds with 716,928 KiB peak
+child RSS; cold native compiler construction took 149.653 seconds and rebuilt
+byte-identically twice (functional runs, not speed comparisons).
 
-The next customer includes all five production lexical machines (2,520 bytes)
-and the exact 100-byte `OmegaNumericBase` declaration. It accepts raw ASCII
-scalar values: binary `48..49`, octal `48..55`, decimal `48..57`, and hexadecimal
-also `65..70` and `97..102`. The source-Psi helper has the same predicate on
-the tested `0..255` range, while its `u32 in Trapping` domain remains distinct
-from Epsilon's `i32` domain. Test adapters retain their own observation wires.
+The next test adds all five production lexical machines (2,520 bytes) and the
+100-byte `OmegaNumericBase` enum. It checks raw ASCII scalars: binary `48..49`,
+octal `48..55`, decimal `48..57`, and hex adding `65..70` and `97..102`. The
+source-Psi helper matches on `0..255`, though its `u32 in Trapping` domain
+differs from Epsilon's `i32`. Test adapters keep their own output formats.
 
-The compiler emits named Delta enum declarations and direct matches. Typed
-callee parameters guide argument lowering, including enum transport through
-machine parameters, lifted states and free calls. Generated parameter/state
-names retain authored names plus lexical coordinates, such as
-`ep_local_1407_base` and `ep_state_1655_binary`. Nominal declarations precede
-target functions even when the authored Epsilon declaration follows them.
-Composition concatenates complete owners; it performs no host AST extraction.
+The compiler emits named Delta enums and direct matches. Callee parameter types
+drive argument lowering across machine parameters, lifted states, and free
+calls. Generated names keep source names plus offsets (such as
+`ep_local_1407_base` and `ep_state_1655_binary`), and nominal declarations are
+emitted before functions even when declared later in Epsilon. Composition joins
+whole source files without host AST extraction.
 
-All 256 raw bytes across four bases and 1,024 forwarded cases agree between
-native, source-owned Alpha, canonical Epsilon and independent expected output.
-Empty-input and byte-255 controls distinguish EOF. Two negative sources reject
-as `TypeMismatch`: distinct owners with identical case spellings, and enum
-equality under Epsilon's scalar-only comparison rule. Three reference-valid
-sources return `unsupported` for payloads, enum returns and enum wildcards,
-without emitting partial type/function text. Wildcard expansion remains a
-deliberate boundary; explicit exhaustive matches lower each continuation once.
-This customer exercises no storage/default initialization.
+All 256 bytes across four bases and 1,024 forwarded cases match across native,
+Alpha, Epsilon evaluator, and expected bytes; empty input and byte 255 verify
+EOF. Two negative cases fail with `TypeMismatch` (different enums with the same
+case name, and enum equality under Epsilon's scalar-only rule). Three valid
+sources return `unsupported` (payloads, enum returns, and enum wildcards) with
+no partial output; exhaustive matches avoid duplicating continuations. This
+test uses no storage or default initialization.
 
 | Complete lexical customer artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -432,43 +394,38 @@ This customer exercises no storage/default initialization.
 | Alpha tape | 403,669 | `e92be2d814063d4e84e8f3a79f7c73f823f31a445eff80dec6027eefcccbf3f4` |
 | Complete observation | 3,072 | `ff892de42bfed3f900a8adc303fa93a1f2cf91f6033986638e49ea36bc9d1597` |
 
-The 5,429-byte arithmetic runtime remains unchanged. Source, requests, receipts,
-images, refusals and the final invocation report remain under
-`build/independent-successors/compiled-epsilon/`. The next construction boundary
-is the actual receiver/storage operations used by the bootstrap compiler;
-neither this module nor its successful controls completes Epsilon or the whole
-bootstrap/Omega self-rebuild goal.
+The 5,429-byte arithmetic runtime stayed unchanged, and outputs remain in
+`build/independent-successors/compiled-epsilon/`. The next step is receiver and
+storage operations used by the bootstrap compiler; this module does not finish
+Epsilon or Omega self-rebuilds.
 
-The final invocation used `--reuse-constructed --literals --compile-epsilon
---omega`, explicitly checking retained cold predecessor identities. Source-closure
-and Epsilon identity/refusal gates, the updated literal encoder, all scalar and
-nominal controls, unchanged canonical Epsilon artifacts, and the Omega smoke
-fixture passed. It took 166.949 seconds with 748,544 KiB maximum child RSS on the
-shared host. Earlier cold receipts remain historical evidence for their exact
-sources; this invocation does not claim a new cold seed run or controlled timing.
+That run used `--reuse-constructed --literals --compile-epsilon --omega` after
+verifying saved cold predecessor hashes, passing all source-bundle, identity,
+literal, scalar, nominal, canonical Epsilon, and Omega smoke checks in 166.949
+seconds with 748,544 KiB peak child RSS. Earlier cold results stay tied to their
+own sources.
 
 Receiver methods and views now compile to direct Delta functions over the
-existing Epsilon storage primitives. The complete 23,678-byte production
-`request_and_utf8.epsilon` owner, including all ten request framing, structure
-and UTF-8 machines, constructs a standalone native program. Its six request
-and Unicode observations agree exactly with the constructed Epsilon evaluator.
+Epsilon storage primitives. The full 23,678-byte production
+`request_and_utf8.epsilon` (ten request framing, structure, and UTF-8 machines)
+compiles to a standalone native binary whose six request and Unicode outputs
+match the Epsilon evaluator byte for byte.
 
-Parameters and local variables have live homes. Lifted states retain machine
-parameter homes and the ultimate array roots borrowed by transferred views.
-Assignments evaluate the destination before the value; call arguments retain
-their snapshots and order. Record and array copies, indexing, slices, lengths,
-short circuiting and the three byte/exit Console primitives share the reference
-runtime's leaf operations. Generated programs contain no source parser or AST
-execution dispatcher. The supplied runtime declarations still include syntax
-types required by their shared metadata representation.
+Parameters and locals get live storage homes, and lifted states keep machine
+parameter homes plus the backing array roots of transferred views. Assignments
+evaluate the destination before the value; call arguments preserve snapshots and
+evaluation order. Record and array copies, indexing, slices, lengths,
+short-circuiting, and the three Console byte/exit ops share the reference
+runtime's leaf functions. Generated binaries include no parser or AST
+dispatcher, though the runtime still includes syntax types needed for shared
+metadata.
 
-Each statement has a named tail continuation carrying home identifiers and
-effects. This prevents both duplicated successor text and excessive expression
-nesting; the seed's existing expression-depth bound remains unchanged. A
-300,000-transfer native execution retains a local array through a view and
-exits 42 with the expected output. It takes 14.968 seconds and peaks at
-1,058,456 KiB in this observation. This exercises tail control, not bounded
-heap usage: the common persistent storage implementation still allocates.
+Each statement lowers to a named tail continuation carrying live homes and
+effects, preventing code duplication and deep expression nesting within the
+seed's expression-depth limit. A 300,000-transfer native stress test keeps a
+local array live through a view and exits 42 with expected output in 14.968
+seconds (1,058,456 KiB peak RSS). This verifies tail control, not bounded heap
+use—the shared persistent store still allocates.
 
 | Receiver construction artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -477,214 +434,182 @@ heap usage: the common persistent storage implementation still allocates.
 | Request/UTF8 test program source | 61,490 | `f3337980f94a8e0043de63d137ac4920983df537477c18540027562833067eb3` |
 | Request/UTF8 native ELF | 61,440,709 | `db153206dad893ac51a2137a4bef9ee8620e4f2f0ea6de1b7ad426b2b4419c2a` |
 
-The full invocation repeats the scalar and nominal controls, including the
-unchanged Alpha lexical artifact, then compares six production-module and three
-storage observations against the constructed evaluator. The storage program
-also checks parameter mutation, argument snapshots, sibling fields, record and
-array copies, live view backing, and preserved output on bounds traps and EOF.
-Its longer native transfer path is a separate stress observation. Receipts are
-under `build/independent-storage-blocks/`; retained earlier failures show the
-successor-duplication and expression-depth defects that these continuations fix.
-Final source cleanup reproduces the same tested compiler and customer native
-images, with distinct source receipts recorded there.
+The full run repeats all scalar and nominal checks (including the Alpha lexical
+tape), then compares six production-module and three storage cases against the
+evaluator—testing parameter mutation, argument snapshots, sibling fields,
+record/array copies, live views, and preserved output on bounds traps and EOF.
+Results live in `build/independent-storage-blocks/` alongside earlier failure
+logs showing the duplication and depth bugs fixed by continuations. Final source
+cleanup reproduced the same compiler and target binaries.
 
-This invocation explicitly reuses the verified cold Gamma, Delta and Epsilon
-predecessors. Extracting shared primitive leaves preserves the complete
-617,354-byte evaluator source and its previously constructed artifact. It adds
-no compiler or assembler to the construction seed. Valid source outside the
-implemented calling conventions still produces an explicit unsupported result
-with no partial module. The full 808,585-byte bootstrap compiler construction
-source now reaches the lexer's nominal diagnostic parameter at coordinate
-64,677, beyond the previous first slice parameter at 38,291. Nominal values in
-stored methods and Console text output remain subsequent implementation work;
-this is a completed receiver/view capability, not an Omega compiler self-build.
+This run reuses verified cold Gamma, Delta, and Epsilon binaries; extracting
+shared leaf functions kept the 617,354-byte evaluator source and binary
+unchanged and added nothing to the seed. Valid code outside supported calling
+conventions still returns `unsupported` with no partial output. On the full
+808,585-byte bootstrap compiler source, compilation now reaches the lexer's
+nominal diagnostic parameter at byte 64,677 (up from the first slice parameter
+at byte 38,291). Stored nominal values and Console text output remain to do.
 
 ### Passing values into receiver methods and states
 
-The compiled Epsilon lexer can now pass its diagnostic code through a method
-and retain it while transferring to two states. A receiver method or state
-takes an immutable snapshot of each argument, in source order, then allocates
-its parameter homes. The same operation carries records, arrays, sums and
-views. A view still refers to its original backing array. At this checkpoint a free function
-taking a Delta enum could receive a checked nullary constructor directly.
+The compiled Epsilon lexer can now pass its diagnostic code into a method and
+preserve it across two state transfers. A receiver method or state snapshots
+each argument in source order, then allocates parameter homes—handling records,
+arrays, sums, and views (views keep their original backing array). At this
+checkpoint a free function taking a Delta enum could receive a checked nullary
+constructor directly.
 
-On the 825,064-byte bootstrap compiler and construction entry at
-`b95769558667` (SHA-256
-`48f1b654605d1828c37af6e4472f2135367ecad1fc2435f2ef4919d862ab855f`),
-the native compiler previously stopped at the diagnostic parameter of
-`OmegaLexScan::reject`, byte 64,899. It now reaches byte 66,755, where
-`set_keyword` passes the constructed `OmegaTokenKind::Keyword` to `emit`.
-At this checkpoint, the compiler stopped before constructing that receiver argument.
+On the 825,064-byte bootstrap compiler and entry at `b95769558667` (SHA-256
+`48f1b654605d1828c37af6e4472f2135367ecad1fc2435f2ef4919d862ab855f`), the native
+compiler advanced from the diagnostic parameter of `OmegaLexScan::reject` (byte
+64,899) to byte 66,755, where `set_keyword` passes a constructed
+`OmegaTokenKind::Keyword` to `emit`.
 
 `python3 tests/bootstrap/independent/successor_test.py --reuse-constructed --compile-epsilon`
-uses the verified native predecessors to exercise argument passing. The storage
-fixture passes a record as its first argument, mutates that same record in a
-later argument, and checks the original value after a state transfer. The unchanged
-lexer methods also run both valid and invalid diagnostic spans. The wrong-owner
-twin substitutes the scanner's token kind for its diagnostic code.
+tests this using verified native predecessors: passing a record as the first
+argument, mutating it in a later argument, and verifying the original value
+after a state transfer, plus running the lexer methods with valid and invalid
+diagnostic spans (the wrong-owner twin passes a token kind as a diagnostic code).
 
 ### Constructing a lexer token kind
 
-The native Epsilon compiler now constructs the lexer's `OmegaTokenKind::Keyword`
-in a receiver call. A runtime sum carries its resolved case and payload. The
-case's exact source span identifies its declaration within the checked source.
-A transition checks that the case belongs to its expected owner before it reads
-the payload. This removes the separate owner declaration from every stored sum.
+The native Epsilon compiler now constructs `OmegaTokenKind::Keyword` inside a
+receiver call. Runtime sums store their resolved case span and payload; before
+reading a payload, a transition checks that the case belongs to the expected
+enum, removing the separate owner record from every stored sum.
 
-The lexer fixture runs the production `set_keyword` and `emit` methods. Its
-compiled method returns the stored token kind, and the target driver checks the
-start and end of the authored `Keyword` case. Substituting another owner's
-`As` constructor produces the same type error in the native compiler and the
-source-built evaluator. A receiver can also return an array snapshot after its
-parameter homes are released. Constructing a case with payload arguments in a
-compiled receiver still reports the source coordinate.
+The lexer test runs production `set_keyword` and `emit`, returns the stored
+token kind, and checks the start and end offsets of `Keyword`. Passing another
+enum's `As` case produces the same type error in both the compiler and
+evaluator. Receivers can also return array snapshots after freeing parameter
+homes. Payload constructors in compiled receivers still report their source
+offset as unsupported.
 
-At this checkpoint the 825,064-byte compiler at `b95769558667` reached byte 67,414. The
-834,350-byte compiler at `720b1a10712f` reaches byte 67,681. Both stop at the
-same string literal, `"as"`, passed to `span_equals`. The shared evaluator
-packs to 616,982 bytes, down from 617,419.
+At this checkpoint the 825,064-byte compiler at `b95769558667` reached byte
+67,414 and the 834,350-byte compiler at `720b1a10712f` reached byte 67,681—both
+stopping at the `"as"` string literal passed to `span_equals`. The packed
+evaluator shrank from 617,419 to 616,982 bytes.
 
 ### Compiling the keyword classifier’s string literals
 
-The native Epsilon compiler compiles the complete `OmegaLexScan::classify_keyword`
-method. Its calls to `span_equals` receive immutable views of the authored
-strings. The emitted Delta preserves ordinary quoted spellings, including
-shared escapes. For Epsilon’s hexadecimal escape it decodes the string with
-the checked evaluator’s decoder and emits a balanced tree of ordinary
-`bytes_single` and `bytes_concat` expressions.
+The native Epsilon compiler now compiles the full `OmegaLexScan::classify_keyword`
+method, passing immutable string views to `span_equals`. Ordinary quoted strings
+and shared escapes emit directly as Delta strings; Epsilon hex escapes decode
+through the evaluator's decoder into a balanced tree of `bytes_single` and
+`bytes_concat` calls.
 
-The compiled lexer stores the authored cases `As` and `Copy` for those two
-keywords and classifies `aside` as an identifier. The same fixture checks empty and sliced literal
-views and a bounds trap. A separate compiled program writes all 256 values of a
-hex-escaped literal. Its complete output agrees with the constructed evaluator.
+The compiled lexer produces `As` and `Copy` for those keywords, classifies
+`aside` as an identifier, tests empty and sliced views plus a bounds trap, and
+a separate compiled program writes all 256 byte values from a hex-escaped
+literal matching the evaluator byte for byte.
 
-On the frozen 825,064-byte source at `b95769558667`, compilation advances from
-byte 67,414 to 85,007, where `OmegaLexScan::consume_digits` passes the stored
-`self.numeric_base` to the free function `omega_digit_in_base`. The compiler’s
-composed Delta grows from 760,383 to 762,106 bytes. The storage runtime grows
-by 393 bytes. The experiment composes that runtime and a driver with the emitted
-module before Delta and Gamma construct the target executable.
+On the frozen 825,064-byte source at `b95769558667`, compilation advanced from
+byte 67,414 to 85,007, where `OmegaLexScan::consume_digits` passes
+`self.numeric_base` to the free function `omega_digit_in_base`. The compiler's
+Delta source grew from 760,383 to 762,106 bytes and the storage runtime grew by
+393 bytes; the harness links the runtime and driver with the emitted module
+before compiling through Delta and Gamma.
 
 ### Calling the numeric lexer with a stored enum
 
-The native Epsilon compiler uses one calling convention throughout a module
-with a nonempty receiver machine. Each machine receives immutable argument values, allocates
-mutable homes, and carries the current store and output. Receiver methods
-also receive the authored receiver's place. Free machines take no receiver.
-Pure modules continue to use direct scalar functions and named Delta enum
-types, including the Alpha-tape lexical customer.
+Modules with a nonempty receiver machine now share one calling convention: each
+machine takes immutable arguments, allocates mutable homes, and threads the
+current store and output; receiver methods also take the receiver's place, while
+free machines do not. Pure modules keep direct scalar functions and named Delta
+enums (including the Alpha-tape lexical test).
 
-A stored nominal transition evaluates its subject once. An explicit nullary
-case must match both endpoints of a member of the checked declaration. A sparse
-zero with no children selects the first member when its owner matches the
-declaration. Compiled type descriptors retain use-site coordinates and the
-declaration’s name span, including after an array copy. The compiler also
-checks the absence of payloads. The selected
-member's source start identifies its arm. These checks precede the wildcard
-so an invalid runtime value yields an internal diagnostic.
+A stored nominal transition evaluates its subject once. Explicit nullary cases
+must match both endpoints of a declared member; a sparse zero with no children
+picks the first member when the owner matches. Compiled type descriptors keep
+use-site coordinates and the declaration's name span (even after array copies),
+and check that no payload is attached. These checks run before any wildcard so
+invalid runtime values report an internal error.
 
-The production `consume_digits` and `scan_number` methods now run with their
-authored calls to `omega_digit_in_base`. The scanner fixture checks all four
-bases, an exponent, a missing exponent and a hex integer. A second argument
-mutates the field read by the first argument. A copied array passes through a
-free machine and keeps its original value. The constructed evaluator agrees
-with the compiled entry. A same-spelling case from a different owner fails
-source checking at the call. The target-interface controls also supply
-malformed cases, wrong owners and children on sparse values.
+Production `consume_digits` and `scan_number` now run with their calls to
+`omega_digit_in_base`. The scanner test checks all four bases, exponents,
+missing exponents, hex integers, argument-order mutation, and copied arrays
+passed to free machines, matching the evaluator. A same-named case from another
+enum fails type checking, and direct interface tests pass malformed cases, wrong
+owners, and children on sparse values.
 
-Two prototypes used the same 44,706-byte scanner and target driver at
-`7c9569ea1d7`. Both passed the scanner and all twelve direct target-interface
-controls. The typed adapter preserved the named Delta enum across free calls.
-The shared convention compiled free machines in the storage module with the
-same store and output as methods.
+Two prototypes ran on the 44,706-byte scanner and driver at `7c9569ea1d7`, both
+passing the scanner and all twelve interface checks. The typed adapter kept
+named Delta enums across free calls; the shared convention compiled free
+machines with the same store/output convention as methods.
 
 | Prototype | Compiler Delta source | Generated scanner module | Native scanner with test driver |
 | --- | ---: | ---: | ---: |
 | Typed adapter | 766,900 bytes | 216,890 bytes | 13,121,786 bytes |
 | Shared storage calling convention | 762,566 bytes | 274,206 bytes | 17,512,547 bytes |
 
-For the complete 54,840-byte numeric scanner, native-hosted and Alpha-hosted
-Gamma compilers both constructed the same 11,912,696-byte Alpha tape
-(SHA-256 `3848a7ed048f4f8a96e03b760526b95f4706872b527715dde94b925c5124527b`).
-It left 4,864,516 bytes in the unchanged seed. The tape and the 38,193,583-byte
-native executable matched on all thirteen inputs, including the malformed
-target values. The constructed Epsilon evaluator and the independent model
-also ran the authored scanner to exit 42.
+For the 54,840-byte numeric scanner, native and Alpha Gamma compilers both
+emitted the same 11,912,696-byte Alpha tape (SHA-256
+`3848a7ed048f4f8a96e03b760526b95f4706872b527715dde94b925c5124527b`, leaving
+4,864,516 bytes free in the seed). The tape and the 38,193,583-byte native ELF
+agreed on all 13 inputs, including malformed values; the Epsilon evaluator and
+independent model also exited 42.
 
-With the representations at `1830ef8ec8e`, the repository fixture has 55,030
-source bytes. Its 38,264,464-byte native executable also passes the authored
-entry and thirteen direct value controls.
+At `1830ef8ec8e`, the 55,030-byte fixture builds a 38,264,464-byte native ELF
+that passes the scanner and all 13 direct value checks.
 
-The landed compiler also handles the checked wildcard and gives free machines
-their own receiver-free signature. Its Delta composition is 763,595 bytes.
-The storage runtime is 93,995 bytes. The pure runtime is 5,429 bytes.
-On the frozen 825,064-byte compiler at `b95769558667`, the previous compiler
-stopped at byte 85,007. A control inserts one known unsupported constructor
-after the frozen lexer's last machine at byte 108,029. The new compiler reaches
-that constructor at byte 108,141. The lexer itself is unchanged. The complete
-numeric scanner also compiles and runs as a separate executable. [Scanner
-fixture](../../../tests/bootstrap/independent/epsilon/lexer_digits_main.epsilon)
+The landed compiler adds checked wildcards and receiver-free signatures for free
+machines (763,595 Delta bytes, 93,995-byte storage runtime, 5,429-byte pure
+runtime). On the frozen 825,064-byte compiler at `b95769558667`, it advances
+from byte 85,007 past the last lexer machine at byte 108,029 to an injected
+unsupported constructor at byte 108,141 without modifying the lexer.
+[Scanner fixture](../../../tests/bootstrap/independent/epsilon/lexer_digits_main.epsilon)
 
 ### Public Omega lexer observations
 
-The compiled-Epsilon gate exercises `OmegaLexScan::scan_at` and
-`OmegaLexScan::validate_lexical` in the complete production `source-to-tokens/scan.epsilon`.
-The customer includes the production lexical classification file, the UTF-8
-validator and its lexical types. For each of 23 input records it reports the
-selected token or diagnostic, byte coordinates, decoded length, and the result
-of validating the whole source. The cases include malformed UTF-8 after a
-valid token, nested comments, invalid escapes and an out-of-range cursor.
-The source evaluator and compiled Linux x86-64 program returned the same
-465-byte observation, including Epsilon exit 42 (SHA-256
-`7d7a561d217ec1ce599a203fb8290b907c2582883c98dc71541c5bd0633f31aa`).
+The compiled-Epsilon gate runs `OmegaLexScan::scan_at` and
+`OmegaLexScan::validate_lexical` from production `source-to-tokens/scan.epsilon`,
+along with the production character classes, UTF-8 validator, and lexical types.
+Across 23 inputs (including bad UTF-8 after a valid token, nested comments,
+invalid escapes, and an out-of-range cursor), it reports token/diagnostic kinds,
+byte spans, decoded lengths, and whole-source validation. Both the evaluator and
+compiled Linux x86-64 binary returned the same 465 bytes, including Epsilon exit
+42 (SHA-256 `7d7a561d217ec1ce599a203fb8290b907c2582883c98dc71541c5bd0633f31aa`).
 
-`scan_string` has a smaller dependency closure. One emitted Gamma receipt
-builds both its Linux x86-64 executable and its Alpha tape. Both and the
-source-built evaluator returned the expected 175 bytes across 17 positive
-and negative cases. Passing the diagnostic enum to the token classifier
-also makes both Epsilon frontends reject the same call offset before code
-publication. [Cases and exact output layout](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py)
+`scan_string` has a smaller closure: one Gamma output builds both a Linux
+x86-64 ELF and an Alpha tape, and both match the evaluator on all 17 cases (175
+bytes). Passing a diagnostic enum to the token classifier fails at the same call
+offset in both frontends before code emission.
+[Cases and exact output layout](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py)
 
-The measured run reused the source-built native Gamma and Delta executables.
-Recompiling the current Delta source and the bound evaluator request reproduced
-those predecessor artifacts byte for byte. The 610,797-byte Delta-written
-Epsilon compiler was rebuilt. Its 795,622-byte Gamma receipt produces a
-28,071,326-byte native executable and an 8,947,202-byte Alpha tape. Both
-compiler hosts emitted identical Delta for the 16,466-byte string customer
-and returned the same wrong-owner refusal at byte 14,793. A separate attempt
-to compile the full public source on the Alpha-hosted Epsilon compiler reached
-its 600-second wall-clock limit under shared host load before publishing a
-module. The string customer's
-727,812-byte Gamma receipt produced a 26,900,281-byte native executable and an
-8,391,472-byte Alpha tape.
+That run reused source-built native Gamma and Delta binaries (recompiling Delta
+and the evaluator matched byte for byte) and rebuilt the 610,797-byte Epsilon
+compiler. Its 795,622-byte Gamma output builds a 28,071,326-byte native ELF and
+an 8,947,202-byte Alpha tape. Both compiler hosts emitted identical Delta for
+the 16,466-byte string scanner and failed at byte 14,793 on the wrong-owner
+test. Compiling the full public lexer on the Alpha-hosted Epsilon compiler hit
+its 600-second wall-clock timeout under host load. The string scanner's
+727,812-byte Gamma output built a 26,900,281-byte native ELF and an 8,391,472-byte
+Alpha tape.
 
-The 58,733-byte public customer produced a 2,827,892-byte Gamma receipt and
-a 103,247,790-byte native executable. Alpha's production compiler returned
-249 with empty output for the same receipt. A separate diagnostic copy of its publisher
-reported 32,158,739 bytes of computed layout for that receipt. Alpha's
-stamped seed accepts 16,777,212 tape bytes. The same diagnostic measured the
-smaller string tape at exactly its published length. A later Alpha backend
-fits both customers in the fixed seed. The gate now requires both tapes to
-execute and reproduce the same observations. [Public lexer on Alpha](compiled-alpha.md#run-the-public-omega-lexer-on-alpha)
+The 58,733-byte public lexer produced a 2,827,892-byte Gamma file and a
+103,247,790-byte native ELF. Alpha's older backend exited 249 with empty output
+because its calculated layout was 32,158,739 bytes—exceeding the seed's
+16,777,212-byte limit (the same diagnostic measured the string tape at its exact
+length). A later Alpha backend fits both in the seed, and the gate now requires
+both tapes to run and match native outputs.
+[Public lexer on Alpha](compiled-alpha.md#run-the-public-omega-lexer-on-alpha)
 
 Run `python3 tests/bootstrap/independent/successor_test.py --compile-epsilon`
-from the repository root on Linux x86-64. `--reuse-constructed` reuses the
-verified Gamma predecessor. Look under `build/independent-successors/compiled-epsilon/`
-for the authored sources, emitted Delta, common Gamma receipts, native images,
-Alpha tape, input, expected bytes, actual outputs and `result.json`.
+from the repository root on Linux x86-64 (pass `--reuse-constructed` to reuse
+the verified Gamma binary). Outputs, inputs, images, tapes, and `result.json`
+go to `build/independent-successors/compiled-epsilon/`.
 
 ### Shared Epsilon continuations and the stock Alpha seed
 
-The compiled public lexer now executes all 23 cases on the stock Alpha seed.
-The Linux x86-64 target, Alpha target and source-built Epsilon evaluator
-returned the same 465 bytes, including exit 42. The batch checks individual
-tokens, whole-source lexical validation and rejection coordinates.
+The compiled public lexer runs all 23 cases on the unmodified Alpha seed,
+returning the same 465 bytes (including exit 42) across Linux x86-64, Alpha, and
+the Epsilon evaluator—checking tokens, whole-source validation, and error
+offsets.
 
-The Epsilon compiler emits one successful arm per value, scalar or statement
-continuation. The other arm forwards the complete stopped outcome. Shared
-Delta functions perform the constructor matching and preserve the exit code,
-trap, output prefix or internal source coordinate. The following runs used
-the same Epsilon lexer source, input and stock Delta and Gamma predecessors.
+The Epsilon compiler emits only the success arm per value, scalar, or statement
+continuation and forwards all non-success outcomes through shared Delta helpers
+that preserve exit codes, traps, stdout prefixes, and internal coordinates.
+Measured on the same lexer source, input, and stock Delta and Gamma compilers:
 
 | Public lexer artifact | Earlier lowering | Shared continuations |
 | --- | ---: | ---: |
@@ -694,95 +619,79 @@ the same Epsilon lexer source, input and stock Delta and Gamma predecessors.
 | Linux x86-64 executable | 103,247,790 bytes | 48,731,647 bytes |
 | Production Alpha publisher | Exit 249 and empty output | Exit 0 and 15,120,299 tape bytes |
 
-The new Gamma program has SHA-256
-`267f3b49246d8593e9fc467bee36bc3b82715dedb3e3e397e7757e02234cd8d3`.
-The Alpha tape has SHA-256
-`c0cf4b55c846f46910f32ed5061416e68b66916e4e500acc09c13496721c50d6`.
-The gate now requires both lexer customers to publish runnable tapes and
-compares their output bytes with the same expected records as the native
-programs. [Public lexer cases](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py)
+The new Gamma file has SHA-256
+`267f3b49246d8593e9fc467bee36bc3b82715dedb3e3e397e7757e02234cd8d3`, and the Alpha
+tape has SHA-256
+`c0cf4b55c846f46910f32ed5061416e68b66916e4e500acc09c13496721c50d6`. The gate now
+requires both lexer tapes to execute and match native outputs.
+[Public lexer cases](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py)
 
-A second customer executes the Omega compiler's state signature checker. Its
-146,904-byte Epsilon source retains the production data declarations and 59
-complete machine declarations from checking, layout, lexical scanning and
-name resolution. The test supplies a syntax row with one state. The checker
-accepts its implicit Unit return and stores type 2. Setting the same row's
-explicit return marker without a formed type makes the checker return 0.
-The source-built evaluator and 102,548,039-byte Linux executable both emitted
-`00 2a 00 00 00 01 02 00`.
+A second test compiles the Omega compiler's state signature checker (146,904
+Epsilon bytes containing production data types and 59 machines from checking,
+layout, lexing, and name resolution). Given a syntax row with one state, the
+checker accepts its implicit Unit return (storing type 2) and returns 0 when an
+explicit return marker lacks a type. Both the evaluator and the 102,548,039-byte
+Linux ELF emitted `00 2a 00 00 00 01 02 00`.
 
-The same 3,315,409-byte Gamma program has SHA-256
-`651e79d34e6484d3c5994571895f729668cc9f512088c8e97bb9d4cfe291083e`.
-With the compact Gamma-to-Alpha backend it produces a 15,398,168-byte tape
-with SHA-256 `e9343bc5219ff0dd30766b242ba3cc2091f5ca788bdc353741bc6d9cb2c73f0a`.
-That tape returned the identical eight bytes on the seed. The customer enters
-the checker with prepared syntax. Constructing the full Omega compiler from its
-Epsilon sources remains open. [Signature customer](../../../tests/bootstrap/independent/epsilon/signature_main.epsilon)
+Its 3,315,409-byte Gamma file (`651e79d34e6484d3c5994571895f729668cc9f512088c8e97bb9d4cfe291083e`)
+compiles with the compact Alpha backend to a 15,398,168-byte tape
+(`e9343bc5219ff0dd30766b242ba3cc2091f5ca788bdc353741bc6d9cb2c73f0a`) that
+produces the exact same eight bytes on the seed. This test feeds prepared syntax
+directly; building the full Omega compiler from Epsilon remains open.
+[Signature customer](../../../tests/bootstrap/independent/epsilon/signature_main.epsilon)
 
-The earlier Epsilon compiler emitted 4,013,215 bytes for that same signature
-customer, including the storage marker. Its matching runtime and entry made a
-4,107,257-byte Delta program. The stock Delta producer admitted the input and
-returned status 2 with a 40-byte DCOUT at program byte 3,132,226. Syntax
+Earlier lowering emitted 4,013,215 bytes (4,107,257 Delta bytes with runtime and
+entry, SHA-256 `3a726430d1e02a312dba9a8d68ec54331a474f1dab671c5e6ad3bc394ebebbc6`),
+causing stock Delta to exit 2 with a 40-byte DCOUT at byte 3,132,226 when syntax
 storage (space 1, code 7) requested 114,294,800 bytes against a 114,294,752-byte
-limit. Shared continuations brought the program to 2,386,951 bytes including
-runtime and entry. The same stock Delta producer then published the Gamma
-program executed above. The old Delta program's SHA-256 is
-`3a726430d1e02a312dba9a8d68ec54331a474f1dab671c5e6ad3bc394ebebbc6`.
+limit. Shared continuations cut the Delta program to 2,386,951 bytes, which
+compiled cleanly to the Gamma file above.
 
 ### Full bootstrap compiler source
 
-A separate run gave the compiled Epsilon frontend the complete 845,978-byte
-bootstrap compiler plus its 6,118-byte construction entry. The 852,096-byte
-source had SHA-256 `01565beaf9f51478a156fa9b9ca997f5808b06ef39db66a41e4baf644ff59225`.
-The stock frontend built from `35e76509787` ran for 1,500 seconds on the
-shared host. The revised frontend ran for the last 125 seconds of that same
-wall-clock budget. Neither had published a Delta module or diagnostic when
-stopped. The unequal budgets leave their relative speed unmeasured. This step
-compiles the Epsilon implementation of the bootstrap compiler. Supplying Omega
-product source to the resulting compiler would be a subsequent step.
+A separate test fed the 845,978-byte bootstrap compiler plus its 6,118-byte
+entry (852,096 bytes total, SHA-256
+`01565beaf9f51478a156fa9b9ca997f5808b06ef39db66a41e4baf644ff59225`) to the
+compiled Epsilon frontend. The `35e76509787` frontend ran for 1,500 seconds and
+the revised frontend ran for the final 125 seconds of that wall-clock budget;
+neither produced a Delta module or error before stopping, leaving relative speed
+unmeasured. Running Omega source through the resulting compiler would be a
+later step.
 
 ### Finding checked references while compiling the whole application
 
-The compiled Epsilon frontend reached the stock Delta byte publisher on
-the complete 852,096-byte Omega compiler and construction entry described
-above. Ordinary publication returned status 254, with empty stdout and
-stderr, after 56.45 CPU seconds, 64.86 wall seconds and 3,035,040 KiB peak RSS.
-This status identifies a result over the 4 MiB publication limit. It gives
-no exact module length.
+The compiled Epsilon frontend reached Delta's byte publisher on that same
+852,096-byte source, exiting 254 (empty stdout/stderr) after 56.45 CPU seconds
+(64.86 wall seconds, 3,035,040 KiB peak RSS), indicating the output exceeded the
+4 MiB limit without reporting its exact size.
 
-On the preceding compiler from `e45acdff0a9`, half-second instruction-pointer
-samples on that input located the cost in lowering. The 741 native function
-prologues were matched to the 741 function declarations in order in the
-source-built Gamma receipt. Between elapsed seconds 50.72 and 150.73,
-191 of 200 samples were in reference-list searches or the expression and
-pattern identity functions those searches call. The profiler stopped the
-original process at 157.84 wall seconds with no output.
+On the earlier `e45acdff0a9` compiler, half-second IP samples matched against
+the 741 function prologues in the Gamma file showed 191 of 200 samples between
+50.72s and 150.73s spent in reference-list scans and their expression/pattern
+equality helpers (stopped at 157.84s with no output).
 
-The compiler now builds the interpreter's source-coordinate index once after
-checking and queries it for local, field, callable and control references.
-The index limits each search to the applicable start coordinate and retains
-the original exact identity and lookup order within the bucket. The native
-compiler built by the stock predecessors was 28,537,595 bytes, SHA-256
-`414290b92745283ba88be370a5e4342a9aae1e1766734e058da220ef249d72ab`.
-The public lexer emitted the same 1,104,979-byte compiled observation as
-before. The grouped receiver control checks a call and its projections with
-a shared start and an enclosing expression with a different start.
+The compiler now indexes references by source coordinate once after checking and
+queries that index for local, field, callable, and control lookups while keeping
+exact identity and bucket order. The rebuilt native compiler is 28,537,595 bytes
+(SHA-256 `414290b92745283ba88be370a5e4342a9aae1e1766734e058da220ef249d72ab`) and
+emitted the identical 1,104,979-byte public lexer output. The grouped receiver
+test covers a call and projections sharing a start offset inside an outer
+expression with a different start.
 [Stored receiver test](../../../tests/bootstrap/independent/epsilon/storage_main.epsilon)
 
 ### Allocation before the parser's first declaration
 
-The Omega parser calls `validate_lexical` on each source unit before parsing
-its declarations. A small Epsilon caller passed `self.console.remaining_input`
-to that production method and returned `self.scan.accepted`. Another called
-only the production UTF-8 validator and returned its `valid` field. Both read
-the sealed input directly. [Parser](../../../bootstrap/omega/compiler/parser.epsilon) · [Scanner](../../../bootstrap/omega/compiler/source-to-tokens/scan.epsilon)
+The Omega parser runs `validate_lexical` on each source unit before parsing
+declarations. Two small Epsilon drivers read `self.console.remaining_input`
+directly—one calling `validate_lexical` and returning `self.scan.accepted`, the
+other calling only the UTF-8 validator and returning `valid`.
+[Parser](../../../bootstrap/omega/compiler/parser.epsilon) · [Scanner](../../../bootstrap/omega/compiler/source-to-tokens/scan.epsilon)
 
-These are Linux peak RSS measurements from native Gamma and Delta and compiled
-Epsilon. Both versions ran the same Epsilon bytes, first with the compiler from
-`e82b9824a5e`, then with machine parameter homes allocated before the
-state-local root floor. Each input was ASCII space except for the marked
-substitutions. The UTF-8 caller was 5,125 bytes (`babc79def616…`), and the
-lexical caller was 54,857 bytes (`1371b7a16bc8…`).
+These Linux peak RSS numbers compare the `e82b9824a5e` compiler with allocating
+machine parameter homes before the state-local root floor (using native Gamma
+and Delta and compiled Epsilon). Inputs are ASCII spaces except where noted;
+the UTF-8 driver is 5,125 bytes (`babc79def616…`) and the lexical driver is
+54,857 bytes (`1371b7a16bc8…`).
 
 | Caller and input | Earlier peak KiB | Revised peak KiB | Guest exit |
 | --- | ---: | ---: | ---: |
@@ -792,8 +701,8 @@ lexical caller was 54,857 bytes (`1371b7a16bc8…`).
 | Full lexical validation, 8,192 bytes with first byte FF | 32,308 | 31,320 | 0 |
 | Full lexical validation, 8,192 bytes with last byte FF | 86,424 | 73,240 | 0 |
 
-The last two inputs have identical lengths and fail in the UTF-8 pass. Moving
-the invalid byte to the end exercises more state transfers before returning.
-Live Epsilon bindings are released during those transfers, while the generated
-Gamma program advances its pair allocation pointer on every allocation.
+The last two inputs have the same length and fail in UTF-8 validation; moving
+the invalid byte to the end triggers more state transfers. Epsilon bindings are
+freed on transfer, while the generated Gamma code still bumps its pair pointer
+on every allocation.
 [State storage](../../../bootstrap/epsilon/compiler/runtime/storage.delta) · [Gamma pair allocation](../../../bootstrap/gamma/compiler/compiler.gamma)

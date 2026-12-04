@@ -267,7 +267,6 @@ operation_wire! {
             crash_continuations: CrashRoutes,
             selected_evidence: SelectedEvidence,
         },
-        56 => ByteSequenceRead { source: Id, index: Id, length: Id, obligation: Id },
         58 => StructuralByteSequenceFieldStore {
             destination: Id, path: Path, field: Id, source: Id, length: Id, obligation: Id,
         },
@@ -275,7 +274,6 @@ operation_wire! {
         60 => StructuralByteSequenceFieldByteStore {
             destination: Id, path: Path, field: Id, index: Id, value: Id, length: Id, obligation: Id,
         },
-        63 => ByteSequenceWrite { destination: Id, index: Id, value: Id, length: Id, obligation: Id },
         64 => EstablishScalarArray { elements: Ids },
         65 => IeeeFloatCompare { comparison: FloatComparison, left: Id, right: Id },
         66 => StructuralCaseMembership { source: Id, path: Path, case: Id },
@@ -355,6 +353,8 @@ operation_wire! {
         148 => PackedFloatBinary { operation: PackedFloatBinary, left: Argument, right: Argument },
         149 => PackedFloatTernary { operation: PackedFloatTernary, a: Argument, b: Argument, c: Argument },
         150 => MachineAddress { machine: Id },
+        151 => ByteSequenceRead { source: Argument, index: Id, length: Id, obligation: Id },
+        152 => ByteSequenceWrite { destination: Argument, index: Id, value: Id, length: Id, obligation: Id },
     }
     paired {
         100 | 106 => StructuralByteViewFieldStore {

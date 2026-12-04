@@ -1,0 +1,2 @@
+machine add(value:u32, index:u32)->u32
+        requires index<8 {value+1} machine main()->u8 {42}

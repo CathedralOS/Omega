@@ -32,7 +32,7 @@ public boundary trait Acknowledgement {
     machine acknowledge(receipt: Receipt in Receipt::Issued) reaches none crashes? Trap;
 }
 
-machine verify_payload(receipt: @Receipt) {}
+machine verify_payload(receipt: @Receipt in Receipt::Issued) {}
 
 Acknowledged satisfies Acknowledgement {
     machine acknowledge(receipt: Receipt in Receipt::Issued) crashes? Trap {

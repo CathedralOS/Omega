@@ -8,11 +8,10 @@ pub struct FixedField {
     pub bytes: u32,
 }
 
-/// A case tag is an ordinal in this checked sum. Each field has its actual
-/// storage position, including the overlaid case payload offset.
+/// The native tag value and field positions selected for one semantic case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedCase<const N: usize> {
-    pub tag: u32,
+    pub tag: u64,
     pub fields: [FixedField; N],
 }
 
@@ -182,7 +181,14 @@ impl FixedActivationCall {
             bytes.extend_from_slice(&field.bytes.to_le_bytes());
         }
         fn case<const N: usize>(bytes: &mut Vec<u8>, case: FixedCase<N>) {
-            bytes.extend_from_slice(&case.tag.to_le_bytes());
+            // Existing receipts use a u32 ordinal. No admitted case roster
+            // can reach u32::MAX; reserve that word for a full-width tag.
+            if case.tag < u64::from(u32::MAX) {
+                bytes.extend_from_slice(&(case.tag as u32).to_le_bytes());
+            } else {
+                bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+                bytes.extend_from_slice(&case.tag.to_le_bytes());
+            }
             for member in case.fields {
                 field(bytes, member);
             }

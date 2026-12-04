@@ -1,128 +1,124 @@
 # Stable index identity and proved compatibility
 
-Ratified 2026-11-06. Implementation remains open under
+Ratified 2026-11-06. Implementation stays open under
 **OPERATOR-MACHINE-SUPPLY** in [TASKS.md](../../../TASKS.md).
 
-Adding a valid algebraic law could previously stop two symbolic type arguments
-from sharing a canonical identity. The selected law set and 64-term expansion
-cutoff determined signatures, conformance matching and specialization keys.
-The revised design keeps a small fixed identity profile and uses checked
-algebraic equality to admit values across differently written indexed types.
+Previously, adding a valid algebraic law could break canonical identity between
+two symbolic type arguments because the active law set and 64-term expansion
+cutoff drove signatures, conformance matching, and specialization keys. The new
+design keeps a small fixed identity profile and uses checked algebraic proofs
+to pass values across differently written indexed types.
 
 ## Decisions
 
-- [Canonical identity](../../spec/proofs/contracts.md#stable-canonical-index-identity):
-  transparent aliases, closed evaluation, and fixed per-core-operation
-  associative/commutative/neutral-element rules. Preserve exact carrier,
-  arithmetic policy and selected operation. No blanket integer algebra.
-- User laws, including associativity, commutativity, literal connections and
-  distributivity, prove compatibility without changing keys. A checked
-  proof may be discovered automatically or supplied through ordinary citation.
-- No expansion in identity and no mutual-distributivity exception. The
-  canonical profile/schema remains published and versioned; search policy is
-  separate provenance, not another identity dialect.
-- The root Build setting `builder.proof.index_expansion_terms` is a positive
-  `u64`, default `64`. It bounds summands per attempted proof expansion.
-  [Policy and usage](../../spec/build/configuration.md#proof-work-policy) are
-  recorded under sponsor authority. Other resource ceilings remain independent.
-- Preserve successful smaller-budget discoveries when this allowance increases,
-  with the other inputs and sufficient resource grants unchanged. Published
-  proofs and generic derivations travel without re-search. Checking evidence
-  still owes its own trust and resource admission.
-- Canonical matching remains proof-search-free. Proof compatibility cannot select
-  a conformance, infer an ambiguous index, merge declarations or rename a
-  specialization. Shared expressions/aliases support APIs needing exact identity.
-  Distinct symbolic keys may emit distinct specializations; fully closed equal
-  values still share keys. Backend deduplication remains optional.
+- [Canonical identity](../../spec/proofs/contracts.md#stable-canonical-index-identity)
+  applies transparent aliases, closed evaluation, and fixed associative,
+  commutative, and identity-element rules per core operation. It keeps the
+  exact carrier, arithmetic policy, and chosen operation, with no blanket
+  integer algebra.
+- User laws—associativity, commutativity, literal links, and distributivity—
+  prove value compatibility without changing keys. Proofs can be found
+  automatically or cited explicitly.
+- Identity never expands terms and drops the mutual-distributivity exception.
+  The canonical profile stays published and versioned, while search policy is
+  separate provenance rather than another identity dialect.
+- Root Build setting `builder.proof.index_expansion_terms` is a positive `u64`
+  (default `64`) capping summands per attempted proof expansion.
+  [Policy and usage](../../spec/build/configuration.md#proof-work-policy) live
+  under sponsor authority, independent of other resource ceilings.
+- Raising this budget must keep every proof found at a smaller budget when
+  other inputs and resources stay sufficient. Published proofs and generic
+  derivations travel without re-search; checking them still owes its own trust
+  and resource admission.
+- Canonical matching never runs proof search. Compatibility proofs cannot pick
+  a conformance, infer an ambiguous index, merge declarations, or rename a
+  specialization. Shared aliases support APIs needing exact identity. Distinct
+  symbolic keys may generate separate specializations; closed equal constants
+  still share keys, and backend deduplication stays optional.
 - [Same-family record transport](../../spec/proofs/contracts.md#exact-matching-and-evidence-transport)
-  (2026-11-14) extends value admission to explicitly supplied implementation
-  records without changing this selection rule. It keeps their machines and
-  requirement bindings, checks dependent evidence and source handback, and
-  needs no forwarding members. Delivery is `SAME-FAMILY-RECORD-TRANSPORT` on the board.
-- No new generic argument, cast requirement, language keyword, implicit algebra,
-  runtime proof operation, or polynomial source language.
+  (2026-11-14) extends value admission to explicit implementation records
+  without changing selection rules. It keeps their machines and requirement
+  bindings, checks dependent evidence and source handback, and needs no
+  forwarding members (`SAME-FAMILY-RECORD-TRANSPORT`).
+- Adds no new generic argument, cast requirement, keyword, implicit algebra,
+  runtime proof op, or polynomial source syntax.
 
-This is a semantic migration, not a claim of a current wrong-code bug.
-The existing spec already allowed compatibility evidence beyond the canonical
-cutoff. The change removes an unstable source of declaration identity; it does
-not invent transport or promise that every algebraic equality is decidable.
+This is a semantic migration, not a wrong-code bug fix. The spec already
+allowed compatibility proofs beyond the canonical cutoff; this removes unstable
+declaration keys without inventing transport or claiming every algebraic
+equality is decidable.
 
 ## Implementation route
 
-1. Inventory exact core operation/profile rows, carriers and policy qualifiers.
-   Implement fixed canonical simplification separately from selected user-law
-   discovery. Preserve the source operation and its independent formation proof.
-   Refuse unsupported input rather than making keys depend on a partial search.
+1. Inventory core operation/profile entries, carriers, and policies. Implement
+   fixed canonical simplification apart from user-law search, preserving the
+   source operation and its formation proof. Refuse unsupported input instead
+   of letting keys depend on partial search.
 2. Remove law-sensitive expansion and user-law simplification from
-   `open_index_identity.rs` and all identity producers/consumers. Migrate the
-   current `OpenIndexOperationSelection` evidence into compatibility proving;
-   do not discard selected-operation or conformance-application authority.
-   Keep typed canonical ordering, schema provenance, and closed evaluation
-   consistent through inference, specialization and publication.
-3. Use the ordinary prover at value admission. Check every rewrite's exact
-   operation, law instance, premises and formed operands. Literal connections
-   and ordinary theorem guarantees remain available. Carry derivations through
-   substitution and Checked/Terminal evidence interfaces without re-search.
-4. Add the Build field, normalized proof policy, sponsor accounting and recorded
-   search limits. Resolve policy for staged product discovery without allowing
-   an unevaluated Build setting to authorize its own admission. Monotone search
-   allowance must be an implemented scheduling property, not an assertion about
-   an arbitrary budget-dependent heuristic.
-5. Publish and verify compatibility evidence separately from canonical keys and
-   discovery receipts. Update source/artifact identity versions and codecs
-   together. Reject or explicitly migrate legacy artifacts; do not reinterpret
-   old law-expanded keys under the new profile. No wire-tag numbers are reserved
-   by this plan.
+   `open_index_identity.rs` and every identity producer or consumer. Move
+   `OpenIndexOperationSelection` evidence into compatibility proving without
+   dropping selected-operation or conformance authority. Keep canonical
+   ordering, schema provenance, and closed evaluation aligned through
+   inference, specialization, and publication.
+3. Run the normal prover on value admission, checking each rewrite's exact
+   operation, law instance, premises, and formed operands. Keep literal links
+   and theorem guarantees available, and transport derivations across
+   substitution and Checked/Terminal interfaces without re-search.
+4. Add the Build field, normalized proof policy, sponsor accounting, and
+   recorded search limits. Resolve policy for staged discovery without letting
+   an unevaluated Build setting approve itself. Build budget monotonicity into
+   the search schedule rather than assuming it from an ad-hoc heuristic.
+5. Publish and verify compatibility proofs apart from canonical keys and
+   discovery receipts. Bump identity versions and codecs together; reject or
+   explicitly migrate old artifacts instead of reinterpreting law-expanded
+   keys. This plan reserves no wire-tag numbers.
 
 ## Acceptance
 
-Reuse the existing `open_index_distributivity` sample and its nine transport
-places and the `literal_linked_index_identity` fixtures. Keep original value,
-custody and execution oracles while migrating proof ownership. The sample's
+Reuse `open_index_distributivity` (all nine transport places) and the
+`literal_linked_index_identity` fixtures. Keep their value, ownership, and
+execution checks while moving proof ownership. The sample's
 [historical results](../../../samples/cli/facts/open_index_distributivity/README.md)
-are not new validation of this design.
+are not fresh validation of this design.
 
 - **Stable keys:** equivalent core AC/unit forms share keys; distributively
-  related symbolic forms and user-law-only equalities retain separate keys.
-  Vary the proof budget and add a valid reverse law without changing the
-  canonical expression normalization. Preserve ordinary changed-contract
-  dependencies and exact selected operation identity.
-- **Policy correctness:** signed saturating reassociation must not be inferred
-  from a primitive carrier; Wrapping preserves its modulus; Exact retains every
-  authored intermediate overflow obligation. No key simplification or new proof
-  expression bypasses formation. Keep foreign-algebra, false-law, missing-law,
-  and undischarged-premise controls.
-- **Compatibility:** automatic transport through local, field, parameter,
-  call-result, join, const-name, nested-machine, other-machine and target-body
-  placements uses retained evidence. Include noncommutative associative chains
-  and computed index substitutions; no source-shape recognizer or special
-  caller guard may replace the general mechanism.
-- **Mutual laws:** a valid forward proof remains usable after adding the reverse
-  law. Audit the old `mutual_distributivity` negative; rejection solely due to
-  the retired canonical exception is no longer desired behavior. Record any
-  reclassification only with actual source and execution evidence. Conditional
-  laws remain usable only when their premises are proved.
-- **Budget boundaries:** exercise 64 and 65 resulting terms, explicit larger
-  allowance, theorem-assisted equality beyond the allowance, and a large
-  well-formed type that needs no equality proof. Failure reports unresolved
-  equality/search exhaustion, not inequality. Increasing the allowance preserves
-  previous successes and never changes keys or selected declarations.
-- **Exact matching:** automatic value compatibility does not make differently
-  spelled symbolic conformance/signature applications identical. Shared aliases
-  and generic common indices work; otherwise ambiguous inference still rejects.
-  Closed constant evaluation and optional code deduplication stay separate.
-- **Separate consumption:** produce a library proof with a larger discovery
-  allowance and consume it with a smaller one, checking retained evidence once
-  at the trust boundary. Exercise altered subjects, operations, premises,
-  substitutions and malformed certificates as negatives. Keep verification
-  exhaustion separate from discovery exhaustion and production receipts separate
-  from consumer verification charges.
-- **Carry-through:** validate the same admitted programs through the lowered-form
-  checker, serialized/reloaded Terminal Psi, interpreter and native execution
+  related symbolic forms and user-law-only equalities keep separate keys.
+  Changing the proof budget or adding a valid reverse law does not alter
+  canonical normalization. Keep contract dependencies and exact selected
+  operations intact.
+- **Policy correctness:** never infer signed saturating reassociation from a
+  primitive carrier; Wrapping keeps its modulus; Exact keeps every intermediate
+  overflow check. Neither key simplification nor proof rewrites may skip
+  formation checks. Keep foreign-algebra, false-law, missing-law, and unproved
+  premise negatives.
+- **Compatibility:** automatic transport across local, field, parameter,
+  call-result, join, const-name, nested-machine, other-machine, and target-body
+  places uses carried evidence. Cover noncommutative associative chains and
+  computed index substitutions without source-shape recognizers or caller hacks.
+- **Mutual laws:** a valid forward proof still works after adding its reverse
+  law. Audit the old `mutual_distributivity` negative—failing solely due to the
+  retired canonical exception is no longer wanted; reclassify only with real
+  source and execution evidence. Conditional laws still require proved premises.
+- **Budget boundaries:** test 64 and 65 terms, a larger explicit budget,
+  theorem-assisted proofs past the budget, and a large valid type needing no
+  equality proof. Failures report unresolved equality or search exhaustion, not
+  inequality. Raising the budget preserves earlier passes and never changes
+  keys or selections.
+- **Exact matching:** value compatibility does not make differently spelled
+  symbolic conformance or signature applications identical. Shared aliases and
+  common generic indices work; ambiguous inference still rejects. Closed
+  constant evaluation and optional code deduplication stay separate.
+- **Separate consumption:** build a library proof under a larger discovery
+  budget and consume it under a smaller one, verifying retained evidence once
+  at the trust boundary. Reject tampered subjects, operations, premises,
+  substitutions, and malformed certificates. Keep verification exhaustion apart
+  from discovery exhaustion and producer receipts apart from consumer charges.
+- **Carry-through:** run the admitted programs through the lowered-form
+  checker, serialized/reloaded Terminal Psi, interpreter, and native execution
   on hosted targets.
 
-The old `bounded-canonical-index-normalization` and
-`literal-linked-index-identities` decisions are superseded/narrowed in
+This supersedes or narrows `bounded-canonical-index-normalization` and
+`literal-linked-index-identities` in
 [proof contracts](../../spec/proofs/contracts.md#licensed-normalization).
-The operator-introducer retirement and qualified operator-shape lowering in the
-same board item remain independent unfinished obligations.
+Retiring the operator introducer and lowering qualified operator shapes in the
+same task remain separate open work.

@@ -24,7 +24,7 @@ machine exercise() -> u64 crashes? Trap {
     machine step(m: u64) -> u64 {
         verify_masked(m)
     }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {

@@ -127,7 +127,7 @@ pub(super) fn visit_machine_with_sidecars(
         }
         let mut visit_specialization =
             |specialization: &crate::source_state::MachineSpecialization| {
-                visit_symbol(retained, specialization.template);
+                retained.specialization_origin(specialization.template);
                 visit_type_parameters(program, retained, specialization.template_parameters);
                 visit_static_machine_bindings(
                     program,

@@ -121,13 +121,12 @@ impl ProductDeclarationIndex {
         occurrence: source_text::SourceSpan,
         kind: ProductOperandKind,
     ) -> Option<SymbolHandle> {
-        let token_bound_machines = if matches!(
-            kind,
-            ProductOperandKind::BoundarySubject | ProductOperandKind::RootGrantSubject
-        ) {
-            self.token_bound_machines.as_slice()
-        } else {
-            &[]
+        let token_bound_machines = match kind {
+            ProductOperandKind::BoundarySubject => self.provider_family_members.as_slice(),
+            ProductOperandKind::RootGrantSubject => {
+                &self.provider_family_members[..self.free_token_machine_count]
+            }
+            _ => &[],
         };
         self.resolve_candidates(
             symbols,
@@ -197,7 +196,10 @@ struct ProductDeclarationName {
 #[derive(Default)]
 pub(crate) struct ProductDeclarationIndex {
     roles: [Vec<ProductDeclarationName>; PRODUCT_ROLES.len()],
-    token_bound_machines: Vec<SymbolHandle>,
+    provider_family_members: Vec<SymbolHandle>,
+    // The prefix holds the token machines already eligible for a root grant.
+    // Selecting a provider may group the following trait requirements too.
+    free_token_machine_count: usize,
 }
 
 fn source_span_key(span: source_text::SourceSpan) -> (usize, usize, usize) {
@@ -240,12 +242,19 @@ impl TypedTrees {
         if roles.contains(&ProductOperandKind::BoundarySubject)
             || roles.contains(&ProductOperandKind::RootGrantSubject)
         {
-            index.token_bound_machines = self
+            index.provider_family_members = self
                 .machine_token_bindings()
                 .iter()
                 .filter(|binding| binding.is_boundary)
                 .map(|binding| binding.symbol)
                 .collect();
+            index.free_token_machine_count = index.provider_family_members.len();
+            if roles.contains(&ProductOperandKind::BoundarySubject) {
+                index.provider_family_members.extend(
+                    self.boundary_token_requirements()
+                        .map(|(_, member)| member.symbol),
+                );
+            }
         }
         index
     }
@@ -327,6 +336,11 @@ pub fn product_candidates(
                     .all_operators()
                     .filter(|operator| operator.is_boundary)
                     .map(|operator| (operator.symbol, operator.is_public)),
+            )
+            .chain(
+                program
+                    .boundary_token_requirements()
+                    .map(|(owner, member)| (member.symbol, owner.is_public)),
             )
             .collect::<Vec<_>>(),
         ProductOperandKind::RootGrantSubject => program
@@ -665,7 +679,7 @@ impl<'program> ProductRequestAuthors<'program> {
 /// Build each occurrence digest from the common path and source bytes of its file.
 pub struct NativeBindingFormations<'program> {
     typed: &'program TypedTrees,
-    source_prefix: Option<(source_text::SourceId, sha2::Sha256)>,
+    source_prefix: Option<(source_text::SourceId, blake3::Hasher)>,
 }
 
 impl<'program> NativeBindingFormations<'program> {
@@ -682,7 +696,6 @@ impl<'program> NativeBindingFormations<'program> {
         root: Option<SymbolHandle>,
         request: std::sync::Arc<crate::declaration_selection::ProductDeclarationRequest>,
     ) -> Result<crate::declaration_selection::NativeBindingFormation, String> {
-        use sha2::{Digest, Sha256};
         let typed = self.typed;
         let machine = typed
             .machine_by_symbol(author)
@@ -709,10 +722,10 @@ impl<'program> NativeBindingFormations<'program> {
                     .strip_prefix(&source.package_root)
                     .map_err(|_| "native source is outside its checked package")?
                     .to_string_lossy();
-                let mut prefix = Sha256::new();
+                let mut prefix = blake3::Hasher::new();
                 prefix.update(b"omega.native-source-occurrence.v1\0");
                 for bytes in [relative.as_bytes(), source.source.as_bytes()] {
-                    prefix.update((bytes.len() as u64).to_le_bytes());
+                    prefix.update(&(bytes.len() as u64).to_le_bytes());
                     prefix.update(bytes);
                 }
                 &mut slot.insert((span.source_id, prefix)).1
@@ -720,11 +733,11 @@ impl<'program> NativeBindingFormations<'program> {
         };
         let mut digest = prefix.clone();
         for bytes in [callable_identity.as_bytes(), operand.path.as_bytes()] {
-            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(&(bytes.len() as u64).to_le_bytes());
             digest.update(bytes);
         }
-        digest.update((request.source_span.span.start as u64).to_le_bytes());
-        digest.update((request.source_span.span.end as u64).to_le_bytes());
+        digest.update(&(request.source_span.span.start as u64).to_le_bytes());
+        digest.update(&(request.source_span.span.end as u64).to_le_bytes());
         let root_scope = root
             .and_then(|root| typed.symbols.symbol_provenance_source_span(root))
             .is_some_and(|root| typed.symbols.same_source_package(span, root));

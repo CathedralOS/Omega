@@ -125,23 +125,7 @@ pub fn reference_view_compatible(
     if *access == terminal_psi::StructuralAccess::Owned {
         return Err("a reference view cannot own its backing");
     }
-    let total = |ty| {
-        all_bit_patterns_are_valid(
-            &module.types.structural_types,
-            &module.types.scalar_qualifications,
-            ty,
-        )
-    };
-    let proof_gated_boolean = is_proof_gated_boolean_view(module, reference, stored).is_some();
-    let deferred_target = *access != terminal_psi::StructuralAccess::SharedBorrow
-        && all_field_bit_patterns_are_valid(
-            &module.types.structural_types,
-            &module.types.scalar_qualifications,
-            *referent,
-        )?;
-    if !proof_gated_boolean && !deferred_target && !total(*referent)? {
-        return Err("reference view requires target validity not established by its source bits");
-    }
+    validate_reference_view_target(module, reference, stored)?;
     if *access != terminal_psi::StructuralAccess::SharedBorrow
         && !viewed_source_is_total(module, source, path)?
     {
@@ -183,22 +167,59 @@ pub fn reference_view_compatible(
             .with_target_carriers(Some(carriers))
             .with_record_storage(records);
         if !geometry.view_source_compatible(source, path, reference, stored) {
-            if matches!(access, terminal_psi::reading_borrow_pair_pattern!())
-                && let Some(tip) = crate::runtime_structural_path_tip(
-                    module.types.structural_types.iter(),
-                    source,
-                    path,
-                )
-                && geometry.fragmented_record_bytes_are_initialized(tip.id) == Some(false)
-            {
-                return Err(
-                    "byte view lacks complete readable bit coverage in the fragmented record",
-                );
+            if let Some(tip) = crate::runtime_structural_path_tip(
+                module.types.structural_types.iter(),
+                source,
+                path,
+            ) {
+                if *access == terminal_psi::StructuralAccess::SharedBorrow
+                    && geometry.sum_bytes_are_initialized(tip.id) == Some(false)
+                {
+                    return Err("shared storage view contains bytes not initialized in every case");
+                }
+                if matches!(access, terminal_psi::reading_borrow_pair_pattern!())
+                    && geometry.fragmented_record_bytes_are_initialized(tip.id) == Some(false)
+                {
+                    return Err(
+                        "byte view lacks complete readable bit coverage in the fragmented record",
+                    );
+                }
             }
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Checks whether a storage recast can establish its destination's validity.
+pub fn validate_reference_view_target(
+    module: &TerminalModule,
+    reference: StructuralTypeId,
+    stored: Option<ScalarType>,
+) -> Result<(), &'static str> {
+    let Some(StructuralTypeShape::Reference { referent, access }) =
+        module.structural_type(reference).map(|row| &row.shape)
+    else {
+        return Ok(());
+    };
+    let total = |ty| {
+        all_bit_patterns_are_valid(
+            &module.types.structural_types,
+            &module.types.scalar_qualifications,
+            ty,
+        )
+    };
+    let proof_gated_boolean = is_proof_gated_boolean_view(module, reference, stored).is_some();
+    let deferred_target = *access != terminal_psi::StructuralAccess::SharedBorrow
+        && all_field_bit_patterns_are_valid(
+            &module.types.structural_types,
+            &module.types.scalar_qualifications,
+            *referent,
+        )?;
+    if !proof_gated_boolean && !deferred_target && !total(*referent)? {
+        return Err("reference view requires target validity not established by its source bits");
+    }
+    Ok(())
 }
 
 struct ViewLayouts<'a> {
@@ -226,50 +247,46 @@ fn view_layouts(
         let declaration = module
             .structural_type(carrier)
             .ok_or("reference geometry lost its declaration")?;
-        let (fields, cases) = match &declaration.shape {
-            StructuralTypeShape::FixedArray { element, .. } => {
-                pending.push((*element, outer));
-                continue;
+        let application_id = match &declaration.shape {
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::TargetLayout(id),
+                ..
             }
-            StructuralTypeShape::Reference { referent, .. } => {
-                pending.push((*referent, outer));
-                continue;
-            }
-            StructuralTypeShape::Record { fields, storage } => {
-                if let StructuralRecordStorage::TargetLayout(id) = storage {
-                    let application = module
-                        .layouts
-                        .target_layout_applications
-                        .iter()
-                        .find(|row| row.id == *id && row.record == carrier)
-                        .ok_or("reference geometry lost its exact layout application")?;
-                    if application.target_inputs.is_empty() {
-                        return Err(
-                            "reference view requires target facts for a deferred record layout",
-                        );
-                    }
-                    if outer {
-                        let targets = application.target_inputs.as_slice();
-                        if inputs.is_some_and(|expected| expected != targets) {
-                            return Err(
-                                "reference view layouts were prepared for different target inputs",
-                            );
-                        }
-                        inputs = Some(targets);
-                        outer = false;
-                    }
-                    applications.push(application);
-                }
-                (fields.as_slice(), &[][..])
-            }
-            StructuralTypeShape::Sum { cases } => (&[][..], cases.as_slice()),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases.as_slice()),
-            _ => continue,
+            | StructuralTypeShape::TargetSum {
+                storage: terminal_psi::StructuralSumStorage::Target(id),
+                ..
+            } => Some(*id),
+            _ => None,
         };
-        pending.extend(
-            fields
+        if let Some(id) = application_id {
+            let application = module
+                .layouts
+                .target_layout_applications
                 .iter()
-                .chain(cases.iter().flat_map(|case| &case.fields))
+                .find(|row| row.id == id && row.record == carrier)
+                .ok_or("reference geometry lost its exact layout application")?;
+            if application.target_inputs.is_empty() {
+                return Err("reference view requires target facts for a deferred record layout");
+            }
+            if outer {
+                let targets = application.target_inputs.as_slice();
+                if inputs.is_some_and(|expected| expected != targets) {
+                    return Err("reference view layouts were prepared for different target inputs");
+                }
+                inputs = Some(targets);
+                outer = false;
+            }
+            applications.push(application);
+        }
+        match &declaration.shape {
+            StructuralTypeShape::FixedArray { element, .. } => pending.push((*element, outer)),
+            StructuralTypeShape::Reference { referent, .. } => pending.push((*referent, outer)),
+            _ => {}
+        }
+        pending.extend(
+            declaration
+                .shape
+                .fields()
                 .filter(|field| !field.relevance.is_erased())
                 .filter_map(|field| field.field_type.as_structural())
                 .map(|child| (child, outer)),
@@ -706,6 +723,8 @@ mod tests {
         let realizations = inputs
             .iter()
             .map(|input| TargetLayoutRealization {
+                overlay_members: Vec::new(),
+                tagged: None,
                 target: input.target.clone(),
                 pointer_size: input.pointer_size,
                 pointer_alignment: input.pointer_alignment,

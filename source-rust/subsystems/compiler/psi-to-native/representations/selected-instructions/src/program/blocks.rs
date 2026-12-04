@@ -49,11 +49,66 @@ pub enum BlockSlotEvent {
 }
 
 #[derive(Clone, Debug, Default)]
+struct SparseBitSet(Vec<(u32, u64)>);
+
+impl SparseBitSet {
+    #[inline]
+    fn set(&mut self, id: u32) {
+        let word = id >> 6;
+        let mask = 1u64 << (id & 63);
+        if let Some(last) = self.0.last_mut() {
+            if last.0 == word {
+                last.1 |= mask;
+                return;
+            }
+            if last.0 < word {
+                self.0.push((word, mask));
+                return;
+            }
+        }
+        match self.0.binary_search_by_key(&word, |&(w, _)| w) {
+            Ok(idx) => self.0[idx].1 |= mask,
+            Err(idx) => self.0.insert(idx, (word, mask)),
+        }
+    }
+
+    #[inline]
+    fn set_register(&mut self, register: VirtualRegisterId) {
+        self.set(register.0);
+    }
+
+    #[inline]
+    fn test(&self, id: u32) -> bool {
+        let word = id >> 6;
+        let mask = 1u64 << (id & 63);
+        match self.0.binary_search_by_key(&word, |&(w, _)| w) {
+            Ok(idx) => (self.0[idx].1 & mask) != 0,
+            Err(_) => false,
+        }
+    }
+
+    #[inline]
+    fn test_register(&self, register: VirtualRegisterId) -> bool {
+        self.test(register.0)
+    }
+
+    #[inline]
+    fn max_word_count(&self) -> usize {
+        self.0.last().map_or(0, |&(w, _)| w as usize + 1)
+    }
+
+    #[inline]
+    fn words(&self) -> &[(u32, u64)] {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct BlockSlotSummary {
     pub events: Vec<BlockSlotEvent>,
     pub loads: Vec<(VirtualRegisterId, usize)>,
-    non_load_register_bits: Vec<u64>,
-    loads_register_bits: Vec<u64>,
+    non_load_register_bits: SparseBitSet,
+    loads_register_bits: SparseBitSet,
 }
 
 impl BlockSlotSummary {
@@ -62,64 +117,40 @@ impl BlockSlotSummary {
     }
 
     #[inline]
-    pub fn non_load_register_bits(&self) -> &[u64] {
-        &self.non_load_register_bits
+    pub fn non_load_register_words(&self) -> &[(u32, u64)] {
+        self.non_load_register_bits.words()
     }
 
     #[inline]
-    pub fn loads_register_bits(&self) -> &[u64] {
-        &self.loads_register_bits
+    pub fn loads_register_words(&self) -> &[(u32, u64)] {
+        self.loads_register_bits.words()
     }
-}
-
-#[inline]
-fn set_u32_bit(bits: &mut Vec<u64>, id: u32) {
-    let word = (id as usize) >> 6;
-    if word >= bits.len() {
-        bits.resize(word + 1, 0);
-    }
-    bits[word] |= 1u64 << (id & 63);
-}
-
-#[inline]
-fn set_register_bit(bits: &mut Vec<u64>, register: VirtualRegisterId) {
-    set_u32_bit(bits, register.0);
-}
-
-#[inline]
-fn test_u32_bit(bits: &[u64], id: u32) -> bool {
-    bits.get((id as usize) >> 6)
-        .is_some_and(|&w| (w & (1u64 << (id & 63))) != 0)
-}
-
-#[inline]
-fn test_register_bit(bits: &[u64], register: VirtualRegisterId) -> bool {
-    test_u32_bit(bits, register.0)
 }
 
 struct BlockLookup {
-    fixed_definition_bits: Vec<u64>,
-    materialize_definition_bits: Vec<u64>,
+    fixed_definition_bits: SparseBitSet,
+    materialize_definition_bits: SparseBitSet,
     maximum_instruction: SelectedInstructionId,
     operand_count: Option<usize>,
     transport_count: Option<usize>,
-    implicit_use_mask: u64,
-    upward_unit_uses_mask: u64,
-    unit_kills_mask: u64,
-    fixed_views_mask: u64,
-    has_high_units_or_views: bool,
+    implicit_use_mask: u128,
+    upward_unit_uses_mask: u128,
+    unit_kills_mask: u128,
+    fixed_views_mask: u128,
+    has_high_units: bool,
+    has_high_views: bool,
     implicit_use_units: Vec<RegisterUnitId>,
     upward_unit_uses: Vec<RegisterUnitId>,
     unit_kills: Vec<RegisterUnitId>,
     unit_writer_indices: Vec<usize>,
     fixed_views: Vec<register_model::RegisterViewId>,
-    instruction_bits: Vec<u64>,
+    instruction_bits: SparseBitSet,
     instruction_ids: Vec<u32>,
-    referenced_register_bits: Vec<u64>,
-    upward_virtual_uses_bits: Vec<u64>,
-    virtual_kills_bits: Vec<u64>,
+    referenced_register_bits: SparseBitSet,
+    upward_virtual_uses_bits: SparseBitSet,
+    virtual_kills_bits: SparseBitSet,
     has_constraint_operands: bool,
-    register_instruction_spans: Vec<(u32, u32)>,
+    register_instruction_spans: Vec<(u32, u32, u32)>,
     copy_affinities: Vec<CopyAffinity>,
     has_malformed_copy: bool,
 }
@@ -145,29 +176,28 @@ impl BlockEntry {
 
     fn lookup(&self) -> &BlockLookup {
         self.lookup.get_or_init(|| {
-            let mut fixed_definition_bits = Vec::new();
-            let mut materialize_definition_bits = Vec::new();
-            let mut implicit_use_mask = 0u64;
-            let mut upward_unit_uses_mask = 0u64;
-            let mut unit_kills_mask = 0u64;
-            let mut fixed_views_mask = 0u64;
+            let mut fixed_definition_bits = SparseBitSet::default();
+            let mut materialize_definition_bits = SparseBitSet::default();
+            let mut implicit_use_mask = 0u128;
+            let mut upward_unit_uses_mask = 0u128;
+            let mut unit_kills_mask = 0u128;
+            let mut fixed_views_mask = 0u128;
             let mut implicit_use_units = Vec::new();
             let mut upward_unit_uses = Vec::new();
             let mut unit_kills = Vec::new();
             let mut unit_writer_indices = Vec::new();
             let mut fixed_views = Vec::new();
-            let bitset_words = (self.block.instructions.len() / 16).max(4);
-            let mut instruction_bits = Vec::with_capacity(bitset_words);
+            let mut instruction_bits = SparseBitSet::default();
             let mut instruction_ids = Vec::with_capacity(self.block.instructions.len());
-            let mut referenced_register_bits = Vec::with_capacity(bitset_words);
-            let mut upward_virtual_uses_bits = Vec::with_capacity(bitset_words);
-            let mut virtual_kills_bits = Vec::with_capacity(bitset_words);
+            let mut referenced_register_bits = SparseBitSet::default();
+            let mut upward_virtual_uses_bits = SparseBitSet::default();
+            let mut virtual_kills_bits = SparseBitSet::default();
             let mut has_constraint_operands = false;
             let mut copy_affinities = Vec::new();
             let mut has_malformed_copy = false;
             let record_spans = self.block.instructions.len() >= 64;
-            let mut register_instruction_spans: Vec<(u32, u32)> = if record_spans {
-                Vec::with_capacity(self.block.instructions.len())
+            let mut register_occ: Vec<(u32, u32)> = if record_spans {
+                Vec::with_capacity(self.block.instructions.len() * 2)
             } else {
                 Vec::new()
             };
@@ -178,11 +208,11 @@ impl BlockEntry {
                 maximum = maximum.max(instruction.id);
                 operand_count =
                     operand_count.and_then(|total| total.checked_add(instruction.operands.len()));
-                set_u32_bit(&mut instruction_bits, instruction.id.0);
+                instruction_bits.set(instruction.id.0);
                 instruction_ids.push(instruction.id.0);
                 for &unit in &instruction.implicit_uses {
-                    if (unit.0 as usize) < 64 {
-                        let bit = 1u64 << unit.0;
+                    if (unit.0 as usize) < 128 {
+                        let bit = 1u128 << unit.0;
                         implicit_use_mask |= bit;
                         if (unit_kills_mask & bit) == 0 {
                             upward_unit_uses_mask |= bit;
@@ -199,8 +229,8 @@ impl BlockEntry {
                     .iter()
                     .chain(&instruction.clobbers)
                 {
-                    if (unit.0 as usize) < 64 {
-                        unit_kills_mask |= 1u64 << unit.0;
+                    if (unit.0 as usize) < 128 {
+                        unit_kills_mask |= 1u128 << unit.0;
                     } else if !unit_kills.contains(&unit) {
                         unit_kills.push(unit);
                     }
@@ -226,13 +256,13 @@ impl BlockEntry {
                     && let [operand] = instruction.operands.as_slice()
                     && operand.access == register_model::RegisterOperandAccess::Def
                 {
-                    set_register_bit(&mut materialize_definition_bits, operand.virtual_register);
+                    materialize_definition_bits.set_register(operand.virtual_register);
                 }
                 for operand in &instruction.operands {
                     if operand.access == Use
-                        && !test_register_bit(&virtual_kills_bits, operand.virtual_register)
+                        && !virtual_kills_bits.test_register(operand.virtual_register)
                     {
-                        set_register_bit(&mut upward_virtual_uses_bits, operand.virtual_register);
+                        upward_virtual_uses_bits.set_register(operand.virtual_register);
                     }
                     if operand.access == UseDef
                         || operand.early_clobber
@@ -240,47 +270,55 @@ impl BlockEntry {
                     {
                         has_constraint_operands = true;
                     }
-                    set_register_bit(&mut referenced_register_bits, operand.virtual_register);
+                    referenced_register_bits.set_register(operand.virtual_register);
                     if record_spans {
-                        let reg_idx = operand.virtual_register.0 as usize;
-                        if reg_idx >= register_instruction_spans.len() {
-                            register_instruction_spans.resize(reg_idx + 1, (u32::MAX, 0));
-                        }
-                        let idx_u32 = index as u32;
-                        let span = &mut register_instruction_spans[reg_idx];
-                        if span.0 == u32::MAX {
-                            *span = (idx_u32, idx_u32);
-                        } else {
-                            let prev_last = span.1 & 0x7FFF_FFFF;
-                            if idx_u32 > prev_last {
-                                if prev_last != span.0 {
-                                    span.1 = idx_u32 | 0x8000_0000;
-                                } else {
-                                    span.1 = idx_u32;
-                                }
-                            }
-                        }
+                        register_occ.push((operand.virtual_register.0, index as u32));
                     }
                     if let Some(view) = operand.fixed_view {
-                        if (view.0 as usize) < 64 {
-                            fixed_views_mask |= 1u64 << view.0;
+                        if (view.0 as usize) < 128 {
+                            fixed_views_mask |= 1u128 << view.0;
                         } else {
                             fixed_views.push(view);
                         }
                         if operand.access != Use {
-                            set_register_bit(&mut fixed_definition_bits, operand.virtual_register);
+                            fixed_definition_bits.set_register(operand.virtual_register);
                         }
                     }
                 }
                 for operand in &instruction.operands {
                     if operand.access == register_model::RegisterOperandAccess::Def {
-                        set_register_bit(&mut virtual_kills_bits, operand.virtual_register);
+                        virtual_kills_bits.set_register(operand.virtual_register);
                     }
                 }
             }
+            let mut register_instruction_spans: Vec<(u32, u32, u32)> = Vec::new();
+            if !register_occ.is_empty() {
+                register_occ.sort_unstable();
+                let mut cur_reg = register_occ[0].0;
+                let mut first = register_occ[0].1;
+                let mut last = first;
+                let mut multi = 0u32;
+                for &(reg, idx_u32) in &register_occ[1..] {
+                    if reg == cur_reg {
+                        if idx_u32 > last {
+                            if last != first {
+                                multi = 0x8000_0000;
+                            }
+                            last = idx_u32;
+                        }
+                    } else {
+                        register_instruction_spans.push((cur_reg, first, last | multi));
+                        cur_reg = reg;
+                        first = idx_u32;
+                        last = idx_u32;
+                        multi = 0;
+                    }
+                }
+                register_instruction_spans.push((cur_reg, first, last | multi));
+            }
             for &unit in &terminator.implicit_uses {
-                if (unit.0 as usize) < 64 {
-                    let bit = 1u64 << unit.0;
+                if (unit.0 as usize) < 128 {
+                    let bit = 1u128 << unit.0;
                     implicit_use_mask |= bit;
                     if (unit_kills_mask & bit) == 0 {
                         upward_unit_uses_mask |= bit;
@@ -293,25 +331,25 @@ impl BlockEntry {
                 }
             }
             for &unit in terminator.implicit_defs.iter().chain(&terminator.clobbers) {
-                if (unit.0 as usize) < 64 {
-                    unit_kills_mask |= 1u64 << unit.0;
+                if (unit.0 as usize) < 128 {
+                    unit_kills_mask |= 1u128 << unit.0;
                 } else if !unit_kills.contains(&unit) {
                     unit_kills.push(unit);
                 }
             }
             for operand in &terminator.operands {
                 if operand.access == Use
-                    && !test_register_bit(&virtual_kills_bits, operand.virtual_register)
+                    && !virtual_kills_bits.test_register(operand.virtual_register)
                 {
-                    set_register_bit(&mut upward_virtual_uses_bits, operand.virtual_register);
+                    upward_virtual_uses_bits.set_register(operand.virtual_register);
                 }
                 if operand.access == UseDef || operand.early_clobber || operand.tied_to.is_some() {
                     has_constraint_operands = true;
                 }
-                set_register_bit(&mut referenced_register_bits, operand.virtual_register);
+                referenced_register_bits.set_register(operand.virtual_register);
                 if let Some(view) = operand.fixed_view {
-                    if (view.0 as usize) < 64 {
-                        fixed_views_mask |= 1u64 << view.0;
+                    if (view.0 as usize) < 128 {
+                        fixed_views_mask |= 1u128 << view.0;
                     } else {
                         fixed_views.push(view);
                     }
@@ -319,7 +357,7 @@ impl BlockEntry {
             }
             for operand in &terminator.operands {
                 if operand.access == register_model::RegisterOperandAccess::Def {
-                    set_register_bit(&mut virtual_kills_bits, operand.virtual_register);
+                    virtual_kills_bits.set_register(operand.virtual_register);
                 }
             }
             let mut transport_count = Some(0usize);
@@ -345,14 +383,14 @@ impl BlockEntry {
                         parameter,
                     } = binding.transport
                     {
-                        set_register_bit(&mut referenced_register_bits, argument);
-                        set_register_bit(&mut referenced_register_bits, parameter);
+                        referenced_register_bits.set_register(argument);
+                        referenced_register_bits.set_register(parameter);
                     }
                 }
                 for binding in &successor.structural_bindings {
                     match binding.transport {
                         crate::SelectedStructuralTransport::WholeValue { argument, .. } => {
-                            set_register_bit(&mut referenced_register_bits, argument);
+                            referenced_register_bits.set_register(argument);
                         }
                         ScalarReference {
                             base: crate::SelectedAddressBase::Register(argument),
@@ -362,7 +400,7 @@ impl BlockEntry {
                             base: crate::SelectedAddressBase::Register(argument),
                             ..
                         } => {
-                            set_register_bit(&mut referenced_register_bits, argument);
+                            referenced_register_bits.set_register(argument);
                         }
                         _ => {}
                     }
@@ -370,7 +408,7 @@ impl BlockEntry {
                 if let Some(case) = &successor.structural_case {
                     if let crate::SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source
                     {
-                        set_register_bit(&mut referenced_register_bits, pointer);
+                        referenced_register_bits.set_register(pointer);
                     }
                     for payload in &case.payloads {
                         match payload.transport {
@@ -378,21 +416,21 @@ impl BlockEntry {
                                 argument,
                                 parameter,
                             } => {
-                                set_register_bit(&mut referenced_register_bits, argument);
-                                set_register_bit(&mut referenced_register_bits, parameter);
+                                referenced_register_bits.set_register(argument);
+                                referenced_register_bits.set_register(parameter);
                             }
                             crate::SelectedCasePayloadTransport::Unmaterialized { parameter } => {
-                                set_register_bit(&mut referenced_register_bits, parameter);
+                                referenced_register_bits.set_register(parameter);
                             }
                             crate::SelectedCasePayloadTransport::Unused => {}
                         }
                     }
                 }
             }
-            let has_high_units_or_views = !implicit_use_units.is_empty()
+            let has_high_units = !implicit_use_units.is_empty()
                 || !upward_unit_uses.is_empty()
-                || !unit_kills.is_empty()
-                || !fixed_views.is_empty();
+                || !unit_kills.is_empty();
+            let has_high_views = !fixed_views.is_empty();
             if copy_affinities.len() > 1 {
                 copy_affinities.sort_unstable();
             }
@@ -438,7 +476,8 @@ impl BlockEntry {
                 upward_unit_uses_mask,
                 unit_kills_mask,
                 fixed_views_mask,
-                has_high_units_or_views,
+                has_high_units,
+                has_high_views,
                 implicit_use_units,
                 upward_unit_uses,
                 unit_kills,
@@ -459,13 +498,7 @@ impl BlockEntry {
 
     fn slot_summary(&self) -> &BlockSlotSummary {
         self.slot_summary.get_or_init(|| {
-            let bitset_words = (self.block.instructions.len() / 16).max(4);
-            let mut slot_summary = BlockSlotSummary {
-                events: Vec::new(),
-                loads: Vec::new(),
-                non_load_register_bits: Vec::with_capacity(bitset_words),
-                loads_register_bits: Vec::with_capacity(bitset_words),
-            };
+            let mut slot_summary = BlockSlotSummary::default();
             for (index, instruction) in self.block.instructions.iter().enumerate() {
                 match instruction.kind {
                     crate::SelectedInstructionKind::Store64 {
@@ -481,10 +514,9 @@ impl BlockEntry {
                             });
                         }
                         for operand in &instruction.operands {
-                            set_register_bit(
-                                &mut slot_summary.non_load_register_bits,
-                                operand.virtual_register,
-                            );
+                            slot_summary
+                                .non_load_register_bits
+                                .set_register(operand.virtual_register);
                         }
                     }
                     crate::SelectedInstructionKind::FrameAddress {
@@ -494,10 +526,9 @@ impl BlockEntry {
                         if byte_offset != 0 {
                             slot_summary.invalidate(target);
                             for operand in &instruction.operands {
-                                set_register_bit(
-                                    &mut slot_summary.non_load_register_bits,
-                                    operand.virtual_register,
-                                );
+                                slot_summary
+                                    .non_load_register_bits
+                                    .set_register(operand.virtual_register);
                             }
                         } else {
                             for operand in &instruction.operands {
@@ -507,10 +538,9 @@ impl BlockEntry {
                                         register: operand.virtual_register,
                                     });
                                 } else {
-                                    set_register_bit(
-                                        &mut slot_summary.non_load_register_bits,
-                                        operand.virtual_register,
-                                    );
+                                    slot_summary
+                                        .non_load_register_bits
+                                        .set_register(operand.virtual_register);
                                 }
                             }
                         }
@@ -519,34 +549,30 @@ impl BlockEntry {
                     | crate::SelectedInstructionKind::HostedWriteByteI32 { slot: target } => {
                         slot_summary.invalidate(target);
                         for operand in &instruction.operands {
-                            set_register_bit(
-                                &mut slot_summary.non_load_register_bits,
-                                operand.virtual_register,
-                            );
+                            slot_summary
+                                .non_load_register_bits
+                                .set_register(operand.virtual_register);
                         }
                     }
                     Load64 { byte_offset: 0 } => {
                         for operand in &instruction.operands {
                             if operand.access == Use {
                                 slot_summary.loads.push((operand.virtual_register, index));
-                                set_register_bit(
-                                    &mut slot_summary.loads_register_bits,
-                                    operand.virtual_register,
-                                );
+                                slot_summary
+                                    .loads_register_bits
+                                    .set_register(operand.virtual_register);
                             } else {
-                                set_register_bit(
-                                    &mut slot_summary.non_load_register_bits,
-                                    operand.virtual_register,
-                                );
+                                slot_summary
+                                    .non_load_register_bits
+                                    .set_register(operand.virtual_register);
                             }
                         }
                     }
                     _ => {
                         for operand in &instruction.operands {
-                            set_register_bit(
-                                &mut slot_summary.non_load_register_bits,
-                                operand.virtual_register,
-                            );
+                            slot_summary
+                                .non_load_register_bits
+                                .set_register(operand.virtual_register);
                         }
                     }
                 }
@@ -572,15 +598,13 @@ impl BlockEntry {
                     slot_summary
                         .loads
                         .push((operand.virtual_register, usize::MAX));
-                    set_register_bit(
-                        &mut slot_summary.loads_register_bits,
-                        operand.virtual_register,
-                    );
+                    slot_summary
+                        .loads_register_bits
+                        .set_register(operand.virtual_register);
                 } else {
-                    set_register_bit(
-                        &mut slot_summary.non_load_register_bits,
-                        operand.virtual_register,
-                    );
+                    slot_summary
+                        .non_load_register_bits
+                        .set_register(operand.virtual_register);
                 }
             }
             for successor in crate::terminator_successors(&self.block.terminator) {
@@ -588,7 +612,7 @@ impl BlockEntry {
                     if let crate::SelectedValueTransport::Registers { argument, .. } =
                         binding.transport
                     {
-                        set_register_bit(&mut slot_summary.non_load_register_bits, argument);
+                        slot_summary.non_load_register_bits.set_register(argument);
                     }
                 }
                 for binding in &successor.structural_bindings {
@@ -599,7 +623,7 @@ impl BlockEntry {
                             ..
                         } => {
                             slot_summary.invalidate(destination);
-                            set_register_bit(&mut slot_summary.non_load_register_bits, argument);
+                            slot_summary.non_load_register_bits.set_register(argument);
                         }
                         ScalarReference {
                             base, destination, ..
@@ -613,10 +637,7 @@ impl BlockEntry {
                                     slot_summary.invalidate(base_slot);
                                 }
                                 crate::SelectedAddressBase::Register(argument) => {
-                                    set_register_bit(
-                                        &mut slot_summary.non_load_register_bits,
-                                        argument,
-                                    );
+                                    slot_summary.non_load_register_bits.set_register(argument);
                                 }
                             }
                         }
@@ -631,7 +652,7 @@ impl BlockEntry {
                         if let crate::SelectedCasePayloadTransport::Registers { argument, .. } =
                             payload.transport
                         {
-                            set_register_bit(&mut slot_summary.non_load_register_bits, argument);
+                            slot_summary.non_load_register_bits.set_register(argument);
                         }
                     }
                 }
@@ -670,13 +691,16 @@ impl SelectedBlocks {
     pub fn has_fixed_definition(&self, register: VirtualRegisterId) -> bool {
         self.0
             .iter()
-            .any(|entry| test_register_bit(&entry.lookup().fixed_definition_bits, register))
+            .any(|entry| entry.lookup().fixed_definition_bits.test_register(register))
     }
 
     pub fn has_materialize_definition(&self, register: VirtualRegisterId) -> bool {
-        self.0
-            .iter()
-            .any(|entry| test_register_bit(&entry.lookup().materialize_definition_bits, register))
+        self.0.iter().any(|entry| {
+            entry
+                .lookup()
+                .materialize_definition_bits
+                .test_register(register)
+        })
     }
 
     pub fn maximum_instruction_id(&self) -> Option<SelectedInstructionId> {
@@ -701,7 +725,7 @@ impl SelectedBlocks {
     pub fn max_referenced_register_word_count(&self) -> usize {
         self.0
             .iter()
-            .map(|entry| entry.lookup().referenced_register_bits.len())
+            .map(|entry| entry.lookup().referenced_register_bits.max_word_count())
             .max()
             .unwrap_or(0)
     }
@@ -717,7 +741,10 @@ impl SelectedBlocks {
             return None;
         }
         let lookup = entry.lookup();
-        test_register_bit(&lookup.referenced_register_bits, register).then_some((lookup, len))
+        lookup
+            .referenced_register_bits
+            .test_register(register)
+            .then_some((lookup, len))
     }
 
     pub fn block_register_instruction_span(
@@ -729,8 +756,12 @@ impl SelectedBlocks {
         if len < 64 {
             return Some((0, len - 1));
         }
-        let &(first, last) = lookup.register_instruction_spans.get(register.0 as usize)?;
-        (first != u32::MAX).then_some((first as usize, (last & 0x7FFF_FFFF) as usize))
+        let idx = lookup
+            .register_instruction_spans
+            .binary_search_by_key(&register.0, |&(r, _, _)| r)
+            .ok()?;
+        let (_, first, last) = lookup.register_instruction_spans[idx];
+        Some((first as usize, (last & 0x7FFF_FFFF) as usize))
     }
 
     pub fn block_register_instruction_span_detail(
@@ -742,8 +773,12 @@ impl SelectedBlocks {
         if len < 64 {
             return Some((0, len - 1, true));
         }
-        let &(first, last) = lookup.register_instruction_spans.get(register.0 as usize)?;
-        (first != u32::MAX).then_some((
+        let idx = lookup
+            .register_instruction_spans
+            .binary_search_by_key(&register.0, |&(r, _, _)| r)
+            .ok()?;
+        let (_, first, last) = lookup.register_instruction_spans[idx];
+        Some((
             first as usize,
             (last & 0x7FFF_FFFF) as usize,
             (last & 0x8000_0000) != 0,
@@ -770,7 +805,7 @@ impl SelectedBlocks {
     pub fn instruction_block(&self, instruction: SelectedInstructionId) -> Option<usize> {
         self.0
             .iter()
-            .position(|entry| test_u32_bit(&entry.lookup().instruction_bits, instruction.0))
+            .position(|entry| entry.lookup().instruction_bits.test(instruction.0))
     }
 
     pub fn instruction_index_in_block(
@@ -779,7 +814,7 @@ impl SelectedBlocks {
         instruction: SelectedInstructionId,
     ) -> Option<usize> {
         let lookup = self.0.get(block_index)?.lookup();
-        if !test_u32_bit(&lookup.instruction_bits, instruction.0) {
+        if !lookup.instruction_bits.test(instruction.0) {
             return None;
         }
         lookup
@@ -796,14 +831,18 @@ impl SelectedBlocks {
         Some((&lookup.implicit_use_units, &lookup.fixed_views))
     }
 
-    pub fn block_unit_masks(&self, block_index: usize) -> Option<(u64, u64, u64, u64, bool)> {
+    pub fn block_unit_masks(
+        &self,
+        block_index: usize,
+    ) -> Option<(u128, u128, u128, u128, bool, bool)> {
         let lookup = self.0.get(block_index)?.lookup();
         Some((
             lookup.implicit_use_mask,
             lookup.upward_unit_uses_mask,
             lookup.unit_kills_mask,
             lookup.fixed_views_mask,
-            lookup.has_high_units_or_views,
+            lookup.has_high_units,
+            lookup.has_high_views,
         ))
     }
 
@@ -820,9 +859,15 @@ impl SelectedBlocks {
         Some((&lookup.upward_unit_uses, &lookup.unit_kills))
     }
 
-    pub fn block_virtual_transfer(&self, block_index: usize) -> Option<(&[u64], &[u64])> {
+    pub fn block_virtual_transfer(
+        &self,
+        block_index: usize,
+    ) -> Option<(&[(u32, u64)], &[(u32, u64)])> {
         let lookup = self.0.get(block_index)?.lookup();
-        Some((&lookup.upward_virtual_uses_bits, &lookup.virtual_kills_bits))
+        Some((
+            lookup.upward_virtual_uses_bits.words(),
+            lookup.virtual_kills_bits.words(),
+        ))
     }
 
     pub fn block_has_constraint_operands(&self, block_index: usize) -> bool {
@@ -845,7 +890,10 @@ impl SelectedBlocks {
         register: VirtualRegisterId,
     ) -> bool {
         self.0.get(block_index).is_some_and(|entry| {
-            test_register_bit(&entry.lookup().referenced_register_bits, register)
+            entry
+                .lookup()
+                .referenced_register_bits
+                .test_register(register)
         })
     }
 

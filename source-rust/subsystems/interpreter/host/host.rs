@@ -49,8 +49,10 @@ pub mod embedding {
     };
 }
 pub use execution::{
-    ObservedFiles, TerminalClockEnvironment, TerminalClockSnapshot, TerminalDomainExitDelegation,
-    TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalOutputLimits,
+    DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, MAX_RUNTIME_PROGRAM_TIMEOUT_MS, ObservedFiles,
+    RuntimeProgramGrant, RuntimeProgramLaunchTable, TerminalClockEnvironment,
+    TerminalClockSnapshot, TerminalDomainExitDelegation, TerminalFilesystemDelegation,
+    TerminalNativeServiceDelegation, TerminalOutputLimits, TerminalProgramLaunchDelegation,
     TerminalRuntimeContainment, TerminalRuntimeError, TerminalRuntimeObservation,
     TerminalRuntimeRequest, capture_host_x86_flags,
 };

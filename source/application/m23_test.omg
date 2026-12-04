@@ -97,7 +97,7 @@ machine append_ls_tree_rec(
     append_byte_512(dst, p7, 0)
 }
 
-// --- G1: Portable `network.omg` ZII shapes, endpoints & linear handle custody ---
+// --- G1: Portable `network.omg` ZII shapes, endpoints & linear handle ownership ---
 
 machine test_g1_network_zii_shapes() -> bool terminates? {
     let z_flow: |net|::FlowOutcome;
@@ -265,7 +265,7 @@ machine test_g4_program_launch_delegation_remap() -> bool terminates? {
         && neg_unheld && neg_escalate && neg_zero && neg_dup
 }
 
-// --- G5: Live Git acquisition pre-launch fail-closed validation ---
+// --- G5: Live Git fetch pre-launch validation ---
 
 machine test_g5_git_prelaunch_validation() -> bool terminates? {
     let mutable req: |fgit|::GitAcquireRequest;
@@ -342,7 +342,7 @@ machine test_g5_git_prelaunch_validation() -> bool terminates? {
         && neg_bat && neg_ctrl && neg_up && neg_sh && neg_ds
 }
 
-// --- G6: Canonical hardened `-c` flag array builder ---
+// --- G6: Hardened `-c` flag array builder ---
 
 machine test_g6_git_hardened_args() -> bool terminates? {
     let mutable args: |fgit|::HardenedGitArgs;
@@ -475,7 +475,7 @@ machine test_g7_git_ls_tree_parser_and_member_isolation() -> bool terminates? {
     pos_clean && pos_mem && neg_whole && neg_sub && neg_esc && neg_ceil && neg_miss
 }
 
-// --- G8: Canonical SHA-256 `"omega-source-content-v1"` content capture ---
+// --- G8: Deterministic SHA-256 `"omega-source-content-v1"` content capture ---
 
 machine test_g8_git_canonical_content_hash() -> bool terminates? {
     let p1: [u8; 9]  = "build.omg";
@@ -484,14 +484,14 @@ machine test_g8_git_canonical_content_hash() -> bool terminates? {
     let b2: [u8; 14] = "machine main{}";
     let b2_mod: [u8; 14] = "machine maiN{}";
 
-    let mutable ctx1: |pkey|::Sha256Ctx;
+    let mutable ctx1: |pkey|::Blake3Ctx;
     |fgit|::content_hash_init(@mutable ctx1);
     |fgit|::content_hash_add_entry(@mutable ctx1, @p1[..], 33188, @b1[..]);
     |fgit|::content_hash_add_entry(@mutable ctx1, @p2[..], 33188, @b2[..]);
     let d1: |pkey|::Digest32 = |fgit|::content_hash_finish(@mutable ctx1);
 
     // Positive: identical inputs produce identical non-zero digest
-    let mutable ctx2: |pkey|::Sha256Ctx;
+    let mutable ctx2: |pkey|::Blake3Ctx;
     |fgit|::content_hash_init(@mutable ctx2);
     |fgit|::content_hash_add_entry(@mutable ctx2, @p1[..], 33188, @b1[..]);
     |fgit|::content_hash_add_entry(@mutable ctx2, @p2[..], 33188, @b2[..]);
@@ -500,14 +500,14 @@ machine test_g8_git_canonical_content_hash() -> bool terminates? {
     let pos_ok: bool = |pkey|::digest_eq(d1, d2) && !|pkey|::digest_eq(d1, zero_d);
 
     // Negative 1: changing mode (0100644 -> 0100755 = 33261) changes digest
-    let mutable ctx3: |pkey|::Sha256Ctx;
+    let mutable ctx3: |pkey|::Blake3Ctx;
     |fgit|::content_hash_init(@mutable ctx3);
     |fgit|::content_hash_add_entry(@mutable ctx3, @p1[..], 33188, @b1[..]);
     |fgit|::content_hash_add_entry(@mutable ctx3, @p2[..], 33261, @b2[..]);
     let d3: |pkey|::Digest32 = |fgit|::content_hash_finish(@mutable ctx3);
 
     // Negative 2: changing 1 payload byte changes digest
-    let mutable ctx4: |pkey|::Sha256Ctx;
+    let mutable ctx4: |pkey|::Blake3Ctx;
     |fgit|::content_hash_init(@mutable ctx4);
     |fgit|::content_hash_add_entry(@mutable ctx4, @p1[..], 33188, @b1[..]);
     |fgit|::content_hash_add_entry(@mutable ctx4, @p2[..], 33188, @b2_mod[..]);

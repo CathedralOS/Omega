@@ -1,0 +1,1 @@
+boundary trait Registrar { machine install<Selected>(value:u8, native callback entry from Selected) reaches none; } boundary trait Handler {machine run() reaches none;}

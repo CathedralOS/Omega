@@ -12,6 +12,19 @@ impl<'t> Program<'t> {
             read,
             &self.captures,
             |place| place.result.is_some_and(|held| self.is_borrowed_view(held)),
+            |actual| {
+                let Some(ValueType::Record(row, _, regions)) = actual.result else {
+                    return false;
+                };
+                regions == crate::body::Regions::NONE
+                    && self.records.get(row).is_some_and(|record| {
+                        record.is_copyable()
+                            && matches!(
+                                record.shape,
+                                crate::StorageShape::Record(_) | crate::StorageShape::Sum(_)
+                            )
+                    })
+            },
             |slot| {
                 slots
                     .get(slot)
@@ -370,6 +383,19 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::BitOrU32x4 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrU32x4,
             ),
+            PackedIntegerPrimitive::Dot1F32x8 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8,
+            ),
+            PackedIntegerPrimitive::Dot1F32x64 => {
+                crate::body::PackedIntegerOperation::FloatTernary(
+                    semantic_vocabulary::PackedFloatTernaryOperation::Dot1F32x64,
+                )
+            }
+            PackedIntegerPrimitive::Dot4F32x1024x2048 => {
+                crate::body::PackedIntegerOperation::FloatTernary(
+                    semantic_vocabulary::PackedFloatTernaryOperation::Dot4F32x1024x2048,
+                )
+            }
         };
         let free = self.machine_lifetimes(target);
         let mut bound = crate::read::regions::Substitution::new();

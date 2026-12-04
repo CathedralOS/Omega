@@ -248,13 +248,17 @@ impl fmt::Debug for Level {
 impl Drop for Level {
     fn drop(&mut self) {
         fn detach(level: &mut Level, pending: &mut Vec<Level>) {
-            match level {
-                Level::Successor(inner) => {
-                    pending.push(*std::mem::replace(inner, Box::new(Level::Constant(0))))
+            let mut detach_child = |child: &mut Level| {
+                // A leaf has no subtree to detach and can drop in its existing box.
+                if matches!(child, Level::Successor(_) | Level::Maximum(_, _)) {
+                    pending.push(std::mem::replace(child, Level::Constant(0)));
                 }
+            };
+            match level {
+                Level::Successor(inner) => detach_child(inner),
                 Level::Maximum(left, right) => {
-                    pending.push(*std::mem::replace(right, Box::new(Level::Constant(0))));
-                    pending.push(*std::mem::replace(left, Box::new(Level::Constant(0))));
+                    detach_child(right);
+                    detach_child(left);
                 }
                 Level::Constant(_) | Level::Parameter(_) => {}
             }

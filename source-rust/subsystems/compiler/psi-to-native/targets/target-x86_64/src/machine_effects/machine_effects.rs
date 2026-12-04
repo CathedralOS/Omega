@@ -159,7 +159,12 @@ pub fn x86_64_machine_effect_catalog(
                     let mut returned = declaration(Semantic::ReturnScalar, &selected_keys)?;
                     returned.semantic = semantic;
                     returned.constraint = constraint;
-                    returned.alternatives[0].key.family = semantic.into();
+                    returned
+                        .map_alternatives(|alternative| {
+                            alternative.key.family = semantic.into();
+                            Ok::<(), ()>(())
+                        })
+                        .expect("infallible alternative update");
                     returned
                 } else {
                     declaration(semantic, &selected_keys)?
@@ -265,7 +270,7 @@ fn declaration(
         },
         call: MachineCallEffect::NoneV1,
         cleanup: MachineCleanupEffect::NoneV1,
-        alternatives,
+        alternatives: alternatives.into_iter().map(std::sync::Arc::new).collect(),
     })
 }
 
@@ -354,6 +359,22 @@ fn encoded_effects(
         Semantic::TrappingInteger(form) => TrappingShape::of(form).encoded_effects(),
         Semantic::NearestIeeeFloatArithmetic(form) => {
             crate::form_effects::ieee_float_arithmetic::effects(form)
+        }
+        Semantic::ScalarFloatBinaryReg => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_uses = units("mxcsr");
+            effects
+        }
+        Semantic::ScalarFloatUnaryReg => {
+            let mut effects = plain(vec![0], vec![1]);
+            effects.implicit_unit_uses = units("mxcsr");
+            effects
+        }
+        Semantic::ScalarFloatCompareReg => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_uses = units("mxcsr");
+            effects.implicit_unit_clobbers = units("xmm4");
+            effects
         }
         Semantic::FloatResultPolicy(form) => {
             crate::form_effects::float_result_policy::effects(form)
@@ -476,8 +497,12 @@ fn encoded_effects(
         | Semantic::PackedFmaF32x4Reg
         | Semantic::PackedMulAddI32x4Reg
         | Semantic::PackedBitSelectI16x8Reg => plain(vec![0, 1, 2], vec![3]),
-        Semantic::PackedAbsDiffI16x8Reg
-        | Semantic::PackedMulI16x8Reg
+        Semantic::PackedAbsDiffI16x8Reg => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
+            effects
+        }
+        Semantic::PackedMulI16x8Reg
         | Semantic::PackedTblU8x16Reg
         | Semantic::PackedBitOrU8x16Reg
         | Semantic::PackedMulI32x4Reg
@@ -649,6 +674,8 @@ fn size(semantic: Semantic) -> Size {
         Semantic::NearestIeeeFloatArithmetic(_) => {
             unreachable!("float arithmetic uses its dedicated declaration")
         }
+        Semantic::ScalarFloatBinaryReg | Semantic::ScalarFloatUnaryReg => Size::ExactBytes(5),
+        Semantic::ScalarFloatCompareReg => Size::ExactBytes(17),
         Semantic::Crash => Size::ExactBytes(2),
         Semantic::PrivilegedCrash => Size::ExactBytes(4),
         Semantic::MaterializeBooleanEqual
@@ -688,11 +715,10 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedFmaF32x4Reg | Semantic::PackedMulAddI32x4Reg => {
             crate::encoder_resolved(5, Some(10))
         }
-        Semantic::PackedAbsDiffI16x8Reg
-        | Semantic::PackedBitSelectI16x8Reg
+        Semantic::PackedAbsDiffI16x8Reg => crate::encoder_resolved(16, Some(18)),
+        Semantic::PackedBitSelectI16x8Reg
         | Semantic::PackedMulI16x8Reg
         | Semantic::PackedBitOrU8x16Reg
-        | Semantic::PackedShiftRightArithmeticI32x4Reg
         | Semantic::PackedSubI32x4Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
         | Semantic::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
@@ -704,6 +730,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAbsI16x8Reg => Size::ExactBytes(5),
         Semantic::PackedFromGpr64Pair => Size::ExactBytes(11),
         Semantic::PackedShiftRightArithmeticI16x8Reg
+        | Semantic::PackedShiftRightArithmeticI32x4Reg
         | Semantic::PackedShiftLeftU32x4Reg
         | Semantic::PackedShiftRightLogicalU32x4Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedWidenI16x4ToI32x4Reg => crate::encoder_resolved(5, Some(5)),
@@ -726,7 +753,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::SignExtendI16 => Size::ExactBytes(4),
         Semantic::ExtendIntegerWord => Size::ExactBytes(11),
         Semantic::ZeroExtendU32 | Semantic::SignExtendI32 => Size::ExactBytes(3),
-        Semantic::MaterializeI64 => Size::ExactBytes(10),
+        Semantic::MaterializeI64 => Size::EncoderResolved {
+            minimum_bytes: 5,
+            maximum_bytes: Some(10),
+        },
         Semantic::ImageAddress => Size::ExactBytes(7),
         Semantic::ExactDivideU64 => Size::ExactBytes(3),
         Semantic::WrappingRemainderI64 => Size::ExactBytes(17),

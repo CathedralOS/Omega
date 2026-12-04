@@ -1,91 +1,90 @@
 # Constants
 
-`const` names an immutable compile-time value, not runtime storage. It may be
-package/module-scoped or genuinely type-scoped, outside a `data` body:
+`const` names an immutable compile-time value, not runtime storage. Declare one
+at package/module scope or type scope outside a `data` body:
 
 ```omega
 public const PAGE_SIZE: u64 = 4096;
 const EfiStatus::SUCCESS: EfiStatus = EfiStatus { code: 0 };
 ```
 
-Symbolic mathematical definitions instead use
-[parameterized top-level `let`](../proofs/mathematical_bindings.md#named-mathematical-definitions).
-They name checked terms without requesting evaluation. This distinction does
-not change local `let` or make `const` a noncomputability escape.
+Symbolic mathematical definitions use
+[parameterized top-level `let`](../proofs/mathematical_bindings.md#named-mathematical-definitions)
+instead, naming checked terms without requesting evaluation. This leaves local
+`let` unchanged and does not turn `const` into a noncomputability escape.
 
-Constants are not fields and do not contribute to `size_of::<T>()`. Their complete
-types recursively permit copying and have no cleanup obligation, shared
-ownership, or interior mutability. Fixed arrays, records, and copy-eligible sums
-are eligible; selecting an unrestricted active case does not make a structurally
-linear sum eligible. A constant has no stable address and grants no authority.
-Borrowing a materialized copy follows ordinary temporary/storage rules; its
-address is not the identity of the `const` declaration.
+Constants are not fields and add nothing to `size_of::<T>()`. A constant's full
+type must be recursively copyable with no cleanup obligation, shared ownership,
+or interior mutability. Fixed arrays, records, and copy-eligible sums qualify;
+an unrestricted active case does not make a structurally linear sum eligible. A
+constant has no stable address and grants no authority. Borrowing a materialized
+copy follows ordinary temporary/storage rules; its address is never the `const`
+declaration's identity.
 
 ## Evaluation
 
-A constant position requests semantic evaluation. An initializer may call an
-ordinary machine only when that concrete invocation is admitted for evaluation;
-there is no separate `const machine` species. The evaluator's admission contract
-is described in [semantic evaluation](evaluation.md#invocation-admission).
-Effectful [build execution](../build/execution.md) is a separate operation.
+Constant positions trigger semantic evaluation. Initializers may call ordinary
+machines whenever the concrete call is admitted for evaluation; there is no
+`const machine` kind. See
+[semantic evaluation](evaluation.md#invocation-admission). Effectful
+[build execution](../build/execution.md) is separate.
 
-[Address exposure](counts_and_addresses.md#address-exposure) does not make a
+[Address exposure](counts_and_addresses.md#address-exposure) never turns a
 runtime storage address, load-resolved entry address, or interpreter identity
-a canonical constant input. An executable entry relocation is a realization
-dependency, not a license to bake evaluator addresses into `const` values.
+into a canonical constant input. Entry relocations are realization dependencies,
+not permission to bake evaluator addresses into `const` values.
 
-Data `size_of::<T>()` and `align_of::<T>()` may be ordinary constants once the
-selected target and validated layout are known. Native `code_layout::<Machine>()`
-is instead late artifact metadata; its sizes cannot feed the same product's
-semantic constants or layout decisions. See [layout queries](../layouts/plans.md#size-and-alignment-queries).
+Data `size_of::<T>()` and `align_of::<T>()` work as constants once the target
+and validated layout are fixed. Native `code_layout::<Machine>()` is late
+artifact metadata; its sizes cannot feed the same product's semantic constants
+or layout decisions. See
+[layout queries](../layouts/plans.md#size-and-alignment-queries).
 
-Evaluation does not make an already-typed value anonymous. Anonymous numeric
-initializers retain exact arithmetic, including rational division, until their
-landing boundary. Integer landing requires an integral in-range value; floating
-landing rounds to the selected format. The destination does not select integer
-division inside an anonymous initializer. See [numeric values](numeric_values.md).
+Evaluation never makes an already-typed value anonymous. Anonymous numeric
+initializers keep exact arithmetic, including rational division, until landing:
+integer landing requires an exact in-range integer, and floating landing rounds
+to the target format. The destination never selects integer division inside an
+anonymous initializer. See [numeric values](numeric_values.md).
 
-[Target-semantic observations](evaluation.md#target-dependent-applications)
-are canonical constant inputs, including in array lengths and const-generic
-arguments. Their symbolic dependency, exact target closure, and provenance
-survive folding. Constants cannot add fields, cases, multiplicity, or declarations.
+[Target-semantic observations](evaluation.md#target-dependent-applications) are
+canonical constant inputs, including in array lengths and const-generic
+arguments; their symbolic dependency, target closure, and provenance survive
+folding. Constants never add fields, cases, multiplicity, or declarations.
 
 ## Materialization
 
-Evaluation and runtime representation are separate judgments. A value used only
-by proofs, layouts, or further evaluation need not occupy runtime bytes.
-Materialization requires a selected layout determining every observable bit of
-the realized active value, recursively through its active fields and case.
-Failure identifies the offending component and producer origin. Semantically
-unobservable padding is emitted as zero.
+Evaluation and runtime representation are separate checks. Values used only in
+proofs, layouts, or evaluation need no runtime bytes. Materialization requires a
+selected layout fixing every observable bit of the active value through its
+active fields and case; failure names the offending component and producer.
+Unobservable padding emits as zero.
 
 Layout is necessary, not sufficient: the value must come from admitted
-computation or a checked realization of its mathematical meaning. A chosen
-member of a nonempty subset of `u32` may exist in a proof without providing
-materializable bits. A condition computationally depending on an unrealized
-mathematical value also creates demand even if both branch results are ordinary
-constants. Admitted premises used only to justify executable computation are
-not themselves missing algorithms. No domain cast or carrier substitution can
-discharge that demand. See the
+computation or a checked realization of its mathematical meaning. A member of a
+nonempty subset of `u32` can exist in a proof without yielding materializable
+bits. A condition computationally depending on an unrealized mathematical value
+also demands realization even if both branch results are ordinary constants.
+Admitted premises that only justify executable code are not missing algorithms.
+No domain cast or carrier substitution discharges realization demand. See the
 [foundation's separate judgments](../proofs/foundation.md#separate-judgments).
 
-A NaN whose payload is not determined remains usable through `Float::meaning`
-in proof and compile-time positions. Runtime materialization requires
-canonicalization, explicit bits, or a selected realization publishing the exact
-representation. An arbitrary evaluator choice cannot become stable image data.
+A NaN with an undetermined payload stays usable via `Float::meaning` in proofs
+and compile-time expressions. Runtime materialization requires canonicalization,
+explicit bits, or a realization fixing its exact representation; an arbitrary
+evaluator choice cannot become stable image data.
 
-A quotient retains the exact operational representative selected at construction,
-as runtime execution does. Ordinary opaque materialization may emit that carried
-representative without canonicalization; equivalent quotient values may have
-different bytes. Representative-independent consumers instead require proved
-canonical form: stable serialization, public ABI representation, canonical
-const-index identity, structural hashing/interning, or reproducible raw bytes.
-The distinction does not expose the opaque representative to source code.
+Like runtime execution, a quotient keeps the operational representative picked
+at construction. Opaque materialization may emit that representative without
+canonicalizing, so equivalent quotients can emit different bytes.
+Representative-independent consumers—stable serialization, public ABI
+representation, canonical const-index identity, structural hashing/interning,
+and reproducible raw bytes—require a proved canonical form. This distinction
+never exposes the opaque representative to source code.
 
-Addressable immutable image storage is not implied by `const`; emitting an
-immutable `CLayout<T>` or `LayoutStorage` value as a named image symbol uses
-the separate Build-declared export contract under
+`const` implies no addressable image storage; exporting an immutable
+`CLayout<T>` or `LayoutStorage` value as a named image symbol uses the Build
+export contract under
 [foreign shared-library exports](../build/foreign_bindings.md#foreign-shared-library-exports).
-Likewise, there is no ambient mutable `static`.
-Long-lived entry state is [one explicitly borrowed, provisioned occurrence](../build/entry_roots.md#entry-shape-and-arrival-bridge),
+Omega has no ambient mutable `static`. Long-lived entry state is
+[one explicitly borrowed, provisioned occurrence](../build/entry_roots.md#entry-shape-and-arrival-bridge),
 not a globally nameable object.

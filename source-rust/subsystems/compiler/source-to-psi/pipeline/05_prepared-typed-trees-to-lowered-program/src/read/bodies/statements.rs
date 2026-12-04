@@ -273,7 +273,11 @@ impl Program<'_> {
                         .declared_binding_type_by_symbol(state, slots[slot].symbol);
                     let storage = match (declared, value_type) {
                         (_, ValueType::Scalar(scalar, qualification))
-                            if qualification.policy.is_none() =>
+                            if qualification.policy.is_none()
+                                && !matches!(
+                                    scalar,
+                                    semantic_vocabulary::ScalarType::Callable(_)
+                                ) =>
                         {
                             self.plain_scalar_storage(id, scalar)?
                         }
@@ -367,6 +371,31 @@ impl Program<'_> {
                         _ => false,
                     };
                     if !writable {
+                        // A view known to be shared is a verdict: its carrier
+                        // says so, or it is a shared formal or the working
+                        // binding of one, which shares the formal's symbol.
+                        let shared = match self.data_type(id, record)?.shape {
+                            ByteSequence(BorrowedView {
+                                access: Some(StructuralAccess::SharedBorrow),
+                            }) => true,
+                            ByteSequence(BorrowedView { access: None }) => matches!(
+                                base.kind,
+                                ExpressionKind::Slot(slot) if slots.iter().any(|formal| {
+                                    formal.symbol == slots[slot].symbol
+                                        && formal.borrowed
+                                            == Some(language_core::ReferenceAccess::Shared)
+                                })
+                            ),
+                            _ => false,
+                        };
+                        if shared {
+                            return Err(reference_access_violation(
+                                id,
+                                source,
+                                StructuralAccess::MutableBorrow,
+                                StructuralAccess::SharedBorrow,
+                            ));
+                        }
                         return Err(unserved("store through a byte view without mutable access"));
                     }
                     self.authorized(id, value_type, Access::Write)?;
@@ -1004,13 +1033,6 @@ impl Program<'_> {
                         block.statements.handles().skip(position),
                         machine_result,
                     )?;
-                    for arm in block.statements.handles().skip(position).take(taken) {
-                        self.completed_operators.record_transition(
-                            machine_symbol,
-                            arm,
-                            TransitionRead::GuardAndTarget,
-                        );
-                    }
                     completed = true;
                     position += taken.saturating_sub(1);
                     dispatch

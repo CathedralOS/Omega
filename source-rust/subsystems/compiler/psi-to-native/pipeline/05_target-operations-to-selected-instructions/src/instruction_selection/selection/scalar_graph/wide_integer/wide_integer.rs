@@ -157,7 +157,7 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
 
     pub(crate) fn take_provenance(&mut self) -> SelectedInstructionProvenance {
         let prov = self.provenance.clone();
-        self.provenance.work.clear();
+        self.provenance.clear_work();
         prov
     }
 
@@ -572,7 +572,7 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
         mut provenance: SelectedInstructionProvenance,
         next_scratch_tag: u32,
     ) -> Self {
-        provenance.work.clear();
+        provenance.clear_work();
         Self {
             builder,
             row,

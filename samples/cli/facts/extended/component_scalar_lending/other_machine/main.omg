@@ -13,7 +13,7 @@ machine operate(token: |producer|::Token) -> u64 reaches |producer|::Lending |pr
         true -> value.count,
         _ -> bad()
     }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 machine entry(token: |producer|::Token) -> u64 reaches |producer|::Lending |producer|::Reading |producer|::Observation suspends? crashes? Trap { suspends? operate(token) }
 machine main() reaches |producer|::Lending |producer|::Reading |producer|::Observation suspends? crashes? Trap {

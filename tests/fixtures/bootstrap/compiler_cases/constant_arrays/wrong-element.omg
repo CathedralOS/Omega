@@ -1,0 +1,2 @@
+const UNUSED: [u8; 2] = [7u8, 42u16];
+machine main() -> u8 { 42 }

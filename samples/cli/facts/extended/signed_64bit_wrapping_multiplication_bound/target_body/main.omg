@@ -60,7 +60,7 @@ ArmSatTarget satisfies SelectedSatTarget {
     }
 }
 
-machine probe() -> i64 {
+machine probe() -> i64 crashes? Trap {
     SelectedSatTarget::sat_target(15i64, 8i64)
 }
 

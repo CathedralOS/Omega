@@ -197,12 +197,17 @@ pub(crate) fn request(
     .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
     .with_source_span(span));
     }
-    let requirement = if matches!(
-        operation,
-        BuildOperation::ProviderReadiness
-            | BuildOperation::ServiceDescription
-            | BuildOperation::EnableUnsafe
-    ) {
+    // A Build that is not supplied the service's file names it as a Product
+    // declaration, resolved once the product's dependencies are admitted.
+    let deferred_service =
+        operation == BuildOperation::ServiceDescription && !operands[0].symbol.is_valid();
+    let requirement = if !deferred_service
+        && matches!(
+            operation,
+            BuildOperation::ProviderReadiness
+                | BuildOperation::ServiceDescription
+                | BuildOperation::EnableUnsafe
+        ) {
         let operand = lower_static_machine_argument(Some(source), typed, exposure, &operands[0])?;
         let reference = typed
             .static_operand_type_reference(&operand)
@@ -241,9 +246,11 @@ pub(crate) fn request(
                 .authored_declaration_selections()
                 .get(occurrence)
                 .ok_or_else(|| {
-                    Diagnostic::error("Build input retains an unknown authored selection")
-                        .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
-                        .with_source_span(span)
+                    Diagnostic::error(
+                        "internal compiler error: Build input references an unknown selection",
+                    )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
+                    .with_source_span(span)
                 })?;
             if selection.top_level_static_argument_position() != Some(position) {
                 return Err(Diagnostic::error(
@@ -275,7 +282,7 @@ pub(crate) fn request(
             && operand.path.iter().any(|name| name.is_source_backed())
         {
             return Err(Diagnostic::error(
-                "Build declaration input has no exact authored argument attachment",
+                "internal compiler error: Build declaration input is missing its argument binding",
             )
             .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
             .with_source_span(span));
@@ -307,17 +314,17 @@ pub(crate) fn request(
     let first = operand.path.first().expect("nonempty path checked").source_span();
     let last = operand.path.last().expect("nonempty path checked").source_span();
     if first.source_id != last.source_id || first.span.start >= last.span.end {
-        return Err(Diagnostic::error("Product operand has no single authored source coordinate")
+        return Err(Diagnostic::error("internal compiler error: Product operand has no single source location")
             .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
             .with_source_span(span));
     }
     let application = if nominal_application {
         let captured = crate::expressions::capture_product_operands::capture(
             source, typed, exposure, occurrences, operand,
-            u32::try_from(original_position).map_err(|_| {
+            crate::expressions::capture_product_operands::Operand::Designated(u32::try_from(original_position).map_err(|_| {
                 Diagnostic::error("Build static argument position exceeds u32")
                     .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
-            })?,
+            })?),
         )?;
         inputs.extend(captured.inputs);
         Some(std::sync::Arc::new(captured.graph))

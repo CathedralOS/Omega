@@ -267,12 +267,12 @@ fn instruction_size(
         SelectedFormMachineDisposition::RetainedV1 => {}
     }
     match &row.state {
-        SelectedFormEncodingState::Encoded => Ok(row.code.byte_count),
+        SelectedFormEncodingState::Encoded => Ok(u64::from(row.code.byte_count)),
         SelectedFormEncodingState::UnresolvedInternalMachineCall { .. } => {
             if !matches!(instruction.kind, EncodedLayoutOperation::Call { .. }) {
                 return unexpected(instruction.id);
             }
-            Ok(row.code.byte_count)
+            Ok(u64::from(row.code.byte_count))
         }
         SelectedFormEncodingState::UnresolvedNormalizedForeignCall { .. } => {
             if !matches!(
@@ -281,7 +281,7 @@ fn instruction_size(
             ) {
                 return unexpected(instruction.id);
             }
-            Ok(row.code.byte_count)
+            Ok(u64::from(row.code.byte_count))
         }
         SelectedFormEncodingState::UnresolvedImageAddress { .. } => {
             if !matches!(
@@ -290,7 +290,7 @@ fn instruction_size(
             ) {
                 return unexpected(instruction.id);
             }
-            Ok(row.code.byte_count)
+            Ok(u64::from(row.code.byte_count))
         }
         SelectedFormEncodingState::DeferredControl {
             reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,

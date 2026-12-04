@@ -2,6 +2,7 @@
 // This check makes Terminal exit agreement exercise all calculated values, even
 // though the supported CLI compares termination rather than captured stdout.
 use mechanics/model/model.omg;
+use {omega}/language/core/nat.omg;
 data Expected { values: [f64;81]; }
 public machine matches(actual: @|model|::Laminate,mode: u8) -> bool {
     let mutable computed: [f64;81];
@@ -121,14 +122,14 @@ public machine matches(actual: @|model|::Laminate,mode: u8) -> bool {
         transition { _ -> compare(computed,@expected.values,0) }
     }
     machine compare(computed: @[f64;81],expected: @[f64;81],index: u64) -> bool
-    requires index <= 80 {
+    requires index <= 80 terminates by index -> |nat|::Nat::IncreasingTo(80) {
         transition |model|::absolute(computed[index]-expected[index]) <= 0.00000001 {
             true -> advance(computed,expected,index),
             false -> invalid()
         }
     }
     machine advance(computed: @[f64;81],expected: @[f64;81],index: u64) -> bool
-    requires index <= 80 {
+    requires index <= 80 terminates by index -> |nat|::Nat::IncreasingTo(80) {
         let next: u64 = index+1;
         transition next <= 80 { true -> compare(computed,expected,next), false -> valid() }
     }

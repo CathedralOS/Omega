@@ -23,8 +23,8 @@ machine store(flag: bool) -> Outcome crashes? Trap {
     let mutable other: [i64; 6] = make_other();
     let mutable visits: u64 = 0;
     let selected: @mutable [i64] = match choose(@mutable visits, flag) {
-        true -> @mutable chosen,
-        false -> @mutable other
+        true -> @mutable chosen[..],
+        false -> @mutable other[..]
     };
     let last: u64 = selected.length - 1;
     selected[last] = 41;

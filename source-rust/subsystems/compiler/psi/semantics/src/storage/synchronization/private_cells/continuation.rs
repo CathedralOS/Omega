@@ -15,7 +15,6 @@ pub(super) fn unproved(
     boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
     computed: &super::computed::Invocations,
     summaries: &mut Summaries,
-    local_waits: bool,
     imported_obligations: bool,
     from_readiness: bool,
 ) -> Option<PrivateWaitFailure> {
@@ -33,8 +32,7 @@ pub(super) fn unproved(
         *start = first;
         let machine = module.machine(machine_id)?;
         let block = machine.block(&block_id)?;
-        if local_waits
-            && let Some((site, wait)) = summaries.leading_retry(module, machine)
+        if let Some((site, wait)) = summaries.leading_retry(module, machine)
             && block.operations.iter().skip(first).any(|op| op.id == *site)
             && (from_readiness || wait.can_block_without_inputs())
         {
@@ -50,7 +48,7 @@ pub(super) fn unproved(
             }
         };
         let mut visit = |id: MachineId, site| {
-            if local_waits && let Some(wait) = summaries.get(module, id, boundary) {
+            if let Some(wait) = summaries.get(module, id, boundary) {
                 return (from_readiness || wait.can_block_without_inputs()).then_some(
                     PrivateWaitFailure {
                         machine: machine_id,
@@ -98,6 +96,27 @@ pub(super) fn unproved(
             let Some(call) = op.declared_invocation() else {
                 continue;
             };
+            // Losing a caller's storage before a step also loses the proof that
+            // its worker can finish. A later prepared worker cannot supply it.
+            if let TargetMachineCallable::Boundary(id) = call.callee
+                && let Some(row) = module.boundary_machine(id)
+                && super::owned_steps::is_step(row)
+            {
+                use crate::calls::owned_activation::{preparation_for, step_shape};
+                let selected =
+                    preparation_for(module, row).and_then(|origin| step_shape(module, row, origin));
+                let Ok(step) = selected else {
+                    return Some(PrivateWaitFailure {
+                        machine: machine_id,
+                        operation: op.id,
+                        cause: ProgressFailure::UnprovedContinuation,
+                    });
+                };
+                if let Some(failure) = visit(step.selected.entry_machine, op.id) {
+                    return Some(failure);
+                }
+                continue;
+            }
             match SelectedCall::resolve(call.callee, boundary) {
                 Some(call) if call.owes_import_progress() => {
                     return Some(PrivateWaitFailure {

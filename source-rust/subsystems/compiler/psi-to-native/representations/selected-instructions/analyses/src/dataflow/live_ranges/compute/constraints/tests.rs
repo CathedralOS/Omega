@@ -47,13 +47,6 @@ fn block(
             position: LivenessPosition(position),
             instruction: SelectedInstructionId(instruction),
             operands,
-            virtual_uses: vec![],
-            virtual_defs: vec![],
-            unit_uses: vec![],
-            unit_defs: vec![],
-            unit_clobbers: vec![],
-            unit_live_in: vec![],
-            unit_live_out: vec![],
         }],
     }
 }

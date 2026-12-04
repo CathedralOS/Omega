@@ -71,12 +71,16 @@ impl Program<'_> {
             .symbols()
             .nodes()
             .is_valid(argument.symbol)
-            && matches!(
-                self.typed.symbols.get(argument.symbol).kind,
-                SymbolKind::Machine | SymbolKind::State
-            )
         {
-            self.static_argument_selection(id, argument)?;
+            match self.typed.symbols.get(argument.symbol).kind {
+                SymbolKind::Machine | SymbolKind::State => {
+                    self.static_argument_selection(id, argument)?;
+                }
+                SymbolKind::Conformance => {
+                    self.static_conformance_selection(id, argument, argument.symbol)?;
+                }
+                _ => {}
+            }
         }
         if let Some(application) = &argument.application {
             for argument in &application.arguments {
@@ -97,6 +101,80 @@ impl Program<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Verify a static conformance argument's authored selection and check that
+    /// the package that authored the selection can see `expected`.
+    pub(in crate::read) fn static_conformance_selection(
+        &self,
+        id: MachineId,
+        argument: &StaticMachineArgument,
+        expected: SymbolHandle,
+    ) -> Checked<AuthoredDeclarationSelectionOccurrenceId> {
+        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let conformance = self
+            .typed
+            .conformance_by_symbol(expected)
+            .ok_or_else(|| unserved("static conformance argument lost its declaration"))?;
+        let selection = argument
+            .authored_selection
+            .and_then(|occurrence| self.typed.authored_declaration_selections().get(occurrence))
+            .ok_or_else(|| unserved("static conformance argument lost its authored selection"))?;
+        use crate::declaration_selection::AuthoredDeclarationSelectionKind as Kind;
+        let changed = || unserved("static conformance argument changed its authored selection");
+        let selected = selection
+            .target()
+            .as_resolved()
+            .map(|resolved| resolved.selected_symbol())
+            .filter(|symbol| self.typed.symbols.symbols().nodes().is_valid(*symbol))
+            .ok_or_else(changed)?;
+        if !matches!(
+            selection.kind(),
+            Kind::Conformance | Kind::StaticArgument | Kind::InstalledStaticArgument
+        ) {
+            return Err(changed());
+        }
+        // Specialization closes the implementation's arguments, but the selection
+        // still names the declaration the caller used to construct it.
+        let is_public = if selected == expected {
+            conformance.is_public
+        } else if argument.symbol == expected
+            && self.typed.symbols.get(expected).generated_from == selected
+        {
+            self.typed
+                .conformance_by_symbol(selected)
+                .ok_or_else(changed)?
+                .is_public
+        } else if selected == argument.symbol
+            && self.typed.symbols.get(selected).kind == SymbolKind::Const
+        {
+            self.typed
+                .const_declarations()
+                .iter()
+                .find(|constant| constant.symbol == selected)
+                .ok_or_else(changed)?
+                .is_public
+        } else {
+            return Err(changed());
+        };
+        let selection_source = selection.source_span();
+        let file = self
+            .typed
+            .symbols
+            .source_file(selection_source)
+            .ok_or_else(|| unserved("static conformance selection has no source file"))?;
+        if selection_source.span.start >= selection_source.span.end
+            || file
+                .source
+                .get(selection_source.span.start..selection_source.span.end)
+                .is_none()
+        {
+            return Err(unserved(
+                "static conformance selection has no authored source coordinate",
+            ));
+        }
+        self.visible_declaration_from(id, selected, is_public, Some(*selection))?;
+        Ok(selection.occurrence_id())
     }
 
     fn static_argument_selection(

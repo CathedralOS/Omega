@@ -1,0 +1,13 @@
+cursor	exit	42
+scan	exit	42
+direct-read	exit	42
+inclusive-end	refuse	2
+wrong-descriptor	refuse	2
+changed-index	refuse	2
+disjunction	refuse	2
+copied-ceiling	exit	42
+wrong-addend	refuse	2
+changed-addend	refuse	2
+changed-ceiling	refuse	2
+wrapping-difference	refuse	2
+wider-ceiling	refuse	2

@@ -3,8 +3,9 @@
 // payloads resolved once a concrete frame layout is supplied.
 
 use crate::PhysicalOperandFootprint;
-use register_model::RegisterUnitId;
+use register_model::RegisterUnitList;
 use selected_instructions::{MachineAlternative, SelectedInstructionId};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MachineAlternativeChoiceRule {
@@ -14,20 +15,25 @@ pub enum MachineAlternativeChoiceRule {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostAllocationMachineInstruction {
     pub instruction: SelectedInstructionId,
-    pub alternative: MachineAlternative,
-    pub operands: Vec<PhysicalOperandFootprint>,
-    pub address: Option<PhysicalAddressOperation>,
-    pub implicit_unit_uses: Vec<RegisterUnitId>,
-    pub implicit_unit_defs: Vec<RegisterUnitId>,
-    pub implicit_unit_clobbers: Vec<RegisterUnitId>,
-    pub unit_uses: Vec<RegisterUnitId>,
-    pub unit_defs: Vec<RegisterUnitId>,
-    pub unit_clobbers: Vec<RegisterUnitId>,
+    pub alternative: Arc<MachineAlternative>,
+    pub operands: Box<[PhysicalOperandFootprint]>,
+    pub address: Option<Box<PhysicalAddressOperation>>,
+    pub implicit_unit_uses: RegisterUnitList,
+    pub implicit_unit_defs: RegisterUnitList,
+    pub implicit_unit_clobbers: RegisterUnitList,
+    pub unit_uses: RegisterUnitList,
+    pub unit_defs: RegisterUnitList,
+    pub unit_clobbers: RegisterUnitList,
 }
 
 impl PostAllocationMachineInstruction {
     pub fn operand_footprint(&self, operand: u16) -> Option<&PhysicalOperandFootprint> {
         self.operands.iter().find(|row| row.operand == operand)
+    }
+
+    #[inline]
+    pub fn address(&self) -> Option<PhysicalAddressOperation> {
+        self.address.as_deref().copied()
     }
 }
 

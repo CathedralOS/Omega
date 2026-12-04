@@ -1,9 +1,9 @@
 use {omega}/language/core/foundation.omg as proof;
 use nat.omg;
 
-// Absolute difference and order lemmas over core Nat. This is the metric
-// substrate used by Rat's denominator-scaled triangle proof: all order facts
-// retain Nat's settled monus spelling (`a <= b` iff `saturating_sub(a, b) == Zero`).
+// Absolute difference (`nat_gap`) and order lemmas on `Nat`, used by `Rat`'s
+// triangle-inequality proofs. Order facts use truncated subtraction:
+// `a <= b` is written `saturating_sub(a, b) == Zero`.
 
 machine nat_gap(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat {
     let forward: |nat|::Nat = |nat|::saturating_sub(a, b);
@@ -397,12 +397,9 @@ ensures
 {
 }
 
-// LEAST UPPER BOUND: `nat_max(a, b)` is the larger endpoint, spelled
-// `a + (b -∸ a)` so no case analysis is needed to define it. A single
-// transition keeps facts unfolding through it exactly as they do through
-// `nat_gap`. The Cauchy quotient's composed modulus is
-// `nat_max(M1(2e), M2(2e))`, where two convergence witnesses each cover half the
-// doubled precision.
+// Maximum of two naturals, defined as `a + saturating_sub(b, a)` in a single
+// transition so proofs unfold it without case splits. Used by Cauchy proofs
+// to combine two convergence moduli as `nat_max(M1(2e), M2(2e))`.
 machine nat_max(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat {
     let residual: |nat|::Nat = |nat|::saturating_sub(b, a);
     transition { _ -> (|nat|::add(a, residual)) }

@@ -1,0 +1,1 @@
+public boundary data Handle; machine main()->u8{let t:Handle;42}
