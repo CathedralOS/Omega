@@ -52,8 +52,13 @@ fn module_and_seals() -> (TerminalModule, EvidenceSeals) {
             ),
         ];
         let empty_applications = terminal_psi::ScalarApplications::default();
-        let goals =
-            MachineEvidenceGoals::new(&body, &[], &empty_applications, &std::sync::OnceLock::new());
+        let goals = MachineEvidenceGoals::new(
+            &body,
+            &[],
+            &[],
+            &empty_applications,
+            &std::sync::OnceLock::new(),
+        );
         let obligation = ObligationId::new(number).unwrap();
         let goal = goals
             .obligation(obligation)
@@ -290,7 +295,10 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
                 qualifications: Default::default(),
             }),
             OperationKind::ByteSequenceRead {
-                source: PlaceId::new(1).unwrap(),
+                source: terminal_psi::StructuralArgument::whole(
+                    PlaceId::new(1).unwrap(),
+                    terminal_psi::StructuralAccess::SharedBorrow,
+                ),
                 index: value(1),
                 length: value(3),
                 obligation: ObligationId::new(1).unwrap(),
@@ -324,8 +332,13 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
     // This API checks goal correspondence. Descriptor formation and
     // backing custody are the independent checker's separate obligations.
     let empty_applications = terminal_psi::ScalarApplications::default();
-    let goals =
-        MachineEvidenceGoals::new(&body, &[], &empty_applications, &std::sync::OnceLock::new());
+    let goals = MachineEvidenceGoals::new(
+        &body,
+        &[],
+        &[],
+        &empty_applications,
+        &std::sync::OnceLock::new(),
+    );
     let seals = (1..=2)
         .map(|raw| {
             let obligation = ObligationId::new(raw).unwrap();
@@ -784,4 +797,127 @@ fn receiving_a_seal_for_a_different_actual_operation_is_refused() {
         ),
         Err(EvidenceSealValidationError::SealMismatch { .. })
     ));
+}
+
+#[test]
+fn a_restricted_primitive_store_owns_its_receiving_range_seal() {
+    use semantic_vocabulary::{BoundedIntegerType, PlaceId, StructuralTypeId};
+    use terminal_psi::{
+        StructuralFieldType, StructuralMultiplicity, StructuralOperationResult,
+        StructuralTypeDeclaration, StructuralTypeShape,
+    };
+    let mut module = TerminalModule::for_entry(machine_id(1));
+    let mut body = crate::semantic_module::entry_tests::unit_machine(machine_id(1));
+    let integer = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let scalar = ScalarType::Integer(integer);
+    let bounded = StructuralTypeId::new(1).unwrap();
+    let bounds = BoundedIntegerType::new(
+        integer,
+        IntegerValue::Signed(-1_000_000),
+        IntegerValue::Signed(1_000_000),
+    )
+    .unwrap();
+    let structural_types = vec![StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: Some(StructuralFieldType::BoundedInteger(bounds)),
+        id: bounded,
+        identity: terminal_psi::TerminalIdentityIndex(1),
+        shape: StructuralTypeShape::PrimitiveScalar(scalar),
+    }];
+    let value = |raw| ValueId::new(raw).unwrap();
+    let operation = |raw| OperationId::new(raw).unwrap();
+    let place = PlaceId::new(1).unwrap();
+    let obligation = ObligationId::new(1).unwrap();
+    body.blocks[0].operations = vec![
+        Operation::unsuspended(
+            operation(1),
+            OperationResult::Scalar(ValueDeclaration {
+                id: value(1),
+                scalar_type: scalar,
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Signed(1),
+            },
+        ),
+        Operation::unsuspended(
+            operation(2),
+            OperationResult::Structural(StructuralOperationResult {
+                place,
+                structural_type: bounded,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+                qualification_establishments: vec![],
+                claims: vec![],
+            }),
+            OperationKind::EstablishPrimitiveLocal {
+                value: value(1),
+                range_obligation: None,
+            },
+        ),
+        Operation::unsuspended(
+            operation(3),
+            OperationResult::Unit,
+            OperationKind::WriteOnlyPrimitiveStore {
+                destination: place,
+                path: vec![],
+                value: value(1),
+                range_obligation: Some(obligation),
+            },
+        ),
+    ];
+    let empty_applications = terminal_psi::ScalarApplications::default();
+    let goals = MachineEvidenceGoals::new(
+        &body,
+        &structural_types,
+        &[],
+        &empty_applications,
+        &std::sync::OnceLock::new(),
+    );
+    // The checker states the same goal from the same declaration.
+    let expected = terminal_semantics::scalar_field_requirement(
+        &StructuralFieldType::BoundedInteger(bounds),
+        value(1),
+    )
+    .unwrap();
+    let goal = goals.obligation(obligation).unwrap();
+    assert_eq!(
+        goal.site,
+        ExecutionSite::Operation(operation(3)),
+        "the store owns its range obligation"
+    );
+    assert_eq!(goal.proposition.as_ref(), Some(&expected));
+    let seal = ObligationEvidenceSeal::seal(
+        machine_id(1),
+        obligation,
+        expected.clone(),
+        vec![expected.clone()],
+        vec![],
+        CertificateEnvelope {
+            identity: EvidenceIdentity::new(1).unwrap(),
+            proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
+            proof: ProofNode {
+                conclusion: expected,
+                rule: ProofRule::Assumption { index: 0 },
+            },
+        },
+    )
+    .unwrap();
+    module.types.structural_types = structural_types;
+    module.machines.push(body);
+    assert!(
+        EvidenceSealValidator::new(&module, std::slice::from_ref(&seal))
+            .validate_all()
+            .is_ok()
+    );
 }

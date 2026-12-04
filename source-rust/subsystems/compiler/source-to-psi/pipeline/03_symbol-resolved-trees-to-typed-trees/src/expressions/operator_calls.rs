@@ -257,6 +257,27 @@ fn selection_for_operands_in_scope(
             .with_source_span(span));
         }
     }
+    if candidates.is_empty() && !form.indexed {
+        let requirements = crate::source_state::operator::boundary_trait_operator_requirements(
+            program, spelling, operands, span,
+        );
+        return match requirements.as_slice() {
+            [] => Ok(None),
+            [requirement] => Ok(Some(SelectedOperator {
+                target: requirement.symbol,
+                result_type: Some(requirement.return_type),
+                label: requirement.name.clone(),
+                receiver: None,
+                arguments: Vec::new(),
+                collection_borrow: None,
+            })),
+            _ => Err(Diagnostic::error(
+                "operator matches several boundary-trait requirements; call one by name",
+            )
+            .with_refusal_kind(TypingRefusalKind::OperatorAmbiguous)
+            .with_source_span(span)),
+        };
+    }
     let selected = match candidates.as_slice() {
         [] => return Ok(None),
         [selected] => selected,
@@ -493,9 +514,7 @@ fn qualified_builtin_operand(
         .join(" ");
     Some(
         Diagnostic::error(format!(
-            "builtin operator `{operator}` takes unqualified operands only, but `{value}` has \
-             type `{carrier} in {}` and no operator `{operator}` is declared for it; remove the \
-             domain with a cast first, such as `({cast_operand} as {removal})`",
+            "builtin operator `{operator}` requires unqualified operands, but `{value}` has type `{carrier} in {}` with no declared `{operator}`; strip the domain first, e.g. `({cast_operand} as {removal})`",
             domains.join(" & "),
         ))
         .with_refusal_kind(TypingRefusalKind::OperatorQualifiedBuiltinOperand)
@@ -702,7 +721,7 @@ fn retain_intrinsic_application(
             .finalize_authored_intrinsic_selection(*occurrence, Late::CheckedOperator, intrinsic)
             .map_err(|error| {
                 Diagnostic::error(format!(
-                    "core operator selection cannot be retained: {error:?}"
+                    "internal compiler error: failed to record core operator selection: {error:?}"
                 ))
                 .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
                 .with_source_span(span)
@@ -823,18 +842,20 @@ pub(crate) fn prepare_site(
                     target,
                 )
                 .map_err(|error| {
-                    Diagnostic::error(format!("operator choice cannot be retained: {error:?}"))
-                        .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
-                        .with_source_span(span)
+                    Diagnostic::error(format!(
+                        "internal compiler error: failed to record operator selection: {error:?}"
+                    ))
+                    .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
+                    .with_source_span(span)
                 })?;
         }
         Target::Resolved(selected) if selected.selected_symbol() == target => {}
         _ => {
-            return Err(
-                Diagnostic::error("operator choice contradicts its authored selection")
-                    .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
-                    .with_source_span(span),
-            );
+            return Err(Diagnostic::error(
+                "internal compiler error: operator resolution contradicts its recorded selection",
+            )
+            .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
+            .with_source_span(span));
         }
     }
     let mut operands = form.operands;

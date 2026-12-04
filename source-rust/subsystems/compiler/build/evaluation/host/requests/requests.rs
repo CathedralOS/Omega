@@ -707,7 +707,9 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 byte_sequence_arguments.as_slice(),
                 result,
             ) else {
-                return Err(refuse("network send differs from its admitted signature"));
+                return Err(refuse(
+                    "internal compiler error: network send does not match its expected signature",
+                ));
             };
             if result.scalar_type != semantic_vocabulary::ScalarType::Boolean {
                 return Err(refuse("network send must return a boolean"));
@@ -716,7 +718,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 .host
                 .datagrams
                 .as_ref()
-                .ok_or_else(|| refuse("Build send has no admitted network peer"))?;
+                .ok_or_else(|| refuse("Build send has no allowed network peer"))?;
             return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Boolean(
                 peer.send(bytes)?,
             )));
@@ -728,12 +730,13 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 byte_sequence_arguments.as_slice(),
                 result,
             ) else {
-                return Err(refuse("sandbox output differs from its admitted signature"));
+                return Err(refuse(
+                    "internal compiler error: sandbox output does not match its expected signature",
+                ));
             };
-            let limit = self
-                .host
-                .diagnostic_output_bytes
-                .ok_or_else(|| refuse("Build has no admitted diagnostic sink"))?;
+            let limit = self.host.diagnostic_output_bytes.ok_or_else(|| {
+                refuse("internal compiler error: Build has no configured diagnostic sink")
+            })?;
             self.host
                 .output()
                 .map_err(TerminalEffectRejection::new)?
@@ -839,7 +842,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 Ok(())
             } else {
                 Err(refuse(
-                    "Build project name or alias is not a canonical identifier",
+                    "Build project name or alias is not a valid identifier",
                 ))
             }
         };

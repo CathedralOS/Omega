@@ -15,8 +15,8 @@ use optimization_core::OptimizationUnitIdentity;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterInstructionConstraint, RegisterUnitId};
 use selected_instructions::{
-    SelectedFunction, SelectedInstructionId, SelectedInstructionKind, SelectedInstructionPlan,
-    SelectedStructuralTransport, VirtualRegisterId,
+    FrameStorageSlotId, SelectedFunction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionPlan, SelectedStructuralTransport, VirtualRegisterId,
 };
 use semantic_vocabulary::{EdgeId, PlaceId, ValueId, WorkScheduleIdentity};
 
@@ -120,6 +120,28 @@ pub(crate) struct BitsConversion<'source> {
     pub from_bits: &'source RegisterInstructionConstraint,
     pub to_kind: SelectedInstructionKind,
     pub from_kind: SelectedInstructionKind,
+}
+
+/// Selection elides a descriptor transfer when the whole value is already
+/// installed in the destination slot. The binding still names its address.
+pub(crate) fn resident_whole_value(
+    definition: SelectedInstructionKind,
+    transport: SelectedStructuralTransport,
+) -> bool {
+    matches!(
+        (definition, transport),
+        (
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(source),
+                byte_offset: 0,
+            },
+            SelectedStructuralTransport::WholeValue {
+                source_byte_offset: 0,
+                destination,
+                ..
+            },
+        ) if source == destination
+    )
 }
 
 pub(crate) fn stored_transport_size(transport: SelectedStructuralTransport) -> Option<u32> {

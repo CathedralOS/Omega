@@ -55,7 +55,7 @@ ArmConsume satisfies SelectedConsume {
 }
 
 
-machine exercise() -> bool {
+machine exercise() -> bool crashes? Trap {
     let mutable original: Cell = Cell { value: 17 };
     let mutable incoming: Cell = Cell { value: 19 };
     let sibling: Cell = Cell { value: 7 };

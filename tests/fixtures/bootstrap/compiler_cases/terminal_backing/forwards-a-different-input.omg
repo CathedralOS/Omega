@@ -1,0 +1,9 @@
+machine run(buffer:@mutable [u8;2],round:u8)->u8 terminates? {
+        let mutable local:[u8;2]; local[0]=round;
+        transition {_->consume(@local,buffer,round)}
+        machine consume(held:@[u8;2],buffer:@mutable [u8;2],round:u8)->u8 terminates? {
+            buffer[0]=held[0];
+            transition round==7 {true->run(buffer,42),_->buffer[0]}
+        }
+    }
+    machine main()->u8 terminates? {let mutable buffer:[u8;2];run(@mutable buffer,7)}

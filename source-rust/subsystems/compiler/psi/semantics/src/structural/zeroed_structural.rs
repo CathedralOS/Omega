@@ -1,8 +1,6 @@
 use crate::descriptors::descriptor_lifetimes::locations::StructuralTypeIndex;
 use crate::exactly_one::exactly_one;
-use semantic_vocabulary::{
-    IntegerSign, IntegerType, ScalarType, StructuralCaseId, StructuralTypeId,
-};
+use semantic_vocabulary::{IntegerSign, ScalarType, StructuralCaseId, StructuralTypeId};
 use terminal_psi::{
     StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
     StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
@@ -51,7 +49,7 @@ pub enum ZeroedStructuralLeaf {
     },
 }
 
-/// Each element starts with the same zero fields and first declared case.
+/// Each element starts with the fields and case selected by zero storage.
 /// A write supplies the contents for that element independently of its neighbors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepeatedZeroedElement {
@@ -279,17 +277,20 @@ fn zeroed_declaration_graph<'types>(
             } => return false,
             StructuralTypeShape::Record { fields, .. } => (fields.as_slice(), None),
             StructuralTypeShape::Sum { cases } => (&[][..], Some(cases)),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), Some(cases)),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                (fields.as_slice(), Some(cases))
+            }
             _ => return false,
         };
         active[position] = true;
         pending.push((current, true));
         let case_fields = match cases {
-            Some(cases) => {
-                let Some(first) = cases.first() else {
+            Some(_) => {
+                let Some((selected, _)) = declaration.shape.zero_case() else {
                     return false;
                 };
-                first.fields.as_slice()
+                selected.fields.as_slice()
             }
             None => &[],
         };
@@ -498,7 +499,7 @@ fn zeroed_structural_leaves_impl<'types>(
     Some(leaves)
 }
 
-/// Walk the zero value of `root` once: each record field, the first case of
+/// Walk the zero value of `root` once: each record field, the case selected by zero storage of
 /// each sum, and each array element, bounded by `MAX_ZEROED_LEAVES`.
 fn walk_zeroed_leaves<'types>(
     declarations: impl ZeroedDeclarations<'types>,
@@ -529,7 +530,7 @@ fn walk_zeroed_leaves<'types>(
                 return None;
             }
         }
-        if let terminal_psi::record_or_mixed_shape_pattern!(fields) = &declaration.shape {
+        if let Some(fields) = declaration.shape.direct_fields() {
             for field in fields {
                 if let Some(carrier) = established_field_identity(field) {
                     let mut field_path = path
@@ -651,19 +652,20 @@ fn walk_zeroed_leaves<'types>(
                     pending.push((*element, element_path));
                 }
             }
-            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
-                let first = cases.first()?;
-                let tag_type = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).ok()?);
-                leaves.selection(&path, declaration.id, first.id, tag_type);
-                for field in &first.fields {
+            StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
+                let (selected, tag_type) = declaration.shape.zero_case()?;
+                leaves.selection(&path, declaration.id, selected.id, tag_type);
+                for field in &selected.fields {
                     if let Some(member) = field.field_type.as_structural() {
                         let mut member_path = path.clone();
-                        member_path.push(StructuralPathSegment::Case(first.id));
+                        member_path.push(StructuralPathSegment::Case(selected.id));
                         member_path.push(StructuralPathSegment::Field(field.identity));
                         pending.push((member, member_path));
                     } else if zeroed_byte_field(field) {
                         let mut carrier = path.clone();
-                        carrier.push(StructuralPathSegment::Case(first.id));
+                        carrier.push(StructuralPathSegment::Case(selected.id));
                         leaves.leaf(|| ZeroedStructuralLeaf::EmptyView {
                             path: carrier,
                             field: Some(field.id),
@@ -673,7 +675,7 @@ fn walk_zeroed_leaves<'types>(
                         let scalar_type = zeroed_field_scalar(field)?;
                         leaves.leaf(|| ZeroedStructuralLeaf::CaseField {
                             path: path.clone(),
-                            case: first.id,
+                            case: selected.id,
                             field: field.id,
                             scalar_type,
                         });
@@ -737,12 +739,7 @@ pub(crate) fn zeroed_byte_qualifications_hold<'a, 'path>(
                 else {
                     return false;
                 };
-                let cases = match &parent.shape {
-                    StructuralTypeShape::Sum { cases }
-                    | StructuralTypeShape::Mixed { cases, .. } => cases,
-                    _ => return false,
-                };
-                if cases.first().map(|case| case.id) != Some(*selected) {
+                if parent.shape.zero_case().map(|(case, _)| case.id) != Some(*selected) {
                     return false;
                 }
             }

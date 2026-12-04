@@ -1,0 +1,5 @@
+data Cell {n:u32;}
+        machine clear(c:@mutable Cell)->u32 {c.n=0;0}
+        machine run(c:@mutable Cell)->u32 {transition c.n>0 {true->take(clear(c),c.n-1),_->0}
+            machine take(a:u32,b:u32)->u32 {b}}
+        machine main()->u8 {42}

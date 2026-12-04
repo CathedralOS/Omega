@@ -37,7 +37,7 @@ pub(crate) fn lower_type_alias_definition(
             .and_then(|selection| selection.alias_body(alias.name.source_span()))
             .cloned()
             .ok_or_else(|| {
-                Diagnostic::error("missing authored type alias body")
+                Diagnostic::error("internal compiler error: type alias is missing its body")
                     .with_source_span(alias.name.source_span())
                     .with_refusal_kind(
                         diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,

@@ -1,320 +1,113 @@
 # Build configuration and target selection
 
-[Declarations](declarations.md) establish project identity and dependencies;
-[execution](execution.md) admits build work. This contract separates activation
-authority from durable selections and exact-target results.
+[Declarations](declarations.md) define project identity and dependencies, and [execution](execution.md) admits build work. This contract separates activation-scoped authority from durable build selections and per-target results.
 
 ## Activation filesystem scope
 
-Build receives one immutable source root for the exact package occurrence and
-one fresh writable staging root for the build occurrence. Sponsored operations
-use compiler-owned facets, not the runtime filesystem services. Roots, handles, and
-rooted paths expire with the activation and cannot enter runtime data or the
-durable build result.
+Each Build activation receives one immutable source root for its package occurrence and one fresh writable staging root for the build occurrence. Sponsored operations use compiler-owned facets rather than runtime filesystem services. Roots, handles, and rooted paths expire when the activation ends and cannot enter runtime data or the durable build result.
 
-[Snapshot and staging semantics](scoped_execution.md#snapshot-and-staging-protocol)
-require an explicit captured inventory, deterministic logical observations, and
-append-and-seal files. Extra captured inputs have separately scoped roots; no
-ambient consumer tree or live-host authority follows from a dependency. Existing
-live-filesystem modes must be explicitly admitted and identified as transitional,
-not represented as snapshot-isolated execution or silently cached as such.
+[Snapshot and staging semantics](scoped_execution.md#snapshot-and-staging-protocol) require an explicit captured inventory, deterministic logical observations, and append-and-seal files. Extra captured inputs get their own scoped roots; dependencies never inherit an ambient consumer tree or live-host authority. Any live-filesystem access must be explicitly admitted—never represented or cached as snapshot-isolated execution.
 
-A facet binds canonical relative bytes to an exact root occurrence. An erased
-qualification over bare bytes cannot replace that identity. Reject absolute
-input, traversal outside the root, ambiguous membership, and symlink escape
-before host access. Authorized path-returning operations, including
-canonicalization, preserve the same root or reject. `read_link` returns inert
-target bytes; following them requires new checked resolution. An outside link
-may be inspected but not traversed by the grant.
+A facet binds canonical relative path bytes to a specific root occurrence; an erased qualification over bare bytes cannot substitute for that binding. The build rejects absolute paths, parent traversal outside the root, ambiguous membership, and symlink escapes before touching the host. Path-returning operations, including canonicalization, keep the same root or reject. `read_link` returns inert target bytes that require fresh checked resolution before traversal; code may inspect an outside symlink target without traversing it.
 
-Staging a write does not include it in compilation. Explicit handoff follows
-successful evaluation and evidence custody; failure discards the staging
-occurrence. Evidence paths such as `/source/assets/font.bin` and `/output/font.bin`
-are serialization spellings, not prefixes that can mint authority. Identity
-retains root role/occurrence and relative bytes, never a host path or working
-directory.
+Writing a file in staging does not include it in compilation. Inclusion requires explicit handoff after successful evaluation and evidence custody; failure discards the staging root. Evidence paths like `/source/assets/font.bin` and `/output/font.bin` are serialization labels, not authority-granting prefixes. Identity records the root role, occurrence, and relative path bytes—never a host path or working directory.
 
 ## Durable result
 
-Normalized Build carries pipeline-consumed target, dependency, root, provider,
-test-group, behavior-exclusion, optimization, proof-work, and output selections.
-It does not serialize source/staging roots, handles, or admitted host-service authority. Image/application facts remain
-build-owned; signing-affecting versus publication-only metadata follows
-[application publication](macos_application.md).
+A normalized Build records target, dependency, root, provider, test-group, behavior-exclusion, optimization, proof-work, and output selections consumed by later stages. It never serializes source or staging roots, handles, or admitted host-service authority. Image and application facts stay build-owned; signing-affecting versus publication-only metadata follows [application publication](macos_application.md).
 
-Optimizations form an exact, empty-by-default set of individually named,
-semantics-preserving families. During the experimental phase only the root's
-authoritative `build.omg` enables them, not dependency metadata or embedding
-defaults. Selection is independent of target, debug data, diagnostics, assertions,
-and packaging. There are no debug/release or O1/O2/O3 optimization categories.
-[Optimization phases](optimizations.md#phase-and-product-boundaries)
-owns phase vocabulary, canonical selection, and fail-closed execution.
+Optimizations are an exact, empty-by-default set of individually named, semantics-preserving families. Only the root's authoritative `build.omg` may enable them—never dependency metadata or embedding defaults. Optimization selection is independent of target, debug data, diagnostics, assertions, and packaging; Omega has no debug/release or O1/O2/O3 levels. [Optimization phases](optimizations.md#phase-and-product-boundaries) defines phase names, canonical selection, and fail-closed execution.
 
-Hosted/freestanding environment, default providers, fault and resource supply
-belong to the selected target profile, independent of mutable Build flags.
-The compiler realizes the requirement's [calling convention](calling_plans.md#default-calling-convention)
-for that target. An unannotated requirement with no inherited policy uses
-Omega's convention. Project role, roots, dependencies, outputs, image intent,
-and provider selection remain build facts. Target-qualified bindings select facts;
-they do not redefine target policy. The compiler checks
-[hardware authority](permissions.md#where-the-operation-can-run) separately for
-each selected output. A firmware binding cannot grant machine ownership to a
-hosted output in the same build.
+The selected target profile determines hosted or freestanding environment, default providers, and fault and resource supply—independent of mutable Build flags. The compiler lowers each requirement's [calling convention](calling_plans.md#default-calling-convention) for that target, defaulting to Omega's convention when none is declared or inherited. Project role, roots, dependencies, outputs, image intent, and provider selections stay build facts; target-qualified bindings pick facts without redefining target policy. The compiler checks [hardware authority](permissions.md#where-the-operation-can-run) separately per selected output, so a firmware binding never grants machine ownership to a hosted output in the same build.
 
 ## Proof-work policy
 
-Ratified 2026-11-06 with
-[stable index identity and compatibility](../proofs/contracts.md#licensed-normalization).
+This policy governs automatic compatibility proofs under [stable index identity and compatibility](../proofs/contracts.md#licensed-normalization).
 
-The authoritative root `build.omg` may configure
-`builder.proof.index_expansion_terms`, a positive `u64` with default `64`.
-For example, an ordinary Build entry may contain:
+The root `build.omg` may set `builder.proof.index_expansion_terms` to a positive `u64` (default `64`):
 
 ```omega
 builder.proof.index_expansion_terms = 128;
 ```
 
-The [required automatic discharge](../proofs/contracts.md#required-automatic-discharge)
-is outside this policy: it has no allowance and cannot be configured smaller.
+The [required automatic discharge](../proofs/contracts.md#required-automatic-discharge) sits outside this budget—it has no configurable allowance and cannot be reduced.
 
-This is ordinary Build data, not a generic argument, source annotation, or
-language keyword. It limits resulting summands per attempted automatic
-compatibility-proof product expansion, not normalization steps, integer
-magnitude, or total proof cost. Other sponsor-controlled work/storage ceilings
-remain independent. Zero is rejected rather than treated as unlimited.
+This field is ordinary Build data, not a generic argument, source annotation, or keyword. It caps the resulting summands per attempted automatic compatibility-proof product expansion, not normalization steps, integer magnitude, or total proof cost; other sponsor work and storage limits stay separate. Zero rejects rather than meaning unlimited.
 
-Only the root may select or raise the effective allowance. Dependencies may
-publish expected discovery cost and mathematical claims, but cannot increase the
-root's grant. Normalize and retain the effective value even when defaulted.
-Product discovery uses the admitted policy; preflight or Build-stage checking
-uses its already granted policy, never a later setting to justify its own
-admission. Record the effective policy at each sponsored proof-discovery request
-under the [staged execution rules](execution.md#admission-before-execution).
+Only the root may set or raise the effective allowance. Dependencies can publish expected discovery costs and mathematical claims, but cannot increase the root's grant. Normalize and record the effective value even when defaulted. Product discovery uses the admitted policy, while preflight and Build-stage checking use their already granted policy and never rely on a later setting to admit themselves. Record the effective policy on each sponsored discovery request under [staged execution](execution.md#admission-before-execution).
 
-Policy provenance binds the root/scope, limit, search algorithm/accounting
-version, attempted measure, consumption and outcome. Retain the applicable
-usage receipt or certified resource bound under
-[proof-work accounting](../resources/logical_work.md#proof-discovery-and-evidence-checking).
-Host speed, scheduling and elapsed time cannot choose semantic outcomes.
-Exhaustion leaves an unproved obligation and a resource diagnostic; it grants
-no equality, inequality, implementation selection or runtime fallback.
+Policy provenance records the root/scope, limit, search algorithm and accounting version, attempted measure, consumption, and outcome. Keep the usage receipt or certified resource bound under [proof-work accounting](../resources/logical_work.md#proof-discovery-and-evidence-checking). Host speed, scheduling, and wall time never alter semantic outcomes. Running out of budget leaves an unproved obligation and emits a resource diagnostic—it never grants an equality, inequality, implementation selection, or runtime fallback.
 
-Increasing this allowance under the same source, operations, assumptions and
-otherwise sufficient resource policy must preserve smaller-allowance successes.
-Use an extensible search schedule or equivalent preservation of established
-derivations, not a budget-dependent strategy that abandons previously successful
-proofs. Larger discovery can establish more compatibility; it cannot rename
-types, merge declarations, alter canonical matching, or change specialization
-keys. The resulting proof record and artifact bytes need not be identical.
+Raising the allowance—with identical source, operations, assumptions, and sufficient other resources—must keep every smaller-allowance proof passing. Use an extensible search schedule (or equivalent preservation of prior derivations), not a budget-sensitive heuristic that drops earlier successes. More search can prove more compatibility, but never renames types, merges declarations, alters canonical matching, or changes specialization keys. Proof records and output bytes may still differ.
 
-Published compatibility judgments retain their exact subjects and dependencies.
-Under [Psi admission](../terminal-psi/product.md#publication-and-separate-consumption),
-a host-authorized consumer reuses judgments from the trusted producer's exact
-artifact without rediscovering them. A smaller discovery allowance cannot invalidate
-that reuse. Loading and preparation have separate resource limits; exhaustion
-there reports resource refusal rather than failed theorem discovery. Local cached
-search follows ordinary usage-receipt accounting.
+Published compatibility judgments keep their exact subjects and dependencies. Under [Psi admission](../terminal-psi/product.md#publication-and-separate-consumption), a host-authorized consumer reuses judgments from a trusted producer's exact artifact without rediscovering them, even under a smaller discovery allowance. Loading and preparation enforce their own resource caps and report resource refusal rather than failed theorem discovery. Local cached search uses ordinary usage-receipt accounting.
 
 ## ELF executable loader selection
 
-The `elf-interpreter-declaration-surface` decision uses ordinary build-owned
-output configuration, not new language syntax or a deployment framework.
-For a dynamically linked Linux ELF executable, `build.omg` may select the
-exact interpreter pathname per output and target. An explicit selection
-overrides a default declared by the selected target/toolchain environment.
-An architecture alone does not imply glibc, musl, or a loader pathname.
-The ordinary Build field is `builder.elf_interpreter.<target>`: one byte-string
-row per canonical ELF target name (`linux_arm64`, `linux_x86_64`), where an
-empty row keeps the declared default.
+Loader selection is ordinary build-owned output configuration rather than separate language syntax or a deployment framework. For a dynamically linked Linux ELF executable, `build.omg` can pick the exact interpreter path per output and target via `builder.elf_interpreter.<target>` (one byte-string row per canonical ELF target, `linux_arm64` or `linux_x86_64`, where empty keeps the declared default). An explicit path overrides the target or toolchain default; architecture alone never implies glibc, musl, or a specific loader path.
 
-Retain the effective path and target in normalized output configuration and
-the corresponding artifact/review inputs, including when a declared default
-supplies the path. The backend validates a nonempty absolute target pathname
-without embedded NUL bytes and emits it in `PT_INTERP`. Do not probe the build
-host, require that path to exist on the build host, or silently choose its
-loader during cross-compilation. If a dynamic executable requires an
-interpreter and neither an explicit selection nor a declared default supplies
-one, reject with a missing-output-configuration diagnostic.
+Retain the effective path and target in normalized output configuration and artifact/review inputs, including defaulted paths. The backend checks that the path is nonempty, absolute, and NUL-free, then writes it to `PT_INTERP`. Never probe the build host, require the path to exist on the build host, or silently copy the host's loader when cross-compiling. If a dynamic executable needs an interpreter and neither an explicit setting nor a declared default supplies one, reject with a missing-output-configuration diagnostic.
 
-A statically linked executable needs no interpreter pathname and emits no
-`PT_INTERP`; Linux output does not inherently require dynamic linking. A
-loader path alone neither requests dynamic linking nor makes foreign imports
-compatible. The selected runtime and imported libraries must still match the
-target deployment.
+Statically linked executables need no interpreter and emit no `PT_INTERP`; Linux targets do not inherently require dynamic linking. Setting a loader path neither requests dynamic linking nor guarantees foreign import compatibility—the chosen runtime and imported libraries must still match the target environment.
 
-This path describes what the executable asks its runtime environment to load.
-It does not authenticate the file installed at that path or grant installation
-or execution authority. Those remain subject to
-[receiver admission](permissions.md#artifact-production-versus-receiver-admission).
+The interpreter path states only what the executable asks the runtime environment to load. It never authenticates the file at that path or grants installation or execution authority, which remain governed by [receiver admission](permissions.md#artifact-production-versus-receiver-admission).
 
 ## ELF load segment alignment
 
-A Linux ELF executable must load on every page size its target's kernels may
-use, not only on the build host's. `linux_arm64` kernels run with 4 KiB,
-16 KiB or 64 KiB pages, and the x86-64 psABI allows pages up to 64 KiB. Every
-`PT_LOAD` segment of a static or dynamically linked executable therefore
-declares `p_align` equal to 64 KiB, starts at a file offset and virtual address
-that are both multiples of 64 KiB, and never shares a 64 KiB page with another
-load segment. A segment that shares a page with its neighbour makes the kernel
-refuse the mapping or replace the earlier one.
+A Linux ELF executable must load under every page size its target kernels support, not just the build host's page size. `linux_arm64` kernels use 4 KiB, 16 KiB, or 64 KiB pages, and the x86-64 psABI allows up to 64 KiB pages. Every `PT_LOAD` segment in a static or dynamic executable must therefore set `p_align` to 64 KiB, start at a file offset and virtual address that are multiples of 64 KiB, and never share a 64 KiB page with another load segment—otherwise the kernel rejects or overwrites the mapping.
 
 ## Test groups
 
-[Requirement-based tests](testing.md) register exact product machine requirements
-through `builder.tests.group::<Requirement>()`. Each enabled group collects its
-package-local concrete satisfiers for Psi execution before successful
-publication. Groups own provider configuration, not new authority. Root grants
-can only be attenuated; selecting a real provider cannot escape virtual backing.
-The group and global `disabled` fields default to false. No registered groups
-means no automatic tests, not an implicit core/system dependency or hidden group.
-Group selection belongs to evaluated build configuration; it does not change
-the target-independent dependency-request and final-join rules.
+[Requirement-based tests](testing.md) register product machine requirements via `builder.tests.group::<Requirement>()`. Each enabled group collects package-local concrete satisfiers and runs them on Psi before publication succeeds. Groups configure providers without adding authority: root grants can only narrow, and selecting a real provider cannot escape virtual backing. Both group and global `disabled` flags default to false. Registering no groups means running no automatic tests—never an implicit core/system dependency or hidden group. Group selection belongs to evaluated build configuration and never alters target-independent dependency requests or the final join.
 
 ## Behavior exclusions
 
-The root may require the selected product to exclude exact crash causes, abstract
-boundary services, or existing physical authority classes. These are additional
-admission requirements, empty by default, independent of provider permission and
-ordinary callable contracts. Repeated exclusions combine monotonically by union.
-They are evaluated product selections, not dependency requests.
+The root can require the selected product to exclude specific crash causes, abstract boundary services, or physical authority classes. Exclusions are empty by default, combine monotonically by union, and act as evaluated product-admission rules independent of provider permissions and callable contracts—not dependency requests.
 
-[Behavior exclusions](behavior_exclusions.md) defines the complete execution scope,
-evidence, failure outcomes, and installation obligations. A verified selected
-composition can satisfy a stronger exclusion than its broad public declarations
-promise without changing those declarations or making them satisfy narrower
-callable requirements. Source checking still enforces every ordinary contract.
-No debug/release mode, assertion primitive, or new crash cause is implied.
+[Behavior exclusions](behavior_exclusions.md) specifies the full execution scope, evidence, failures, and installation rules. A verified composition can satisfy a stricter exclusion than its public declarations promise without altering those declarations or letting them satisfy narrower requirements. Ordinary source checking still enforces every contract, and exclusions imply no debug/release mode, assertion primitive, or new crash cause.
 
 ## Exact target requests
 
-An absent selection realizes every deployable target profile the toolchain
-closure provides. An explicit selection accepts one exact profile or a
-caller-supplied nonempty set, normalized to canonical order with duplicates
-removed; it narrows realization, never checking. Reject `all`, `*`, empty
-explicit sets, and inference from source or dependencies. The catalog's
-abstract/local modes and inactive bindings cannot define deployment intent and
-realize only when selected explicitly.
-Authored target-policy/activation declarations are not admitted source syntax
-and do not define a support matrix.
+Omitting target selection realizes every deployable target profile in the toolchain closure. An explicit selection takes one profile or a nonempty set, deduplicated into canonical order; it narrows realization only, never checking. The compiler rejects `all`, `*`, empty explicit sets, and inference from source or dependencies. Abstract/local catalog modes and inactive bindings never imply deployment intent and realize only when explicitly requested. Authored target-policy or activation declarations are not valid source syntax and never define a support matrix.
 
-A CLI Host convenience selects the realization set before semantic
-evaluation; Host is not artifact identity. The Build does not observe a
-selected target: target-dependent selections are rows keyed by target, and
-dependency requests cannot branch on a target. Target schemas and
-observation vocabulary are closed and toolchain-owned; concrete profiles come
-from validated target packages in the selected toolchain closure, not authored
-reinterpretation or a forever-fixed compiler enum. Use exact canonical spellings,
-not extra aliases such as `windows_x64` for `windows_x86_64`.
+A CLI Host shorthand resolves to concrete targets before semantic evaluation; Host is not part of artifact identity. A Build never observes a single selected target: target-dependent settings live in target-keyed rows, and dependency requests cannot branch on target. Target schemas and observation vocabularies are closed and toolchain-owned; concrete profiles come from validated target packages in the toolchain closure rather than authored reinterpretation or a fixed compiler enum. Always use exact canonical spellings, not aliases like `windows_x64` for `windows_x86_64`.
 
-Admissibility depends on product role and output mode: an executable application
-needs its selected ProgramEntry; an explicitly artifact-only application requires
-completed artifacts and rejects executable root/provider selections. A component
-closes declared slots; a library or target-neutral artifact does not acquire a
-native entry merely to pass checking. Artifact-only mode still binds an explicit
-target and does not imply target-neutral identity. Target
-semantics, ABI/layout, resources, and reach must validate. This is mechanical
-closure, not a claim of human testing. Target assumptions must be checked facts.
+Admissibility follows product role and output mode: an executable application needs its selected ProgramEntry, whereas an artifact-only application needs completed artifacts and rejects executable root or provider selections. A component closes its declared slots, and a library or target-neutral artifact never acquires a native entry just to pass checking. Artifact-only mode still binds an explicit target rather than implying target-neutral identity. Target semantics, ABI/layout, resources, and reach must all validate—mechanical closure that does not claim human testing, with every target assumption checked as a fact.
 
 ### Target recognition and implementation availability
 
-Recognizing a profile and its slot identities does not require implementing its
-checking or artifact backend. An inactive binding to a recognized profile does
-not require that profile's backend; unknown profile names still reject rather
-than silently becoming inactive. Selected requests require the implementation
-of the requested operation. An unavailable operation reports a target/product
-not-implemented diagnostic, not successful checking or a fallback artifact.
+Recognizing a target profile and its slot identities does not require implementing its checking or backend. Inactive bindings to a recognized profile need no backend for that profile, though unknown profile names still reject rather than turning inactive. Selecting a profile requires an implementation of the requested operation; if unavailable, the compiler reports a target/product not-implemented diagnostic instead of succeeding or emitting a fallback artifact.
 
-This applies to `alpha_bootstrap`: the Rust reference compiler recognizes its
-inactive bindings when compiling the Omega-written compiler for a native target,
-but may report Alpha compilation as not implemented when selected. The bootstrap
-does not require a Rust Alpha backend. Profile and slot identity remain
-target-package facts; do not create a parallel bootstrap selection mechanism or
-infer support from the mere presence of those declarations.
+For example, a native compiler recognizes inactive `alpha_bootstrap` bindings when compiling the Omega-written compiler for a native target, yet may report Alpha compilation as not implemented when explicitly selected—bootstrapping needs no Alpha backend in the host compiler. Profile and slot identities remain target-package facts; never build a parallel bootstrap selector or infer backend support from the presence of inactive declarations.
 
 ## Multi-target compilation
 
-One compilation serves every provided target. Psi runs once: source loading,
-parsing, resolution, typing, checking, proof, and Terminal Psi production do
-not observe a selected target. Every supplied named implementation is resolved,
-typed, checked, and published under its ordinary declaration identity, including
-implementations not selected for realization. A Windows realization therefore
-does not hide a source error in a supplied macOS implementation. Target-prefixed
-machine declarations and implicit same-path target-body families are retired;
-targets are Build/toolchain data, not source declaration modifiers.
+One compilation serves all supplied targets. Psi runs once—source loading, parsing, resolution, typing, checking, proofs, and Terminal Psi emission never observe which target is being realized. The compiler resolves, types, checks, and publishes every supplied named implementation under its declaration identity, even when not selected for realization, so a Windows build never hides a source error in a macOS implementation. Targets are Build and toolchain data, not source modifiers.
 
-Universal source checking does not instantiate every unused target layout.
-[Demand-driven layout formation](../layouts/plans.md#layout-demand-and-validation)
-evaluates concrete geometry only for its actual consumers, entries and selected
-Build-row closures. A declared row for a target outside the realization set
-still demands its applicable layouts; a body reached by no row or entry does
-not acquire every supplied target merely because it was source-checked.
-Any later consumer must validate the exact application before use.
+Universal source checking does not force layout generation for unused targets. [Demand-driven layout formation](../layouts/plans.md#layout-demand-and-validation) computes concrete geometry only for actual consumers, entries, and selected Build-row closures. A row for a target outside the realization set still demands its applicable layouts, whereas a body reached by no row or entry does not materialize layouts for every target simply because it was source-checked. Later consumers must validate exact applications before use.
 
-Build evaluation runs once for the whole compilation. It does not observe a
-single selected target and cannot branch on one; target-dependent selections
-(provider plans, program entry, subsystem, application intent, opaque
-representation, grants, behavior exclusions) are rows keyed by target in the
-one evaluated Build. A row for a target outside the realization set is checked
-and retained, not realized.
+Build evaluation also runs once for the entire compilation and cannot branch on a single target. Target-dependent selections—provider plans, program entry, subsystem, application intent, opaque representations, grants, and behavior exclusions—live in target-keyed rows of that one Build. Rows for targets outside the realization set are checked and kept, not realized.
 
-A constant that folds through a provider (a const application of a boundary
-operator or requirement whose selected realization is a checked body) is part
-of the one checked program, so its value cannot vary by target. Every realized
-target's row must select the same provider for such an application; Psi folds
-it once through that provider. Rows that disagree reject the application and
-name the diverging targets. A compilation realizing one target, or a Build
-that selects one provider for all targets, satisfies the rule trivially.
+A constant that folds through a provider (a const application of a boundary operator or requirement backed by a checked body) belongs to the single checked program and cannot vary across targets. Every realized target's row must pick the same provider for that application so Psi folds it once; disagreeing rows reject the application and name the diverging targets. Realizing one target, or selecting one provider across all targets, satisfies this automatically.
 
-Realization is per target. The realization set defaults to every deployable
-target profile the toolchain closure provides; an explicit `--target` selection
-narrows realization only and never narrows checking. Omega selects each
-required provider from the exact Build row for the target it realizes. Its
-selected transitive closure must satisfy the requirement and the target's ABI,
-import, layout, and ISA constraints. A missing, ambiguous, or incompatible row
-rejects that realization; it does not invalidate the portable semantics or another target's
-realization. Return one outcome per realized target; one realization's failure
-cannot suppress another's. An aggregate exit code or human summary is
-orchestration, not support, audit, or completeness evidence.
+Realization runs per target, defaulting to every deployable target profile in the toolchain closure; `--target` narrows realization only and never checking. For each realized target, Omega resolves every required provider from that target's Build row and checks its transitive closure against the requirement and the target's ABI, import, layout, and ISA rules. A missing, ambiguous, or incompatible row fails only that target's realization—not portable semantics or other targets. The compiler reports one outcome per realized target without letting one failure hide another. Aggregate exit codes and human summaries are orchestration, not support, audit, or completeness evidence.
 
-A fat/universal artifact is a separate explicit envelope over independently
-committed realizations. CI may cross-compile several targets on one host or
-check without physical realization; neither activity creates a language
-support set.
+A fat or universal artifact is an explicit envelope wrapping independently committed realizations. Cross-compiling several targets in CI or checking without native emission never defines a language support matrix.
 
-Target-prefixed source declarations and their declaration-graph family metadata
-do not authorize executable body selection. Portable artifacts contain no
-executable family catalog or synthesized family head. Explicit requirements and
-named implementations use Build-owned selection. Callers must
-use the requirement's public contract, never a selected implementation's private
-guarantees or a synthesized intersection of alternate bodies.
+Build owns selection between explicit requirements and named implementations. Callers rely solely on the requirement's public contract—never a selected implementation's private guarantees or a synthesized intersection of alternate bodies.
 
 ## Directional wire compatibility
 
-The authoritative Build may request
-`Build::require_wire_compatibility::<Edge, Lineage, Local, Peer, ...>(builder);`.
-The explicit argument must borrow that activation's original Build. Requests
-are collected when executed, including through ordinary helper machines; an
-unexecuted call contributes no demand. The receiver-call spelling is retired.
-Only the directional facts named after the first four type arguments are required.
-Evaluate them against published schema, codec, unknown-member, canonicalization,
-and `FormatMigration` evidence; report every fact and reject unmet requests.
-This is channel/store deployment policy, not intrinsic version metadata on the
-two data types.
+The root Build may call `Build::require_wire_compatibility::<Edge, Lineage, Local, Peer, ...>(builder);`, borrowing that activation's original Build. Executed calls (including via helpers) register demands; unexecuted calls demand nothing. Only the directional facts listed after the first four type arguments are enforced. The compiler evaluates them against published schema, codec, unknown-member, canonicalization, and `FormatMigration` evidence, reporting every fact and rejecting any unmet demand. This expresses channel or store deployment policy rather than version metadata baked into the two data types.
 
-The first four arguments identify the edge, lineage, local schema, and peer
-schema. Remaining arguments come from the closed vocabulary:
+The first four arguments name the edge, lineage, local schema, and peer schema. The remaining arguments come from this closed set:
 
 | Fact | Demand |
 | --- | --- |
 | `Readable` | The local decoder accepts every peer value. |
 | `Writable` | The peer decoder accepts every local value. |
-| `PreserveUnknown` | Unknown information is preserved for relay. |
-| `Canonical` | The selected encoding produces canonical bytes. |
-| `CompleteMigration` | Selected `FormatMigration<Lineage, Old, New>` conformances provide the required peer-to-local migration route. |
+| `PreserveUnknown` | Unknown fields/members survive for relay. |
+| `Canonical` | The selected encoding emits canonical bytes. |
+| `CompleteMigration` | Selected `FormatMigration<Lineage, Old, New>` conformances provide the peer-to-local migration path. |
 
-Omitted facts remain reported but cannot reject the build. The wire report
-retains schema/codec identities, numbered and retired members, accepted
-historical shapes, migration routes, unknown-member behavior, canonicalization,
-and derived/admitted realization provenance. `04_wire_protocols.txt` reports
-every directional fact and its explanation before unmet requested facts reject.
-Strict decoding cannot satisfy preservation merely by validating known fields.
+Omitted facts still appear in the report but cannot fail the build. The wire report records schema and codec identities, numbered and retired members, accepted historical shapes, migration routes, unknown-member behavior, canonicalization, and derived/admitted realization provenance. `04_wire_protocols.txt` outputs every directional fact and explanation before unmet demands fail the build. Strict decoding never satisfies `PreserveUnknown` simply by validating known fields.

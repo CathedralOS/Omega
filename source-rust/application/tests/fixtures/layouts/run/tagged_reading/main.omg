@@ -1,0 +1,65 @@
+use {omega}/language/core/layout.omg;
+
+public data Reading [copy] {
+    // The policy enumerates by number; semantic matching follows declaration order.
+    #9 case DeviceError(#1 code: u8);
+    #3 case Temperature(#1 degrees: i8);
+}
+
+public ReadingLayout satisfies |layout|::FixedLayout<Reading> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.cases[0].key, representation: |layout|::FieldPlan::CaseTag { offset: 0, width: 8, value: 7 } };
+        entries[1] = |layout|::FieldEntry { key: schema.cases[1].key, representation: |layout|::FieldPlan::CaseTag { offset: 0, width: 8, value: 42 } };
+        entries[2] = |layout|::FieldEntry { key: schema.cases[0].payload_fields[0].key, representation: |layout|::FieldPlan::At { offset: 1 } };
+        entries[3] = |layout|::FieldEntry { key: schema.cases[1].payload_fields[0].key, representation: |layout|::FieldPlan::At { offset: 1 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 4, size_fixed: 2, size_is_dynamic: false, align: 1 }
+    }
+}
+
+machine observed_degrees(value: @i8) -> i8 { $value }
+
+public machine returned_error() -> |layout|::LayoutStorage<Reading, ReadingLayout> {
+    let value: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::DeviceError { code: 255u8 };
+    value
+}
+
+machine temperature_matches(reading: @|layout|::LayoutStorage<Reading, ReadingLayout>) -> bool {
+    match $reading {
+        Reading::Temperature { degrees } -> degrees == -1i8 && observed_degrees(@reading.degrees) == -1i8,
+        Reading::DeviceError { code as _ } -> false,
+    }
+}
+
+machine error_matches(reading: @|layout|::LayoutStorage<Reading, ReadingLayout>) -> bool {
+    match $reading {
+        Reading::Temperature { degrees as _ } -> false,
+        Reading::DeviceError { code } -> code == 255u8,
+    }
+}
+
+machine hold<'backing, Item>(value: @'backing Item) -> @'backing Item { value }
+
+public machine main() crashes? Trap {
+    let temperature: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature { degrees: -1i8 };
+    let mutable error: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature { degrees: -1i8 };
+    let was_temperature: bool = temperature_matches(@error);
+    error = returned_error();
+    let temperature_bytes: @[u8; 2] = @temperature as @[u8; 2];
+    let error_bytes: @[u8; 2] = @error as @[u8; 2];
+    let temperature_tag: @u8 = hold::<u8>(@temperature_bytes[0]);
+    let error_tag: @u8 = hold::<u8>(@error_bytes[0]);
+    transition size_of::<|layout|::LayoutStorage<Reading, ReadingLayout>>() == 2u64
+        && align_of::<|layout|::LayoutStorage<Reading, ReadingLayout>>() == 1u64
+        && was_temperature && temperature_matches(@temperature) && error_matches(@error)
+        && $temperature_tag == 7u8 && temperature_bytes[1] == 255u8
+        && $error_tag == 42u8 && error_bytes[1] == 255u8
+        && address_of(temperature_tag) == address_of(@temperature_bytes[0])
+        && address_of(error_tag) == address_of(@error_bytes[0])
+        && address_of(temperature_tag) != address_of(error_tag) {
+        true -> done(),
+        false -> bad(),
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

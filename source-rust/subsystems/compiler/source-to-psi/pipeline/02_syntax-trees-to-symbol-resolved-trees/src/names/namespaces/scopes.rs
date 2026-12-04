@@ -79,7 +79,9 @@ pub(crate) fn owned_conformance_realization(
     }
     .ok_or("owned conformance realization lost its exact enclosing capture scope")?;
     if program.machines.unique_by_symbol(selected).is_none() {
-        return Err("owned conformance realization has no unique retained machine declaration");
+        return Err(
+            "internal compiler error: conformance implementation does not map to a unique machine declaration",
+        );
     }
     Ok(selected)
 }

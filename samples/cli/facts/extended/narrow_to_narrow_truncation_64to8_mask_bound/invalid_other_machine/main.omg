@@ -8,7 +8,9 @@ ensures result <= 32u64
     (x & 32u64) as u8 as u64
 }
 
-machine exercise(x: u64) -> u64 {
+machine exercise(x: u64) -> u64
+requires true
+{
     let truncated: u64 = forward(x);
     let diff: u64 = 31u64 - truncated;
     diff

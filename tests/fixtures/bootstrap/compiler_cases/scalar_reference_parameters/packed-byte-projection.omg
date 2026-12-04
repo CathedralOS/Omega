@@ -1,0 +1,5 @@
+machine read(value: @u8) -> u8 { $value }
+machine main() -> u8 {
+    let bytes: [u8; 2] = [42, 1];
+    read(@bytes[0])
+}

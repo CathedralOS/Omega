@@ -3,8 +3,9 @@
 Compile-scope probe. No standard-library dependency.
 
 - quotient_data_decl: `data Q = Rep % equiv requires equiv satisfies
-  Equivalence<Rep,equiv> as Impl` — quotient data in user code,
-  `Trait::member = machine` impl roster, `as Q` cast.
+  MereEquivalence<Rep,equiv> as Impl` declares quotient data in user
+  code. The relation is an `Identity`, the named implementation proves
+  its four laws, and `as Q` forms a class.
 - discreteness_calls: `x <= 7` recovers `x < 8` — kernel
   discreteness discharges a strict-order callee requires.
 - [layout_access_plan](../layout_access_plan/) checks a field policy and the byte offsets selected by a separate fixed layout.

@@ -1,0 +1,8 @@
+
+machine choose(outer: bool, inner: bool) -> u8 ensures result <= 42 {
+    match outer {
+        true -> { let answer: u8 = 7; answer },
+        _ -> match inner { true -> { let base: u8 = 42; base }, _ -> match outer { true -> { 2 }, _ -> 9 } }
+    }
+}
+machine main() -> u8 { choose(false, false) }

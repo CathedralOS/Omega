@@ -338,8 +338,11 @@ impl SymbolTable {
                 let same_operator_family = selected.is_some_and(|previous| {
                     ((self.get(previous).kind == SymbolKind::Operator
                         && self.get(symbol).kind == SymbolKind::Operator)
-                        || (self.get(previous).kind == SymbolKind::Machine
-                            && self.get(symbol).kind == SymbolKind::Machine
+                        || (self.get(previous).kind == self.get(symbol).kind
+                            && matches!(
+                                self.get(symbol).kind,
+                                SymbolKind::Machine | SymbolKind::State
+                            )
                             && token_bound_machines.contains(&previous)
                             && token_bound_machines.contains(&symbol)))
                         && self.display_path(previous, "::") == self.display_path(symbol, "::")

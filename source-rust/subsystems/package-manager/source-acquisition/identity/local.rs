@@ -13,7 +13,6 @@ validating the lexical invariant without re-consulting the live filesystem.
 
 use super::{IdentityError, SourceLineage, decode_hex, encode_hex, hash_field};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
-use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -181,10 +180,10 @@ impl WorkspaceLineageIdentity {
         if matches!(root_source, SourceLineage::Workspace(_)) {
             return Err(IdentityError::RecursiveWorkspaceLineage);
         }
-        let mut canonical = Sha256::new();
+        let mut canonical = blake3::Hasher::new();
         hash_field(&mut canonical, b"omega-source-lineage-canonical-v1");
         root_source.hash_canonical(&mut canonical);
-        Ok(Self::derive(&canonical.finalize()))
+        Ok(Self::derive(canonical.finalize().as_bytes()))
     }
 }
 

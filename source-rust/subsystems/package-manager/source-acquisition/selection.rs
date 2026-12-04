@@ -65,13 +65,11 @@ impl SourceCaptureRequest {
         for (relative_path, obligation) in entries {
             if !source_snapshot_path_is_canonical(&relative_path, false) {
                 return Err(format!(
-                    "source capture entry is not a canonical relative path: {relative_path:?}"
+                    "source capture entry must be a normalized relative path: {relative_path:?}"
                 ));
             }
             if request.insert(relative_path.clone(), obligation).is_some() {
-                return Err(format!(
-                    "source capture entry is declared twice: {relative_path:?}"
-                ));
+                return Err(format!("duplicate source entry: {relative_path:?}"));
             }
         }
         for relative_path in request.keys() {
@@ -82,7 +80,7 @@ impl SourceCaptureRequest {
             {
                 if request.contains_key(&relative_path[..end]) {
                     return Err(format!(
-                        "source capture entry {relative_path:?} nests inside declared entry {:?}",
+                        "source entry {relative_path:?} is nested inside declared entry {:?}",
                         &relative_path[..end]
                     ));
                 }
@@ -468,20 +466,20 @@ mod tests {
             let error =
                 SourceCaptureRequest::new([(path.to_vec(), SourceCaptureObligation::Required)])
                     .unwrap_err();
-            assert!(error.starts_with("source capture entry is not a canonical relative path:"));
+            assert!(error.starts_with("source capture entry must be a normalized relative path:"));
         }
         let duplicate = SourceCaptureRequest::new([
             (b"main.omg".to_vec(), SourceCaptureObligation::Required),
             (b"main.omg".to_vec(), SourceCaptureObligation::Optional),
         ])
         .unwrap_err();
-        assert!(duplicate.starts_with("source capture entry is declared twice:"));
+        assert!(duplicate.starts_with("duplicate source entry:"));
         let nested = SourceCaptureRequest::new([
             (b"src".to_vec(), SourceCaptureObligation::Optional),
             (b"src/main.omg".to_vec(), SourceCaptureObligation::Required),
         ])
         .unwrap_err();
-        assert!(nested.contains("nests inside declared entry"));
+        assert!(nested.contains("is nested inside declared entry"));
     }
 
     #[test]

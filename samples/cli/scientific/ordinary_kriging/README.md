@@ -62,7 +62,7 @@ an optimized producer, and retain its Cargo JSON artifacts:
 mbx build --release -p omega --message-format=json > build/w2-24/cargo.json
 omega packages update --project samples/cli/scientific/ordinary_kriging --target linux_x86_64
 # Resolve the exact generated package-policy choices before execution.
-omega run samples/cli/scientific/ordinary_kriging/main.omg < samples/cli/scientific/ordinary_kriging/data/planar.stdin
+omega run samples/cli/scientific/ordinary_kriging/build.omg < samples/cli/scientific/ordinary_kriging/data/planar.stdin
 ```
 
 Exit agreement alone cannot pass. Before execution, the sponsor records the retained host
@@ -82,3 +82,28 @@ queries, EOF/whitespace variants, singular duplicates, and malformed input.
 `controls/covariance_index` is a source-invalid fixed covariance index (64 for an
 array of extent 64). It must reject for its bounds obligation, never for package
 policy or custody.
+
+### Check the two-point example
+
+From the repository root, build the Omega transcript verifier and the sample.
+Capture both cases with Psi, then pass the published native executable and
+the new Psi output directory to the validation driver. On Linux x86-64:
+
+```sh
+omega build tests/support/kriging_two_point/build.omg
+omega build --build-dir build/kriging-native samples/cli/scientific/ordinary_kriging/build.omg
+omega run --input samples/cli/scientific/ordinary_kriging/data/empty.stdin --input samples/cli/scientific/ordinary_kriging/data/two_point.stdin --outputs build/kriging-psi samples/cli/scientific/ordinary_kriging/build.omg
+python3 samples/cli/scientific/ordinary_kriging/validation/check_two_point.py build/kriging-native/omega-program build/kriging-psi
+```
+
+The driver compares the raw native and Psi stdout bytes and checks each exit
+and stderr. It feeds the shared stdout for each case to the Omega verifier,
+which checks the status line, query and weight rows, and the inclusive bound
+of 1e-9 on each reported residual. Residuals accept signed decimal notation
+with an optional decimal point and `e` or `E` exponent. Numeric rows accept
+spaces or tabs between fields and LF or CRLF between rows. The verifier forwards the original prediction, variance and weight
+tokens for the driver's 80-digit Decimal comparisons. Pass
+`--checker <executable>` if the verifier was published elsewhere.
+
+`python3 samples/cli/scientific/ordinary_kriging/validation/check_two_point.py --check-oracle`
+cross-checks the analytic solution against the frozen values independently.

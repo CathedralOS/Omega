@@ -8,9 +8,9 @@ use semantic_vocabulary::{BlockId, InvocationSite, ObligationId, ValueId};
 
 use crate::ExactPlaceId;
 
-/// One edge of the lowered graph, indexed by the lowered form's `EdgeId`.
+/// One edge of the lowered CFG, indexed by `EdgeId`.
 ///
-/// `wiki/spec/terminal-psi/control_flow.md`: "An edge performs only its
+/// Per `wiki/spec/terminal-psi/control_flow.md`: "An edge performs only its
 /// authored transfers and discards. Closing a cycle does not itself dispose
 /// anything."
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,26 +22,20 @@ pub struct EdgeRow {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Destination {
-    /// A successor block: jump, conditional or case arm.
+    /// Successor block (jump, conditional, or case arm).
     Block(BlockId),
-    /// A normal return of the machine.
+    /// Normal machine return.
     Return,
-    /// A terminal transfer with no normal successor: process exit or a
-    /// no-normal invocation. calls_and_outcomes.md: "Its invocation is a
-    /// terminal transfer retaining the exact requirement and ordered
-    /// arguments, with no normal successor, return postconditions, or
-    /// implicit cleanup."
+    /// Terminal transfer with no normal return (process exit or no-normal call;
+    /// calls_and_outcomes.md: no normal successor, return postconditions, or
+    /// implicit cleanup).
     NoNormal,
 }
 
-/// The fate of one conserved obligation on one edge.
+/// Fate of one conserved resource or check crossing an edge.
 ///
-/// Invariant (checked by the checker, stated here): every conserved
-/// obligation live on the edge's source appears in exactly one disposition.
-/// `wiki/spec/terminal-psi/ownership.md`: "every incoming owned obligation
-/// occurs exactly once in the edge's transfer map, explicit terminal
-/// consumption, eligible automatic cleanup, or validated no-code affine
-/// discard."
+/// Invariant (enforced by the checker): every live resource on `source` appears
+/// exactly once (`wiki/spec/terminal-psi/ownership.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Disposition {
     pub obligation: ObligationId,
@@ -50,52 +44,44 @@ pub struct Disposition {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fate {
-    /// The same identity continues beneath a destination place.
-    /// ownership.md: "A binding continues the obligation that arrived; it is
-    /// not a claim establishment."
+    /// Same resource continues under a destination place (ownership.md:
+    /// binding continues an arriving resource rather than creating a new claim).
     Continues { home: ExactPlaceId },
-    /// Explicit terminal consumption by the edge's terminal transfer.
+    /// Explicitly consumed by the edge's terminal transfer.
     Consumed,
-    /// Eligible automatic cleanup in the edge's ordered cleanup stream.
+    /// Disposed by automatic cleanup on this edge.
     CleanedUp,
     /// Validated no-code affine discard.
     Discarded,
-    /// Abandoned by process exit. calls_and_outcomes.md: "Exit abandons the
-    /// bound domain, including outstanding linear obligations, without
-    /// successful-disposition receipts."
+    /// Abandoned by process exit (calls_and_outcomes.md: abandons outstanding
+    /// linear resources without disposal receipts).
     Abandoned,
 }
 
-/// One invocation entry. `wiki/spec/language/state_contracts.md`: "Both
-/// ordinary and terminal calls invoke the selected machine with ordinary
-/// explicit parameters."
+/// One call entry (`wiki/spec/language/state_contracts.md`: ordinary and
+/// terminal calls invoke the selected machine with explicit parameters).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvocationRow {
-    /// Where the lowered form performs it.
+    /// Where the lowered form performs the call.
     pub site: InvocationSite,
     pub callee: Callee,
-    /// The public declaration through which this exact call executes. A
-    /// physical body can serve several contracts; the call keeps its own.
+    /// Public contract this call uses (one body can implement several contracts).
     pub required_contract: Option<semantic_vocabulary::ContractId>,
-    /// Actuals in authored formal-position order. calls_and_outcomes.md:
-    /// "Mixed scalar and structural operands share that order; they do not
-    /// form two separately evaluated lists."
+    /// Arguments in parameter order (calls_and_outcomes.md: scalar and
+    /// structural arguments share one ordered list).
     pub actuals: Vec<Actual>,
-    /// One `CallRequirement` obligation per callee `requires` clause, in
-    /// clause order. calls_and_outcomes.md: "Each published callee `requires`
-    /// clause has one distinct caller obligation at the same position."
+    /// One `CallRequirement` check per callee `requires` clause in clause order
+    /// (calls_and_outcomes.md).
     pub requirements: Vec<ObligationId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Callee {
-    /// A direct call names the exact machine or boundary declaration.
-    /// Contract lookup follows this identity; a boundary never acquires a
-    /// machine body merely because the invocation has been recorded.
+    /// Direct call to a machine or boundary declaration (a boundary call never
+    /// resolves to a machine body here).
     Declared(semantic_vocabulary::TargetMachineCallable),
-    /// A call through a callable selector value. calls_and_outcomes.md:
-    /// "Indirect calls through machine values retain these same argument,
-    /// result, proof and custody rules."
+    /// Indirect call through a callable value (calls_and_outcomes.md: keeps the
+    /// same argument, result, proof, and ownership rules).
     Selected { callable: ValueId },
 }
 

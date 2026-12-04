@@ -132,6 +132,42 @@ impl Lowering<'_> {
             }
         }
 
+        // A machine that promises termination owes a rank on every loop.
+        // assembly.md, "Contracts and clobbers": each cyclic `asm machine`
+        // block carries its own `terminates by`, where its registers are in
+        // scope. Name the block that lacks one rather than the whole cycle.
+        if self.signature.termination == crate::Termination::Promised {
+            for (index, block) in blocks.iter().enumerate() {
+                if !reachable[index] || block.ranking.is_some() {
+                    continue;
+                }
+                let mut seen = vec![false; count];
+                let mut pending = predecessors[index].clone();
+                let mut cyclic = false;
+                while let Some(next) = pending.pop() {
+                    if next == index {
+                        cyclic = true;
+                        break;
+                    }
+                    if !std::mem::replace(&mut seen[next], true) {
+                        pending.extend(predecessors[next].iter().copied());
+                    }
+                }
+                if cyclic {
+                    return Err(crate::reject(
+                        self.id,
+                        block.source,
+                        format!(
+                            "assembly block `{}` is on a loop in a machine that promises termination: \
+                             give `asm machine {}` a `terminates by <register> -> |nat|::Nat::Descending` clause, \
+                             or write `terminates?` on the machine",
+                            block.label, block.label
+                        ),
+                    ));
+                }
+            }
+        }
+
         // 2. Must-initialization dataflow for scratch slots across reachable blocks.
         let scratch_set: BTreeSet<usize> = scratch_slots.iter().copied().collect();
         let mut block_gen = vec![BTreeSet::<usize>::new(); count];
@@ -271,10 +307,28 @@ impl Lowering<'_> {
                     }
                 }
             }
+            // A ranked block observes its rank register on entry, so every
+            // incoming edge passes that register's current value.
+            if let Some(slot) = block.ranking
+                && !param_slots.contains(&slot)
+            {
+                if scratch_set.contains(&slot) && !in_init[index].contains(&slot) {
+                    return Err(crate::reject(
+                        self.id,
+                        block.source,
+                        "an assembly loop rank register must be initialized on every edge into its block",
+                    ));
+                }
+                param_slots.push(slot);
+            }
             let mut params = Vec::with_capacity(param_slots.len());
             for &slot in &param_slots {
                 let value = self.allocate_assembly_block_parameter(block_id, slot, params.len())?;
                 params.push((slot, value));
+            }
+            if let Some(slot) = block.ranking {
+                let rank = self.assembly_rank_value(slot, &params)?;
+                self.rank_assembly_block(block_id, rank)?;
             }
             let mut field_params = Vec::with_capacity(field_specs.len());
             for spec in &field_specs {
@@ -457,10 +511,19 @@ impl Lowering<'_> {
                 }
             };
 
+            let rank_of = |target: usize| {
+                blocks
+                    .get(target)
+                    .and_then(|target_block| target_block.ranking)
+                    .map(|slot| (slot, &block_param_slots[target]))
+            };
             match block.exit {
                 AssemblyGraphExit::Fallthrough => {
                     let (dest, params, fields) = fallthrough_dest(index);
                     let args = self.assembly_edge_arguments(params, fields, block.source)?;
+                    if let Some((slot, slots)) = rank_of(index + 1) {
+                        self.assembly_rank_edge(dest, slot, slots, &args)?;
+                    }
                     self.jump(dest, args, block.source)?;
                 }
                 AssemblyGraphExit::Jump(target) => {
@@ -470,6 +533,9 @@ impl Lowering<'_> {
                         &block_field_param_specs[target],
                         block.source,
                     )?;
+                    if let Some((slot, slots)) = rank_of(target) {
+                        self.assembly_rank_edge(dest, slot, slots, &args)?;
+                    }
                     self.jump(dest, args, block.source)?;
                 }
                 AssemblyGraphExit::ZeroFlag {
@@ -493,6 +559,12 @@ impl Lowering<'_> {
                     let (fall_dest, fall_params, fall_fields) = fallthrough_dest(index);
                     let fall_args =
                         self.assembly_edge_arguments(fall_params, fall_fields, block.source)?;
+                    if let Some((slot, slots)) = rank_of(target) {
+                        self.assembly_rank_edge(taken_dest, slot, slots, &taken_args)?;
+                    }
+                    if let Some((slot, slots)) = rank_of(index + 1) {
+                        self.assembly_rank_edge(fall_dest, slot, slots, &fall_args)?;
+                    }
                     if when_set {
                         self.branch(
                             cond,
@@ -566,6 +638,45 @@ impl Lowering<'_> {
         } else {
             Ok(Reached::Ended(source))
         }
+    }
+
+    fn assembly_rank_value(
+        &self,
+        slot: usize,
+        params: &[(usize, ValueId)],
+    ) -> Checked<terminal_psi::TerminalIntegerRankValue> {
+        let Some(ScalarType::Integer(integer_type)) = self.slot_type(slot)?.scalar() else {
+            return Err(self.internal("assembly rank register is not an integer"));
+        };
+        let value = params
+            .iter()
+            .find(|(param, _)| *param == slot)
+            .map(|(_, value)| *value)
+            .ok_or_else(|| self.internal("assembly rank register is not a block parameter"))?;
+        Ok(terminal_psi::TerminalIntegerRankValue {
+            integer_type,
+            value,
+        })
+    }
+
+    /// Record the rank an edge into a ranked block passes: the argument
+    /// bound to the target's rank register parameter.
+    fn assembly_rank_edge(
+        &mut self,
+        target: BlockId,
+        slot: usize,
+        target_slots: &[usize],
+        arguments: &[ValueId],
+    ) -> Checked<()> {
+        let rank = self.assembly_rank_value(
+            slot,
+            &target_slots
+                .iter()
+                .copied()
+                .zip(arguments.iter().copied())
+                .collect::<Vec<_>>(),
+        )?;
+        self.rank_assembly_transfer(target, rank)
     }
 
     fn is_immutable_machine_parameter(&self, slots: &[Option<Bound>], slot: usize) -> bool {

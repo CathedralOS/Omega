@@ -1,43 +1,41 @@
 # Termination, ranking, and progress
 
-Termination is a positive eventual-terminal-outcome guarantee under authored
-requirements and pinned callee/provider progress premises. It does not promise
-a particular result, fairness, wakeup, deadlines, no suspension, or no blocking.
-`ensures` is partial correctness: it constrains a reached return edge but does
-not prove that edge is reached. [Effects](effects.md) independently constrains
-possible suspension, blocking, and crashes.
+Termination guarantees that a call eventually reaches a permitted terminal
+outcome under its authored requirements and pinned callee/provider progress
+premises. It does not promise a specific result, fairness, wakeups, deadlines,
+or absence of suspension or blocking. `ensures` states partial correctness: it
+constrains any reached return edge without proving that return is reached.
+[Effects](effects.md) independently governs suspension, blocking, and crashes.
 
-Permitted endpoints include normal return, a covered crash, and a call to an
+Permitted terminal outcomes are normal return, a covered crash, or a call to an
 operation that [cannot return normally](state_contracts.md#published-no-return)
 and itself guarantees termination (omits `terminates?`), such as the canonical
-[process-exit transfer](process_exit.md) or an operating-system handoff. The
-promise authorizes none of them; crash contracts and service reach/capability
-requirements remain independent. A machine that conditionally exits and
-otherwise returns satisfies the default termination guarantee when every
-admitted path has the required progress. A call with no normal return closes the
-caller's continuation. It discharges the caller's progress obligation only
-through independently established callee progress, with all applicable premises
-discharged; its operands and preceding calls still require progress, and
-recursive calls remain subject to the ordinary joint-ranking and cycle-descent
-rules, so a machine cannot cite its own termination guarantee. With termination
-established, normal return follows when the applicable checked contracts
-exclude crashes and external terminal transfers. That exclusion is not inferred
-by inspecting the member signatures of reach identities.
+[process-exit transfer](process_exit.md) or an operating-system handoff. A
+termination guarantee authorizes none of those outcomes; crash contracts and
+service reach/capability checks stay independent. A machine that exits on one
+path and returns on another satisfies the default termination guarantee when
+every admitted path makes required progress. A non-returning call closes the
+caller's continuation and discharges caller progress only through independently
+proved callee progress with all premises met; its operands and earlier calls
+still need progress evidence, and recursive calls still obey joint-ranking and
+cycle-descent rules so a machine cannot cite its own termination guarantee.
+Once termination holds, normal return follows only when checked contracts
+exclude crashes and external terminal transfers — never by inspecting the
+member signatures of reach identities.
 
-An exit does not establish a normal-return `ensures` clause and does not
-necessarily violate it. Unconditional eventual-disposition guarantees must
-account for terminal outcomes separately; ranking alone does not prove release.
+An exit neither establishes nor violates a normal-return `ensures` clause.
+Unconditional eventual-disposition guarantees must account for terminal
+outcomes explicitly; ranking alone never proves release.
 
 ## Published guarantees and private witnesses
 
-Named decision: `question-mark-operational-modality`, settled 2026-11-30.
-Termination is the uniform default across the entire language: private machines,
-public exports, trait requirements, generic callable requirements, proofs,
-automatic cleanup hooks, and foreign/boundary bindings all guarantee termination
-unless they explicitly opt out with `terminates?`.
+Termination is the default everywhere: private machines, public exports, trait
+requirements, generic callable requirements, proofs, automatic cleanup hooks,
+and foreign/boundary bindings all guarantee termination unless they explicitly
+opt out with `terminates?`.
 
-The source clause family separates the non-termination opt-out from a cyclic
-machine's private ranking witness:
+The clause family separates the non-termination opt-out from a cyclic machine's
+private ranking witness:
 
 ```omega
 terminates?
@@ -47,316 +45,323 @@ terminates by items -> Slice::Length
 terminates by index -> |nat|::Nat::IncreasingTo(limit) in 0..=limit
 ```
 
-These are alternative clause forms, not statements. Like every machine header
-clause, termination has no clause-ending semicolon, including before another
-clause or an implementation body. A bodyless declaration has one final
-declaration terminator: in `machine serve() terminates?;`, the semicolon ends
-`serve`, not a termination clause. Nested callable requirements follow the same
+These are header clauses, not statements. Like every machine header clause,
+they take no trailing semicolon before another clause or an implementation
+body. A bodyless declaration ends with a single declaration terminator: in
+`machine serve() terminates?;`, the semicolon ends `serve`, not the termination
+clause. Nested callable requirements follow the same
 [header delimiter rule](state_contracts.md#machine-header-delimiters).
 
-Omission publishes the termination guarantee uniformly on every declaration,
-requirement, export, and foreign binding. Bare `terminates` is retired. Writing
-`terminates?` opts out of the termination guarantee and permits non-termination
-(both unranked cycles and calls to `terminates?` callees). Combining
-`terminates?` with `terminates by` on the same machine rejects. An
-implementation satisfying a terminating requirement (one without `terminates?`)
-must terminate; an implementation satisfying a `terminates?` requirement may
-either terminate or declare `terminates?`. A witness (`terminates by ...`)
-discharges the default termination obligation on a cyclic body rather than
-changing its public signature.
+Omitting a termination clause publishes the termination guarantee on every
+declaration, requirement, export, and foreign binding. Writing `terminates?`
+opts out and allows unranked cycles as well as calls to `terminates?` callees.
+The compiler rejects combining `terminates?` and `terminates by` on the same
+machine. An implementation for a terminating requirement (one without
+`terminates?`) must terminate; an implementation for a `terminates?`
+requirement may either terminate or declare `terminates?`. A
+`terminates by ...` witness proves the default termination guarantee on a
+cyclic body without changing its public signature.
 
 A checked generic that calls a static callback whose requirement declares
 `terminates?` carries that binder's termination dependency under
 [static binder contract dependencies](effects.md#static-binder-contract-dependencies).
-If the generic itself declares `terminates?`, an application whose selected
-callback terminates (omits `terminates?`) discharges the binder dependency and
-receives the termination guarantee; an application with a `terminates?`
-selection is admissible and remains `terminates?`. A callback requirement that
-omits `terminates?` requires a terminating selection unconditionally, and a
-binder premise never proves a cycle through that binder.
+If the generic itself declares `terminates?`, instantiating it with a
+terminating callback (one omitting `terminates?`) discharges the dependency and
+yields a terminating application; instantiating it with a `terminates?`
+callback is allowed and stays `terminates?`. A callback requirement omitting
+`terminates?` unconditionally demands a terminating selection, and a binder
+premise never proves descent around a cycle through that binder.
 
-An acyclic checked body (private or exported) satisfies the default termination
-guarantee automatically without annotation, provided every callee it invokes
-satisfies termination (or any `terminates?` callee is covered by the caller's
-`terminates?`). A cyclic terminating body must supply its `terminates by`
-witness; inference never chooses its subjects. An unranked cyclic body must
-declare `terminates?`. Unknown progress dependencies prevent satisfying the
-default termination guarantee.
+An acyclic checked body — private or exported — satisfies termination
+automatically as long as every callee it calls terminates (or the caller
+declares `terminates?` to cover `terminates?` callees). A cyclic terminating
+body must write its own `terminates by` witness; the compiler never infers
+ranking subjects. An unranked cyclic body must declare `terminates?`. Unknown
+progress dependencies prevent proving termination.
 
-Published identity retains the guarantee, explicit premises including binder
-premises, and terminal/failure contract. A body edit that adds or removes a
-binder premise changes the published contract even when the header still
-reads `terminates`. Ranking subjects, view, rank range, cyclic-component
-mapping, and proof certificate remain private. Changing a valid witness revalidates the provider
-and its proof cache, not caller/requirement identity or contract-driven dependent
-compilation. Explicit complexity/resource promises belong to their own public
-contracts, not hidden ranking data.
+Published identity keeps the guarantee, explicit premises (including binder
+premises), and the terminal/failure contract. Adding or removing a binder
+premise in a body changes the published contract even when the header still
+publishes the default termination guarantee. Ranking subjects, views, rank
+ranges, cyclic-component mappings, and proof certificates stay private. Editing
+a valid witness revalidates the provider and its proof cache without changing
+caller or requirement identity or forcing contract-driven recompilation. Public
+complexity or resource promises belong in their own explicit contracts, not in
+hidden ranking data.
 
-This privacy concerns the source interface. Published Psi retains the progress
-relationships and dependencies of its termination judgments. Reuse follows
-[producer trust](../terminal-psi/product.md#publication-and-separate-consumption),
-without receiver search for a measure or proof. Interpreter work limits apply
-independently of a guest's termination claim.
+This privacy applies to the source interface. Published Psi preserves the
+progress relations and dependencies behind its termination judgments. Reuse
+follows
+[producer trust](../terminal-psi/product.md#publication-and-separate-consumption)
+without searching for a measure or proof at the consumer. Interpreter work
+limits apply independently of any guest termination claim.
 
-Declared measures are package-private; `public measure` rejects, and other packages
-cannot name them directly. An exported machine may use its package's private
-measure because callers depend on the promise, not the witness. Cross-package
-operational recursion remains unsupported pending a compositional termination
-interface that closes from published evidence without inspecting private measures.
+Declared measures are package-private: the compiler rejects `public measure`,
+and other packages cannot name them. An exported machine may use its package's
+private measure because callers rely on the published guarantee, not the
+witness. Cross-package operational recursion is not supported; termination
+proofs cannot inspect another package's private measures.
 
 ## Ranking
 
-`terminates by subject -> View` selects a well-founded ranking theory. The view
-may be descending naturals, written `|nat|::Nat::Descending`, an increasing value
-approaching a fixed bound, written `|nat|::Nat::IncreasingTo(limit)`, a proper
-subtree, or a lexicographic product. `terminates by (cursor, limit) ->
-|nat|::Nat::BoundedDistance` ranks by the unsigned distance from cursor to limit.
-The distance is zero when the cursor reaches or passes the limit. Each recursive
-transfer using `IncreasingTo` must preserve the value of its bound. An unbounded
-increasing view is not well-founded. The view owns normalization so authors
-need not synthesize subtraction to express a bounded increasing cursor.
+`terminates by subject -> View` picks a well-founded ranking theory: descending
+naturals (`|nat|::Nat::Descending`), an increasing value approaching a fixed
+bound (`|nat|::Nat::IncreasingTo(limit)`), a proper subtree, or a lexicographic
+product. `terminates by (cursor, limit) -> |nat|::Nat::BoundedDistance` ranks
+by the unsigned distance from cursor to limit, reaching zero once the cursor
+reaches or passes the limit. Every recursive call using `IncreasingTo` must
+preserve its bound's value; an unbounded increasing view is not well-founded.
+The view handles normalization so authors do not have to write manual
+subtraction for a bounded increasing cursor.
 
-An optional `in lower..=upper` constrains the rank produced by the view, not
-storage capacity. Its lower bound establishes the floor. Short form without
-`-> View` requires a carrier-declared stable canonical default, immediately
-elaborated to an explicit view. A uniquely visible user measure is not a default;
-adding another declaration cannot reinterpret existing code.
+An optional `in lower..=upper` bounds the rank produced by the view, not
+storage capacity, with its lower bound setting the floor. The short form
+without `-> View` requires a carrier-declared canonical default and elaborates
+immediately to an explicit view. A uniquely visible user measure never acts as
+a default, so adding another declaration cannot change existing code's meaning.
 
-A computed subject uses the ordinary proof-term meaning of each operation.
-At machine entry, every intermediate must be defined under the admitted
-requirements. With `K = 3`, an Exact `u64` subject `K + n` fits if the entry
-facts imply `n <= u64::MAX - 3`. A guard reached later in the body cannot
-supply that entry fact. Wrapping and saturating operators keep their authored
-meaning, including at a carrier boundary. Each recursive transfer still owes
-the comparison required by the selected view.
+Computed subjects use the ordinary proof-term meaning of each operation, and
+every intermediate must be defined under the entry requirements. With `K = 3`,
+an Exact `u64` subject `K + n` is valid only if entry facts prove
+`n <= u64::MAX - 3`; a guard later in the body cannot supply that entry fact.
+Wrapping and saturating operators keep their authored meaning, including at
+carrier boundaries. Every recursive transfer still owes the comparison demanded
+by its view.
 
-To express mathematical arithmetic, embed the operands before the operation.
-In `embed(K + n)` the addition still owes its Exact carrier bound. In
-`embed(K) + embed(n)` the addition is mathematical. In either case the
-resulting subject needs an admitted ranking view. Embedding alone supplies
-no descending order on mathematical integers. [Total arithmetic](../proofs/contracts.md#total-arithmetic)
+An ordinary machine's `terminates by` subject may name only ordinary value
+bindings in that machine's header scope—never ISA registers from an inner `asm`
+block. A loop inside checked assembly instead puts `terminates by` on its cyclic
+`asm machine` block, where registers are in scope and each backedge proves
+descent against that block's register measure
+([checked assembly](assembly.md#contracts-and-clobbers)).
 
-Terminating recursive machines use one joint ranking for the entire strongly
-connected call component, whether declarations are nested or top-level and
-whether an edge is an ordinary call or terminal transfer. Edges may preserve
-rank only if every complete cycle contains strict descent. A DFS-selected
-subset of cycles is insufficient. There is no separate source-state ranking
-rule; lexical containment is not a recursion or induction boundary.
+To use mathematical arithmetic, embed operands before operating: `embed(K + n)`
+still checks the Exact carrier bound on the addition, whereas
+`embed(K) + embed(n)` performs mathematical addition. Either way, the resulting
+subject needs an admitted ranking view; embedding alone does not order
+mathematical integers ([total arithmetic](../proofs/contracts.md#total-arithmetic)).
+
+Terminating recursive machines share one joint ranking across the entire
+strongly connected call component, regardless of whether declarations are
+nested or top-level and whether edges are ordinary calls or terminal transfers.
+An edge may preserve rank only if every complete cycle includes a strict
+decrease; checking a DFS-selected subset of cycles is not enough. Lexical
+nesting is not a recursion or induction boundary.
 
 <a id="mutual-ranking-source-contract"></a>
 
-Each member can use its ordinary `terminates by subject -> View` clause
-(including the canonical short form) to map its own inputs into the joint
-ranking. A named package-private measure is optional. At each internal call,
-compare the caller's entry rank with the callee's rank on the actual arguments.
-The checked views must give a common well-founded order. When a conversion
-between rank domains is needed, ordinary checked evidence must establish that
-the conversion preserves the comparisons the proof uses. A shared name or
-result type alone establishes no such relationship.
+Each member maps its inputs into the joint ranking through its own
+`terminates by subject -> View` clause (or canonical short form); a named
+package-private measure is optional. At each internal call, the checker
+compares the caller's entry rank against the callee's rank on the actual
+arguments. The checked views must share a common well-founded order. When
+converting between rank domains, ordinary checked evidence must prove the
+conversion preserves the comparisons used in the proof; matching names or
+result types prove nothing.
 
-For example, a header parser can rank an unread slice by length and a payload
-parser can rank a cursor by its distance to the end. A checked contract or
-lemma can show that the handoff preserves the number of unread bytes and that
-the return consumes at least one. If a complete cycle can preserve that count
-on every handoff, the proposed ranking fails.
+For example, a header parser can rank an unread slice by length while a payload
+parser ranks a cursor by its distance to the end. A checked contract or lemma
+can prove that the handoff preserves unread byte count and the return consumes
+at least one byte. If any complete cycle can preserve that count on every step,
+the checker rejects the ranking.
 
-One component cites its relation and well-foundedness evidence once, with a
-comparison proof for every internal edge and a global every-cycle descent check.
-Local decreases cannot prove well-foundedness. An admitted custom ranking theory
-makes dependent recursive proofs admission-dependent. Calls outside the component
-use ordinary contract application. [Terminal control](../terminal-psi/control_flow.md)
-defines reconstruction and grouped certificates.
+The component cites its relation and well-foundedness evidence once, pairs it
+with a comparison proof on every internal edge, and runs a global every-cycle
+descent check. Local decreases alone never prove well-foundedness. Using an
+admitted custom ranking theory makes dependent recursive proofs
+admission-dependent. Calls leaving the component use ordinary contract
+application. [Terminal control](../terminal-psi/control_flow.md) defines
+reconstruction and grouped certificates.
 
-This certificate establishes eventual termination. It does not authorize
-importing a recursive callee's contract as an induction hypothesis on a
-rank-preserving edge. That import separately requires strict descent at the exact
+This certificate proves eventual termination only. It does not allow importing
+a recursive callee's contract as an induction hypothesis across a
+rank-preserving edge; that separately requires strict descent on that exact
 edge under [proof citation](../proofs/contracts.md#citation-and-induction),
 regardless of call syntax or runtime erasure.
 
-Computed next subjects use ordinary decrease obligations and cited lemmas; strict
-syntactic subterms are an automation tier, not the semantic limit. Rank ranges,
-argumented-view bounds, subject substitutions, and all comparisons retain exact
-normalized witness identity. Checked diagnostics use `terminates by`, not a
-retired alternative spelling.
+Computed next subjects use ordinary decrease obligations and cited lemmas;
+syntactic subterms are only an automation tier, not the semantic limit. Rank
+ranges, view-argument bounds, subject substitutions, and comparisons keep exact
+normalized witness identity.
 
 ### Computed recursive arguments in proofs
 
-A proof-only machine with `terminates by` is checked against the well-founded
-order of its selected ranking view, including when the next argument is the
-result of a call. On a strict edge from rank `a` to rank `next`, the obligation
-is the view's relation applied to `(next, a)`. Instantiate it at the call with
-the actual arguments and the facts valid in that branch. The joint-ranking
-rules above govern edges that preserve rank and cycles through helpers.
+The checker verifies a proof-only machine with `terminates by` against its
+view's well-founded order, even when the next argument comes from a call. On a
+strict edge from rank `a` to rank `next`, the obligation is the view's relation
+on `(next, a)`, instantiated with the call's actual arguments and live branch
+facts. The joint-ranking rules above govern rank-preserving edges and cycles
+through helpers.
 
-For core's mathematical `Nat`, the canonical descending view uses strict natural
-order. Core proves once that this order is well founded. With `1 <= b <= a`,
-the postcondition of `sub_lt(a, b)` establishes that
-`next = saturating_sub(a, b)` is strictly below `a`: in core's spelling,
-`saturating_sub(Succ(next), a) = Zero`. Cite that result through ordinary
-proof machinery. The same citation cannot establish descent for a call at
-unchanged `a`. Report the unproved comparison at that recursive call.
+For core's mathematical `Nat`, the canonical descending view uses strict
+natural order, proved well-founded once in core. Given `1 <= b <= a`, the
+postcondition of `sub_lt(a, b)` proves that `next = saturating_sub(a, b)` lies
+strictly below `a` — in core's spelling,
+`saturating_sub(Succ(next), a) = Zero`. Cite that lemma through ordinary proof
+machinery. The same citation cannot prove descent for a call at unchanged `a`;
+the checker reports the unproved comparison at that recursive call.
 
-Elaboration must preserve the recursive equations for all admitted inputs.
-It can use the selected order's accessibility proof to recurse on smaller
-arguments. If it introduces a private step counter, it must still check the
-authored descent and prove that the counter suffices on every reachable call.
-The equations and laws of the source machine then hold independently of which
-sufficient bound was used. Exhaustion of the checker's own work budget follows
-the ordinary proof-work rules.
+Elaboration must preserve the recursive equations for all admitted inputs. It
+can recurse on smaller arguments using the order's accessibility proof. If it
+introduces a private step counter, it must still verify the authored descent
+and prove the counter suffices on every reachable call so the machine's
+equations hold independently of the chosen bound. Exhausting the checker's own
+work budget follows ordinary proof-work rules.
 
 ## Calls and productive loops
 
-Runtime recursive call cycles are tail-position only and lower to constant-stack
-iteration. Ranking proves termination; tail position permits that lowering.
-Ranked non-tail recursion is valid in proof/compile-time use and rejects runtime
-lowering. After recursive cycles lower to backedges, the runtime call graph is
-acyclic for activation-storage planning. This is context-sensitive eligibility
-of one machine construct, not a separate proof language.
+Runtime recursive cycles must sit in tail position and lower to constant-stack
+iteration. Ranking proves termination; tail position enables constant-stack
+lowering. Ranked non-tail recursion is valid in proofs and compile-time
+evaluation but rejected for runtime lowering. Once recursive cycles lower to
+backedges, the runtime call graph is acyclic for activation-storage planning.
+This is context-sensitive eligibility for one machine construct, not a separate
+proof language.
 
-A lowered iteration backedge adds no activation. Lexical nesting does not
-prescribe frame ownership: tail-position cycles must preserve their constant
-stack bound, including explicit borrowed backing and cleanup, in the interpreter
-and native realization alike. A staged implementation must reject unsupported
-cases explicitly rather than accept frame-growing replacements for old loops.
-A productive terminal-transfer cycle that declares `terminates?` may run
-forever and owes no rank; productivity
-alone proves no fairness or eventual response. When termination of an algorithm
-cannot be proved, a bounded API takes explicit work and returns exhaustion as an
-ordinary case. That algorithm-visible budget is distinct from
-[logical-work accounting](../resources/logical_work.md) and creates no native
-runtime meter.
+A lowered iteration backedge creates no new activation. Lexical nesting does
+not dictate frame ownership: tail-position cycles must keep a constant stack
+bound — including explicit borrowed backing and cleanup — in both the
+interpreter and native code. An implementation must explicitly reject
+unsupported recursive forms rather than fall back to frame-growing code. A
+productive terminal-transfer cycle marked `terminates?` may run forever without
+a rank, though productivity alone proves neither fairness nor eventual response.
+When an algorithm's termination cannot be proved, expose an explicit work budget
+in its API and return exhaustion as a normal case; that algorithm-visible budget
+is distinct from [logical-work accounting](../resources/logical_work.md) and
+adds no native runtime meter.
 
-[Provider-cycle admission](effects.md#direct-synchronous-invocation) is a
-separate check under `applied-provider-cycle-selection` (settled 2026-11-12).
-Source checking retains direct calls and symbolic requirement dependencies;
-composition resolves provider-controlled calls with the actual exact
-application/target selections. A selected provider dependency cycle rejects
-even under `terminates?`. Permitted internal tail recursion is
-not automatically such a cycle, and an acyclic provider graph alone establishes
-no termination of an internal algorithm.
+[Provider-cycle admission](effects.md#direct-synchronous-invocation) is checked
+separately. Source checking keeps direct calls and symbolic requirement
+dependencies, and composition resolves provider-controlled calls using the exact
+selected applications and targets. A selected provider dependency cycle rejects
+even under `terminates?`. Legal internal tail recursion is not automatically a
+provider cycle, and an acyclic provider graph does not prove that an internal
+algorithm terminates.
 
-Every implementation still justifies its authored or inherited progress
-guarantees for all admitted inputs/applications. Required provider-dependent
-premises remain represented and discharged under the existing composition
-rules; two providers cannot assume each other's conclusion to establish
-termination. Selection never silently strengthens an abstract requirement or
-excuses a false promise in an unselected body. Conversely, eligibility for a
-slot does not create an invocation edge to that implementation.
+Every implementation must still prove its authored or inherited progress
+guarantees for all admitted inputs and applications. Provider-dependent
+premises are carried and discharged under ordinary composition rules; two
+providers cannot assume each other's termination. Selection never silently
+strengthens an abstract requirement or excuses a false promise in an unselected
+body, and mere eligibility for a slot creates no call edge.
 
-Logical obligations still reject unless proved. An operation whose selected
-semantics explicitly permits a crash must fit the enclosing crash contract;
-declaring that ceiling does not make an unproved Exact operation trapping.
-Recoverable errors and cooperative cancellation
-remain result cases. A crash is not normal return; its frontier is an audit
-lower bound, not proof that unlisted state remains usable. Termination never
-names a crash cause or substitutes for the independent cleanup/control contract.
+Unproved logical obligations still reject. An operation whose semantics
+explicitly permits crashing must fit the enclosing crash contract; declaring
+that ceiling never turns an unproved Exact operation into a trapping one.
+Recoverable errors and cooperative cancellation stay ordinary result cases. A
+crash is not a normal return, and its frontier is only an audit lower bound —
+not proof that unlisted state stays usable. Termination never names a crash
+cause or replaces independent cleanup and control contracts.
 
 <a id="ranked-callees-on-projected-receivers"></a>
 ## Ranked callees on borrowed subplaces
 
-An ordinary static call such as `Parser::scan(@mutable compiler.parser, ...)` borrows
-the parser field through an explicit parameter. The same original referent is
-retained through ranked backedges and return; every state edge carries the
-necessary reference explicitly. The callee needs neither the enclosing
-nominal type nor a second parent reference. Caller evidence establishes exact
-projection, type, access, lifetime, and parent relationship; conflicting parent
-access rejects while the subloan is live. Explicitly retaining both parent and
-child references requires their represented loan relationship, not an exception.
+An ordinary static call like `Parser::scan(@mutable compiler.parser, ...)`
+borrows the parser field through an explicit parameter. Ranked backedges and
+returns keep that same referent, carrying the reference explicitly on every
+state edge without needing the enclosing record type or a second parent
+reference. Caller evidence tracks exact projection, type, access, lifetime, and
+parent lineage, rejecting conflicting parent access while the subloan is live.
+Keeping both parent and child references requires their represented loan
+relationship, not an exception.
 
-Transitions carry ordinary explicit arguments. Linked traversal may carry
-a changing node reference as an ordinary cursor parameter, with a remaining
-length, budget, or structural measure. These choices do not introduce new
-scope or lifetime syntax or imply general loop-carried-reference implementation support.
+Transitions pass ordinary explicit arguments. A linked traversal can pass a
+changing node reference as an ordinary cursor parameter alongside a remaining
+length, budget, or structural measure. This adds no new scope or lifetime
+syntax and does not promise general loop-carried-reference support.
 
-The caller/callee join independently proves argument/reference preparation,
-callee ranking, return/cleanup, and composed resources. An ordinary outer call
-may have a frame; iterations add no frames. A standalone ranked entry or widened
-parameter count does not prove composed call support. Preserve exact projection,
-callee identity, referent, and caller-visible writes through verification and
-native replay.
+The caller/callee join independently checks argument and reference preparation,
+callee ranking, return and cleanup, and composed resources. An outer call may
+allocate a frame; lowered iterations add none. Supporting a standalone ranked
+entry or extra parameters does not prove composed-call support. Verification
+and native replay must preserve exact projection, callee identity, referent,
+and caller-visible writes.
 
 ## Opaque progress profiles
 
 A progress profile is a named opaque semantic domain over a boundary-provider
-capability, explicitly classified by its owner with `satisfies ProgressProfile`
-and exact establishment routes in its access policy. Classification cannot be inferred from an
-empty predicate, provider route, or terminating use. One atomic domain has at
-most one such classification; downstream packages cannot append it or its routes.
+capability, classified by its owner with `satisfies ProgressProfile` and exact
+establishment routes in its access policy. The compiler never infers this
+classification from an empty predicate, provider route, or terminating use.
+Each atomic domain has at most one such classification, and downstream packages
+cannot add one or extend its routes.
 
-Profiles are routed and predicate-free: they supply no predicates/operators,
-cannot flow-narrow into existence, do not enter the ordinary proof-fact catalog,
-and entail no other profile. Only the profile owner or explicit acceptance
-authority may authorize admitted establishment. Imported claims are inert until
-granted; packages cannot self-grant, and receipts/reporting expose the expenditure.
-Profiles participate in deterministic provider/slot admission.
+Profiles are routed and predicate-free: they provide no predicates or
+operators, cannot arise from flow narrowing, never enter the proof-fact
+catalog, and entail no other profile. Only the profile owner or explicit
+acceptance authority can authorize establishment. Imported claims stay inert
+until granted; packages cannot self-grant, and receipts and reports expose
+their use. Profiles participate in deterministic provider and slot admission.
 
-An ordinary `requires scheduler in WeakFair` attaches the profile to that exact
-subject. There is no separate machine clause or ambient progress promise.
-Premise attachment distinguishes:
+Write `requires scheduler in WeakFair` to attach a profile to an exact subject;
+there is no separate machine clause or ambient progress promise. Premise
+attachment has three levels:
 
 | Level | Obligation |
 | --- | --- |
-| Public schema | A bodyless requirement/export authors its profile-qualified subjects; an exported implementation covers every body-derived dependency without rewriting that public set. |
-| Checked dependency | Instantiate the exact selected operation's termination premises under its actual argument substitution. Receiving, mentioning, suspending with, or forwarding a qualified value alone adds none. |
-| Coverage | Resolve each derived instance to an authored public schema, an admitted receipt for the exact local subject, or a build-bound provider premise retained in the manifest and discharged at composition. |
+| Public schema | A bodyless requirement or export declares its profile-qualified subjects; an exported implementation covers every body-derived dependency without rewriting that public set. |
+| Checked dependency | Instantiate the selected operation's termination premises under its actual arguments. Receiving, naming, suspending with, or forwarding a qualified value alone adds no dependency. |
+| Coverage | Resolve each derived instance to an authored public schema, an admitted receipt for that exact local subject, or a build-bound provider premise kept in the manifest and discharged at composition. |
 
-Static-machine binders contribute their requirement's premises or, when that
+Static-machine binders contribute their requirement's premises — or, if that
 requirement declares `terminates?`, a binder premise discharged per application
-from the selected callback's published termination guarantee; a later replacement
-implementation's private evidence contributes nothing. Private mutual components propagate finite
-sets of exact subject-qualified premises and build-bound demands. Growing
-projected demands are neither generalized into universal qualification nor
-discarded. Forwarding an unused recursive reference creates no dependency.
+from the selected callback's published termination guarantee. A replacement
+implementation's private evidence contributes nothing. Private mutual
+components propagate finite sets of exact subject-qualified premises and
+build-bound demands; growing projected demands are neither generalized into
+universal qualification nor dropped. Forwarding an unused recursive reference
+adds no dependency.
 
 ## Subject preservation
 
-Progress evidence follows exact identity-preserving lineage, explicit contract
-substitution, or checked qualification-preserving transitions. A value merely
-descending from another value is insufficient. [Invocation contracts](state_contracts.md)
-governs capture and invalidation; these additional constraints apply to premises:
+Progress evidence travels only along identity-preserving lineage, explicit
+contract substitution, or checked qualification-preserving transitions — mere
+derivation from another value is not enough.
+[Invocation contracts](state_contracts.md) govern capture and invalidation;
+premises also obey these rules:
 
-- Owned replacement captures the source value at assignment, not later source
-  contents. Disjoint writes preserve correspondence; an unchanged field name
-  does not preserve the replaced value's qualification.
+- Owned replacement captures the source value at assignment, not later writes
+  to the source. Disjoint writes keep correspondence intact; matching field
+  names do not preserve a replaced value's qualification.
 - Reference copies freeze bindings, not referents. Rebinding one alias leaves
-  earlier copies unchanged. Unknown references and their copies remain unknown;
-  later recovery cannot retroactively identify them.
-- Reference leaves in records/cases require exact declared selectors and load
-  evidence while the carrier's reference-binding prefix remains frozen.
-  Replacing or exposing that prefix through any known alias invalidates the
-  relation. Each additional reference boundary needs independent load evidence;
-  an empty write frame or lifetime elision cannot supply it.
-- Direct reference returns and references inside owned results retain the same
-  checked source/body relationship. A nominal result type or qualification
-  cannot replace the helper's binding history. The helper's writes remain an
-  independent check against preserving the referent's prior qualification.
-- Operand exposure is checked independently of the callee write frame. An
-  unrelated unknown reference does not erase established correspondence, but
+  earlier copies unchanged. Unknown references and their copies stay unknown
+  and cannot be retroactively identified.
+- Reference leaves inside records or cases need exact declared selectors and
+  load evidence while the carrier's reference-binding prefix stays frozen.
+  Replacing or exposing that prefix through any alias invalidates the relation.
+  Each extra reference indirection needs its own load evidence; an empty write
+  frame or lifetime elision cannot supply it.
+- Direct reference returns and references inside owned results keep the checked
+  source/body relationship. A nominal result type or qualification cannot
+  replace the helper's binding history, and the helper's writes are checked
+  independently against preserving the referent's prior qualification.
+- Operand exposure is checked independently of the callee's write frame. An
+  unrelated unknown reference does not wipe out established correspondence, but
   unknown writes and exposed bindings cannot prove preservation.
 
-Machine arrivals retain independent field origins and every finite entry-subject
-alternative. A finite permutation is not ambiguity or unbounded premise growth;
-repeated projection without a finite closure cannot preserve the original
-qualification. Recursive arrivals use exact target formals and checked cycle
-evidence, not a still-forming contract summary as proof of itself. Source
-nesting neither supplies an induction hypothesis nor bypasses strict descent
-when a recursive contract is cited as proof.
-Reference identity may transport an existing live qualification, never establish
-a missing or invalidated one.
+Machine arrivals track independent field origins and every finite entry-subject
+alternative. A finite permutation is neither ambiguity nor unbounded premise
+growth, whereas repeated projection without a finite closure cannot preserve
+the original qualification. Recursive arrivals use exact target formals and
+checked cycle evidence, never a still-forming contract summary as its own
+proof. Lexical nesting neither grants an induction hypothesis nor skips strict
+descent when citing a recursive contract. Reference identity can carry an
+existing live qualification, never create a missing or invalidated one.
 
 ## Composition and limits
 
-Provider artifacts retain public profile schemas structurally: profile identity,
-caller parameter subject, exact projections, and owner route set.
-Routes are authorization catalogs, not membership. Composition resolves every
+Provider artifacts store public profile schemas structurally: profile identity,
+caller parameter subject, exact projections, and owner route set. Routes list
+authorized issuers rather than proving membership. Composition resolves every
 reachable build-bound instance to its exact selected occurrence and admitted
-route receipt. A receipt may serve identical call demands but cannot rebind
+route receipt. One receipt can serve identical call demands, but cannot rebind
 subject, projection, profile, issuer, or grant invocation. Issuer and subject
-may be different occurrences. [Component publication](../build/component_publication.md#installed-provider-and-progress-closure)
-owns transactional installation and retained runnable custody.
+may be different occurrences.
+[Component publication](../build/component_publication.md#installed-provider-and-progress-closure)
+governs transactional installation and retained runnable custody.
 
-Termination is not WCET. Fixed logical work additionally bounds transitive calls
-under exact provider summaries; a rank range alone is insufficient. Target timing,
-memory latency, suspension, deadlines, starvation freedom, general trace logic,
-and entailment between currently opaque profiles require separate specified
-analysis. They are not inferred guarantees of `terminates`.
+Termination is not WCET. Fixed logical work additionally bounds transitive
+calls under exact provider summaries; a rank range alone is not enough. Target
+timing, memory latency, suspension, deadlines, starvation freedom, general
+trace logic, and entailment between opaque profiles require separate specified
+analyses and are not implied by a termination guarantee.

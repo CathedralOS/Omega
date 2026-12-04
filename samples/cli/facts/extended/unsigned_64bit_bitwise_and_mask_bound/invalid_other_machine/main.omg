@@ -20,7 +20,9 @@ ensures result >= 40u64 && result <= 64u64
     m
 }
 
-machine exercise(raw: u64) -> u64 crashes? Trap {
+machine exercise(raw: u64) -> u64 crashes? Trap
+requires true
+{
     let masked: u64 = raw & 127u64;
     transition masked >= 40u64 && masked <= 64u64 {
         true -> step(masked),
@@ -30,7 +32,7 @@ machine exercise(raw: u64) -> u64 crashes? Trap {
         let relayed: u64 = forward(m);
         verify_masked(relayed)
     }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {

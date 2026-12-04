@@ -1,180 +1,44 @@
 # Psi product
 
-Psi is the public name of this portable product, independent of the implementation
-language. The compiler's Terminal Psi stage produces it; that internal stage
-name is not the artifact, interpreter or CLI name. The
-[documentation index](../../README.md) lists its vocabulary subjects.
-[Boundary calls](boundary_calls.md), [byte views](byte_views.md),
-[structural access and owned byte values](structural_access.md), and
-[observations](observations.md), [calls and outcomes](calls_and_outcomes.md), and
-[fact validity](fact_validity.md) have their
-own references. [Mathematical proof values](mathematical_values.md) and
-[integer certificates](integer_certificates.md) define their proof vocabulary.
-[Structural predicates](structural_predicates.md) defines path and aggregate terms.
+Psi is the public name of this portable product, regardless of implementation language. The compiler's Terminal Psi stage produces it; that internal stage name is not the artifact, interpreter, or CLI name. The [documentation index](../../README.md) lists its vocabulary pages: [boundary calls](boundary_calls.md), [byte views](byte_views.md), [structural access and owned byte values](structural_access.md), [observations](observations.md), [calls and outcomes](calls_and_outcomes.md), [fact validity](fact_validity.md), [mathematical proof values](mathematical_values.md), [integer certificates](integer_certificates.md), and [structural predicates](structural_predicates.md).
 
 ## Semantic boundary
 
-Psi owns source parsing, resolution, typing, proof construction, expression
-lowering, lowered-form checking, selected target-neutral optimization, and
-publication of Psi. [Optimization ordering](#optimization-ordering) is the
-stage order. Omega consumes that product and owns provider selection and
-installation, target realization, its own optimization phases, ABI lowering,
-native emission, and execution machinery. Parsing is not an Omega backend step.
+Psi owns parsing, resolution, typing, proof construction, expression lowering, lowered-form checking, selected target-neutral optimization, and publication of Psi (in the order under [optimization ordering](#optimization-ordering)). Omega consumes Psi and owns provider selection and installation, target realization, native optimization, ABI lowering, native code emission, and execution machinery. Parsing is never an Omega backend step.
 
-Psi is immutable, self-contained, concrete, and post-instantiation.
-Its meaning requires no source syntax, typed-tree arena, producer process,
-instruction selector, or generic execution machinery. Execution, proof
-questions, evidence, diagnostics, work, and lowering refer to the same stable
-values, places, operations, and edges. Each executable choice affecting behavior
-or obligations has a closed static identity. Author-declared hardware geometry
-remains semantic; target-selected layout, ABI classes, registers, storage regions,
-and instructions are later realization facts.
+Psi is immutable, self-contained, concrete, and post-instantiation. Its meaning depends on no source syntax, typed-tree arena, producer process, instruction selector, or generic runtime. Execution, proof questions, evidence, diagnostics, work accounting, and lowering all point to the same stable values, places, operations, and edges, and every executable choice affecting behavior or obligations has a closed static identity. Author-declared hardware geometry stays semantic; target-selected layout, ABI classes, registers, storage regions, and instructions belong to realization.
 
-The optional portable default root names one concrete executable machine.
-A boundary declaration is not an executable root, and the portable product has
-no target-body family catalog or deployment-tag lookup. Build selects ordinary
-providers for exact requirement applications; installation retains those
-selections separately from the immutable program. Changing the execution target
-does not implicitly replace a source body or turn a bodyless contract into code.
+An optional portable default root names one concrete executable machine. A boundary declaration is not an executable root, and the portable product carries no target-body family catalog or deployment-tag lookup. Build picks ordinary providers for exact requirement applications, and installation records those choices separately from the immutable program. Switching execution targets never silently swaps a source body or turns a bodyless contract into code.
 
-A declaration-only checking product has no default root or root-service reach.
-It can retain real scalar-evaluation machines and supplied callable declarations;
-it does not invent an executable entry. Execution requires an explicitly admitted
-callable or an existing default root. Native emission likewise requires its
-selected executable application.
+A declaration-only checking product has no default root or root-service reach. It can keep real scalar-evaluation machines and supplied callable declarations without inventing an executable entry; running or emitting native code requires an explicitly admitted callable or an existing default root.
 
-Selected-composition [behavior exclusions](../build/behavior_exclusions.md)
-must not depend on optional optimization. Psi therefore retains the
-pre-optimization semantic operations for each produced body: direct and boundary
-invocations, instruction service contributions, crash causes, and nominal
-cleanup calls. These are typed operation relationships, not a producer's
-policy verdict. The consumer reconstructs the selected closure against the
-provider catalog and conservative opaque contracts. Historical sites may no
-longer be executable after optimization, including when a whole machine is
-deleted; its historical graph node remains. Missing history supplies no absence
-evidence. Canonical ingress checks referenced declarations and ensures retained
-history covers the executable body's contributions. This structural check does
-not independently establish the producer's historical lowering correctness.
+Selected-composition [behavior exclusions](../build/behavior_exclusions.md) must not depend on optional optimization. Psi therefore keeps each produced body's pre-optimization semantic operations: direct and boundary calls, instruction service contributions, crash causes, and nominal cleanup calls. These are typed operation records, not a producer's policy verdict; the consumer reconstructs the selected closure against the provider catalog and conservative opaque contracts. Historical sites may disappear after optimization — even if an entire machine is deleted, its historical graph node stays. Missing history proves no absence. Canonical ingress checks referenced declarations and verifies that retained history covers the executable body's contributions, though this structural check does not independently prove historical lowering correctness.
 
-Selected boundary-operator applications belong to these portable semantics.
-Each demand names its Psi operation, exact-owner requirement identity,
-overload coordinate and declaration-ordered closed type/constant arguments.
-Psi produces the rows before optimization; their canonical encoding participates
-in the program identity. Optimizers preserve the selected operation and its
-demand unless they can transport the complete relationship. Provider choice,
-selected-plan commitments and executable realizations remain Omega inputs;
-they do not determine or reconstruct the program's demand roster.
+Selected boundary-operator applications belong to portable semantics. Each demand names its Psi operation, exact-owner requirement identity, overload coordinate, and declaration-ordered closed type/constant arguments. Psi records these rows before optimization, and their canonical encoding enters program identity. Optimizers must keep the operation and its demand unless they can transport the full link. Provider choice, selected-plan commitments, and executable realizations stay Omega inputs and never define or reconstruct the demand roster.
 
-Psi also retains the checked body candidates for each distinct closed application:
-the selecting callable and package identities, any target tag, exact body and
-entry identities, checked contract commitment and optional specialization identity.
-This is a catalog of eligible bodies, not a selected provider. Omega joins the
-target's Build row to that catalog; it does not reopen checked source or ask the
-publication stage for a source-index companion. Requirement package identity is
-explicit, so same-spelling requirements from different packages cannot collide.
+Psi also stores the checked body candidates for each distinct closed application: selecting callable and package identities, any target tag, body and entry identities, checked contract commitment, and optional specialization identity. This is a catalog of eligible bodies, not a selected provider; Omega joins the target's Build row to it without reopening source or requesting a source-index companion. Explicit requirement package identity prevents same-named requirements from different packages from colliding.
 
-The provider catalog retains the exact nominal selecting declaration separately
-from the realizing callable: two named maps may share code without becoming one
-provider. Boundary declarations retain their exact schema owner so whole-interface
-demand filtering also uses canonical identities. Receiving checked selections
-name that declaration and the artifact-local boundary/body IDs; display labels
-alone do not establish owner or package identity.
-Each candidate also retains the original requirement and realization callable
-coordinates selected by a provider-plan row, beside their closed executable
-coordinates. Unspecialized coordinates are identical; a specialization names
-its immediate checked template, including any existing outer application.
-That template's package coordinate remains separate from callable text and
-must agree exactly with the selected row, including a toolchain's absent package.
-Receiving policy enumerates the complete canonical roster for that exact
-original pair and choosing declaration. A proposal cannot redefine the expansion
-by omitting an uncalled tuple, and equal runtime signatures establish no join.
-Admitted selections retain the canonical choosing declaration for policy
-agreement; projecting a selection to its execution body does not erase that
-declaration from the sealed installation.
-The source-free Build proposal retains that exact selecting declaration with
-each complete provider plan; a plan's display label and optional managed package
-are not sufficient to recover a toolchain source owner. Proof-only foreign loan
-rows carry ContractEvidence rather than Callable role: their schema owner creates
-no provider demand, and receiving execution cannot install or invoke those rows.
-The in-process native proposal retains complete declaration-qualified checked
-choices, their full originating plan digest and original row, and closed
-specialization coordinates. Lowering consumes that projection once;
-scope and installation match its choosing declaration against canonical candidates.
-Shared physical code does not merge choices: native call custody rejoins the
-exact installed conformance rather than inferring a provider from the callee.
-Its physical settlement retains and commits the exact choosing declaration.
+The provider catalog keeps the nominal selecting declaration separate from the realizing callable, so two named maps may share code without merging into one provider. Boundary declarations record their schema owner so whole-interface demand filtering also uses canonical identities; checked selections name that declaration and artifact-local boundary/body IDs, never display labels alone. Each candidate also carries the original requirement and realization callable coordinates from the provider-plan row alongside their closed executable coordinates: identical when unspecialized, or naming the immediate checked template (with any outer application and separate package coordinate, including a toolchain's absent package) when specialized. Receiving policy enumerates the full canonical roster for that original pair and choosing declaration; proposals cannot omit uncalled tuples, and matching runtime signatures establish no join. Admitted selections keep the canonical choosing declaration in the sealed installation even after projecting to an execution body.
 
-Source-produced machine bodies retain a portable checked declaration identity:
-exact-owner callable and initial state, contract commitment, and optional
-specialization template/commitment. Optimization preserves this identity on the
-surviving machine. It identifies the checked input; it is not a substitute for
-the body's semantic proof or native ABI/resource admission.
+The source-free Build proposal carries that selecting declaration with each complete provider plan, since a display label and optional managed package cannot recover a toolchain source owner. Proof-only foreign loan rows use a ContractEvidence role rather than Callable: their schema owner creates no provider demand, and execution cannot install or call them. The in-process native proposal keeps complete declaration-qualified checked choices, their originating plan digest and original row, and closed specialization coordinates; lowering consumes that projection once, matching its choosing declaration against canonical candidates. Shared physical code never merges choices — native call custody rejoins the exact installed conformance rather than guessing a provider from the callee, and physical settlement commits that exact choosing declaration.
 
-Checked callback applications retain their registrar operation, static-machine
-binder ordinal, requirement identity, published contract and selected body identity
-in Psi. A compilation-local occurrence number joins target placement
-to this row and survives pruning; it is not independently authoritative. Several
-callback binders may share one registrar. Native settlement consumes these
-rows, not a parallel source-call catalog. A callback artifact's entry declaration
-must match the selected body in the caller's demand; no source-side lowering
-receipt is required. Callback body correspondence and
-target ABI/installation evidence remain separate obligations. Native callback
-function identities are scoped by the caller's canonical Psi identity and
-its retained placement ordinal. Source-arena coordinates and separately supplied
-private symbol strings are not native identity; linker names derive from that
-portable identity.
+Source-produced machine bodies carry a portable checked declaration identity: exact-owner callable and initial state, contract commitment, and optional specialization template/commitment. Optimization preserves this identity on surviving machines. It identifies the checked input rather than replacing the body's semantic proof or native ABI/resource admission.
 
-The reference interpreter executes the portable semantics directly. Native
-code realizes the same semantics. Differential agreement is evidence about
-implementations, not a definition of the language.
+Checked callback applications record their registrar operation, static-machine binder ordinal, requirement identity, published contract, and selected body identity in Psi. A compilation-local occurrence number links target placement to this row and survives pruning, though it is not independently authoritative. Multiple callback binders may share one registrar. Native settlement reads these rows instead of a parallel source-call catalog, requiring the callback artifact's entry declaration to match the selected body in the caller's demand with no source-side lowering receipt. Callback body correspondence and target ABI/installation evidence stay separate obligations. Native callback function identities are scoped by the caller's canonical Psi identity and placement ordinal; linker names derive from that portable identity rather than source-arena coordinates or separate private symbol strings.
 
-[Checked assembly](../language/assembly.md#interpreted-execution) crosses this
-same boundary as typed operations with exact target semantics, operand/place
-identities, authority, persistent-state effects and control exits. Reuse ordinary
-operations where they completely express the instruction; otherwise retain the
-catalog identity and its executable semantics, not raw text, backend register
-allocation or a clobber-only summary. Scratch state cannot become an implicit
-cross-block input. Consumer admission checks the selected instruction/environment
-coverage; a native encoder alone does not establish interpreted support.
+The reference interpreter runs the portable semantics directly, and native code implements the same semantics. Differential agreement tests implementations rather than defining the language.
 
-Concrete service closure retains fixed declaration contributions, including
-services contributed by declared synchronous invocations, separately from
-installation-selected requirement bounds. Checking unions those contributions
-and retained calls from the selected entry. An inert checked callback does not
-erase its declared Console promise. A Console declaration remains concrete even
-when an installation requirement also has Console in its upper bound; subtracting
-the bound from a flattened published ceiling cannot recover that distinction.
-These declarations are semantic contract inputs, not proof certificates or a
-generic-substitution receipt.
+[Checked assembly](../language/assembly.md#interpreted-execution) crosses this boundary as typed operations carrying exact target semantics, operand and place identities, authority, persistent-state effects, and control exits. Use ordinary operations whenever they express the instruction completely; otherwise record the catalog identity and executable semantics rather than raw text, register allocation, or clobber-only summaries. Scratch state never becomes an implicit cross-block input. Consumer admission checks instruction/environment coverage; having a native encoder does not prove interpreted support.
 
-Callable declaration headers retain source supply and remaining type-parameter
-arity independently of emitted bodies. A concrete emitted body alone does not
-establish a nongeneric source declaration. Headers also retain checker-normalized
-realized synchronous invocations. Each invocation target names its boundary
-declaration and package, with an exact application when concrete and explicit
-absence when abstract. An unavailable summary retains its refusal reason;
-it is not an empty call set. Selected-provider cycle policy consumes these
-summaries, while receiving executable admission checks installed call closure
-independently.
+Concrete service closure keeps fixed declaration contributions (including services from declared synchronous calls) separate from installation-selected requirement bounds. Checking unions those contributions and retained calls from the selected entry. An inert checked callback does not erase its declared Console promise, and a declared Console stays concrete even when an installation bound also contains Console — subtracting the bound from a flattened ceiling cannot recover that split. These declarations are semantic contract inputs, not proof certificates or generic-substitution receipts.
 
-Under [selected-provider cycle policy](../language/effects.md#direct-synchronous-invocation),
-retained requirement dependencies are not edges to every eligible supplier.
-Composition resolves each provider-controlled call for its exact application
-and target while preserving concrete direct calls and conservative callback or
-native alternatives. Unselected suppliers add no hypothetical wiring. Preserve
-these distinctions through source checking, lowering, publication and replacement;
-an abstract or unavailable target cannot become a fabricated empty call set.
+Callable declaration headers record source supply and remaining type-parameter arity independently of emitted bodies; a concrete emitted body does not prove a nongeneric source declaration. Headers also record checker-normalized realized synchronous calls, naming each target's boundary declaration and package (with an exact application when concrete, or explicit absence when abstract). An unavailable summary keeps its refusal reason rather than turning into an empty call set. Selected-provider cycle policy consumes these summaries, while executable admission checks installed call closure independently.
+
+Under [selected-provider cycle policy](../language/effects.md#direct-synchronous-invocation), requirement dependencies are not edges to every eligible supplier. Composition resolves each provider-controlled call for its exact application and target while preserving direct calls and conservative callback or native alternatives; unselected suppliers add no hypothetical edges. Keep these distinctions through checking, lowering, publication, and replacement, and never turn an abstract or unavailable target into an empty call set.
 
 ## Publication and separate consumption
 
-Named decision: `psi-execution-admission`, ratified 2026-11-07, superseding
-`psi-claim-admission`'s requirement to rediscover published proofs.
-
-Compilation may stop at Psi. A later interpreter or native lowerer may consume
-the exact artifact under host-supplied authority. Trust attaches to that artifact
-and its producing process, including an accepted separately built library. It
-is supplied by the receiving host; an artifact's digest, producer name or
-assertion that it was checked does not authorize execution by itself.
+Compilation may stop at Psi, allowing a later interpreter or native lowerer to consume the exact artifact under host-supplied authority. Trust attaches to the exact artifact and its producing process (including an accepted separately built library) and comes from the receiving host; an artifact's digest, producer name, or self-reported checked flag never authorizes execution by itself.
 
 | Input and requested use | Admission |
 | --- | --- |
@@ -184,173 +48,56 @@ assertion that it was checked does not authorize execution by itself.
 | Untrusted artifact, native | Refuse. This contract provides no guarded native lowering route. |
 | Untrusted bytes, inspection | Bounded canonical decoding and structural validation; no execution or installation authority. |
 
-Every public execution entry, including embedding APIs accepting bytes or
-caller-supplied modules, enforces this distinction. An execution trust witness
-records the host's authorization for the exact artifact digest and producer;
-copying those identifiers from the artifact is insufficient. Internal stages may
-reuse their trusted immutable outputs without repeating their checking. Changed
-bytes or a different producing process require a new admission decision.
+Every public execution entry, including embedding APIs taking raw bytes or caller-supplied modules, enforces this split. An execution trust witness records the host's authorization for the exact artifact digest and producer; copying those identifiers from the artifact is not enough. Internal stages may reuse trusted immutable outputs without rechecking, while changed bytes or a different producing process require a fresh admission decision.
 
-The portable envelope retains canonical semantics, contracts, mathematical
-claims, exact subjects, selected operations, assumptions and dependencies. It
-also retains pre-Terminal selection provenance and optional debug information.
-The existing mathematical-certificate forms remain carried and canonically
-decoded as specified by [encoding](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#mathematical-certificate).
-Their presence grants no truth, execution authority or producer trust, and
-receipt does not require kernel replay. Local source proving keeps its kernel.
+The portable envelope carries canonical semantics, contracts, mathematical claims, exact subjects, selected operations, assumptions, dependencies, pre-Terminal selection provenance, and optional debug info. Mathematical-certificate forms are canonically encoded and decoded per [encoding](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#mathematical-certificate); their presence grants no truth, execution authority, or producer trust, and receipt needs no kernel replay (source proving keeps its local kernel).
 
-A trusted producer's established judgments may cross the artifact boundary with
-their exact subjects, substitutions and assumption dependencies. The consumer
-does not rediscover source theorems or require transported derivations. Trust in
-the producer does not waive the receiver's assumption, installation or authority
-policy. Source-to-artifact correspondence and faithful native realization remain
-trusted compiler responsibilities; see the
-[verification table](../../../source-rust/subsystems/compiler/README.md#verification-placement).
+A trusted producer's judgments cross the artifact boundary with their exact subjects, substitutions, and assumption dependencies, so the consumer neither rediscovers source theorems nor replays transported derivations. Trusting a producer never waives the receiver's assumption, installation, or authority policy. Source-to-artifact correspondence and faithful native realization stay trusted compiler duties.
 
-The interpreter enforces actual bounds, storage liveness, access permissions,
-operand safety and admitted resource limits independently of asserted facts.
-An invalid operation produces a defined guest fault even when the artifact
-declares no crash route. Published crash guards describe permitted program
-failure; they do not replace these enforcement checks. Budget exhaustion retains
-its defined pause or refusal outcome. Neither faults nor refusal imply rollback.
+The interpreter checks actual bounds, storage liveness, access permissions, operand safety, and resource limits regardless of asserted facts. An invalid operation raises a defined guest fault even when no crash route is declared; published crash guards describe permitted failure rather than replacing runtime safety checks. Budget exhaustion keeps its defined pause or refusal outcome, and neither faults nor refusals roll back host effects.
 
-Host grants and installed bindings bound actual reach. Untrusted guest metadata
-cannot grant capabilities or establish a qualification needed by a host adapter.
-A crossing offered to untrusted execution must enforce its required permissions,
-limits, custody and supported value conditions dynamically, or be unavailable.
-Containment establishes safe execution within those limits, not the truth of
-every source theorem or a crash-free guest. Only trusted inputs may supply facts
-to optimization or native lowering.
+Host grants and installed bindings bound actual reach. Untrusted guest metadata cannot grant capabilities or satisfy qualifications a host adapter needs; any crossing offered to untrusted code must enforce its permissions, limits, custody, and value rules dynamically or stay unavailable. Containment guarantees safe execution within those bounds, not true source theorems or crash-free execution. Only trusted inputs may feed facts into optimization or native lowering.
 
-[Loading and preparation](../build/embedding.md#loading-and-preparation) separate
-inspection from execution admission. Both have shared input and aggregate work
-limits. Preparation computes declaration-dependent check plans once; dispatch
-checks actual values without proof search or repeated declaration-table scans.
-The [implementation plan](../../drafts/designs/psi_claim_admission.md) owns the
-API changes, codec split, performance validation and containment acceptance.
+[Loading and preparation](../build/embedding.md#loading-and-preparation) separate inspection from execution admission under shared input and aggregate work limits. Preparation builds declaration-dependent check plans once so dispatch validates actual values without proof search or repeated table scans.
 
-Program meaning, installation decisions, and debug information have distinct
-identities. The manifest is reconstructed from the sections, not accepted as
-redundant authoritative input.
+Program meaning, installation choices, and debug info have separate identities. The manifest is derived from the sections rather than trusted as redundant input.
 
-Nominal declarations retain their original owner and owner-local identity,
-including [content-identified anonymous roots](../build/declarations.md#default-builds-and-anonymous-owner-identity).
-Dependency references preserve those identities across separate consumption;
-importing a product does not re-own its declarations. This provenance is distinct
-from the exact product's semantic digest and its later native realization.
-Reloading or moving a product cannot rename its
-declarations. No global catalog of previous compilations establishes identity
-or acceptance. Products missing required provenance must reject the affected
-nominal import rather than guess it from a path or same-spelled declaration.
+Nominal declarations keep their original owner and owner-local identity, including [content-identified anonymous roots](../build/declarations.md#default-builds-and-anonymous-owner-identity). Dependencies preserve those identities across separate builds without re-owning imported declarations; this provenance is distinct from the product's semantic digest and native realization. Reloading or moving a product never renames its declarations, no global history catalog decides identity or acceptance, and products missing required provenance reject the nominal import rather than guessing from a path or spelling.
 
-Optimization validation retains exact Psi-local selections and input/output
-semantic identities. Decoding rejoins the retained output identity to the
-semantic module. Consumers use the current pre-release vocabulary; unsupported
-or stale forms reject.
+Optimization validation records Psi-local selections and input/output semantic identities, and decoding rejoins the output identity to the semantic module. Consumers accept only the canonical vocabulary and reject unsupported or stale forms.
 
-An authoritative vocabulary extension must define encoding, execution,
-reconstructed obligations and authorized admissions, proof rules and their
-soundness argument, interpretation, lowering requirements, and work identity.
-An incomplete consumer rejects unsupported forms; a metadata-only producer
-does not establish complete executable support.
-Obligation-affecting policies are closed operation variants, not ordinary values
-that must be constant-folded to discover the question. Additional sound proof
-lemmas do not change operation or program identity.
+Every authoritative vocabulary extension must define its encoding, execution, reconstructed obligations and admissions, proof rules and soundness argument, interpretation, lowering rules, and work identity. Incomplete consumers reject unsupported forms; metadata-only support is not executable support. Obligation-affecting policies are closed operation variants, not ordinary values that require constant folding to discover the question. Adding sound proof lemmas does not alter operation or program identity.
 
 ## Build-owned companion
 
-The target-neutral module carries every supplied named implementation under its
-ordinary declaration identity and explicit requirement-satisfaction edges. It
-does not group source bodies into target-tagged same-path families or synthesize
-a portable family head. The realization target set travels beside the module in an
-exact owned build companion, and per target: profile, ProgramEntry,
-target-constrained provider plans, external-binding requirements,
-compiler-builtin proposals and pending Omega optimization selections, as rows
-keyed by target. Rows are not executable semantics inserted into Psi,
-and possession does not grant realization authority.
+The target-neutral module keeps every supplied named implementation under its own declaration identity and requirement-satisfaction edges; it never groups source bodies into target-tagged same-path families or invents a portable family head. Target realization data rides alongside the module in an owned build companion keyed by target: profile, ProgramEntry, target-constrained provider plans, external-binding requirements, compiler-builtin proposals, and pending Omega optimization selections. These rows are not executable semantics in Psi, and holding them grants no realization authority.
 
-Omega selects the exact implementation through those Build provider rows, not
-through a target modifier on a source declaration. Every implementation remains
-checked independently of selection; selected ABI, import, layout, and ISA
-applicability is a realization obligation. The portable module contains no
-executable target-family catalog.
+Omega chooses implementations from those Build provider rows rather than target modifiers on source declarations. Every implementation checks independently of selection, while ABI, import, layout, and ISA applicability are checked at realization. The portable module contains no executable target-family catalog.
 
-An unused representation application is not a validated concrete target plan.
-[Demand-driven layout formation](../layouts/plans.md#layout-demand-and-validation)
-retains ordinary source checking while deferring target geometry until a
-consumer, entry or selected Build-row closure demands it. Another declared
-target row remains a consumer even if it is outside the emitted target set.
-No later consumer may treat absence of an earlier demand as layout acceptance.
+An unused representation application is not a validated target plan. [Demand-driven layout formation](../layouts/plans.md#layout-demand-and-validation) keeps ordinary source checking while deferring target geometry until a consumer, entry, or selected Build-row closure needs it. Another declared target row still counts as a consumer even if outside the emitted target set, and no later consumer may mistake the absence of earlier demand for layout acceptance.
 
-The companion binds each target's pending selection to the complete
-build-selection identity. The artifact independently retains the Psi selection already executed.
-A receiving consumer must admit the exact proposed pending selection using its
-own target catalog and local authority, or reject realization. Rejection does
-not invalidate the portable semantics. With no target companion, subsequent
-physical selection belongs to the receiving authority.
+The companion binds each target's pending selection to the complete build-selection identity, while the artifact independently records which Psi selections already ran. A receiver must admit that exact pending selection using its own target catalog and local authority, or reject realization without invalidating portable semantics. Without a target companion, physical selection belongs to the receiving authority.
 
-Source-declaration receipts may separately establish author intent, entry
-identity, provider selection, and target closure. They must rejoin the canonical
-artifact; they cannot supply executable choices absent from Psi.
+Source-declaration receipts may separately record author intent, entry identity, provider selection, and target closure, but they must rejoin the canonical artifact and cannot inject executable choices absent from Psi.
 
 ## Optimization ordering
 
-The stage order is structural elaboration, the lowered-form check of the
-unoptimized program, selected Psi passes in one canonical order, the same
-lowered-form check of the optimized program, then Terminal publication. The
-unoptimized check decides source validity. An optimization can never make an
-invalid program valid. The published Terminal Psi carries the verdict and
-evidence of its own check, never evidence borrowed from its input. There is
-no evidence transport through passes. Those passes are the Psi phase, and
-they run before publication, in the one canonical order of
-[phase and product boundaries](../build/optimizations.md#phase-and-product-boundaries).
-A later consumer reuses the published verdict under
-[publication and separate consumption](#publication-and-separate-consumption).
+The pipeline runs in one fixed order: structural elaboration, lowered-form check of the unoptimized program, selected Psi passes in one canonical order, the same lowered-form check of the optimized program, and Terminal publication. The unoptimized check decides source validity — optimization can never make an invalid program valid. Published Terminal Psi carries the verdict and evidence of its own check, never evidence carried over from its input, with no evidence transport across passes. These passes form the Psi phase and run before publication in the canonical order of [phase and product boundaries](../build/optimizations.md#phase-and-product-boundaries). Later consumers reuse the published verdict under [publication and separate consumption](#publication-and-separate-consumption).
 
-An empty selection is the literal identity. It runs no passes and no second
-check. Output equals input, and the default path is unchanged. It constructs
-no rule candidates, transformations, or pass manifests. Selection does not
-choose an alternate pipeline.
+An empty pass selection is the literal identity: it runs no passes and no second check, leaves output equal to input, builds no rule candidates, transforms, or pass manifests, and never selects an alternate pipeline.
 
-Every Psi pass consumes and produces well-formed lowered Psi in the same
-representation, the unsealed Terminal module structural elaboration built.
-The checker has no knowledge of which passes ran and has no pass-specific or
-combination-specific branches or adapters. A pass whose output the second
-check rejects is a compiler defect, reported as such and not as a source
-diagnostic.
+Every Psi pass reads and writes well-formed lowered Psi in the unsealed Terminal module representation produced by structural elaboration. The checker does not know which passes ran and has no pass-specific or combination-specific branches or adapters. If the second check rejects a pass's output, that is a compiler defect reported as such, never a source diagnostic.
 
-The lowered-form check does not establish behavior preservation. Per-pass
-input and output validators, and Psi-versus-native agreement, do that work.
-Those validators run in the corpus runner and the tests, not on the default
-compile path ([verification placement](../../../source-rust/subsystems/compiler/README.md#verification-placement), owner commit `b1423f5385d`).
+The lowered-form check does not prove behavior preservation; per-pass input/output validators and Psi-versus-native agreement do.
 
-A producer must refuse a selection containing a pass it cannot execute. A selected pass that finds no eligible rewrite still requires the second check and an execution record naming that pass.
+Producers must reject any selection naming an unsupported pass. A selected pass that makes no rewrites still triggers the second check and gets an execution record.
 
-Later Omega phases optimize their own representations while retaining the
-canonical Psi identity. They cannot mutate the published module or
-reselect a Psi pass. Rollback may subtract a selection only at a
-phase the invocation actually executes; the report distinguishes effective
-Psi selection from pending native selection.
+Later Omega phases optimize their own representations while keeping the canonical Psi identity; they cannot mutate the published module or reselect a Psi pass. Rollback may remove a selection only at a phase that actually runs, and reports distinguish effective Psi selections from pending native ones.
 
-A schema-derived semantic plan belongs in Psi only when its carrier and
-validator are representation-level or lower, contain no backend-owned types,
-and are independently reconstructible before assignment or emission.
-Assigned homes, final call placement, relocations, and emitted bytes remain
-later facts.
+A schema-derived semantic plan belongs in Psi only if its carrier and validator live at the representation level or lower, contain no backend types, and can be reconstructed before assignment or emission. Assigned homes, call placement, relocations, and emitted bytes belong downstream.
 
 ## Accounting and subsequent products
 
-Semantic/program identity and work-schedule identity are independent.
-Changing a work schedule changes accounting, not program meaning. Semantic
-caches bind semantics and program identity; cost evidence additionally binds
-the schedule. [Logical work](../resources/logical_work.md) and
-[spatial resources](../resources/storage.md) own those separate contracts.
+Program identity and work-schedule identity are independent: changing a work schedule alters accounting without changing program meaning. Semantic caches key on semantics and program identity; cost evidence also keys on the schedule. [Logical work](../resources/logical_work.md) and [spatial resources](../resources/storage.md) govern those contracts.
 
-Executable publication stages and replays retained image bytes. Installation
-is a further authority-bearing operation. Neither native lowering nor the
-portable companion silently performs deployment admission.
-See [native products and component publication](../build/component_publication.md)
-for installed provider/progress closure, runtime custody, and transactional
-publication. [Content custody](../resources/content_custody.md) defines installed
-root accounting and conservation; [access policies](../resources/access.md)
-defines resident occurrences.
+Executable publication stages and replays image bytes, while installation is a separate authority-bearing step; neither native lowering nor the build companion performs deployment admission silently. See [native products and component publication](../build/component_publication.md) for installed provider/progress closure, runtime custody, and transactional publication, [content custody](../resources/content_custody.md) for installed root accounting and conservation, and [access policies](../resources/access.md) for resident occurrences.

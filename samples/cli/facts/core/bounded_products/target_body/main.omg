@@ -46,6 +46,7 @@ ArmMul satisfies SelectedMul {
 
 
 machine probe(a: u64, b: u64) -> u64
+crashes? Trap
 requires a <= 50 && b <= 50
 {
     SelectedMul::mul(a, b)

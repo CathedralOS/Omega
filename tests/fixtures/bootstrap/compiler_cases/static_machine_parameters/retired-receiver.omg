@@ -1,0 +1,1 @@
+machine bad(@mutable self) {}machine main()->u8 {42}

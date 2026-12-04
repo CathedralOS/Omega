@@ -622,6 +622,35 @@ impl TerminalBuildBindingAdapter {
             return Ok(TerminalEffectResult::Structural(marker));
         }
         if let (
+            BuildSelectionRequest::Declaration(request),
+            TerminalBuildBindingOperation::DescribeService,
+            [],
+        ) = (&call.request, call.action, values)
+            && request.operation == BuildOperation::ServiceDescription
+        {
+            // The Build was not supplied the service's file: its reference
+            // stays unresolved until the product's dependencies are admitted.
+            let TerminalEffect::BoundaryCall {
+                result: terminal_psi::BoundaryMachineResult::Structural(result),
+                ..
+            } = effect
+            else {
+                return Err(refuse("service reflection requires its opaque result"));
+            };
+            let [operand] = request.operands.as_ref() else {
+                return Err(refuse(
+                    "service reflection requires one declaration operand",
+                ));
+            };
+            let marker = self.host.reflected_services.issue_deferred(
+                &operand.path,
+                result.structural_type,
+                self.host.account.as_ref(),
+            )?;
+            state.pending[ticket] = None;
+            return Ok(TerminalEffectResult::Structural(marker));
+        }
+        if let (
             BuildSelectionRequest::ProviderReadiness(request),
             TerminalBuildBindingOperation::AwaitProvider,
             [],
@@ -748,10 +777,13 @@ impl TerminalBuildBindingAdapter {
                     },
                 ],
             ) => {
-                let code = u64::try_from(*code)
-                    .map_err(|_| refuse("behavior exclusion code is outside its vocabulary"))?;
+                let code = u64::try_from(*code).map_err(|_| {
+                    refuse("internal compiler error: unknown behavior exclusion code")
+                })?;
                 if code >= request.vocabulary.cases().len() as u64 {
-                    return Err(refuse("behavior exclusion code is outside its vocabulary"));
+                    return Err(refuse(
+                        "internal compiler error: unknown behavior exclusion code",
+                    ));
                 }
                 ExecutedBuildSelection::Exclusion(
                     source_compiler::representations::declaration_selection::ExecutedEnumExclusion {
@@ -807,7 +839,7 @@ fn owned_binding_value<'values>(
         || presentation.structural_type != expected
     {
         return Err(refuse(
-            "Build selection operand differs from its checked carrier",
+            "internal compiler error: Build selection operand does not match its checked type",
         ));
     }
     Ok(buffer.values())

@@ -14,21 +14,21 @@ machine transfer(input: @|input|::Input, pair: @mutable Pair, position: u32) -> 
     pair.cold = pair.cold - heat / input.cold_capacity;
     heat
 }
-machine trial(input: @|input|::Input, pair: @mutable Pair) {
+machine trial(input: @|input|::Input, pair: @mutable Pair) terminates? {
     transition { _ -> scan(input, pair, 0) }
-    machine scan(input: @|input|::Input, pair: @mutable Pair, position: u32) {
+    machine scan(input: @|input|::Input, pair: @mutable Pair, position: u32) terminates? {
         transition position < input.stages && position < 8 {
             true -> stage(input, pair, position),
             false -> done()
         }
     }
-    machine stage(input: @|input|::Input, pair: @mutable Pair, position: u32) requires position < 8 {
+    machine stage(input: @|input|::Input, pair: @mutable Pair, position: u32) requires position < 8 terminates? {
         _ = transfer(input, pair, position);
         transition { _ -> scan(input, pair, position + 1) }
     }
     machine done() { }
 }
-public machine solve(input: @|input|::Input, solution: @mutable Solution) -> bool {
+public machine solve(input: @|input|::Input, solution: @mutable Solution) -> bool terminates? {
     let mutable base: Pair;
     base.hot = input.hot_in;
     base.cold = 0.0;
@@ -41,7 +41,7 @@ public machine solve(input: @|input|::Input, solution: @mutable Solution) -> boo
         true -> resolved(input, solution, base.cold, slope.cold),
         false -> bad()
     }
-    machine resolved(input: @|input|::Input, solution: @mutable Solution, base: f64, slope: f64) -> bool {
+    machine resolved(input: @|input|::Input, solution: @mutable Solution, base: f64, slope: f64) -> bool terminates? {
         let mutable pair: Pair;
         pair.hot = input.hot_in;
         pair.cold = (input.cold_in - base) / slope;
@@ -50,13 +50,13 @@ public machine solve(input: @|input|::Input, solution: @mutable Solution) -> boo
         solution.total = 0.0;
         transition { _ -> scan(input, solution, @mutable pair, 0) }
     }
-    machine scan(input: @|input|::Input, solution: @mutable Solution, pair: @mutable Pair, position: u32) -> bool {
+    machine scan(input: @|input|::Input, solution: @mutable Solution, pair: @mutable Pair, position: u32) -> bool terminates? {
         transition position < input.stages && position < 8 {
             true -> stage(input, solution, pair, position),
             false -> balances(input, solution, position)
         }
     }
-    machine stage(input: @|input|::Input, solution: @mutable Solution, pair: @mutable Pair, position: u32) -> bool requires position < 8 {
+    machine stage(input: @|input|::Input, solution: @mutable Solution, pair: @mutable Pair, position: u32) -> bool requires position < 8 terminates? {
         let heat: f64 = transfer(input, pair, position);
         solution.heat[position] = heat;
         solution.total = solution.total + heat;

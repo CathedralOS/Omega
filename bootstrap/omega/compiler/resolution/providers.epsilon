@@ -4,13 +4,19 @@
 machine OmegaScalarCompiler::core_root_name(
     @mutable self, source: @[u8], name: OmegaRelativeSpan, spelling: @[u8]
 ) -> i32 {
+    return self.package_root_name(source, name, 1, spelling);
+}
+
+machine OmegaScalarCompiler::package_root_name(
+    @mutable self, source: @[u8], name: OmegaRelativeSpan, role: i32, spelling: @[u8]
+) -> i32 {
     let unit: i32 = self.parser.sources.unit_at(name.start);
     transition unit >= 0 {
         true -> owner(self.parser.sources.units[unit])
         _ -> return 0
     }
     machine owner(unit: OmegaSourceUnit) {
-        return (self.parser.sources.packages[unit.package].role == 1) &&
+        return (self.parser.sources.packages[unit.package].role == role) &&
             (unit.is_root_file == 1) && (self.span_equals(source, name.start, name.end, spelling) == 1);
     }
 }
@@ -29,7 +35,7 @@ machine OmegaScalarCompiler::supplier_name_count(
     }
     machine candidate(unit: i32, index: i32, count: i32, other: OmegaRelativeSpan) {
         let matches: i32 = (self.parser.sources.equal_name(source, name, other) == 1) &&
-            (unit == self.parser.sources.unit_at(other.start));
+            (unit == self.parser.sources.unit_at(other.start)) && (self.package_level_name(kind, index) == 1);
         transition true { true -> scan(unit, index + 1, count + matches) }
     }
 }
@@ -59,11 +65,11 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     machine named(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition (row.is_public == 1) && (row.requirement_count == 1) &&
             (self.core_root_name(source, row.name, "ProcessExit") == 1) {
-            true -> operation(index, self.parser.boundary_requirements[row.first_requirement])
+            true -> operation(index, self.parser.callable_signatures[row.first_requirement])
             _ -> service(index + 1)
         }
     }
-    machine operation(index: i32, row: OmegaBoundaryRequirementSyntax) {
+    machine operation(index: i32, row: OmegaCallableSignatureSyntax) {
         transition self.span_equals(source, row.name.start, row.name.end, "exit_process") {
             1 -> result(index, self.terminal_signature(source, row.first_parameter, row.parameter_count,
                 row.has_return_type, row.return_type, row.predicate_count, 1))
@@ -91,6 +97,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         let name: OmegaRelativeSpan = self.parser.members[row.first_path_member];
         transition (self.exit_service >= 0) && (row.is_public == 1) && (row.is_boundary == 1) &&
             (row.path_member_count == 1) && (row.is_bodyless == 1) && (row.has_target == 0) &&
+            (self.parser.machine_states[row.first_state].static_parameter_count == 0) &&
             (self.core_root_name(source, name, "ProcessExitPrimitive") == 1) {
             true -> binding(index, row, name)
             _ -> unsupported(row.start)
@@ -114,8 +121,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         }
     }
     machine provider(index: i32, row: OmegaImplementationSyntax) {
-        let trait_id: i32 = self.resolve_declaration(source, row.trait_name.start,
-            row.trait_name.end, OmegaDeclarationKind::Service);
+        let trait_id: i32 = self.implementation_service(source, row);
         transition (self.exit_primitive >= 0) && (trait_id == self.exit_service) {
             true -> member_count(index, row)
             _ -> console_provider(index, row, trait_id)
@@ -141,8 +147,14 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     }
     machine console_row(index: i32, row: OmegaImplementationSyntax, offset: i32, realization: OmegaMemberRealization) {
         transition realization {
-            OmegaMemberRealization::Inline{member} -> console_rows(index, row, offset + 1)
+            OmegaMemberRealization::Inline{member} -> console_inline(index, row, offset, self.first_inline_binder(self.parser.owned_machines[member]))
             OmegaMemberRealization::Selected{owner, target} -> unsupported(target.start)
+        }
+    }
+    machine console_inline(index: i32, row: OmegaImplementationSyntax, offset: i32, binder: i32) {
+        transition binder >= 0 {
+            true -> unsupported(binder)
+            _ -> console_rows(index, row, offset + 1)
         }
     }
     machine member_count(index: i32, row: OmegaImplementationSyntax) {
@@ -165,7 +177,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     }
     machine selected_slot(index: i32, slot: OmegaRelativeSpan, target: OmegaRelativeSpan) {
         let service: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[self.exit_service];
-        transition self.parser.sources.equal_name(source, slot, self.parser.boundary_requirements[service.first_requirement].name) {
+        transition self.parser.sources.equal_name(source, slot, self.parser.callable_signatures[service.first_requirement].name) {
             1 -> selected_target(index, target)
             _ -> rejected(slot.start)
         }
@@ -197,6 +209,15 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         }
     }
     machine member(index: i32, row: OmegaMachineSyntax) {
+        transition true { true -> inline_contract(index, row, self.first_inline_binder(row)) }
+    }
+    machine inline_contract(index: i32, row: OmegaMachineSyntax, binder: i32) {
+        transition binder >= 0 {
+            true -> unsupported(binder)
+            _ -> concrete_member(index, row)
+        }
+    }
+    machine concrete_member(index: i32, row: OmegaMachineSyntax) {
         let name: OmegaRelativeSpan = self.parser.members[row.first_path_member];
         transition (row.path_member_count == 1) && (row.is_boundary == 0) && (row.has_target == 0) &&
             (row.is_bodyless == 0) && (self.span_equals(source, name.start, name.end, "exit_process") == 1) &&
@@ -243,7 +264,7 @@ machine OmegaScalarCompiler::forwards_exit_status(
     }
     machine call(row: OmegaCallStatementSyntax) {
         let name: OmegaRelativeSpan = self.parser.members[row.target_member];
-        transition (row.acknowledgements == 0) && (row.receiver_starts_at_self == 0) &&
+        transition (row.owner_type < 0) && (row.acknowledgements == 0) && (row.receiver_starts_at_self == 0) &&
             (row.receiver_member_count + 1 == row.name_member_count) && (row.machine_argument_count == 0) &&
             (row.argument_count == 1) && (self.forwarded_primitive(source, self.parser.members[row.first_receiver_member].start,
                 name.end) == 1) {
@@ -274,4 +295,32 @@ machine OmegaScalarCompiler::forwards_exit_status(
 machine OmegaScalarCompiler::forwarded_primitive(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     return (self.resolve_machine(source, start, end) == -1) &&
         (self.resolve_declaration(source, start, end, OmegaDeclarationKind::BoundaryMachine) == self.exit_primitive);
+}
+
+// Boundary provider selection requires an exact service. Selecting a generic
+// conformance also requires checking its arguments against the trait binders.
+machine OmegaScalarCompiler::implementation_service(@mutable self, source: @[u8], implementation: OmegaImplementationSyntax) -> i32 {
+    let target: OmegaTypeReferenceSyntax = self.parser.type_references[implementation.trait_type];
+    transition target.kind {
+        OmegaTypeReferenceKind::Named -> return self.resolve_declaration(source, target.payload0, target.payload1, OmegaDeclarationKind::Service)
+        _ -> return -1
+    }
+}
+
+// These concrete providers have no specialization step. Keep a binder on an
+// inline member (or one of its nested machines) from being silently dropped.
+machine OmegaScalarCompiler::first_inline_binder(@mutable self, item: OmegaMachineSyntax) -> i32 {
+    transition true { true -> state(0) }
+    machine state(offset: i32) {
+        transition offset < item.state_count {
+            true -> header(offset, self.parser.machine_states[item.first_state + offset])
+            _ -> return -1
+        }
+    }
+    machine header(offset: i32, row: OmegaMachineStateSyntax) {
+        transition row.static_parameter_count > 0 {
+            true -> return self.parser.static_parameters[row.first_static_parameter].name.start
+            _ -> state(offset + 1)
+        }
+    }
 }

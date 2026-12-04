@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use register_model::{RegisterClass, RegisterViewId};
 use selected_instructions::SelectedBlockId;
 
@@ -36,6 +38,9 @@ pub fn compute(
         }
     }
     let mut spans: Vec<VirtualLegalitySpan> = Vec::with_capacity(register.fragments.len());
+    let mut arch_cursor = 0usize;
+    let mut fixed_cursor = 0usize;
+    let has_fixed_constraints = pinned_owner.is_none() && !register.fixed_constraints.is_empty();
     for fragment in &register.fragments {
         if fragment.start >= fragment.end {
             continue;
@@ -43,13 +48,34 @@ pub fn compute(
         let fragment_offset = spans.len();
         let mut last_candidates_ptr: Option<(*const RegisterViewId, usize)> = None;
         let mut point = fragment.start;
-        let mut architectural_index = views
-            .boundaries_for(class.id)
-            .partition_point(|boundary| *boundary <= point);
+        let arch_boundaries = views.boundaries_for(class.id);
+        let mut architectural_index = if arch_cursor > 0 && arch_boundaries[arch_cursor - 1] > point
+        {
+            arch_boundaries.partition_point(|boundary| *boundary <= point)
+        } else {
+            let mut idx = arch_cursor;
+            let len = arch_boundaries.len();
+            let mut steps = 0usize;
+            while idx < len && arch_boundaries[idx] <= point {
+                idx += 1;
+                steps += 1;
+                if steps == 4 {
+                    idx += arch_boundaries[idx..].partition_point(|boundary| *boundary <= point);
+                    break;
+                }
+            }
+            idx
+        };
         let mut fixed_index = if boundaries.is_empty() {
             0
-        } else {
+        } else if fixed_cursor > 0 && boundaries[fixed_cursor - 1] > point {
             boundaries.partition_point(|boundary| *boundary <= point)
+        } else {
+            let mut idx = fixed_cursor;
+            while idx < boundaries.len() && boundaries[idx] <= point {
+                idx += 1;
+            }
+            idx
         };
         while point < fragment.end {
             let cell = architectural_index;
@@ -72,7 +98,7 @@ pub fn compute(
             }
             let fixed = if pinned_owner.is_some() {
                 pinned_owner
-            } else if register.fixed_constraints.is_empty() {
+            } else if !has_fixed_constraints {
                 None
             } else {
                 fixed_views::at_live_point(
@@ -104,9 +130,10 @@ pub fn compute(
             let cand_key = (candidates.as_ptr(), candidates.len());
             if spans.len() > fragment_offset
                 && (last_candidates_ptr == Some(cand_key)
-                    || spans
-                        .last()
-                        .is_some_and(|span| span.candidates.as_slice() == candidates))
+                    || spans.last().is_some_and(|span| {
+                        Arc::ptr_eq(&span.candidates, candidates)
+                            || span.candidates.as_ref() == candidates.as_ref()
+                    }))
             {
                 spans.last_mut().expect("current fragment has a span").end = end;
             } else {
@@ -114,12 +141,14 @@ pub fn compute(
                     block: fragment.block,
                     start: point,
                     end,
-                    candidates: candidates.to_vec(),
+                    candidates: Arc::clone(candidates),
                 });
             }
             last_candidates_ptr = Some(cand_key);
             point = end;
         }
+        arch_cursor = architectural_index;
+        fixed_cursor = fixed_index;
     }
     Ok(spans)
 }

@@ -1,0 +1,1 @@
+machine main()->u8{let mutable words:[u8;2]=[42,43];first(rest(take(@words)))}machine first(s:@[u8])->u8{transition s.length>0{true->read(s),_->0}machine read(s:@[u8])->u8 requires s.length>0{s[0]}}machine take(words:@[u8;2])->@[u8]{@words[..]}machine rest(v:@[u8])->@[u8]{transition v.length>0{true->tail(v),_->""}machine tail(v:@[u8])->@[u8] requires v.length>0{@v[1..]}}

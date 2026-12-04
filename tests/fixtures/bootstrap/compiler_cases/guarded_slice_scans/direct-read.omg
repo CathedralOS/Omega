@@ -1,0 +1,8 @@
+machine select(bytes: @[u8], other: @[u8], index: u64) -> u8 {
+    transition index < bytes.length {
+        true -> bytes[index],
+        _ -> 7
+    }
+}
+
+machine main() -> u8 { select("x*", "", 1) }

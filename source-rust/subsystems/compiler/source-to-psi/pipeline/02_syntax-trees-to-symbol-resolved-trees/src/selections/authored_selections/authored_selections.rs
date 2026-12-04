@@ -17,7 +17,7 @@ mod statements;
 
 use candidates::{path_span, record_diagnostic, resolved_or_late};
 pub(crate) use groups::finalize_constant_expression_selections;
-use groups::{ExpressionOrigin, attach_projected_alias_calls, finalize_expression_groups};
+use groups::{ExpressionOrigin, attach_projected_alias_expressions, finalize_expression_groups};
 pub(crate) use statements::finalize_conformance_reference_selections;
 pub(in crate::selections) use statements::finalize_normalized_static_operands;
 use statements::{
@@ -238,7 +238,7 @@ pub(crate) fn finalize_authored_expression_selections(
     work: &[ExpressionHandle],
     pending: &[PendingAuthoredExpression],
     pending_proof_memberships: &[PendingAuthoredProofMembership],
-    projected_alias_calls: &[ExpressionHandle],
+    projected_alias_expressions: &[ExpressionHandle],
     first_roots: crate::lowering::lowerer::RootWatermarks,
     first_signature_contract: usize,
     seeded_completed_machines: Option<&crate::resolver::SelectedMachines>,
@@ -352,7 +352,11 @@ pub(crate) fn finalize_authored_expression_selections(
         first_roots.machines,
         seeded_completed_machines,
     )?;
-    attach_projected_alias_calls(program, projected_alias_calls, first_signature_contract)
+    attach_projected_alias_expressions(
+        program,
+        projected_alias_expressions,
+        first_signature_contract,
+    )
 }
 
 pub(super) fn normalize_case_membership_facts(

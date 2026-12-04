@@ -55,7 +55,7 @@ ArmCallingPlanSeven satisfies SelectedCallingPlanSeven {
     }
 }
 
-machine probe() -> u64 {
+machine probe() -> u64 crashes? Trap {
     SelectedCallingPlanSeven::calling_plan_seven(10, 20, 30, 40, 50, 60, 85)
 }
 

@@ -79,10 +79,12 @@ pub(crate) fn build(
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .map_err(|_| SelectedInstructionError::custody())?,
     );
-    let provenance = SelectedInstructionProvenance {
-        edges: vec![*psi_edge],
-        ..Default::default()
-    };
+    let provenance = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            edges: vec![*psi_edge],
+            ..Default::default()
+        },
+    );
     if let Some(placement) = &call.result_placement {
         if crate::instruction_selection::selection::aggregate_result_input::indirect_result(
             placement,
@@ -145,17 +147,19 @@ pub(crate) fn build(
         },
         key,
         &operands,
-        SelectedInstructionProvenance {
-            edges: vec![*psi_edge],
-            values: call
-                .arguments
-                .iter()
-                .filter_map(|argument| argument.scalar_source())
-                .collect(),
-            obligations: call.requirement_obligations.clone(),
-            work: work.clone(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                edges: vec![*psi_edge],
+                values: call
+                    .arguments
+                    .iter()
+                    .filter_map(|argument| argument.scalar_source())
+                    .collect(),
+                obligations: call.requirement_obligations.clone(),
+                work: work.clone(),
+                ..Default::default()
+            },
+        ),
     )?;
     Ok(SelectedTerminator::InvokeNoNormal {
         instruction: builder

@@ -1,0 +1,8 @@
+native-callback-needs-realization	refuse	2	1	install
+native-callback-unbound	refuse	1	1	Missing
+native-callback-type-binder	refuse	1	1	Selected)
+native-callback-duplicate-name	refuse	1	1	entry from Selected)
+native-callback-other-requirement-binder	refuse	1	1	Selected
+native-callback-absent-from	refuse	1	1	Selected)
+native-callback-in-plain-trait	refuse	1	1	callback
+native-callback-in-machine	refuse	1	1	callback

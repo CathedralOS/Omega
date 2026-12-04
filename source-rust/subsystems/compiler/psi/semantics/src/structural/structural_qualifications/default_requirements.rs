@@ -136,6 +136,36 @@ impl<'a> DefaultRequirements<'a> {
             .ok_or_else(|| self.error("a default requirement has no structural carrier"))
     }
 
+    /// Whether `path` from `root` ends at one byte of a byte view that
+    /// declares no membership for its elements, such as `bytes[0]` for
+    /// `bytes: @mutable [u8]`.
+    ///
+    /// Such a byte is a plain `u8`. It has no type row, so `carrier` has
+    /// nothing to return for it, and it owes no clause of its own: no type
+    /// `requires` and no domain. A byte whose view declares an element
+    /// membership is not plain and still reaches `carrier`'s refusal.
+    pub(super) fn plain_view_byte(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {
+        let Some((_, ty, _)) = self.declared.row(root) else {
+            return false;
+        };
+        if !matches!(
+            crate::runtime_read_projection_tip(self.types.iter(), *ty, path),
+            Some(crate::Position::ByteElement)
+        ) {
+            return false;
+        }
+        let mut every_element = path.to_vec();
+        for step in &mut every_element {
+            if matches!(
+                step,
+                StructuralPathSegment::RuntimeIndex { .. } | StructuralPathSegment::FixedIndex(_)
+            ) {
+                *step = StructuralPathSegment::AllElements;
+            }
+        }
+        self.declared.at(root, path).is_empty() && self.declared.at(root, &every_element).is_empty()
+    }
+
     pub(super) fn declaration(
         &self,
         id: StructuralTypeId,
@@ -398,15 +428,12 @@ impl<'a> DefaultRequirements<'a> {
                     .ok_or_else(|| {
                         self.error("a default inventory names an absent element path")
                     })?;
-            match &self.declaration(carrier)?.shape {
-                StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
-                    if !cases.first().is_some_and(|first| first.id == *case_id) {
-                        return Ok(false);
-                    }
-                }
-                _ => {
-                    return Err(self.error("a default inventory names a case on a non-sum carrier"));
-                }
+            let shape = &self.declaration(carrier)?.shape;
+            if shape.sum_cases().is_none() {
+                return Err(self.error("a default inventory names a case on a non-sum carrier"));
+            }
+            if shape.zero_case().map(|(case, _)| case.id) != Some(*case_id) {
+                return Ok(false);
             }
         }
         Ok(true)
@@ -456,8 +483,7 @@ impl<'a> DefaultRequirements<'a> {
                                 .ok_or_else(|| {
                                     self.error("a default inventory names an absent element path")
                                 })?;
-                                // Zero-initialization populates only each sum's first case, so a
-                                // qualification inside a non-first variant is inactive here.
+                                // Only the selected zero case contributes a payload qualification.
                                 if zero && !self.zero_active_suffix(*element, &suffix[1..])? {
                                     continue;
                                 }
@@ -546,11 +572,20 @@ impl<'a> DefaultRequirements<'a> {
             StructuralTypeShape::Record { fields, .. } => {
                 self.fields(root, path, fields, demand, active, result)?;
             }
-            StructuralTypeShape::Sum { cases } => {
-                if zero && cases.is_empty() {
-                    return Err(self.error("a zero sum declares no case"));
-                }
-                for case in cases.iter().take(if zero { 1 } else { cases.len() }) {
+            shape @ (StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }) => {
+                let (common, cases) = shape.sum_members().expect("matched sum shape");
+                self.fields(root, path, common, demand, active, result)?;
+                let cases = if zero {
+                    let (selected, _) = shape
+                        .zero_case()
+                        .ok_or_else(|| self.error("zero storage selects no declared case"))?;
+                    std::slice::from_ref(selected)
+                } else {
+                    cases
+                };
+                for case in cases {
                     path.push(StructuralPathSegment::Case(case.id));
                     self.fields(root, path, &case.fields, demand, active, result)?;
                     path.pop();

@@ -8,6 +8,9 @@ keeps captured `Count=3` and declaration `Bias=1`, separate from caller `Bias=9`
 The same four-byte array retains 17/42 through forwarding, explicit/alias
 annotations and borrowing. The sole twin changes `Selected<3>` to `Selected<4>` with
 the unchanged four-byte input and rejects required extent 5 versus actual 4.
+Its retained fragment is now the source rejection "expects an array with 5
+elements but the supplied array has 4"; the closed default member reads the
+computed extent as a literal before the array literal is checked.
 
 [Actual run 41360110833](https://github.com/CathedralOS/Omega/actions/runs/41360110833)
 at source `24d35f3b86c4118a0c153f412634479b3c47c10d` passed the sample pair

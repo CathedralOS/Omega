@@ -20,6 +20,7 @@ public machine emit_body(
         3 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, out),
         4 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_WIN64, out),
         5 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_WIN_ARM64, out),
+        6 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_SYSV64, out),
         _ -> false
     }
 }
@@ -32,8 +33,8 @@ public machine finish_program(target: u8, main_id: u64, out: @mutable |x64|::Out
 }
 
 public machine patch_calls(target: u8, out: @mutable |x64|::OutputBuffer) -> bool terminates? {
-    // Linux x86-64 (1) and Windows x86-64 (4) share the x86 call encoding.
-    transition target == 1 || target == 4 {
+    // Linux x86-64 (1), Windows x86-64 (4), and macOS x86-64 (6) share the x86 call encoding.
+    transition target == 1 || target == 4 || target == 6 {
         true -> |x64|::patch_call_fixups(out),
         _ -> |arm64|::patch_arm64_fixups(out)
     }

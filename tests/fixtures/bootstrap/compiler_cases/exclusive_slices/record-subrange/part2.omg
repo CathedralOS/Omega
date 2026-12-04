@@ -1,0 +1,1 @@
+public data Row [copy] { first:u64; value:u8; }

@@ -15,7 +15,7 @@ use target::TargetProfile;
 
 pub(crate) fn configured_host_packages() -> Result<Option<ReviewedHostPackages>, Vec<Diagnostic>> {
     let path = std::env::var_os("OMEGA_HOST_PACKAGE_LOCK");
-    let digest = std::env::var_os("OMEGA_HOST_PACKAGE_LOCK_SHA256");
+    let digest = std::env::var_os("OMEGA_HOST_PACKAGE_LOCK_BLAKE3");
     match (path, digest) {
         (None, None) => Ok(None),
         (Some(path), Some(digest)) => {
@@ -24,7 +24,7 @@ pub(crate) fn configured_host_packages() -> Result<Option<ReviewedHostPackages>,
                 .map_err(|reason| vec![Diagnostic::error(reason).with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid)])
         }
         _ => Err(vec![Diagnostic::error(
-            "set OMEGA_HOST_PACKAGE_LOCK and OMEGA_HOST_PACKAGE_LOCK_SHA256 together to select reviewed host packages",
+            "set OMEGA_HOST_PACKAGE_LOCK and OMEGA_HOST_PACKAGE_LOCK_BLAKE3 together to select reviewed host packages",
         ).with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid)]),
     }
 }

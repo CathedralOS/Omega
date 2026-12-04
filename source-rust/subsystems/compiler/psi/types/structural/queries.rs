@@ -120,7 +120,8 @@ pub fn structural_type_contains_concrete_reference_by<'types>(
                     pending.extend(structural_children(&case.fields));
                 }
             }
-            StructuralTypeShape::Mixed { fields, cases } => {
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                 pending.extend(structural_children(fields));
                 for case in cases {
                     pending.extend(structural_children(&case.fields));
@@ -199,7 +200,8 @@ fn structural_type_contains_by<'types>(
                     return true;
                 }
             }
-            StructuralTypeShape::Mixed { fields, cases } => {
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                 if push_fields(fields) || cases.iter().any(|case| push_fields(&case.fields)) {
                     return true;
                 }

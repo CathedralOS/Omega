@@ -21,10 +21,12 @@ fn instruction(id: u32, kind: Kind) -> SelectedInstruction {
         implicit_uses: vec![],
         implicit_defs: vec![],
         clobbers: vec![],
-        provenance: SelectedInstructionProvenance {
-            operations: vec![operation()],
-            ..Default::default()
-        },
+        provenance: SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![operation()],
+                ..Default::default()
+            },
+        ),
     }
 }
 fn function(destinations: &[Option<u32>]) -> SelectedFunction {

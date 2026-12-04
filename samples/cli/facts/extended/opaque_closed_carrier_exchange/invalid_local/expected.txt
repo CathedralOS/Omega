@@ -1,2 +1,1 @@
-contains independently invoked nominal cleanup
-v1 carriers must be inert storage
+opaque carrier contains independent ownership or cleanup

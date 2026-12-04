@@ -1,0 +1,1 @@
+data Bytes=[u8;2];machine main()->u8{42}

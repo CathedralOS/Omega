@@ -4,6 +4,59 @@ use crate::source_state::{
 };
 use symbols::SymbolHandle;
 
+/// The target layouts evaluated against one typed program. Materialization
+/// can return these rows without receiving mutable access to the declarations,
+/// expressions or specializations that stage 04 will freeze.
+pub struct EvaluatedLayoutTables {
+    source: u64,
+    layouts: Vec<crate::PlanLaidLayout>,
+    targets: arena::RootedArena<crate::PlanLaidTargetLayout>,
+    fields: arena::RootedArena<crate::PlanLaidSchemaField>,
+    cases: arena::RootedArena<crate::PlanLaidSchemaCase>,
+    retired: arena::RootedArena<crate::PlanLaidRetiredIdentity>,
+    requests: Vec<(SymbolHandle, source_text::SourceSpan)>,
+}
+
+impl EvaluatedLayoutTables {
+    pub fn from_evaluated(program: TypedTrees) -> Self {
+        Self {
+            source: program.identity.get(),
+            layouts: program.plan_laid_layouts,
+            targets: program.plan_laid_target_layouts,
+            fields: program.plan_laid_schema_fields,
+            cases: program.plan_laid_schema_cases,
+            retired: program.plan_laid_retired_identities,
+            requests: program
+                .deferred_refusals
+                .iter()
+                .filter(|row| {
+                    row.request == crate::deferred_refusals::DeferredRequest::LayoutPolicyStorage
+                })
+                .map(|row| (row.declaration, row.source_span))
+                .collect(),
+        }
+    }
+
+    pub fn install(self, program: &mut TypedTrees) -> Result<(), &'static str> {
+        if self.source != program.identity.get() {
+            return Err("layout inputs belong to another typed source");
+        }
+        program.plan_laid_layouts = self.layouts;
+        program.plan_laid_target_layouts = self.targets;
+        program.plan_laid_schema_fields = self.fields;
+        program.plan_laid_schema_cases = self.cases;
+        program.plan_laid_retired_identities = self.retired;
+        let request = crate::deferred_refusals::DeferredRequest::LayoutPolicyStorage;
+        program
+            .deferred_refusals
+            .retain(|row| row.request != request);
+        for (declaration, span) in self.requests {
+            program.record_deferred_refusal(declaration, request, span);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct LayoutStorageArguments {
     pub application: TypeReferenceHandle,

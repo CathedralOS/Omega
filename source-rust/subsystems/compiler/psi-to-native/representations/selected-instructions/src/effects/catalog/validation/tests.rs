@@ -92,11 +92,14 @@ fn float_conversion_policy_traps_require_the_exact_control_surface() {
         barrier: MachineBarrier::ExternalEffect,
         call: crate::MachineCallEffect::NoneV1,
         cleanup: crate::MachineCleanupEffect::NoneV1,
-        alternatives: vec![always_alternative(
-            semantic(IeeeFloatToIntegerDomain::Trapping),
-            32,
-            encoded,
-        )],
+        alternatives: std::sync::Arc::from(
+            [always_alternative(
+                semantic(IeeeFloatToIntegerDomain::Trapping),
+                32,
+                encoded,
+            )]
+            .map(std::sync::Arc::new),
+        ),
     };
     validate_declaration(target::Architecture::X86_64, &constraint, &source).unwrap();
     for mutation in 0..7 {
@@ -104,21 +107,25 @@ fn float_conversion_policy_traps_require_the_exact_control_surface() {
         match mutation {
             0 => changed.barrier = MachineBarrier::None,
             1 => changed.trap = NeverV1,
-            2 => changed.alternatives[0].encoded.trap = MachineEncodedTrapBehavior::NeverV1,
-            3 => {
-                changed.alternatives[0].encoded.control = MachineEncodedControlEffect::FallThroughV1
-            }
-            4 => changed.alternatives[0]
-                .encoded
-                .implicit_unit_clobbers
-                .clear(),
+            2 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.trap = MachineEncodedTrapBehavior::NeverV1;
+            }),
+            3 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.control = MachineEncodedControlEffect::FallThroughV1;
+            }),
+            4 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.implicit_unit_clobbers.clear();
+            }),
             _ => {
                 changed.semantic = semantic(if mutation == 5 {
                     IeeeFloatToIntegerDomain::Exact
                 } else {
                     IeeeFloatToIntegerDomain::Saturating
                 });
-                changed.alternatives[0].key.family = changed.semantic.into();
+                let family = changed.semantic.into();
+                changed.edit_alternatives(|alts| {
+                    alts[0].key.family = family;
+                });
             }
         }
         assert!(
@@ -160,41 +167,46 @@ fn byte_copy_catalog_requires_dynamic_operands_and_early_clobbers() {
         barrier: MachineBarrier::None,
         call: crate::MachineCallEffect::NoneV1,
         cleanup: crate::MachineCleanupEffect::NoneV1,
-        alternatives: vec![always_alternative(
-            MachineSemanticKind::CopyBytes,
-            28,
-            encoded,
-        )],
+        alternatives: std::sync::Arc::from(
+            [always_alternative(
+                MachineSemanticKind::CopyBytes,
+                28,
+                encoded,
+            )]
+            .map(std::sync::Arc::new),
+        ),
     };
     validate_declaration(target::Architecture::X86_64, &constraint, &source).unwrap();
     for mutation in 0..8 {
         let mut changed = source.clone();
-        let encoded = &mut changed.alternatives[0].encoded;
-        match mutation {
-            0 => {
-                changed.memory = NoneV1;
-                encoded.memory = MachineEncodedMemoryEffect::NoneV1;
-            }
-            1 => {
-                encoded.memory = MachineEncodedMemoryEffect::CopyBytesV1 {
-                    source_pointer_operand: 1,
-                    destination_pointer_operand: 0,
-                    count_operand: 2,
-                }
-            }
-            2 => {
-                encoded.memory = MachineEncodedMemoryEffect::CopyBytesV1 {
-                    source_pointer_operand: 0,
-                    destination_pointer_operand: 1,
-                    count_operand: 3,
-                }
-            }
-            3 => encoded.implicit_unit_clobbers.clear(),
-            4 => encoded.external_operand_reads.truncate(2),
-            5 => encoded.external_operand_writes.truncate(1),
-            6 => encoded.trap = MachineEncodedTrapBehavior::NeverV1,
-            _ => encoded.external_operand_writes.push(0),
+        if mutation == 0 {
+            changed.memory = NoneV1;
         }
+        changed.edit_alternatives(|alts| {
+            let encoded = &mut alts[0].encoded;
+            match mutation {
+                0 => encoded.memory = MachineEncodedMemoryEffect::NoneV1,
+                1 => {
+                    encoded.memory = MachineEncodedMemoryEffect::CopyBytesV1 {
+                        source_pointer_operand: 1,
+                        destination_pointer_operand: 0,
+                        count_operand: 2,
+                    }
+                }
+                2 => {
+                    encoded.memory = MachineEncodedMemoryEffect::CopyBytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                        count_operand: 3,
+                    }
+                }
+                3 => encoded.implicit_unit_clobbers.clear(),
+                4 => encoded.external_operand_reads.truncate(2),
+                5 => encoded.external_operand_writes.truncate(1),
+                6 => encoded.trap = MachineEncodedTrapBehavior::NeverV1,
+                _ => encoded.external_operand_writes.push(0),
+            }
+        });
         assert!(
             validate_declaration(target::Architecture::X86_64, &constraint, &changed).is_err(),
             "mutation {mutation}"
@@ -236,41 +248,55 @@ fn zero_fill_catalog_requires_dynamic_operands_and_early_clobber_cursor() {
         barrier: MachineBarrier::None,
         call: crate::MachineCallEffect::NoneV1,
         cleanup: crate::MachineCleanupEffect::NoneV1,
-        alternatives: vec![always_alternative(
-            MachineSemanticKind::ZeroBytes,
-            24,
-            encoded,
-        )],
+        alternatives: std::sync::Arc::from(
+            [always_alternative(
+                MachineSemanticKind::ZeroBytes,
+                24,
+                encoded,
+            )]
+            .map(std::sync::Arc::new),
+        ),
     };
     validate_declaration(target::Architecture::Aarch64, &constraint, &source).unwrap();
     for mutation in 0..9 {
         let mut changed = source.clone();
-        let encoded = &mut changed.alternatives[0].encoded;
         match mutation {
             0 => {
                 changed.memory = NoneV1;
-                encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+                changed.edit_alternatives(|alts| {
+                    alts[0].encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+                });
             }
-            1 => {
-                encoded.memory = MachineEncodedMemoryEffect::ZeroBytesV1 {
+            1 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.memory = MachineEncodedMemoryEffect::ZeroBytesV1 {
                     destination_pointer_operand: 1,
                     count_operand: 0,
-                }
-            }
-            2 => {
-                encoded.memory = MachineEncodedMemoryEffect::ZeroBytesV1 {
+                };
+            }),
+            2 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.memory = MachineEncodedMemoryEffect::ZeroBytesV1 {
                     destination_pointer_operand: 0,
                     count_operand: 2,
-                }
-            }
-            3 => encoded.implicit_unit_clobbers.clear(),
-            4 => encoded.external_operand_reads.truncate(1),
-            5 => encoded.external_operand_writes.clear(),
-            6 => encoded.trap = MachineEncodedTrapBehavior::NeverV1,
+                };
+            }),
+            3 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.implicit_unit_clobbers.clear();
+            }),
+            4 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.external_operand_reads.truncate(1);
+            }),
+            5 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.external_operand_writes.clear();
+            }),
+            6 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.trap = MachineEncodedTrapBehavior::NeverV1;
+            }),
             7 => {
                 changed.memory = crate::MachineMemoryEffect::CopyBytesV1;
             }
-            _ => encoded.external_operand_writes.push(0),
+            _ => changed.edit_alternatives(|alts| {
+                alts[0].encoded.external_operand_writes.push(0);
+            }),
         }
         assert!(
             validate_declaration(target::Architecture::Aarch64, &constraint, &changed).is_err(),
@@ -325,7 +351,9 @@ fn pointer_load_catalog_requires_the_semantic_exact_width() {
             barrier: MachineBarrier::None,
             call: crate::MachineCallEffect::NoneV1,
             cleanup: crate::MachineCleanupEffect::NoneV1,
-            alternatives: vec![always_alternative(semantic, 4, encoded)],
+            alternatives: std::sync::Arc::from(
+                [always_alternative(semantic, 4, encoded)].map(std::sync::Arc::new),
+            ),
         };
         validate_declaration(target::Architecture::X86_64, &constraint, &declaration).unwrap();
         if packed {
@@ -338,18 +366,19 @@ fn pointer_load_catalog_requires_the_semantic_exact_width() {
                 );
             }
             let mut stripped = declaration.clone();
-            stripped.alternatives[0]
-                .encoded
-                .external_operand_writes
-                .pop();
+            stripped.edit_alternatives(|alts| {
+                alts[0].encoded.external_operand_writes.pop();
+            });
             assert!(
                 validate_declaration(target::Architecture::X86_64, &constraint, &stripped).is_err()
             );
         }
-        declaration.alternatives[0].encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
-            pointer_operand: 0,
-            byte_count: if byte_count == 4 { 8 } else { 4 },
-        };
+        declaration.edit_alternatives(|alts| {
+            alts[0].encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 0,
+                byte_count: if byte_count == 4 { 8 } else { 4 },
+            };
+        });
         assert!(
             validate_declaration(target::Architecture::X86_64, &constraint, &declaration).is_err()
         );
@@ -373,11 +402,14 @@ fn linux_write_catalog_rejects_stripped_memory_trap_and_operand_effects() {
         barrier: MachineBarrier::ExternalEffect,
         call: crate::MachineCallEffect::NoneV1,
         cleanup: crate::MachineCleanupEffect::NoneV1,
-        alternatives: vec![always_alternative(
-            MachineSemanticKind::HostedWriteByteI32,
-            40,
-            encoded,
-        )],
+        alternatives: std::sync::Arc::from(
+            [always_alternative(
+                MachineSemanticKind::HostedWriteByteI32,
+                40,
+                encoded,
+            )]
+            .map(std::sync::Arc::new),
+        ),
     };
     validate_declaration(target::Architecture::X86_64, &constraint, &source).unwrap();
     for mutation in 0..5 {
@@ -385,23 +417,25 @@ fn linux_write_catalog_rejects_stripped_memory_trap_and_operand_effects() {
         match mutation {
             0 => {
                 changed.memory = NoneV1;
-                changed.alternatives[0].encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+                changed.edit_alternatives(|alts| {
+                    alts[0].encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+                });
             }
             1 => {
                 changed.trap = NeverV1;
-                changed.alternatives[0].encoded.trap = MachineEncodedTrapBehavior::NeverV1;
+                changed.edit_alternatives(|alts| {
+                    alts[0].encoded.trap = MachineEncodedTrapBehavior::NeverV1;
+                });
             }
-            2 => changed.alternatives[0]
-                .encoded
-                .external_operand_reads
-                .clear(),
-            3 => changed.alternatives[0]
-                .encoded
-                .external_operand_writes
-                .push(0),
-            _ => {
-                changed.alternatives[0].encoded.control = MachineEncodedControlEffect::FallThroughV1
-            }
+            2 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.external_operand_reads.clear();
+            }),
+            3 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.external_operand_writes.push(0);
+            }),
+            _ => changed.edit_alternatives(|alts| {
+                alts[0].encoded.control = MachineEncodedControlEffect::FallThroughV1;
+            }),
         }
         assert!(validate_declaration(target::Architecture::X86_64, &constraint, &changed).is_err());
     }
@@ -422,7 +456,9 @@ fn control_flow_rows_pin_their_encoded_control_shape() {
             barrier: MachineBarrier::ControlFlow,
             call: crate::MachineCallEffect::NoneV1,
             cleanup: crate::MachineCleanupEffect::NoneV1,
-            alternatives: vec![always_alternative(semantic, 5, encoded)],
+            alternatives: std::sync::Arc::from(
+                [always_alternative(semantic, 5, encoded)].map(std::sync::Arc::new),
+            ),
         }
     };
     validate_declaration(
@@ -477,7 +513,9 @@ fn control_flow_rows_pin_their_encoded_control_shape() {
         MachineSemanticKind::Jump,
         MachineEncodedControlEffect::UnconditionalRelativeBranchV1,
     );
-    hosted_trap.alternatives[0].encoded.trap = MachineEncodedTrapBehavior::HostedExitReturnedV1;
+    hosted_trap.edit_alternatives(|alts| {
+        alts[0].encoded.trap = MachineEncodedTrapBehavior::HostedExitReturnedV1;
+    });
     assert!(validate_declaration(target::Architecture::X86_64, &constraint, &hosted_trap).is_err());
 }
 
@@ -506,7 +544,9 @@ fn returns_and_calls_reject_each_others_stack_effects() {
                 crate::MachineCallEffect::NoneV1
             },
             cleanup: crate::MachineCleanupEffect::NoneV1,
-            alternatives: vec![always_alternative(semantic, 5, encoded)],
+            alternatives: std::sync::Arc::from(
+                [always_alternative(semantic, 5, encoded)].map(std::sync::Arc::new),
+            ),
         }
     };
     let activation_stack = (
@@ -618,22 +658,24 @@ fn explicit_crash_requires_operand_free_unconditional_no_cleanup_effects() {
         barrier: MachineBarrier::ControlFlow,
         call: crate::MachineCallEffect::NoneV1,
         cleanup: crate::MachineCleanupEffect::NoneV1,
-        alternatives: vec![always_alternative(
-            crate::MachineAlternativeFamily::Crash,
-            2,
-            MachineEncodedEffects {
-                trap: MachineEncodedTrapBehavior::ExplicitCrashV1,
-                control: MachineEncodedControlEffect::CrashV1,
-                implicit_unit_uses: constraint.implicit_uses.clone(),
-                implicit_unit_defs: constraint.implicit_defs.clone(),
-                ..MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new())
-            },
-        )],
+        alternatives: std::sync::Arc::from(
+            [always_alternative(
+                crate::MachineAlternativeFamily::Crash,
+                2,
+                MachineEncodedEffects {
+                    trap: MachineEncodedTrapBehavior::ExplicitCrashV1,
+                    control: MachineEncodedControlEffect::CrashV1,
+                    implicit_unit_uses: constraint.implicit_uses.clone(),
+                    implicit_unit_defs: constraint.implicit_defs.clone(),
+                    ..MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new())
+                },
+            )]
+            .map(std::sync::Arc::new),
+        ),
     };
     validate_declaration(target::Architecture::X86_64, &constraint, &source).unwrap();
     for mutation in 0..13 {
         let mut candidate = source.clone();
-        let effects = &mut candidate.alternatives[0].encoded;
         match mutation {
             0 => candidate.trap = NeverV1,
             1 => candidate.barrier = MachineBarrier::None,
@@ -642,21 +684,40 @@ fn explicit_crash_requires_operand_free_unconditional_no_cleanup_effects() {
                     pre_call_stack_alignment: 16,
                 }
             }
-            3 => effects.trap = MachineEncodedTrapBehavior::HostedExitReturnedV1,
-            4 => effects.control = MachineEncodedControlEffect::FallThroughV1,
-            5 => effects.control = MachineEncodedControlEffect::ReturnFromActivationStackV1,
-            6 => effects.external_operand_reads.push(0),
-            7 => effects.external_operand_writes.push(0),
-            8 => effects.implicit_unit_clobbers.push(RegisterUnitId(0)),
-            9 => {
-                effects.stack = MachineEncodedStackEffect::PopBytesV1 {
+            3 => candidate.edit_alternatives(|alts| {
+                alts[0].encoded.trap = MachineEncodedTrapBehavior::HostedExitReturnedV1;
+            }),
+            4 => candidate.edit_alternatives(|alts| {
+                alts[0].encoded.control = MachineEncodedControlEffect::FallThroughV1;
+            }),
+            5 => candidate.edit_alternatives(|alts| {
+                alts[0].encoded.control = MachineEncodedControlEffect::ReturnFromActivationStackV1;
+            }),
+            6 => candidate.edit_alternatives(|alts| {
+                alts[0].encoded.external_operand_reads.push(0);
+            }),
+            7 => candidate.edit_alternatives(|alts| {
+                alts[0].encoded.external_operand_writes.push(0);
+            }),
+            8 => candidate.edit_alternatives(|alts| {
+                alts[0]
+                    .encoded
+                    .implicit_unit_clobbers
+                    .push(RegisterUnitId(0));
+            }),
+            9 => candidate.edit_alternatives(|alts| {
+                alts[0].encoded.stack = MachineEncodedStackEffect::PopBytesV1 {
                     stack_pointer: RegisterViewId(0),
                     byte_count: 8,
-                }
-            }
+                };
+            }),
             10 => candidate.semantic = MachineSemanticKind::ReturnUnit,
-            11 => effects.implicit_unit_uses.clear(),
-            12 => effects.implicit_unit_defs.clear(),
+            11 => candidate.edit_alternatives(|alts| {
+                alts[0].encoded.implicit_unit_uses.clear();
+            }),
+            12 => candidate.edit_alternatives(|alts| {
+                alts[0].encoded.implicit_unit_defs.clear();
+            }),
             _ => unreachable!(),
         }
         assert!(
@@ -704,7 +765,9 @@ fn indexed_and_frame_memory_rows_reject_foreign_semantics() {
             barrier: MachineBarrier::None,
             call: crate::MachineCallEffect::NoneV1,
             cleanup: crate::MachineCleanupEffect::NoneV1,
-            alternatives: vec![always_alternative(semantic, 9, encoded.clone())],
+            alternatives: std::sync::Arc::from(
+                [always_alternative(semantic, 9, encoded.clone())].map(std::sync::Arc::new),
+            ),
         };
     validate_declaration(
         target::Architecture::X86_64,
@@ -822,16 +885,19 @@ fn encoded_rows_restate_the_contracted_operand_custody() {
             barrier: MachineBarrier::None,
             call: crate::MachineCallEffect::NoneV1,
             cleanup: crate::MachineCleanupEffect::NoneV1,
-            alternatives: vec![MachineAlternative {
-                key: MachineAlternativeKey {
-                    family: semantic.into(),
-                    variant: 0,
-                },
-                applicability,
-                size: MachineSizeKnowledge::ExactBytes(4),
-                latency: MachineLatencyKnowledge::StableBaselineUnavailable,
-                encoded: MachineEncodedEffects::fallthrough_v1(reads, writes),
-            }],
+            alternatives: std::sync::Arc::from(
+                [MachineAlternative {
+                    key: MachineAlternativeKey {
+                        family: semantic.into(),
+                        variant: 0,
+                    },
+                    applicability,
+                    size: MachineSizeKnowledge::ExactBytes(4),
+                    latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+                    encoded: MachineEncodedEffects::fallthrough_v1(reads, writes),
+                }]
+                .map(std::sync::Arc::new),
+            ),
         }
     };
     let arithmetic = constraint(
@@ -919,13 +985,16 @@ fn encoded_rows_restate_the_contracted_operand_custody() {
         Vec::new(),
     );
     return_row.barrier = MachineBarrier::ControlFlow;
-    return_row.alternatives[0].encoded.control =
-        MachineEncodedControlEffect::ReturnIndirectRegisterV1 {
+    return_row.edit_alternatives(|alts| {
+        alts[0].encoded.control = MachineEncodedControlEffect::ReturnIndirectRegisterV1 {
             target: RegisterViewId(9),
         };
-    return_row.alternatives[0].encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+        alts[0].encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+    });
     validate_declaration(target::Architecture::X86_64, &returned, &return_row).unwrap();
-    return_row.alternatives[0].encoded.external_operand_reads = vec![0];
+    return_row.edit_alternatives(|alts| {
+        alts[0].encoded.external_operand_reads = vec![0];
+    });
     assert!(validate_declaration(target::Architecture::X86_64, &returned, &return_row).is_err());
     let subtract = constraint(
         47,
@@ -1025,7 +1094,9 @@ fn encoded_rows_restate_the_contracted_implicit_custody() {
         barrier: MachineBarrier::None,
         call: crate::MachineCallEffect::NoneV1,
         cleanup: crate::MachineCleanupEffect::NoneV1,
-        alternatives: vec![always_alternative(semantic, 4, encoded)],
+        alternatives: std::sync::Arc::from(
+            [always_alternative(semantic, 4, encoded)].map(std::sync::Arc::new),
+        ),
     };
     let row = constraint(
         53,
@@ -1083,27 +1154,34 @@ fn encoded_rows_restate_the_contracted_implicit_custody() {
     );
     return_row.barrier = MachineBarrier::ControlFlow;
     validate_declaration(target::Architecture::X86_64, &returned, &return_row).unwrap();
-    return_row.alternatives[0].encoded.implicit_unit_uses = returned.implicit_uses.clone();
+    return_row.edit_alternatives(|alts| {
+        alts[0].encoded.implicit_unit_uses = returned.implicit_uses.clone();
+    });
     validate_declaration(target::Architecture::X86_64, &returned, &return_row).unwrap();
     for mutation in 0..4 {
         let mut changed = return_row.clone();
-        let encoded = &mut changed.alternatives[0].encoded;
-        match mutation {
-            0 => encoded.implicit_unit_uses.clear(),
-            1 => encoded.implicit_unit_uses = vec![unit(4)],
-            2 => encoded.implicit_unit_defs.clear(),
-            _ => encoded.implicit_unit_clobbers.push(unit(15)),
-        }
+        changed.edit_alternatives(|alts| {
+            let encoded = &mut alts[0].encoded;
+            match mutation {
+                0 => encoded.implicit_unit_uses.clear(),
+                1 => encoded.implicit_unit_uses = vec![unit(4)],
+                2 => encoded.implicit_unit_defs.clear(),
+                _ => encoded.implicit_unit_clobbers.push(unit(15)),
+            }
+        });
         assert!(
             validate_declaration(target::Architecture::X86_64, &returned, &changed).is_err(),
             "mutation {mutation}"
         );
     }
     let mut stack_return = return_row.clone();
-    stack_return.alternatives[0].encoded.control =
-        MachineEncodedControlEffect::ReturnFromActivationStackV1;
+    stack_return.edit_alternatives(|alts| {
+        alts[0].encoded.control = MachineEncodedControlEffect::ReturnFromActivationStackV1;
+    });
     validate_declaration(target::Architecture::X86_64, &returned, &stack_return).unwrap();
-    stack_return.alternatives[0].encoded.implicit_unit_uses = vec![unit(9)];
+    stack_return.edit_alternatives(|alts| {
+        alts[0].encoded.implicit_unit_uses = vec![unit(9)];
+    });
     assert!(validate_declaration(target::Architecture::X86_64, &returned, &stack_return).is_err());
 }
 
@@ -1119,7 +1197,9 @@ fn declared_memory_and_trap_surfaces_bind_the_selected_semantic() {
             barrier,
             call,
             cleanup: crate::MachineCleanupEffect::NoneV1,
-            alternatives: vec![always_alternative(semantic, 4, encoded)],
+            alternatives: std::sync::Arc::from(
+                [always_alternative(semantic, 4, encoded)].map(std::sync::Arc::new),
+            ),
         };
     let arithmetic = constraint(
         61,
@@ -1287,15 +1367,20 @@ fn may_fault_declarations_cannot_encode_a_never_trapping_alternative() {
         barrier: MachineBarrier::ExternalEffect,
         call: crate::MachineCallEffect::NoneV1,
         cleanup: crate::MachineCleanupEffect::NoneV1,
-        alternatives: vec![always_alternative(
-            MachineSemanticKind::PortWrite,
-            27,
-            encoded,
-        )],
+        alternatives: std::sync::Arc::from(
+            [always_alternative(
+                MachineSemanticKind::PortWrite,
+                27,
+                encoded,
+            )]
+            .map(std::sync::Arc::new),
+        ),
     };
     validate_declaration(target::Architecture::X86_64, &constraint, &port_write).unwrap();
     let mut understated = port_write;
-    understated.alternatives[0].encoded.trap = MachineEncodedTrapBehavior::NeverV1;
+    understated.edit_alternatives(|alts| {
+        alts[0].encoded.trap = MachineEncodedTrapBehavior::NeverV1;
+    });
     assert_eq!(
         validate_declaration(target::Architecture::X86_64, &constraint, &understated),
         Err(MachineEffectCatalogValidationError::InvalidEncodedEffects(
@@ -1321,11 +1406,14 @@ fn hosted_exit_cannot_fall_through_to_the_plain_surface_row() {
         barrier: MachineBarrier::ExternalEffect,
         call: crate::MachineCallEffect::NoneV1,
         cleanup: crate::MachineCleanupEffect::NoneV1,
-        alternatives: vec![always_alternative(
-            MachineSemanticKind::HostedExitProcessI32,
-            5,
-            encoded,
-        )],
+        alternatives: std::sync::Arc::from(
+            [always_alternative(
+                MachineSemanticKind::HostedExitProcessI32,
+                5,
+                encoded,
+            )]
+            .map(std::sync::Arc::new),
+        ),
     };
     assert!(validate_declaration(target::Architecture::X86_64, &constraint, &declaration).is_err());
 }
@@ -1371,11 +1459,14 @@ fn normalized_foreign_call_declarations_bind_external_call_effects() {
             pre_call_stack_alignment: 16,
         },
         cleanup: crate::MachineCleanupEffect::NoneV1,
-        alternatives: vec![always_alternative(
-            MachineSemanticKind::NormalizedForeignCall,
-            5,
-            encoded,
-        )],
+        alternatives: std::sync::Arc::from(
+            [always_alternative(
+                MachineSemanticKind::NormalizedForeignCall,
+                5,
+                encoded,
+            )]
+            .map(std::sync::Arc::new),
+        ),
     };
     let encoded = |row: &RegisterInstructionConstraint| {
         let mut encoded = MachineEncodedEffects::fallthrough_v1(
@@ -1411,23 +1502,30 @@ fn normalized_foreign_call_declarations_bind_external_call_effects() {
     let mut table = source.clone();
     table.memory = crate::MachineMemoryEffect::ReadPointerV1;
     table.trap = crate::MachineTrapBehavior::MayArchitecturalFaultV1;
-    table.alternatives[0].size = MachineSizeKnowledge::ExactBytes(20);
-    table.alternatives[0].encoded.memory = MachineEncodedMemoryEffect::ReadTableFieldV1 {
-        pointer_operand: 0,
-        byte_offset: 8,
-    };
-    table.alternatives[0].encoded.stack = MachineEncodedStackEffect::UnchangedV1;
-    table.alternatives[0].encoded.control = MachineEncodedControlEffect::IndirectExternalCallV1;
+    table.edit_alternatives(|alts| {
+        alts[0].size = MachineSizeKnowledge::ExactBytes(20);
+        alts[0].encoded.memory = MachineEncodedMemoryEffect::ReadTableFieldV1 {
+            pointer_operand: 0,
+            byte_offset: 8,
+        };
+        alts[0].encoded.stack = MachineEncodedStackEffect::UnchangedV1;
+        alts[0].encoded.control = MachineEncodedControlEffect::IndirectExternalCallV1;
+    });
     validate_declaration(target::Architecture::Aarch64, &row, &table).unwrap();
     assert!(validate_declaration(target::Architecture::X86_64, &row, &table).is_err());
     let mut wrong_stack = table.clone();
-    wrong_stack.alternatives[0].encoded.stack = source.alternatives[0].encoded.stack;
+    let source_stack = source.alternatives[0].encoded.stack;
+    wrong_stack.edit_alternatives(|alts| {
+        alts[0].encoded.stack = source_stack;
+    });
     assert!(validate_declaration(target::Architecture::Aarch64, &row, &wrong_stack).is_err());
     let mut wrong_pointer = table.clone();
-    wrong_pointer.alternatives[0].encoded.memory = MachineEncodedMemoryEffect::ReadTableFieldV1 {
-        pointer_operand: 2,
-        byte_offset: 8,
-    };
+    wrong_pointer.edit_alternatives(|alts| {
+        alts[0].encoded.memory = MachineEncodedMemoryEffect::ReadTableFieldV1 {
+            pointer_operand: 2,
+            byte_offset: 8,
+        };
+    });
     assert!(validate_declaration(target::Architecture::Aarch64, &row, &wrong_pointer).is_err());
     let mut missing_fault = table;
     missing_fault.trap = NeverV1;
@@ -1494,13 +1592,14 @@ fn normalized_foreign_call_declarations_bind_external_call_effects() {
     )
     .unwrap();
     let mut reordered = declaration(doubled.key, encoded(&doubled));
-    reordered.alternatives[0]
-        .encoded
-        .external_operand_writes
-        .reverse();
+    reordered.edit_alternatives(|alts| {
+        alts[0].encoded.external_operand_writes.reverse();
+    });
     assert!(validate_declaration(target::Architecture::X86_64, &doubled, &reordered).is_err());
     let mut changed = source.clone();
-    changed.alternatives[0].encoded.control = MachineEncodedControlEffect::FallThroughV1;
+    changed.edit_alternatives(|alts| {
+        alts[0].encoded.control = MachineEncodedControlEffect::FallThroughV1;
+    });
     assert_eq!(
         validate_declaration(target::Architecture::X86_64, &row, &changed),
         Err(MachineEffectCatalogValidationError::InvalidEncodedEffects(
@@ -1508,7 +1607,9 @@ fn normalized_foreign_call_declarations_bind_external_call_effects() {
         ))
     );
     let mut changed = source;
-    changed.alternatives[0].encoded.implicit_unit_clobbers.pop();
+    changed.edit_alternatives(|alts| {
+        alts[0].encoded.implicit_unit_clobbers.pop();
+    });
     assert_eq!(
         validate_declaration(target::Architecture::X86_64, &row, &changed),
         Err(MachineEffectCatalogValidationError::InvalidEncodedEffects(
@@ -1569,28 +1670,33 @@ fn directed_stack_effect_cannot_borrow_unbalanced_or_nearest_custody() {
         barrier: MachineBarrier::None,
         call: crate::MachineCallEffect::NoneV1,
         cleanup: crate::MachineCleanupEffect::NoneV1,
-        alternatives: vec![always_alternative(semantic, 64, encoded)],
+        alternatives: std::sync::Arc::from(
+            [always_alternative(semantic, 64, encoded)].map(std::sync::Arc::new),
+        ),
     };
     validate_declaration(target::Architecture::X86_64, &constraint, &source).unwrap();
     assert!(validate_declaration(target::Architecture::Aarch64, &constraint, &source).is_err());
     for mutation in 0..5 {
         let mut changed = source.clone();
-        let effects = &mut changed.alternatives[0].encoded;
         match mutation {
-            0 => effects.stack = MachineEncodedStackEffect::UnchangedV1,
-            1 => effects.memory = MachineEncodedMemoryEffect::NoneV1,
-            2 => {
-                effects.stack = MachineEncodedStackEffect::TemporaryBytesV1 {
+            0 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.stack = MachineEncodedStackEffect::UnchangedV1;
+            }),
+            1 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+            }),
+            2 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.stack = MachineEncodedStackEffect::TemporaryBytesV1 {
                     stack_pointer: pointer,
                     byte_count: 32,
-                }
-            }
-            3 => {
-                effects.memory = MachineEncodedMemoryEffect::TemporaryStackStorageV1 {
+                };
+            }),
+            3 => changed.edit_alternatives(|alts| {
+                alts[0].encoded.memory = MachineEncodedMemoryEffect::TemporaryStackStorageV1 {
                     stack_pointer: register_model::RegisterViewId(2),
                     byte_count: 16,
-                }
-            }
+                };
+            }),
             4 => {
                 changed.semantic = MachineSemanticKind::NearestIeeeFloatArithmetic(
                     crate::IeeeFloatArithmeticForm {
@@ -1598,7 +1704,10 @@ fn directed_stack_effect_cannot_borrow_unbalanced_or_nearest_custody() {
                         ..form
                     },
                 );
-                changed.alternatives[0].key.family = changed.semantic.into();
+                let family = changed.semantic.into();
+                changed.edit_alternatives(|alts| {
+                    alts[0].key.family = family;
+                });
             }
             _ => unreachable!(),
         }

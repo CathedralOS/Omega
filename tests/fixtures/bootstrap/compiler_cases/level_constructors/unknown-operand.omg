@@ -1,0 +1,1 @@
+machine add(value:u32)->u32 {value+1} machine main()->u8 {42}

@@ -63,11 +63,13 @@ pub(crate) fn emit(
             .hosted_read_byte
             .ok_or_else(|| SelectedInstructionError::custody())?,
         &[],
-        SelectedInstructionProvenance {
-            operations: vec![row.operation],
-            work: row.work.clone(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![row.operation],
+                work: row.work.clone(),
+                ..Default::default()
+            },
+        ),
     )?;
     let pointer = super::super::structural::transport_register(builder, result.place, 0)?;
     super::super::structural::memory_at_origin(

@@ -90,7 +90,7 @@ pub(crate) fn stage_optimized_x86_branch_relaxation(
         })
     });
     Ok(X86BranchRelaxationRecord {
-        machine: Arc::clone(source.machine()),
+        machine: source.machine().clone(),
         pre_layout: source.pre_layout().clone(),
         target: source.target(),
         policy,
@@ -98,7 +98,8 @@ pub(crate) fn stage_optimized_x86_branch_relaxation(
         usage,
         audit,
         layout: Arc::new(ResolvedMachineLayout {
-            machine: Arc::clone(source.machine()),
+            machine: source.machine().clone(),
+            selected: source.selected.clone(),
             pre_layout: source.pre_layout().clone(),
             target: source.target(),
             policy: source.policy,
@@ -382,7 +383,7 @@ fn relaxation_action(
     })
 }
 
-fn reflow_production_functions(
+pub(super) fn reflow_production_functions(
     functions: &mut [ResolvedSelectedFunctionLayout],
     controls: &[EncodedControlIndex],
 ) -> Result<(), OptimizedX86BranchRelaxationError> {
@@ -406,6 +407,18 @@ fn reflow_production_functions(
                         )?;
                         let end = advance(row.offset, row.bytes.len())?;
                         let displacement = checked_delta(target, end)?;
+                        if row.bytes.is_empty() {
+                            if displacement != 0 {
+                                return Err(
+                                    OptimizedX86BranchRelaxationError::BranchFallthroughMismatch(
+                                        row.instruction,
+                                    ),
+                                );
+                            }
+                            jump.target_offset = target;
+                            jump.byte_displacement = 0;
+                            continue;
+                        }
                         let template = controls
                             .get(row.instruction)
                             .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
@@ -500,7 +513,7 @@ fn total_bytes(
     })
 }
 
-fn charge(
+pub(super) fn charge(
     usage: &mut u64,
     limit: u64,
     axis: X86BranchRelaxationWorkAxis,

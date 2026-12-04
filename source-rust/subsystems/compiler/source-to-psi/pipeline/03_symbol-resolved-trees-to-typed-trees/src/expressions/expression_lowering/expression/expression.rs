@@ -293,7 +293,10 @@ fn static_machine_argument_selection(
     if !argument.symbol.is_valid()
         || !matches!(
             target.symbols.get(argument.symbol).kind,
-            symbols::SymbolKind::Machine | symbols::SymbolKind::State | symbols::SymbolKind::Const
+            symbols::SymbolKind::Machine
+                | symbols::SymbolKind::State
+                | symbols::SymbolKind::Const
+                | symbols::SymbolKind::Conformance
         )
     {
         return Ok(None);
@@ -308,7 +311,7 @@ fn static_machine_argument_selection(
     let last = last.source_span();
     if first.source_id != last.source_id || first.span.start >= last.span.end {
         return Err(
-            Diagnostic::error("static machine argument has no single authored occurrence")
+            Diagnostic::error("internal compiler error: static machine argument does not map to a single source occurrence")
                 .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid),
         );
     }
@@ -341,6 +344,12 @@ fn static_argument_selection_at_span(
     if span.span.start >= span.span.end {
         return Ok(None);
     }
+    let expected_kind =
+        if target.symbols.get(target_symbol).kind == symbols::SymbolKind::Conformance {
+            Kind::Conformance
+        } else {
+            Kind::StaticArgument
+        };
     let ledger = target.authored_declaration_selections();
     let Some(exposure) = exposure else {
         // A projection has no independent visibility. Only the exact row on
@@ -350,7 +359,7 @@ fn static_argument_selection_at_span(
                 && authored_selection_target == Some(target_symbol)
                 && ledger.get(*occurrence).is_some_and(|selection| {
                     selection.source_span() == span
-                        && selection.kind() == Kind::StaticArgument
+                        && selection.kind() == expected_kind
                         && selection
                             .target()
                             .as_resolved()
@@ -362,7 +371,7 @@ fn static_argument_selection_at_span(
         ledger.get(*occurrence).is_some_and(|selection| {
             selection.source_span() == span
                 && selection.exposure() == exposure
-                && selection.kind() == Kind::StaticArgument
+                && selection.kind() == expected_kind
         })
     });
     let selected = attached.next();
@@ -375,10 +384,10 @@ fn static_argument_selection_at_span(
     }
     selected.map_or_else(
         || {
-            match ledger.source_coordinate_occurrence(span, exposure, Kind::StaticArgument) {
+            match ledger.source_coordinate_occurrence(span, exposure, expected_kind) {
                 Ok(occurrence) => Ok(Some(occurrence)),
                 // A selected declaration path also uses this operand form.
-                // Only an actual static argument owns StaticArgument custody.
+                // Only an actual static argument owns StaticArgument/Conformance custody.
                 Err(
                     crate::source_selections::AuthoredDeclarationSelectionCoordinateError::Missing,
                 ) => Ok(None),

@@ -4,6 +4,15 @@ Fact: A transparent generic alias retains its underlying case identity and paylo
 
 The imported `Chosen<T [copy]> = Choice<T>` constructs and matches Some42 and Empty17, with explicit `Choice<u64>` interchange. A qualified generic record pattern supplies42 too; it distinguishes record and case selectors without classifying them by path length. The sole twin changes only the Some payload from the carried u64 to true and rejects for the ordinary bool-to-u64 construction-field guard.
 
+On the current source, the case names resolve through the alias's expansion
+to `Choice` in stage 02, and each twin is rejected by the ordinary carrier
+check: "requires `Choice` with `T = u64`, but this value carries `bool`". All
+nine places pass, including the [const name](const_name/README.md) pair:
+constant evaluation selects `Chosen::Some` and `Chosen::Empty` as `Choice`'s
+cases, the payloadless `EMPTY` value lands at its declared `Choice<u64>`, and
+the invalid twin's evaluation reads that applied result and reports the same
+carrier mismatch.
+
 Linux x86-64 reference acceptance: [41401809299](https://github.com/CathedralOS/Omega/actions/runs/41401809299), actual source `6defc740839f0ca4b7d99d970e6d2d1f806a8837`. Both sample and corpus positive observations have native exit0 / Terminal exit0 / agreement; both negative observations match the unchanged authored diagnostic. CLI SHA256 `0475ef8fb6050da588346b66f711b6cb5a6c8a330bc7d208e8e61c403d16fc47`, corpus runner `dfa28e0eaaf293704fae96b9787d61811bf6361992b8dd799d2cc8ba96788007`, opt1. Preparation174.943s; checking8.798s, native/Terminal7.982s and sample pair21.408s.
 
 The unchanged existing `runtime_tuple_case_destructure_exit` control passes checking and native70 / Terminal70 / agreement in [41408004845](https://github.com/CathedralOS/Omega/actions/runs/41408004845), source `7899446a0dc71e930a7b70f8c5abaeb890575227`. CLI `b9ecf2f072cb090bbf5264c84f19c2ef1cd82b372156a77cbf2a894beb564fa4`, runner `fdb537d7fe0b7554c59dbee6a01738342750dc9b7ecec33126d443bf04322732`, opt1; preparation440.564s, checking59.515s, native/Terminal58.553s. It covers tuple payload aliases, Named targets and two computed subjects evaluated once. Earlier false reports retain its inherited postfix failure and the subsequent missing computed-case coverage.

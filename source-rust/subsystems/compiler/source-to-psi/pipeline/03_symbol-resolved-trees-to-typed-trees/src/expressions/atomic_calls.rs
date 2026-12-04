@@ -47,12 +47,20 @@ fn receiver(
         return None;
     };
     let ty = declared_type(program, expressions, member.receiver, 0)?;
-    let resolved::types::TypeReference::Named { symbol, .. } = peel(program, ty) else {
-        return None;
+    // A shorthand (`AtomicU32`) is named bare; `Atomic<T>` names its resident.
+    let symbol = match peel(program, ty) {
+        resolved::types::TypeReference::Named { symbol, .. } => *symbol,
+        resolved::types::TypeReference::Generic(generic)
+            if generic.storage.arguments.count() == 1
+                && generic.storage.lifetime_arguments.is_empty() =>
+        {
+            generic.storage.base_symbol
+        }
+        _ => return None,
     };
     program
         .symbols
-        .builtin_type_atom(*symbol)
+        .builtin_type_atom(symbol)
         .is_some_and(symbols::BuiltinTypeAtom::is_atomic)
         .then_some(member.receiver)
 }
@@ -213,7 +221,7 @@ impl AtomicCall<'_> {
                         )
                         .map_err(|error| {
                             Diagnostic::error(format!(
-                                "atomic call selection could not be completed: {error:?}"
+                                "internal compiler error: failed to resolve atomic call selection: {error:?}"
                             ))
                             .with_source_span(self.span)
                             .with_refusal_kind(

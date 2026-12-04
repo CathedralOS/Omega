@@ -8,7 +8,7 @@ use semantic_vocabulary::{
 };
 use terminal_psi::{
     StructuralOperationResult, StructuralPathSegment, StructuralTypeDeclaration,
-    StructuralTypeShape, find_structural_type,
+    find_structural_type,
 };
 
 pub(crate) fn home<'a>(
@@ -132,25 +132,16 @@ pub(crate) fn storage(
                     return None;
                 }
                 let carrier_declaration = find_structural_type(declarations, carrier)?;
-                let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-                    &carrier_declaration.shape
-                else {
-                    return None;
-                };
-                if cases.first().map(|first| first.id) != Some(*case) {
+                let (zero, tag_type) = carrier_declaration.shape.zero_case()?;
+                if zero.id != *case || tag_type != *scalar_type || !elements.is_empty() {
                     return None;
                 }
                 let layout = case_layout(carrier, declarations)?;
-                if layout.discriminant == calling_conventions::SumDiscriminantEncoding::Tagged
-                    && scalar_shape(*scalar_type)? != layout.tag_shape
-                {
-                    return None;
+                let offset = base.checked_add(layout.tag_byte_offset)?;
+                for (start, width) in crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::tag_storage::chunks(layout.tag_shape.byte_size).ok()? {
+                    stores.push((offset.checked_add(start)?, u8::try_from(width).ok()?));
                 }
-                (
-                    base.checked_add(layout.tag_byte_offset)?,
-                    layout.tag_shape.byte_size,
-                    elements,
-                )
+                continue;
             }
         };
         if !elements.is_empty() {
@@ -168,16 +159,14 @@ fn case_payload_geometry(
     scalar_type: ScalarType,
     declarations: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
 ) -> Option<(u32, u8)> {
-    let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-        &carrier.shape
-    else {
-        return None;
-    };
-    let first = cases.first()?;
-    if first.id != case {
+    let cases = carrier.shape.sum_cases()?;
+    let ordinal = terminal_psi::structural_case_position(cases, case)?;
+    let layout = case_layout(carrier.id, declarations)?;
+    if layout.case_selector(ordinal)? != 0 {
         return None;
     }
-    let (position, declaration) = first
+    let (position, declaration) = cases
+        .get(ordinal)?
         .fields
         .iter()
         .filter(|candidate| !candidate.relevance.is_erased())
@@ -186,11 +175,7 @@ fn case_payload_geometry(
     if declaration.field_type.scalar_type() != Some(scalar_type) {
         return None;
     }
-    let packed = *case_layout(carrier.id, declarations)?
-        .cases
-        .first()?
-        .fields
-        .get(position)?;
+    let packed = *layout.cases.get(ordinal)?.fields.get(position)?;
     let shape = scalar_shape(scalar_type)?;
     if packed.shape != shape {
         return None;

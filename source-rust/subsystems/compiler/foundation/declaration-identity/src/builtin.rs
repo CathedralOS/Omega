@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 // Core uninhabited data has an ordinary source declaration and predicate.
 // It has no competing source-free type identity in this roster.
-pub const BUILTIN_TYPE_COUNT: usize = 26;
+pub const BUILTIN_TYPE_COUNT: usize = 27;
 
 /*
     Closed semantic identity for every compiler-installed source-free type.
@@ -50,6 +50,13 @@ pub enum BuiltinTypeAtom {
     AtomicU16,
     AtomicU32,
     AtomicU64,
+    /*
+        `Atomic<T>`: the one parameterized atomic cell. Its single type
+        argument is the resident value type, an admitted hardware atomic
+        carrier optionally qualified by domains (`Atomic<u32 in D>`). The
+        unqualified `AtomicU32` family are its shorthands.
+    */
+    Atomic,
     UnboundedInteger(IntegerSign),
 }
 
@@ -91,6 +98,7 @@ impl BuiltinTypeAtom {
         Self::AtomicU16,
         Self::AtomicU32,
         Self::AtomicU64,
+        Self::Atomic,
     ];
 
     pub fn from_ordinal(ordinal: usize) -> Option<Self> {
@@ -158,6 +166,7 @@ impl BuiltinTypeAtom {
             Self::AtomicI64 => 19,
             Self::AtomicU8 => 20,
             Self::AtomicU16 => 21,
+            Self::Atomic => 22,
         }
     }
 
@@ -189,7 +198,28 @@ impl BuiltinTypeAtom {
                 | Self::AtomicU16
                 | Self::AtomicU32
                 | Self::AtomicU64
+                | Self::Atomic
         )
+    }
+
+    /*
+        The resident carrier an unqualified atomic shorthand abbreviates:
+        `AtomicU32` is `Atomic<u32>`. `Atomic` itself names its resident in
+        its type argument, and no other atom is an atomic cell.
+    */
+    pub const fn atomic_shorthand_resident(self) -> Option<Self> {
+        Some(match self {
+            Self::AtomicBool => Self::Bool,
+            Self::AtomicI8 => Self::Integer(FixedInteger::signed(8)),
+            Self::AtomicI16 => Self::Integer(FixedInteger::signed(16)),
+            Self::AtomicI32 => Self::Integer(FixedInteger::signed(32)),
+            Self::AtomicI64 => Self::Integer(FixedInteger::signed(64)),
+            Self::AtomicU8 => Self::Integer(FixedInteger::unsigned(8)),
+            Self::AtomicU16 => Self::Integer(FixedInteger::unsigned(16)),
+            Self::AtomicU32 => Self::Integer(FixedInteger::unsigned(32)),
+            Self::AtomicU64 => Self::Integer(FixedInteger::unsigned(64)),
+            _ => return None,
+        })
     }
 
     /*
@@ -244,6 +274,7 @@ impl BuiltinTypeAtom {
         (Self::AtomicU16, "atomic-u16", "AtomicU16"),
         (Self::AtomicU32, "atomic-u32", "AtomicU32"),
         (Self::AtomicU64, "atomic-u64", "AtomicU64"),
+        (Self::Atomic, "atomic", "Atomic"),
     ];
 
     /*

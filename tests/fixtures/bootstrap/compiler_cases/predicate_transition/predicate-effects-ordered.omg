@@ -1,0 +1,1 @@
+data Counter {value:u8;} machine mark(counter:@mutable Counter, expected:u8, next:u8)->bool {let answer:bool=counter.value==expected;counter.value=next;answer} machine main()->u8{let mutable counter:Counter;transition{mark(@mutable counter,9,1)->99,mark(@mutable counter,1,2)->counter.value,mark(@mutable counter,2,3)->98,_ ->97}}

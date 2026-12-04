@@ -667,11 +667,38 @@ impl Program<'_> {
         }
         // No zero value stands in for an erased term: "there is no general
         // implicit inhabitance or default-value search".
+        // `data_and_literals.md`, "Explicit field omission": a literal without
+        // `..` supplies every ordinary runtime field, so an omission without
+        // the marker is a rejection of the program, not an unjudged form.
+        let missing = |present: &[bool]| {
+            present
+                .iter()
+                .zip(&names)
+                .filter(|(present, _)| !**present)
+                .map(|(_, name)| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        // An omitted erased field whose type has one reachable nullary
+        // constructor is supplied by it, with or without `..`
+        // (data_and_literals.md: "That rule does not require or derive
+        // from `..`").
+        for (slot, position) in erased.iter().enumerate() {
+            if !erased_seen[slot] && self.erased_field_determined(id, record, *position)? {
+                erased_seen[slot] = true;
+            }
+        }
         if erased_seen.contains(&false) {
             return Err(if literal.zero_omitted_fields {
                 unserved("record literal that leaves an erased field to `..`")
             } else {
-                typing("record literal misses a field")
+                crate::reject(
+                    id,
+                    source,
+                    "this literal omits an erased field: a literal supplies every field, no \
+                     zero value stands in for an erased term, and only a type with exactly one \
+                     constructor, taking no fields, supplies its own",
+                )
             });
         }
         let has_omissions = seen.contains(&false);
@@ -680,7 +707,16 @@ impl Program<'_> {
                 .then_some(fields.len());
         if has_omissions {
             if !literal.zero_omitted_fields {
-                return Err(typing("record literal misses a field"));
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!(
+                        "this literal omits {}: a literal without `..` supplies every runtime \
+                         field, so supply them or end the literal with `..` to request zero \
+                         values",
+                        missing(&seen)
+                    ),
+                ));
             }
             // Evaluate authored fields first. A mutable literal leaves a slot
             // without an operand only when the declared type has no zero value.

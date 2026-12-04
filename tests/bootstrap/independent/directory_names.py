@@ -9,28 +9,28 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compiled import ROOT, add_invocation_budget, execute, stamp
+from compiler_cases import fixture_rows
+
+
+# These fixture declarations preserve the records used by the original constructor tests.
+PROTOTYPE = Path(__file__).parent / "fixtures/prototype"
+
+
+def authored_cases(suite):
+    for name, packet, outcome, code in fixture_rows(ROOT / "tests/fixtures/bootstrap/compiler_cases" / suite):
+        expected = code if outcome == "exit" else struct.pack("<BII", 0, *code)
+        yield name, packet, expected
 
 
 def cases():
     encode = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))["encode"]
-    # Only the selected file can supply answer. A sibling with the same name
-    # remains present when the selected declaration is renamed.
-    file_caller = b"use two.omg;machine main()->u8{|two|::answer()}"
-    sibling_answer = b"public machine answer()->u8{42}"
-    for name, declaration_name in [("exact-file-member", b"answer"), ("missing-file-member", b"other")]:
-        selected_source = b"public machine " + declaration_name + b"()->u8{7}"
-        wire, _, _, rows = encode([("app", 0)], [], [(0, file_caller), (0, sibling_answer), (0, selected_source)],
-                                  0, b"main", paths=["main.omg", "one.omg", "two.omg"])
-        expected = 7 if declaration_name == b"answer" else struct.pack(
-            "<BII", 0, 1, rows[0][1] + file_caller.index(b"|two|"))
-        yield name, wire, expected
+    # Select members from the chosen file, and allow copy as a file alias.
+    yield from authored_cases("directory_members")
 
     select = b"use first/x.omg as first; machine main() -> u8 { |first|::score() }"
     constant = b"machine main() -> u8 { 42 }"
     score = b"public machine score() -> u8 { 42 }"
     other = b"public machine score() -> u8 { 7 }"
-    array_caller = b"use later/api.omg; machine main()->u8{let x:[u8;2]=[1,42];|api|::read(@x)}"
-    array_reader = b"public machine read(x:@[u8;2])->u8{x[1]}"
     cases_source = (ROOT / "tests/bootstrap/conformance/omega/payload_bindings.omg").read_bytes()
 
     def packet(sources, paths):
@@ -38,31 +38,30 @@ def cases():
                                   0, b"main", paths=paths)
         return data, rows
 
-    yield from data_lifetime_cases(packet)
-    yield from trait_static_parameter_cases(packet)
+    yield from authored_cases("data_lifetime")
+    yield from authored_cases("trait_static_parameter")
+    yield from authored_cases("callback_destination")
     yield from invokes_cases(packet)
+
+    # Retaining an access policy cannot authorize an ordinary scalar conversion.
+    unissued = (b"domain i64::Handle requires self != -1 access Private; "
+                b"machine main()->i64 in Handle {42 as +Handle}")
+    wire, rows = packet([unissued], ["main.omg"])
+    yield "domain-policy-unissued", wire, struct.pack("<BII", 0, 2, rows[0][1])
+
     yield from quoted_byte_cases(packet)
 
-    # A callee in another file owns its parameter's element type and count.
-    paths = ["main.omg", "later/api.omg"]
-    wire, _ = packet([array_caller, array_reader], paths)
-    yield "shared-array-forward", wire, 42
-    wire, rows = packet([array_caller, array_reader.replace(b"[u8;2]", b"[u8;3]")], paths)
-    borrow = rows[0][1] + array_caller.index(b"@x")
-    yield "shared-array-wrong-extent", wire, struct.pack("<BII", 0, 1, borrow)
+    # Preserve each directory layout and the callee's array type and extent.
+    yield from authored_cases("directory_layouts")
 
-    for name, sources, paths in [
-        ("directory-import", [select, score, other], ["main.omg", "first/x.omg", "second/x.omg"]),
-        ("renamed-and-reordered", [select.replace(b"x.omg", b"b.omg"), other, score],
-         ["new.omg", "second/a.omg", "first/b.omg"]),
-        ("same-directory", [select.replace(b"first/x.omg", b"first/s.omg"), other, score],
-         ["first/m.omg", "second/s.omg", "first/s.omg"]),
-        ("nested-directory", [select.replace(b"first/x.omg", b"outer/first/x.omg"), score],
-         ["main.omg", "outer/first/x.omg"]),
-        ("static-case", [cases_source], ["example/cases.omg"]),
-        ("package-root-file", [constant], ["main.omg"]),
-    ]:
-        yield name, packet(sources, paths)[0], 42
+    # Read the complete product example from its maintained source.
+    yield "static-case", packet([cases_source], ["example/cases.omg"])[0], 42
+    yield "package-root-file", packet([constant], ["main.omg"])[0], 42
+
+    # Both member names share their first, middle and last byte.
+    # Reversing declaration order must keep exact member selection.
+    # Each file can assign the same alias to a different declaration.
+    yield from authored_cases("directory_aliases")
 
     imported = select.replace(b"first/x.omg", b"{lib}/first/x.omg")
     data, _, _, _ = encode([("app", 0), ("dep", 0)], [(0, 1, "lib")],
@@ -160,18 +159,18 @@ def cases():
     yield from construction_unit_cases(encode)
     yield from nominal_record_cases(encode)
     yield from record_bound_cases(encode)
-    yield from parameter_order_cases(encode)
+    yield from authored_cases("parameter_order")
     yield from record_reference_cases(encode)
-    yield from evaluated_guard_cases(encode)
+    yield from authored_cases("evaluated_guard")
     yield from nominal_sum_cases(encode)
     yield from sum_equality_cases(encode)
     yield from storage_window_cases(encode)
     yield from nominal_array_cases(encode)
     yield from nested_state_cases(encode)
     yield from nested_parameter_cases(encode)
-    yield from predicate_transition_cases(encode)
+    yield from authored_cases("predicate_transition")
     yield from private_arrival_cases(encode)
-    yield from slice_conjunction_cases(encode)
+    yield from authored_cases("slice_conjunction")
     yield from slice_successor_cases(encode)
 
 
@@ -220,14 +219,20 @@ def quoted_byte_cases(packet):
     # Read through the descriptor at runtime, including an empty view with no byte to read.
     first = (b"machine first(s:@[u8])->u8{transition s.length>0{true->yes(s),_->0}"
              b"machine yes(s:@[u8])->u8 requires s.length>0{s[0]}}")
-    for name, literal, expected in [
-        ("ascii", b'"."', 46), ("empty", b'""', 0), ("nul", br'"\0"', 0),
-        ("tab", br'"\t"', 9), ("hex", br'"\xFF"', 255), ("utf8", '"é"'.encode(), 195),
-        ("escaped-quote", br'"\""', 34), ("backslash", br'"\\"', 92),
-        ("carriage-return", br'"\r"', 13), ("newline", br'"\n"', 10),
-    ]:
-        source = b"machine main()->u8{first(" + literal + b")}" + first
-        yield "quoted-image-" + name, packet([source], ["main.omg"])[0], expected
+    # Returned literals remain readable after their producer returns or transfers.
+    yield from authored_cases("directory_quoted")
+
+    messages = (ROOT / "source/application/diagnostics.omg").read_bytes()
+    table = declaration(messages, b"public machine chk_message(")
+    diagnostic = b'use api.omg;machine main()->u8{first(|api|::chk_message(1))}' + first
+    yield "returned-image-diagnostic-table", packet([diagnostic, table], ["main.omg", "api.omg"])[0], ord("r")
+
+    for name, result in [("tail", b"@bytes[..]"), ("match", b'match true{true->"*",_->@bytes[..]}'),
+                         ("transition", b'transition true{true->"*",_->@bytes[..]}')]:
+        leaking = b'machine main()->u8{first(label())}' + first + b'machine label()->@[u8]{let bytes:[u8;1]=[42];' + result + b'}'
+        wire, rows = packet([leaking], ["main.omg"])
+        yield "returned-image-local-" + name, wire, struct.pack(
+            "<BII", 0, 1, rows[0][1] + leaking.index(b"machine label"))
 
     caller = b'use later.omg;machine main()->u8{|later|::read("A")}'
     later = first + b'machine read(s:@[u8])->u8{first("B")}'
@@ -237,17 +242,17 @@ def quoted_byte_cases(packet):
 
     # Both complete product helpers use their original contracts and nested machines.
     definitions = (ROOT / "source/application/construction/build_sources.omg").read_bytes()
-    helpers = (declaration(definitions, b"machine same_build_path(") + b"\n\n" +
-               declaration(definitions, b"machine build_path_valid(") + b"\n")
+    helpers = (declaration(definitions, b"machine same_path(") + b"\n\n" +
+               declaration(definitions, b"machine relative_path_valid(") + b"\n")
     for name, path, yes in [("valid-path", b"alpha/build.omg", True),
                             ("traversal", b"alpha/../build.omg", False),
                             ("empty-component", b"alpha//build.omg", False)]:
         arms = b"true -> 42, _ -> 7" if yes else b"true -> 7, _ -> 42"
-        main = b'machine main() -> u8 crashes? Trap { transition build_path_valid("' + path + b'") { ' + arms + b" } }"
+        main = b'machine main() -> u8 crashes? Trap { transition relative_path_valid("' + path + b'") { ' + arms + b" } }"
         yield "quoted-image-original-" + name, packet([helpers + main], ["main.omg"])[0], 42
 
     for name, source, at, status in [
-        ("short", b'machine main()->u8{read("ab",2)}' + index, b"machine main", 2),
+        ("short", b'machine main()->u8{read("ab",2)}' + index, b'read("ab"', 2),
         ("invalid-escape", br'machine main()->u8{first("\q")}' + first, br"\q", 1),
         ("immutable", b'data Cell{value:u8;}machine main()->u8{write("a")}machine write(x:@mutable Cell)->u8{x.value=7;42}', b'"a"', 2),
     ]:
@@ -335,15 +340,32 @@ def construction_unit_cases(encode):
     data, _, _, _ = encode(packages, dependency, sources, 0, b"main", paths=paths)
     yield "imports-fit-one-unit-at-a-time", data, 42
 
+    # A declaration ends the retained prefix. An import in the reparsed
+    # suffix still shares its file's alias scope with the first import.
+    declaration = b"machine main()->u8{42}"
+    first = imports[0] + declaration
+    duplicate = first + imports[0] + b"".join(imports[2:32])
+    data, _, _, rows = encode(packages, dependency, [(0, duplicate), *sources[1:]],
+                              0, b"main", paths=paths)
+    yield "duplicate-alias-after-declaration", data, struct.pack("<BII", 0, 1, rows[0][1] + len(first))
+
     combined = b"".join(imports)
     sources = [(0, combined + b"machine main()->u8{42}"), (1, provider)]
     data, _, _, rows = encode(packages, dependency, sources, 0, b"main", paths=["main.omg", "answer.omg"])
-    yield "imports-exceed-one-unit", data, struct.pack("<BII", 0, 3, rows[0][1] + len(combined))
+    # The streaming parser finishes the valid file. The constructor still
+    # cannot keep its imports and bodies together for checking and emission.
+    yield "imports-exceed-one-unit", data, struct.pack("<BII", 0, 2, rows[0][1])
+
+    # Syntax errors in the uncompiled tail take precedence over that refusal.
+    unterminated = sources[0][1][:-1] + b" "
+    data, _, _, rows = encode(packages, dependency, [(0, unterminated), sources[1]],
+                              0, b"main", paths=["main.omg", "answer.omg"])
+    yield "imports-exceed-one-unit-invalid-tail", data, struct.pack("<BII", 0, 1, rows[0][2])
 
 
 def nominal_record_cases(encode):
     # Keep the actual product declarations, including their integer domains.
-    definitions = (ROOT / "source/subsystems/compiler/source_to_psi/representations/source_files/source.omg").read_bytes()
+    definitions = (PROTOTYPE / "source.omg").read_bytes()
 
     caller = b"""use {packets}/combined.omg; use {packets}/source_id.omg; use {packets}/span.omg; use {packets}/pass.omg;
 machine main()->u8 {
@@ -404,7 +426,7 @@ machine main()->u8 {
 def record_bound_cases(encode):
     # Each length belongs to a different declaration. The enclosing record's
     # own bound must survive laying out both of its forward-declared fields.
-    source = (ROOT / "source/subsystems/compiler/source_to_psi/representations/source_files/source.omg").read_bytes()
+    source = (PROTOTYPE / "source.omg").read_bytes()
     source_unit = import_types(declaration(source, b"public data SourceUnit\n"), SourceId="id")
     module_path = declaration(source, b"public data ModulePath\n")
     source_id = declaration(source, b"public data SourceId ")
@@ -482,7 +504,7 @@ machine main()->u8{
 def record_reference_cases(encode):
     # The supplier mutates the caller's actual SourceUnit and later borrows
     # it shared. Both signatures precede the imported record's declaration.
-    text = (ROOT / "source/subsystems/compiler/source_to_psi/representations/source_files/source.omg").read_bytes()
+    text = (PROTOTYPE / "source.omg").read_bytes()
     unit = import_types(declaration(text, b"public data SourceUnit\n"), SourceId="id")
     identifier = declaration(text, b"public data SourceId ")
     clear = declaration(text, b"machine source_unit_clear(").replace(b"SourceUnit", b"|unit|::SourceUnit").replace(b"SourceId", b"|id|::SourceId")
@@ -516,45 +538,6 @@ machine main()->u8{
     yield "source-unit-hidden-referent", wire, struct.pack("<BII", 0, 1, rows[1][1] + wrapper.index(b"unit:@mutable"))
 
 
-def evaluated_guard_cases(encode):
-    array = (b"machine main()->u8{let bytes:[u8;1]=[42];choose(@bytes[..],0)}"
-             b"machine inspect(bytes:@[u8])->bool{bytes.length>0}")
-    signature = b"machine choose(bytes:@[u8],i:u64)->u8 "
-    transfer = b"{transition inspect(bytes){true->read(bytes,i),_ ->0}"
-    read = b"machine read(bytes:@[u8],i:u64)->u8 requires i<bytes.length {bytes[i]}}"
-    cases = [
-        ("guard-call-preserved-slice", signature + b"requires i<bytes.length " + transfer + read + array, 42),
-        ("guard-call-without-bound", signature + transfer + read + array, (2, b"machine choose")),
-    ]
-    header = (b"data Cell{value:u8;}"
-              b"machine dirty(c:@mutable Cell)->bool{c.value=2;true}"
-              b"machine drive(stable:@Cell,other:@mutable Cell)->u8 {"
-              b"transition stable.value<2 {true->choose(stable,other),_ ->7}"
-              b"machine choose(stable:@Cell,other:@mutable Cell)->u8 requires stable.value<2 {")
-    use = (b"transition dirty(other){true->use(stable),_ ->7}}"
-           b"machine use(stable:@Cell)->u8 requires stable.value<2 {42}}"
-           b"machine main()->u8{let mutable left:Cell;let mutable right:Cell;drive(@left,@mutable right)}")
-    cases.append(("guard-call-disjoint-write", header + use, 42))
-    overlap = (b"data Cell{value:u8;}machine dirty(c:@mutable Cell)->bool{c.value=2;true}"
-               b"machine drive(c:@mutable Cell)->u8{transition c.value<2{true->choose(c),_ ->7}"
-               b"machine choose(c:@mutable Cell)->u8 requires c.value<2 {"
-               b"transition dirty(c){true->use(c),_ ->7}}"
-               b"machine use(c:@mutable Cell)->u8 requires c.value<2 {42}}"
-               b"machine main()->u8{let mutable cell:Cell;drive(@mutable cell)}")
-    cases.append(("guard-call-overlapping-write", overlap, (2, b"machine drive")))
-    # A left conjunct was true before dirty wrote its referent. The target
-    # must not recover it from the Boolean value of the whole condition.
-    old = overlap.replace(b" requires c.value<2 {transition dirty(c)",
-                          b" {transition c.value<2 && dirty(c)")
-    cases.append(("guard-call-stale-conjunct", old, (2, b"machine drive")))
-    for name, source, expected in cases:
-        packet, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
-        if isinstance(expected, tuple):
-            status, anchor = expected
-            expected = struct.pack("<BII", 0, status, rows[0][1] + source.index(anchor))
-        yield name, packet, expected
-
-
 def nominal_sum_cases(encode):
     def packet(sources, paths, library="numeric"):
         units = [(0, sources[0])] + [(1, source) for source in sources[1:]]
@@ -562,7 +545,7 @@ def nominal_sum_cases(encode):
                                     units, 0, b"main", paths=paths)
         return result, rows
 
-    numeric = (ROOT / "source/subsystems/compiler/source_to_psi/representations/tokens/numeric.omg").read_bytes()
+    numeric = (PROTOTYPE / "numeric.omg").read_bytes()
     main = (b"use {numeric}/numeric.omg;use {numeric}/classify.omg;"
             b"machine main()->u8{let b:|numeric|::NumericBase=|numeric|::NumericBase::Hexadecimal;"
             b"let s:|numeric|::IntegerSuffix=|numeric|::IntegerSuffix::U8;|classify|::classify(b,s)}")
@@ -575,7 +558,7 @@ def nominal_sum_cases(encode):
 
     # Exercise the exact return alternatives that blocked the original
     # resolver, retaining all of ValueBinding's other cases and payload types.
-    definitions = (ROOT / "source/subsystems/compiler/source_to_psi/representations/symbol_resolved_trees/symbol_resolved_trees.omg").read_bytes()
+    definitions = (PROTOTYPE / "symbol_resolved_trees.omg").read_bytes()
 
     main = (b"use {psi}/ValueBinding.omg;use {psi}/select.omg;use {psi}/observe.omg;machine main()->u8{"
             b"let h:u64 in Trapping=42 as u64 +Trapping;let yes:|ValueBinding|::ValueBinding=|select|::select(true,h);"
@@ -609,7 +592,6 @@ def nominal_sum_cases(encode):
     yield "private-type-in-case-payload", data, struct.pack("<BII", 0, 1, coordinate)
 
 
-
 SYNTAX_FILE = "representations/syntax_trees/syntax_trees.omg"
 NUMERIC_FILE = "representations/tokens/numeric.omg"
 SOURCE_FILE = "representations/source_files/source.omg"
@@ -617,11 +599,10 @@ SOURCE_FILE = "representations/source_files/source.omg"
 
 def syntax_units(definitions, declarations, *, source_spans=False):
     """Keep product types and functions in the files that declare them."""
-    product = ROOT / "source/subsystems/compiler/source_to_psi"
-    numeric = (product / NUMERIC_FILE).read_bytes()
+    numeric = (PROTOTYPE / "numeric.omg").read_bytes()
     units = [(NUMERIC_FILE, copy_declaration(numeric, b"IntegerSuffix"))]
     if source_spans:
-        source = (product / SOURCE_FILE).read_bytes()
+        source = (PROTOTYPE / "source.omg").read_bytes()
         units.append((SOURCE_FILE, b"\n".join(copy_declaration(source, name)
                       for name in (b"SourceId", b"Span", b"SourceSpan"))))
     imports = [f"use {path};".encode() for path, _ in units]
@@ -683,7 +664,7 @@ def sum_equality_cases(encode):
 
     # Preserve the actual product's declarations. The projection guard is the
     # front of syntax_trees::same_type_form; unrelated fields are omitted here.
-    definitions = (ROOT / "source/subsystems/compiler/source_to_psi/representations/syntax_trees/syntax_trees.omg").read_bytes()
+    definitions = (PROTOTYPE / "syntax_trees.omg").read_bytes()
     units = syntax_units(definitions, [copy_declaration(definitions, b"IntegerLiteral"),
                                      declaration(definitions, b"public machine static_integer_is_valid(")])
     for name, exact, empty, suffix, negate in [
@@ -739,100 +720,6 @@ def sum_equality_cases(encode):
         yield name, wire, struct.pack("<BII", 0, status, start + source.index(marker))
 
 
-def parameter_order_cases(encode):
-    # The original build-path scanner passes both relations together. The
-    # strict byte reader needs fresh evidence before it may index at an endpoint.
-    signature = b"machine scan(path:@[u8],start:u64,index:u64)->u8 "
-    bounded = b"requires start<=index && index<=path.length "
-    reader = b"machine byte(path:@[u8],start:u64,index:u64)->u8 requires start<=index && index<path.length {path[index]}"
-    dispatcher = signature + bounded + b"{transition index<path.length {true->byte(path,start,index),_ ->7}" + reader + b"}"
-    entry = b"machine main()->u8{let path:[u8;1]=[42];scan(@path[..],0,0)}"
-    samples = [
-        ("order-slice-first-byte", dispatcher + entry, 42),
-        ("order-slice-endpoint", dispatcher + entry.replace(b",0,0)", b",1,1)"), 7),
-        ("order-slice-empty", dispatcher + entry.replace(b"@path[..]", b"@path[0..0]"), 7),
-        ("order-slice-inverted", dispatcher + entry.replace(b",0,0)", b",1,0)"), (2, b"machine main")),
-        ("order-slice-past-end", dispatcher + entry.replace(b",0,0)", b",0,2)"), (2, b"machine main")),
-        ("order-slice-end-is-not-byte", signature + bounded + b"{path[index]}" + entry, (2, b"path[index]")),
-    ]
-    receiver = b"machine take(a:u64,b:u64)->u8 requires a<=b {42}"
-    caller = b"machine pass(x:u64,y:u64)->u8 "
-    main = b"machine main()->u8{pass(0,1)}"
-    for name, requirements, arguments, expected in [
-        ("order-scalar-forward", b"requires x<=y ", b"x,y", 42),
-        ("order-scalar-reverse-spelling", b"requires y>=x ", b"x,y", 42),
-        ("order-scalar-strict-implies-inclusive", b"requires x<y ", b"x,y", 42),
-        ("order-scalar-reflexive", b"", b"x,x", 42),
-        ("order-scalar-reversed-actuals", b"requires x<=y ", b"y,x", (2, b"machine pass")),
-        ("order-scalar-unproved", b"", b"x,y", (2, b"machine pass")),
-    ]:
-        samples.append((name, caller + requirements + b"{take(" + arguments + b")}" + receiver + main, expected))
-    guard = caller + b"{transition x>y {false->take(x,y),_ ->7}" + receiver + b"}"
-    samples.append(("order-scalar-negative-guard", guard + main, 42))
-    samples.append(("order-scalar-wrong-direction", guard.replace(b"x>y", b"x<y") + main, (2, b"machine pass")))
-    samples.append(("order-scalar-inclusive-is-not-strict", caller + b"requires x<=y {take(x,y)}" +
-                    receiver.replace(b"a<=b", b"a<b") + main, (2, b"machine pass")))
-    samples.append(("order-scalar-effectful-argument", caller + b"requires x<=y {take(x,copy(y))}" + receiver +
-                    b"machine copy(n:u64)->u64{n}" + main, (2, b"machine pass")))
-    two = b"machine choose(left:@[u8],right:@[u8],n:u64)->u8 requires n<=left.length {"
-    two_entry = (b"machine main()->u8{let a:[u8;1]=[42];let b:[u8;1]=[7];"
-                 b"choose(@a[..],@b[..],1)}")
-    end = b"machine end(path:@[u8],n:u64)->u8 requires n<=path.length {42}"
-    samples.append(("order-slice-forward", two + b"end(left,n)}" + end + two_entry, 42))
-    samples.append(("order-slice-wrong-length", two + b"end(right,n)}" + end + two_entry,
-                    (2, b"machine choose")))
-    # The construction application's has_build_file passes a u32 unit and
-    # limit. Its nested file machine requires unit < limit on that arrival.
-    for carrier in (b"u32", b"u8"):
-        sig = b"machine search(unit:" + carrier + b",limit:" + carrier + b")->u8 "
-        visitor = b"machine file(unit:" + carrier + b",limit:" + carrier + b")->u8 requires unit<limit {42}"
-        body = b"{transition unit<limit {true->file(unit,limit),_ ->7}" + visitor + b"}"
-        invoke = b"machine main()->u8{search(0,1)}"
-        stem = "order-" + carrier.decode()
-        samples.append((stem + "-unit-limit", sig + body + invoke, 42))
-        samples.append((stem + "-empty", sig + body + invoke.replace(b"(0,1)", b"(1,1)"), 7))
-        samples.append((stem + "-wrong-pair", sig + body.replace(b"file(unit,limit)", b"file(limit,unit)") +
-                        invoke, (2, b"machine search")))
-        step = (b"machine step(unit:" + carrier + b",limit:" + carrier + b")->" + carrier +
-                b" requires unit<limit {unit+1}")
-        use = b"machine main()->u8{let next:" + carrier + b"=step(254,255);transition next==255{true->42,_ ->7}}"
-        samples.append((stem + "-successor", step + use, 42))
-        samples.append((stem + "-successor-inclusive", step.replace(b"unit<limit", b"unit<=limit") + use,
-                        (2, b"+1")))
-        samples.append((stem + "-successor-wrong-base", step.replace(b"{unit+1}", b"{limit+1}") + use,
-                        (2, b"+1")))
-        samples.append((stem + "-successor-two", step.replace(b"{unit+1}", b"{unit+2}") + use,
-                        (2, b"+2")))
-    # Exercise arithmetic above the bootstrap proof ledger's signed 32-bit
-    # interval range. The runtime guard supplies the precondition.
-    top = (b"machine pass(unit:u32,limit:u32)->u32{transition unit<limit{true->step(unit,limit),_ ->0}"
-           b"machine step(unit:u32,limit:u32)->u32 requires unit<limit{unit+1}}"
-           b"machine main()->u8{let next:u32=pass(4294967294,4294967295);"
-           b"transition next==4294967295{true->42,_ ->7}}")
-    samples.append(("order-u32-last-successor", top, 42))
-    mixed = b"machine wrong(unit:u8,limit:u32)->u8 requires unit<limit {42}machine main()->u8{wrong(0,1)}"
-    samples.append(("order-unsigned-carrier-mismatch", mixed, (2, b"machine wrong")))
-    narrow = b"machine wrong(path:@[u8],index:u32)->u8 requires index<path.length {42}" + entry.replace(b"scan(@path[..],0,0)", b"wrong(@path[..],0)")
-    samples.append(("order-narrow-index-slice-length", narrow, (2, b"machine wrong")))
-    for name, source, expected in samples:
-        packet, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
-        if isinstance(expected, tuple):
-            status, anchor = expected
-            expected = struct.pack("<BII", 0, status, rows[0][1] + source.index(anchor))
-        yield name, packet, expected
-
-    # The callee's argument positions belong to its own file. Callers can
-    # spell and order their parameters differently.
-    provider = b"public machine take(high:u64,low:u64)->u8 requires low<=high {42}"
-    for name, actuals, accepted in [("order-cross-file", b"y,x", True),
-                                    ("order-cross-file-swapped", b"x,y", False)]:
-        client = b"use limits.omg;" + caller + b"requires x<=y {|limits|::take(" + actuals + b")}" + main
-        packet, _, _, rows = encode([("app", 0)], [], [(0, client), (0, provider)], 0,
-                                    b"main", paths=["main.omg", "limits.omg"])
-        expected = 42 if accepted else struct.pack("<BII", 0, 2, rows[0][1] + client.index(b"machine pass"))
-        yield name, packet, expected
-
-
 def storage_window_cases(encode):
     """Checked backing is disjoint from both the Alpha tape and return stack."""
     def packet(source):
@@ -862,7 +749,7 @@ def storage_window_cases(encode):
         wire, start = packet(source)
         yield name, wire, struct.pack("<BII", 0, 2, start + source.index(marker))
 
-    definitions = (ROOT / "source/subsystems/compiler/source_to_psi" / SYNTAX_FILE).read_bytes()
+    definitions = (PROTOTYPE / "syntax_trees.omg").read_bytes()
     units = syntax_units(definitions, full_syntax_data(definitions), source_spans=True)
     # Both complete 45,156,664-byte owners are live at once. Calls touch the
     # final word and an earlier constrained field independently; aliasing or
@@ -887,7 +774,7 @@ def nominal_array_cases(encode):
         return encode(packages, dependencies, sources, 0, b"main", paths=paths)
 
     # Compile the unedited declaration and reach both ends of its eight-MiB field.
-    definitions = (ROOT / "source/application/construction/input.omg").read_bytes()
+    definitions = (PROTOTYPE / "input.omg").read_bytes()
     storage = declaration(definitions, b"data ConstructionInput {")
     caller = b"""use input.omg;machine main()->u8{
     let mutable a:|input|::ConstructionInput;
@@ -900,7 +787,7 @@ def nominal_array_cases(encode):
     data, _, _, _ = packet([(0, caller), (0, storage)], ["caller.omg", "input.omg"])
     yield "forward-product-construction-array", data, 42
 
-    definitions = (ROOT / "source/subsystems/compiler/alpha/emit.omg").read_bytes()
+    definitions = (PROTOTYPE / "emit.omg").read_bytes()
     emitter = declaration(definitions, b"public data AlphaEmitter {")
     caller = b"""use {alpha}/emit.omg;machine main()->u8{
     let mutable a:|emit|::AlphaEmitter;
@@ -1024,148 +911,10 @@ def nested_state_cases(encode):
             yield name, data, struct.pack("<BII", 0, 1, coordinate)
 
 
-def predicate_transition_sources():
-    """Ordered subjectless predicates, with the product's projected-guard shape."""
-    form = (b"data Form [copy] {kind:u8;access:u8;argument_count:u8;} "
-            b"machine same_type_form(left:Form,right:Form)->bool {transition {"
-            b"left.kind != right.kind || left.access != right.access || left.argument_count != right.argument_count -> different(),"
-            b"_ -> equal()} machine different()->bool{false} machine equal()->bool{true}} ")
-    for name, right, expected in [
-        ("same", b"Form{kind:1,access:2,argument_count:3}", 42),
-        ("changed-kind", b"Form{kind:0,access:2,argument_count:3}", 43),
-        ("changed-access", b"Form{kind:1,access:0,argument_count:3}", 43),
-        ("changed-count", b"Form{kind:1,access:2,argument_count:0}", 43),
-    ]:
-        source = (form + b"machine main()->u8 {let left:Form=Form{kind:1,access:2,argument_count:3};"
-                  b"let right:Form=" + right + b";transition same_type_form(left,right) {true->42,_ ->43}}")
-        yield "predicate-product-shape-" + name, source, expected
-
-    choose = (b"machine choose(x:u8)->u8 {transition {x==0->42,x==1->43,_ ->44}} "
-              b"machine main()->u8{choose(")
-    for value, expected in [(0, 42), (1, 43), (2, 44)]:
-        yield f"predicate-choice-{value}", choose + str(value).encode() + b")}", expected
-
-    yield "predicate-true-coverage", b"machine main()->u8{transition{true->42}}", 42
-    yield "predicate-first-wildcard", b"machine main()->u8{transition{_ ->42,true->7}}", 42
-    yield "predicate-first-true", b"machine main()->u8{transition{true->42,true->7,_ ->1}}", 42
-    yield "predicate-effects-ordered", (
-        b"data Counter {value:u8;} "
-        b"machine mark(counter:@mutable Counter, expected:u8, next:u8)->bool {"
-        b"let answer:bool=counter.value==expected;counter.value=next;answer} "
-        b"machine main()->u8{let mutable counter:Counter;transition{"
-        b"mark(@mutable counter,9,1)->99,mark(@mutable counter,1,2)->counter.value,"
-        b"mark(@mutable counter,2,3)->98,_ ->97}}"), 2
-    yield "predicate-evaluated-once", (
-        b"data Counter {flipped:bool;} machine flip(counter:@mutable Counter)->bool {"
-        b"let old:bool=counter.flipped;counter.flipped=!old;!old} "
-        b"machine main()->u8{let mutable counter:Counter;transition{flip(@mutable counter)->selected(counter.flipped),_ ->1}"
-        b"machine selected(flipped:bool)->u8{transition flipped{true->42,_ ->7}}}"), 42
-    yield "predicate-short-circuit", (
-        b"data Counter {value:u8;} machine touch(counter:@mutable Counter)->bool{counter.value=9;true} "
-        b"machine main()->u8{let mutable counter:Counter;transition{"
-        b"false && touch(@mutable counter)->98,true || touch(@mutable counter)->counter.value,_ ->97}}"), 0
-
-    # A refusal tuple is (guest status, exact source-coordinate spelling).
-    yield "predicate-nonboolean", b"machine main()->u8{transition{1->42,_ ->0}}", (1, b"1->")
-    yield "predicate-unselected-result-type", b"machine main()->u8{transition{true->42,_ ->false}}", (1, b"false")
-    yield "predicate-unselected-guard-type", b"machine main()->u8{transition{_ ->42,1->0}}", (1, b"1->")
-    yield "predicate-unselected-target", b"machine main()->u8{transition{false->missing(),_ ->42}}", (1, b"missing")
-    yield "predicate-missing-comma", b"machine main()->u8{transition{true->42 _ ->0}}", (1, b"_ ->")
-    # More general coverage proofs remain outside this bootstrap provision.
-    yield "predicate-unproved-coverage", b"machine main()->u8{transition{false->42}}", (2, b"->42")
-
-    yield "predicate-checked-arrival", (
-        b"data B {bytes:[u8;2];} machine choose(index:u64)->u8{transition{index<2->read(index),_ ->0}"
-        b"machine read(index:u64)->u8 requires index<2 {let mutable b:B;b.bytes[1]=42;b.bytes[index]}}"
-        b"machine main()->u8{choose(1)}"), 42
-    yield "predicate-failed-guard-kills-entry-fact", (
-        b"data Cell requires length<=2,{bytes:[u8;2];length:u64;} "
-        b"machine mutate(cell:@mutable Cell)->bool{cell.length=2;false} "
-        b"machine choose(cell:@mutable Cell)->u8 requires cell.length<2 {transition{mutate(cell)->0,_ ->cell.bytes[cell.length]}} "
-        b"machine main()->u8{0}"), (2, b"machine choose")
-
-
-def predicate_transition_cases(encode):
-    for name, source, expected in predicate_transition_sources():
-        request, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
-        if isinstance(expected, tuple):
-            status, spelling = expected
-            expected = struct.pack("<BII", 0, status, rows[0][1] + source.index(spelling))
-        yield name, request, expected
-
-
-def trait_static_parameter_cases(packet):
-    for name, declarations, status, anchor in [
-        ("typed-static-trait-parameter", b"trait Calling<const Policy: CallingPolicy> {} trait CallingPolicy {}", 2, b"trait Calling<"),
-        ("retired-trait-evidence-binder", b"trait Calling<Policy satisfies CallingPolicy> {}", 1, b"satisfies"),
-        ("duplicate-static-trait-parameter", b"trait Calling<const Policy: A, const Policy: B> {}", 1, b"Policy: B"),
-        ("missing-static-trait-parameter-type", b"trait Calling<const Policy: > {}", 1, b">"),
-    ]:
-        source = declarations + b" machine main()->u8{42}"
-        request, rows = packet([source], ["main.omg"])
-        yield name, request, struct.pack("<BII", 0, status, rows[0][1] + source.index(anchor))
-
-
-def data_lifetime_cases(packet):
-    # The field names may be forwarded, repeated, or permuted. Each must bind
-    # in the declaring item, and the application must match the target's arity.
-    pair = b"public data Pair<'left,'right> { x: @'left u8; y: @'right u8; }"
-    consumer = b"use pair.omg;data Result<'a,'b> { case Stored(value: [|pair|::Pair<'b,'a>; 2]); }"
-    main = b"machine main()->u8{42}"
-    for name, source, status, anchor in [
-        ("valid-field-lifetime-application", consumer, 2, b"a,'b"),
-        ("repeated-field-lifetime-argument", consumer.replace(b"'b,'a>;", b"'a,'a>;"), 2, b"a,'b"),
-        ("undeclared-payload-lifetime", consumer.replace(b"'a>;", b"'unbound>;"), 1, b"unbound"),
-        ("too-few-field-lifetimes", consumer.replace(b"'b,'a>;", b"'b>;"), 1, b"|pair|::Pair<"),
-        ("too-many-field-lifetimes", consumer.replace(b"'b,'a>;", b"'b,'a,'a>;"), 1, b"|pair|::Pair<"),
-        ("omitted-field-lifetimes", consumer.replace(b"<'b,'a>;", b";"), 1, b"|pair|::Pair;"),
-        ("scalar-with-field-lifetimes", b"data Result<'a> { value: bool<'a>; }", 1, b"bool<"),
-        ("undeclared-reference-lifetime", b"data Result<'a> { value: @'missing [u8]; }", 1, b"missing"),
-        ("duplicate-data-lifetime", b"data Result<'a,'a> {}", 1, b"a>"),
-    ]:
-        sources = [main, source, pair]
-        request, rows = packet(sources, ["main.omg", "result.omg", "pair.omg"])
-        yield name, request, struct.pack("<BII", 0, status, rows[1][1] + source.index(anchor))
-
-
-def slice_conjunction_sources():
-    signature = b"machine choose(left:@[u8],right:@[u8],index:u64)->u8{transition "
-    read = (b"machine read(left:@[u8],right:@[u8],index:u64)->u8 "
-            b"requires index<left.length && index<right.length {left[index]}} ")
-    main = (b"machine main()->u8{let left:[u8;1]=[42];let right:[u8;1]=[9];"
-            b"let answer:u8=choose(@left[..],@right[..],0);answer}")
-    guards = [
-        ("slice-guard-conjunction", b"index<left.length && index<right.length", 42),
-        ("slice-guard-reversed-conjunction", b"index<right.length && index<left.length", 42),
-        ("slice-guard-nested-conjunction", b"true && (index<left.length && index<right.length)", 42),
-        ("slice-guard-disjunction", b"index<left.length || index<right.length", (2, b"machine choose")),
-        ("slice-guard-wrong-slice", b"index<left.length && index<left.length", (2, b"machine choose")),
-    ]
-    for name, guard, expected in guards:
-        source = signature + guard + b"{true->read(left,right,index),_ ->0}" + read + main
-        yield name, source, expected
-    source = (signature + b"index<left.length && index<right.length{true->0,_ ->read(left,right,index)}" + read + main)
-    yield "slice-guard-false-arm", source, (2, b"machine choose")
-    source = (signature + b"index<left.length && index<right.length{true->read(left,right,index),_ ->0}" + read + main)
-    yield "slice-guard-empty-right", source.replace(b"@right[..]", b"@right[0..0]"), 0
-    signature_other = b"machine choose(left:@[u8],right:@[u8],index:u64,other:u64)->u8{transition "
-    source = (signature_other + b"index<left.length && index<right.length{true->read(left,right,other),_ ->0}" + read + main.replace(b"@right[..],0)", b"@right[..],0,0)"))
-    yield "slice-guard-wrong-index", source, (2, b"machine choose")
-
-
-def slice_conjunction_cases(encode):
-    for name, source, expected in slice_conjunction_sources():
-        request, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
-        if isinstance(expected, tuple):
-            status, spelling = expected
-            expected = struct.pack("<BII", 0, status, rows[0][1] + source.index(spelling))
-        yield name, request, expected
-
-
 def slice_successor_sources():
     # Keep the complete construction helper unchanged; only its caller varies.
     product = declaration((ROOT / "source/application/construction/build_sources.omg").read_bytes(),
-                          b"machine same_build_path(")
+                          b"machine same_path(")
     for name, left_view, right, right_view, expected in [
         ("equal", b"[..]", b"[65,66]", b"[..]", 42),
         ("changed-byte", b"[..]", b"[65,67]", b"[..]", 7),
@@ -1173,7 +922,7 @@ def slice_successor_sources():
         ("empty", b"[0..0]", b"[65,66]", b"[0..0]", 42),
     ]:
         source = (product + b" machine main()->u8{let left:[u8;2]=[65,66];let right:[u8;2]=" + right +
-                  b";let equal:bool=same_build_path(@left" + left_view + b",@right" + right_view +
+                  b";let equal:bool=same_path(@left" + left_view + b",@right" + right_view +
                   b");transition equal{true->42,_ ->7}}")
         yield "slice-successor-product-path-" + name, source, expected
 
@@ -1201,9 +950,9 @@ def successor_order_sources():
     for name, args, condition, expected in [
         ("slice-successor-endpoint", b"start,index+1", b"a<b && b<=path.length", 42),
         ("slice-successor-equal-endpoints", b"index+1,index+1", b"a<=b && b<=path.length", 42),
-        ("slice-successor-equal-is-not-strict", b"index+1,index+1", b"a<b", (2, b"machine step")),
-        ("slice-successor-cannot-read-end", b"start,index+1", b"b<path.length", (2, b"machine step")),
-        ("slice-successor-order-reversed", b"index+1,start", b"a<=b", (2, b"machine step")),
+        ("slice-successor-equal-is-not-strict", b"index+1,index+1", b"a<b", (2, b"finish(path,")),
+        ("slice-successor-cannot-read-end", b"start,index+1", b"b<path.length", (2, b"finish(path,")),
+        ("slice-successor-order-reversed", b"index+1,start", b"a<=b", (2, b"finish(path,")),
     ]:
         yield name, prefix + args + b")}" + callee + condition + b"{42}}" + entry, expected
 
@@ -1238,13 +987,17 @@ def private_arrival_sources():
     yield 'field-upper-bound-inclusive', field.replace(b'index<box.count',b'index<=box.count'), (2,122)
     trapped=(b"machine choose(index:u64 in Trapping)->u8{transition index<2{true->read(index),_ ->0}machine read(index:u64 in Trapping)->u8{let bytes:[u8;2]=[41,42];bytes[index as -Trapping]}}machine main()->u8{choose(1u64 as +Trapping)}")
     yield 'carrier-preserving-removal', trapped, 42
+    for case, suffix in [("last", b"Trapping & Remaining"), ("first", b"Remaining & Trapping"),
+                         ("applied", b"Trapping<u8>")]:
+        qualified = trapped.replace(b"index:u64 in Trapping", b"index:u64 in " + suffix)
+        yield "unresolved-index-domain-" + case, qualified, (2, qualified.index(b"index:"))
     tighten=(b"machine choose(index:u64)->u8{transition index<1{true->read(index),_ ->0}machine read(index:u64)->u8{let a:[u8;2]=[41,42];let b:[u8;1]=[43];let first:u8=a[index];b[index]}}machine main()->u8{choose(0)}")
     yield 'tightened-index', tighten, 43
     yield 'tightened-index-bad-arrival', tighten.replace(b'index<1',b'index<2').replace(b'choose(0)',b'choose(1)'), (2,55)
 
 
 def private_arrival_full_cases(encode):
-    syntax = (ROOT / "source/subsystems/compiler/source_to_psi" / SYNTAX_FILE).read_bytes()
+    syntax = (PROTOTYPE / "syntax_trees.omg").read_bytes()
     operations = [declaration(syntax, b"public machine " + name + b"(") for name in
                   (b"static_integer_is_valid", b"same_type_form", b"syntax_trees_integer_literal")]
     units = syntax_units(syntax, full_syntax_data(syntax) + operations, source_spans=True)

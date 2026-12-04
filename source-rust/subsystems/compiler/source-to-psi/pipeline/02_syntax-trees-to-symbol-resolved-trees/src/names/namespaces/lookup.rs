@@ -170,6 +170,83 @@ fn selection_ambiguity(
     )
 }
 
+/*
+    Case qualification through a transparent alias names the normalized
+    underlying carrier (generics.md#transparent-type-aliases): the alias adds
+    no case owner. `Owner::Case` whose owner is a visible alias selects the
+    case of the data declaration its expansion finally names. Only an owner
+    with no ordinary constructor meaning reaches this, so a data declaration
+    of the same spelling still wins through the ordinary lookup.
+*/
+pub(crate) fn alias_case_carrier<'name>(
+    symbols: &SymbolTable,
+    aliases: &arena::OrderedRootArena<crate::source_resolved::type_aliases::TypeAliasDefinition>,
+    name: &'name str,
+    reference: source_text::SourceSpan,
+) -> Option<(SymbolHandle, &'name str)> {
+    use crate::source_resolved::types::TypeReference;
+    let (owner, case) = name.rsplit_once("::")?;
+    let mut current = symbols
+        .lookup_top_level_by_name_and_kinds_from_source_matching(
+            owner,
+            &[SymbolKind::TypeAlias],
+            reference,
+            |_| true,
+        )
+        .unique()?;
+    // Expansion is acyclic, but stay bounded on a malformed table.
+    for _ in 0..64 {
+        match symbols.get(current).kind {
+            SymbolKind::Data => {
+                let selected =
+                    child_symbol_by_kinds(symbols, current, &[SymbolKind::Variant], case);
+                return selected.is_valid().then_some((current, case));
+            }
+            SymbolKind::TypeAlias => {}
+            _ => return None,
+        }
+        let alias = aliases.iter().find(|alias| alias.symbol == current)?;
+        let mut expansion = &alias.expansion;
+        while let TypeReference::AliasUse {
+            expansion: inner, ..
+        } = expansion
+        {
+            expansion = inner;
+        }
+        current = match expansion {
+            TypeReference::Named { symbol, .. } => *symbol,
+            TypeReference::Generic(application) => application.base_symbol,
+            _ => return None,
+        };
+        if !current.is_valid() {
+            return None;
+        }
+    }
+    None
+}
+
+/// Whether `data` declares a case named `case`.
+pub(crate) fn data_declares_case(symbols: &SymbolTable, data: SymbolHandle, case: &str) -> bool {
+    child_symbol_by_kinds(symbols, data, &[SymbolKind::Variant], case).is_valid()
+}
+
+/// A constructor name, or a case qualified through a transparent alias.
+pub(crate) fn constructor_type_through_aliases<'name>(
+    symbols: &SymbolTable,
+    aliases: Option<
+        &arena::OrderedRootArena<crate::source_resolved::type_aliases::TypeAliasDefinition>,
+    >,
+    name: &'name str,
+    reference: source_text::SourceSpan,
+) -> Result<Option<(SymbolHandle, Option<&'name str>)>, String> {
+    match constructor_type(symbols, name, reference)? {
+        Some(selected) => Ok(Some(selected)),
+        None => Ok(aliases
+            .and_then(|aliases| alias_case_carrier(symbols, aliases, name, reference))
+            .map(|(owner, case)| (owner, Some(case)))),
+    }
+}
+
 /// A value-position carrier-qualified case constructs a value only if its payload is empty.
 pub(crate) fn qualified_payload_free_case_type<'name>(
     symbols: &SymbolTable,
@@ -179,7 +256,24 @@ pub(crate) fn qualified_payload_free_case_type<'name>(
     if !name.contains("::") {
         return Ok(None);
     }
-    let Some((owner, Some(case))) = constructor_type(symbols, name, reference)? else {
+    qualified_payload_free_case_type_through_aliases(symbols, None, name, reference)
+}
+
+/// The same selection, where a transparent alias may qualify the case.
+pub(crate) fn qualified_payload_free_case_type_through_aliases<'name>(
+    symbols: &SymbolTable,
+    aliases: Option<
+        &arena::OrderedRootArena<crate::source_resolved::type_aliases::TypeAliasDefinition>,
+    >,
+    name: &'name str,
+    reference: source_text::SourceSpan,
+) -> Result<Option<(SymbolHandle, SymbolHandle, &'name str)>, String> {
+    if !name.contains("::") {
+        return Ok(None);
+    }
+    let Some((owner, Some(case))) =
+        constructor_type_through_aliases(symbols, aliases, name, reference)?
+    else {
         return Ok(None);
     };
     let case_symbol = child_symbol_by_kinds(symbols, owner, &[SymbolKind::Variant], case);

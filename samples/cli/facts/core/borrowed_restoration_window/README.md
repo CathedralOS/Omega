@@ -1,11 +1,8 @@
 # Borrowed storage restoration window
 
-Fact: retiring a borrow restoration window restores full owner access and post-borrow invariant value >= 100u64 && value <= 100u64 for exact subtraction value - 100u64.
+After `write_cell(@mutable cell)` returns, the owner can read the value the callee wrote to the same cell. In the field example the loan covers `holder.cell`, and the owner reads `holder.cell.value` afterward. Each invalid twin keeps a second mutable reference named `held` live across the write call by using it again afterward.
 
-Every positive place and reject twin defines or accesses a mutable `Cell` record containing `value: u64`.
-Passing `@mutable cell` to a mutating machine (`write_cell`) opens a borrowed-storage window that mutates `cell.value = 100u64`.
-Upon return from the call, the borrow window completes and retires, restoring full owner access to the identical storage home.
-The owner observes the restored value under invariant `val >= 100u64 && val <= 100u64`, discharging exact subtraction `v - 100u64` with exit 0.
+The write stores 100. The owner reads the updated value and tests both bounds before passing it to the state that subtracts 100. Exact unsigned subtraction needs the lower bound. The upper bound makes the runtime check discriminate the expected value from a larger one.
 
 ## Places
 
@@ -22,110 +19,20 @@ The owner observes the restored value under invariant `val >= 100u64 && val <= 1
 | another machine | [`other_machine/main.omg`](other_machine/main.omg) | [`invalid_other_machine/main.omg`](invalid_other_machine/main.omg) | a forwarding machine wraps the borrow restoration window |
 | another target body | [`target_body/main.omg`](target_body/main.omg) | [`invalid_target_body/main.omg`](invalid_target_body/main.omg) | each hosted target provides a target-scoped machine body for the write call |
 
-## Execution
+## Linux x86-64 qualification
 
-Every positive place (and root `main.omg`) binds `ProgramEntry` for all four hosted targets
-(`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) in its `build.omg` and declares `Expected exit: 0`.
-The sample gate verifies Terminal Psi interpreter and native execution agreement:
+Run the root, nine placements and nine invalid twins with the current-source compiler:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/borrowed_restoration_window
+mbx xtask sample-gate --facts-core --filter borrowed_restoration_window --target linux_x86_64
 ```
 
-Every positive place and the root witness observe `native exit 0` and `interp exit: 0`.
+At `e1610faceed006ce51a2c7ada9f258797620cbb6`, all ten positives exited 0 natively and returned unit in Psi. All nine twins were refused at the competing borrow with “while local borrow `held` is still active”. The field diagnostic identifies `@mutable holder.cell`, the forwarding call identifies `forward`, and the target-body diagnostic identifies the competing borrow of `@mutable cell`.
 
-### The oracle discriminates
+### Separate controls for owner access and arithmetic
 
-In each positive place, the mutating call sets `cell.value = 100u64`.
-Restoring the cell allows owner access to `val = cell.value`.
-The transition guard `val >= 100u64 && val <= 100u64` statically proves that `v - 100u64` has no underflow or overflow,
-transitioning to `done(val)` with exit code 0.
-If any value is corrupted or the borrow write fails, the guard evaluates to false, transitioning to `bad() { crash Trap; }`.
-Measured 1-token perturbation on `local/main.omg` (`cell.value = 100u64;` -> `cell.value = 99u64;`) traps both engines:
-`native exit -1073741795` (`STATUS_ILLEGAL_INSTRUCTION` on `windows_x86_64`, `native signal 5` on `macos_arm64`) and `interp crash: Trap (host presentation agrees)`.
+- **Last use.** In a minimal machine, bind `held = @mutable cell`, write `held.value = 100u64`, then read `cell.value` through the owner. Source checking accepts the read. Adding only `held.value = 99u64` after the read keeps the loan live and produces “storage is observed outside its live exclusive reference” at the owner read.
+- **Lower bound.** In a copy of the root, keep only `val <= 100u64` in the guard. With the original write of 100, the compiler can still infer the lower bound from the callee. Change only the write to 99 and source checking refuses `v - 100u64` in `done` because its operands are not provably in range. The borrow has already ended in both copies.
+- **Guard alone.** Call a helper with both 100 and 99. If it enters the subtraction state on `v >= 100u64`, both calls type-check. Changing only the comparison to `v <= 100u64` sends 99 to the subtraction and the checker refuses that operation.
 
-### Invalid controls, reject twins, and obligation class
-
-Each place has an `invalid/` reject twin that creates a competing local borrow (`let held: @mutable Cell = @mutable cell;`)
-held live across the write call (`held.value = 99u64` used after the call).
-Because the storage is already borrowed by `held`, attempting to loan `cell` to `write_cell` inside the active borrow window violates loan exclusivity and fails closed at compile time:
-
-```
-while local borrow `held` is still active
-```
-
-specifically:
-
-```
-error: state `write_cell` receives `cell` while local borrow `held` is still active (borrowed at statement 1; its last use is at statement 3)
-```
-
-Removing the competing borrow restores clean compilation and zero exit.
-The negative obligation is a static loan-exclusivity and borrow-window
-gate: overlapping mutable loans are decided and refused at compile time
-before any runtime realization, so no runtime trap is reachable for the
-loan-exclusivity violation itself, while the positive side's restored
-write is verified at runtime by both the Terminal Psi interpreter and
-native execution.
-
-### Host-pinned macOS ARM64 native rows
-
-The nine positives were measured and recorded on this host with
-
-```
-pass/facts/borrowed_restoration_window_through_<place>_exit built <ms>ms exit:0
-```
-
-The gate reports `clean — 9 fixtures ({'built': 9}) ... executed 9 (exit codes {'0': 9})`.
-Producer: `omega` built at `opt-level = 1` (`omega --build-profile` reports
-`{"opt_level":"1"}`), host `macos_arm64`.
-
-### Obligation class: the window is statically checked, its restored value is observable at runtime
-
-Both halves of this fact were probed directly, and they behave differently.
-
-- **Static refusal (the loan discipline).** Holding a competing exclusive borrow `held` live
-  across the write call is refused before lowering, at the call gate in
-  `omega-rust/psi/compilation/pipeline/05_typed-trees-to-checked-trees/src/checks_borrows_calls.rs`.
-  No probe reached a runtime trap on this path: the window violation cannot be seeded into
-  execution because checking rejects the program first. That is the obligation's class, not a
-  missing reachable trap.
-- **Runtime trap (the restored value).** The restoration window's storage is genuinely
-  observed, so the value it carries is a runtime fact. Corrupting only the value the callee
-  stores — `cell.value = 99u64` instead of `100u64`, nothing else changed — makes the
-  post-restoration guard false and traps in both engines: `native signal 5` /
-  `interp crash: Trap` (exit 255). Restoring `100u64` returns `native exit 0` /
-  `interp exit: 0`. A one-value delta flips both engines, so the use after restoration really
-  depends on the restored storage rather than on a folded constant.
-
-A post-restoration owner read through a still-live `held` loan is accepted and exits 0: the
-check refuses the overlapping *call* and the overlapping *mutation*, while a later read whose
-last use ends that loan does not overlap the window. That is precisely the discipline the nine
-reject twins break.
-
-## Requirements and Evidence
-
-- **Parent outcome:** `conservation contract` (`TASKS.md`)
-- **Pinned fixtures:**
-### Specification and Lowering Layers
-
-1. **Establishment:** Passing a mutable borrow `@mutable cell` to mutating callee `write_cell` stores `cell.value = 100u64`. Upon callee return, the loan window retires and restored owner access establishes post-borrow invariant `val >= 100u64 && val <= 100u64` directly from the restored storage state without any post-hoc caller equality guard (`transition x == 100`).
-2. **Identity and lifetime:** The borrow tracks the exact storage identity and version of `cell` during the active loan window. The owner cannot access or reborrow `cell` while the borrow is active; once the call retires, the borrow restoration window closes and restores full owner access to the identical storage version across all 9 places.
-3. **Composition:** The borrow restoration window composes through all 9 places (`local`, `field`, `parameter`, `call_result`, `match_join`, `const_name`, `other_state`, `other_machine`, `target_body`) into the consuming exact subtraction operation `v - 100u64`. In each place, `<place>/main.omg` vs. `<place>/invalid/main.omg` differ strictly in introducing a competing borrow (`let held: @mutable Cell = @mutable cell;`) that remains live across the write call site, keeping the construct, bound, and operation identical.
-4. **Soundness boundaries:** All nine `<place>/invalid/main.omg` reject twins fail closed at compile time (`--check`) with `error: state \`write_cell\` receives \`cell\` while local borrow \`held\` is still active` (or `receives \`holder.cell\`` / `state \`forward\` receives \`cell\``), enforcing borrow exclusivity and preventing overlapping mutable loans before storage restoration completes.
-5. **Checked-to-Terminal Psi lowering (`Psi 06–08`):** Borrowed references, call edges, and loan lifespans lower without loss into canonical target-neutral Terminal Psi (`PSITERM\0`) with explicit borrow restoration windows (`reborrow restored call uses`) and affine cleanup actions while erasing static proof annotations. Both Terminal Psi interpreter and native execution agree with exit 0.
-6. **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** `ProgramEntry` settles across all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`). Record layout plans for `Cell` (size 8, align 8) validate, and `CallPlan`/`StatePlan` lower pointer and reference carriers across registers and stack slots according to target calling conventions.
-7. **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects 64-bit memory stores (`mov` / `str`), assigns register homes and disjoint stack-frame activation storage for `Cell`, and inserts entry prologues and multi-return restoration epilogues honoring the `StatePlan` ceiling.
-8. **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Symbolic stack-frame displacements for record storage resolve to concrete offsets, basic blocks and branch targets relax with offset reflow, machine-state footprint evidence validates transitive usage, and direct PE/ELF/Mach-O emission agrees with Terminal Psi (exit 0) across host targets (`windows_x86_64` and `macos_arm64`).
-
-## Build-owned target-body migration
-
-The `target_body` place and its twin carry no source target prefix.
-Build-owned target selection replaces the prefixed family with ordinary named
-implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selected
-by explicit target-keyed Build rows. The operation, inputs, contracts and exit
-oracle are unchanged. The entry wrapper and each implementation check a tag
-(17 for x86-64, 29 for AArch64), so a wrong Build row traps. Observed evidence is
-Linux x86-64 native and Terminal Psi agreement for the positive and source
-rejection for the twin; the other hosted targets keep their authored rows,
-unexecuted here.
+The target-body example binds separate entry machines and selects named implementations through Build. Its x86-64 entry checks tag 17 and its Arm entry checks tag 29. The Linux run above exercises the x86-64 selection. Earlier host measurements recorded a trap on Windows x86-64 and macOS Arm64 when the callee wrote 99 with the original two-sided guard, and exit 0 with the original write of 100.

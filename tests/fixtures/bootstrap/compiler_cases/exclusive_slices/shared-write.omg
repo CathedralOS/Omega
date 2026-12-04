@@ -1,0 +1,3 @@
+machine put(view:@ [u8]) requires view.length>1 {view[1]=42;}
+machine main()->u8 {let mutable array:[u8;3]; array[2]=99; put(@array[..]);
+    match array[2]==99 {true->array[1],_->7}}

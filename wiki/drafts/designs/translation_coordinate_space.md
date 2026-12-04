@@ -1,14 +1,13 @@
 # Translation coordinate spaces
 
-Ratified 2026-11-10. The spec refused to let an installed virtual-to-physical
-mapping be split into independently owned pieces until a new compiler-owned
-"joint correspondence" algebra existed, because conserving the virtual and
-physical ranges separately lets two children swap their backing. No new
-algebra is needed for translations. Within one virtual and one physical address
-space, a contiguous mapping from `v` to `v + Delta` is an interval of virtual
-addresses in a coordinate space indexed by those spaces and by `Delta`, and
-the existing interval algebra already refuses to combine intervals from
-different spaces:
+Ratified 2026-11-10. Previously, the spec blocked splitting a virtual-to-physical
+mapping into independently owned pieces until a new compiler-owned
+"joint correspondence" algebra existed, because conserving virtual and physical
+ranges separately lets two children swap backing memory. Translations need no
+new algebra. Within one virtual and one physical address space, a contiguous
+mapping from `v` to `v + Delta` is simply a virtual interval in a coordinate
+space indexed by those spaces and `Delta` — and the existing interval algebra
+already refuses to combine intervals from different spaces:
 
 ```omega
 data Translated<Virtual, Physical, Delta: Int> { }
@@ -19,66 +18,67 @@ data Mapping<Virtual, Physical, Delta: Int> [linear] {
 }
 ```
 
-The normative owner is [related content](../../spec/resources/content_custody.md#independent-and-related-content).
-Implementation belongs to the address-translation canary under
-`EXTENT-LIBRARY-TRANSFORMS` in [TASKS.md](../../../TASKS.md). Delete this
-record when the acceptance below passes.
+The specification lives in [related content](../../spec/resources/content_custody.md#independent-and-related-content),
+and implementation belongs to the address-translation canary under
+`EXTENT-LIBRARY-TRANSFORMS` in [TASKS.md](../../../TASKS.md). Delete this note
+once the acceptance tests pass.
 
 ## Why it works
 
-An interval `I` in `Translated<V, P, Delta>` denotes the relation of every `v`
-in `I` to `v + Delta`. If interval conservation establishes that `I` is the
-disjoint union of a left and a right interval, and both children keep the same
-`Delta`, the relation they denote together is the parent's. A child given the
-other child's backing either keeps the parent's `Delta`, and fails the
-predicate tying its physical base to its virtual base, or takes the `Delta`
-that describes its new backing, and is in a different space. Both parts are
-needed: an offset label with no tie to the actual backing proves nothing.
+An interval `I` in `Translated<V, P, Delta>` maps every `v` in `I` to
+`v + Delta`. When interval conservation proves `I` is the disjoint union of a
+left and right interval with the same `Delta`, the two children together denote
+the parent's exact mapping. If a split swaps their backing, each child either
+keeps the parent's `Delta` (failing the predicate linking its physical base to
+its virtual base) or changes `Delta` to match the swapped backing (putting it in
+a different coordinate space so conservation rejects the split). Both halves are
+essential: an offset tag without a predicate tying it to the actual backing
+proves nothing.
 
 ## Decisions
 
-1. The association between related resources must ride on conserved content.
-   A relation stated only in a machine's `ensures` is not enough: a split that
-   swaps its children and says so accurately would be accepted, because a
-   guarantee is checked against its own body and not against the parent it
-   consumed. Mappings meet the same standard extents already meet.
-2. A coordinate space is an ordinary type argument and may be indexed by a
-   value, including a runtime value. Two applications are one space only when
-   their indices are the same canonical value or are proved equal.
-3. A translation's space is indexed by its virtual address space, its physical
-   address space and its offset. Equal intervals and offsets in different
-   address-space instances are different content.
-4. The offset is the exact mathematical integer `embed(physical) -
+1. Tie related resources through conserved content, not just machine `ensures`
+   clauses: a split that swaps children and truthfully declares the swap in
+   `ensures` would otherwise pass, since `ensures` checks the body rather than
+   conserving the consumed parent. Mappings must meet the same standard as
+   extents.
+2. Treat a coordinate space as an ordinary type argument that may be indexed by
+   a value, including runtime values. Two spaces match only when their indices
+   have the same canonical value or are proved equal.
+3. Index a translation space by its virtual address space, physical address
+   space, and offset. Matching intervals and offsets in different address-space
+   instances represent distinct content.
+4. Define the offset as the exact mathematical integer `embed(physical) -
    embed(virtual)`. For 64-bit addresses it spans `-(2^64 - 1)` to `2^64 - 1`,
-   which no 64-bit signed carrier holds, so it is proof data. Executable code
-   that needs it stores a representation, such as a sign and a `u64` magnitude
-   with one form of zero, with the equation relating it to the index.
-5. The virtual range and physical backing remain their own claims. A predicate
-   ties each physical base to its virtual base plus the offset.
-6. A mapping of several contiguous runs holds one claim per run, each in its
-   own space. A collection may own runs with different offsets. Combining two
-   into one translation claim requires an established common offset.
-7. Rights, installation evidence and release obligations stay ordinary linear
-   data and domains. A split preserves the installed association; a remap
-   changes it through the existing mapping lifecycle.
-8. This decision covers translations only. It supplies no construction for
-   other correspondences and does not rule out a similar one for them.
+   which fits in no 64-bit signed integer, so it stays proof data. Runtime code
+   that needs the offset stores an explicit representation (such as a sign plus
+   `u64` magnitude with one zero) alongside the equation relating it to the
+   index.
+5. Keep virtual range and physical backing as their own claims, linked by a
+   predicate tying each physical base to its virtual base plus the offset.
+6. Represent a multi-run mapping as one claim per contiguous run, each in its
+   own space. A collection can hold runs with different offsets; merging two
+   into one translation claim requires proving their offsets equal.
+7. Keep rights, installation proof, and release obligations as ordinary linear
+   data and domains. Splitting preserves the installed mapping; remapping goes
+   through the existing mapping lifecycle.
+8. Scope this decision to translations only. It does not define a general
+   correspondence encoding, nor preclude similar patterns for other resources.
 
-No library-defined algebra, new algebra kind or new trust in the mapping
-package is introduced.
+This adds no library-defined algebra, new algebra kind, or extra trust in the
+mapping package.
 
 ## Observed implementation state
 
-A simplified form of the construction, with one `u64` offset and no address
-space parameters, was tried in a system-free scratch package against a build of
-`eb37f41` made with the stable toolchain, not the pinned reference toolchain.
-A baseline interval split copied from
-`tests/omega/pass/facts/content_reunion_through_call_result_exit` checked
-clean. No indexed variant checked. The result is therefore limited: neither
-the positive translation split nor the rejection of the swapped split has been
-demonstrated, and both remain acceptance work.
+We tested a simplified version (one `u64` offset, no address-space parameters)
+in a standalone scratch package against a stable-toolchain build of `eb37f41`
+(not the pinned reference toolchain). A baseline interval split copied from
+`tests/omega/pass/facts/content_reunion_through_call_result_exit` passed, but
+none of the indexed variants compiled. Neither the positive translation split
+nor the swapped-split rejection works yet; both remain acceptance work.
 
-Variant B below is the program as tried. The others differ from it as noted.
+Variant B below is the tested program; the table notes how the other variants
+differ.
 
 ```omega
 use omega::language::core::content;
@@ -134,33 +134,33 @@ machine Main::main(main: @mutable Main) {
 | C | `split` returns `Parts { left: Mapping { ... }, right: Mapping { ... } }` directly, without the two typed locals | `constructor occurrence has conflicting receiving applications; preserve separate evaluation contexts` |
 | D | `split(delta: u64, whole: Mapping<delta> in Installed, at: u64) -> Parts<delta>`, with `delta` in place of `Delta` in its body and contract | `applied callable has an unrepresented static type operand` |
 
-A and D name an unsupported construction outright. B and C may be compiler
-limits or faults in these particular programs; the listing is kept so that
-whoever takes the canary can tell which. Declaration syntax also constrained
-the attempt: a domain binder accepted type and `const` parameters only, and an
-indexed domain had to use each index in its family header. Nothing in the tree
-uses an indexed coordinate space; the existing ones are `Nat` and `ByteUnit`.
+Variants A and D hit explicit unsupported-feature diagnostics; B and C may be
+compiler limits or bugs in those snippets (kept above so the implementer can
+tell). Syntax also limited the experiment: domain binders accepted only type and
+`const` parameters, and indexed domains had to use every index in their header.
+Nothing in the tree uses an indexed coordinate space yet (only `Nat` and
+`ByteUnit`).
 
 ## Acceptance
 
 | Must pass | Must reject |
 | --- | --- |
-| Split and recombination of one run for a symbolic length | A swapped split whose contract describes the swap accurately |
-| Partial unmap that retains the untouched run | Coalescing two runs with different offsets into one translation claim |
-| The offset surviving a helper call | Substituting same-sized unrelated backing |
-| A runtime-chosen offset, including one outside the `i64` range | Treating equal geometry as the same space |
-| Two runs with different runtime offsets entering one collection, surviving a helper call, being extracted and independently consumed | Substituting an equal interval and offset from a different address-space instance |
-| Failure and pending outcomes carrying every surviving obligation | Reuse before translation release completes |
+| Split and recombine one run with symbolic length | A swapped split whose contract truthfully describes the swap |
+| Partial unmap keeping the untouched run | Merging two runs with different offsets into one translation claim |
+| Offset surviving a helper call | Substituting unrelated same-sized backing |
+| Runtime-chosen offset, including outside `i64` range | Treating equal geometry as the same space |
+| Two runs with different runtime offsets stored in one collection, passed through a helper, extracted, and consumed separately | Substituting an equal interval and offset from a different address space |
+| Failed and pending outcomes preserving all surviving obligations | Reusing memory before translation release finishes |
 
-Compilation and proof cost must depend on the number of runs, not pages.
+Compile and proof cost must scale with the number of runs, not pages.
 
 ## Left open
 
-- The worked collection example. Each entry must carry its offset
-  representation, the owned mapping, and the checked relation between the
-  mapping's index and that representation. An owning `some` package that
-  publishes that relation is a plausible carrier; a bare hidden type is not
-  enough to later coalesce two entries on equal offsets.
-- Whether a value binder may range over proof integers directly, or the index
-  is spelled through a representation type with a proved denotation.
-- Compact representations for correspondences that are not translations.
+- The worked collection example: each entry needs its offset representation, the
+  owned mapping, and the checked link between the mapping's index and that
+  representation. An owning `some` package publishing that relation looks
+  promising; a bare hidden type won't let callers merge two entries with equal
+  offsets later.
+- Whether a value binder can range over proof integers directly, or must name a
+  runtime representation type with a proved denotation.
+- Compact encodings for non-translation correspondences.

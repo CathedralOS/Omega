@@ -235,13 +235,24 @@ pub(crate) mod correspondence {
                     .with_refusal_kind(TypingRefusalKind::ServiceProjectionInvalid),
             );
         }
-        if !matches!(
-            projection.schema,
-            ProviderSchemaDeclaration::BoundaryTrait(_)
-        ) {
-            return Ok(());
-        }
-        let mut pending = vec![projection.schema.symbol()];
+        let owner = match projection.schema {
+            ProviderSchemaDeclaration::BoundaryTrait(owner) => owner,
+            ProviderSchemaDeclaration::BoundaryOperator(member) => {
+                let Some((owner, _)) = program.boundary_token_requirement(member) else {
+                    return Ok(());
+                };
+                if !matches!(projection.requirements.as_slice(), [source] if source.declaring_trait == owner.symbol && source.symbol == member)
+                {
+                    return Err(Diagnostic::error(
+                        "the projected token is not its declaring trait's exact requirement",
+                    )
+                    .with_refusal_kind(TypingRefusalKind::ServiceProjectionInvalid));
+                }
+                owner.symbol
+            }
+            _ => return Ok(()),
+        };
+        let mut pending = vec![owner];
         let mut visited = Vec::new();
         let mut declarations = Vec::new();
         while let Some(symbol) = pending.pop() {
@@ -445,6 +456,7 @@ pub fn from_typed_application<'program>(
         collect_service_methods(
             program,
             scope,
+            program.trait_machine_signatures(scope.declaration).iter(),
             &mut requirements,
             &mut methods,
             &mut identities,
@@ -465,6 +477,90 @@ pub fn from_typed_application<'program>(
                 .symbol_package_identity(trait_definition.symbol),
             identities,
             receiver_applications,
+            methods,
+        }),
+    })
+}
+
+/// A choice for one overloaded name retains each original requirement's
+/// receiver, checked contract and package independently.
+pub fn from_boundary_token<'program>(
+    context: ProviderPlanningContext<'program>,
+    symbol: symbols::SymbolHandle,
+) -> Result<ProjectedServiceSurface<'program>, diagnostics::Diagnostic> {
+    let program = context.typed;
+    let Some((owner, signature)) = program.boundary_token_requirement(symbol) else {
+        let operator = crate::source_state::operator::declaration_by_symbol(program, symbol)
+            .ok_or_else(|| {
+                projection_failure(program, symbol, "the token has no boundary declaration")
+            })?;
+        return from_typed_operator(context, operator);
+    };
+    if !context.contains(symbol) {
+        return Err(projection_failure(
+            program,
+            symbol,
+            "the boundary requirement is outside the selected scope",
+        ));
+    }
+    let scope = AppliedTraitScope::abstract_scope(owner);
+    let mut identities = ProviderIdentityTable::default();
+    let mut methods = Vec::new();
+    let mut requirements = Vec::new();
+    collect_service_methods(
+        program,
+        &scope,
+        std::iter::once(signature),
+        &mut requirements,
+        &mut methods,
+        &mut identities,
+        &super::memberships::ServiceMemberships::new(program),
+    )?;
+    let [method] = methods.as_slice() else {
+        return Err(projection_failure(
+            program,
+            symbol,
+            "the token must project one original requirement",
+        ));
+    };
+    let requirement = method.requirement_identity;
+    let application = scope
+        .portable_application_identity(program)
+        .and_then(|identity| program.type_identity_text(identity))
+        .ok_or_else(|| {
+            projection_failure(
+                program,
+                symbol,
+                "the token receiver has no exact application",
+            )
+        })?;
+    let application = identities.intern(&application);
+    let package = method.requirement_owner_package_identity;
+    let receiver_name = identities.intern(&method.requirement_owner);
+    let receiver = service_surface::ServiceReceiverApplication {
+        application,
+        trait_name: receiver_name,
+        trait_package_identity: package,
+        argument_identities: Vec::new(),
+        lifetime_argument_identities: Vec::new(),
+        requirement_identities: vec![requirement],
+    };
+    // The selected slot is the exact member. The method still belongs to
+    // the real trait receiver used to validate and install its proved row.
+    let slot = service_surface::ServiceReceiverApplication {
+        trait_name: requirement,
+        ..receiver.clone()
+    };
+    Ok(ProjectedServiceSurface {
+        program,
+        schema: ProviderSchemaDeclaration::BoundaryOperator(symbol),
+        argument_owner: owner.symbol,
+        requirements,
+        declaration: Arc::new(ServiceSurface {
+            trait_name: requirement,
+            trait_package_identity: package,
+            receiver_applications: vec![slot, receiver],
+            identities,
             methods,
         }),
     })
@@ -735,16 +831,17 @@ pub fn project_boundary_machine_schema<'program>(
     })
 }
 
-fn collect_service_methods(
+fn collect_service_methods<'a>(
     program: &crate::source_state::TypedTrees,
     scope: &AppliedTraitScope<'_>,
+    signatures: impl IntoIterator<Item = &'a crate::source_state::signature::StateSignature>,
     requirements: &mut Vec<ServiceRequirementSource>,
     methods: &mut Vec<ServiceMethod>,
     identities: &mut ProviderIdentityTable,
     memberships: &super::memberships::ServiceMemberships<'_>,
 ) -> Result<(), diagnostics::Diagnostic> {
     let trait_definition = scope.declaration;
-    for signature in program.trait_machine_signatures(trait_definition) {
+    for signature in signatures {
         let requirement_identity = identities
             .intern(&program.trait_requirement_callable_identity_text(trait_definition, signature));
         if methods
@@ -1157,6 +1254,66 @@ fn service_surface_name(
     } else {
         program.type_identity_text(scope.portable_application_identity(program)?)
     }
+}
+
+/// The services a generic requirement instance's declared row names at the
+/// instance's own method arguments: `forward::<Word, Other>` reaches
+/// `Identity<Word>` where its template declares `Identity<Value>`.
+/// Returns the declared names, over the method's own parameters, and the
+/// names at the instance's arguments. `None` for an instance of a
+/// requirement with no method parameters.
+pub fn closed_requirement_service_reach_names(
+    program: &crate::source_state::TypedTrees,
+    instance: symbols::SymbolHandle,
+) -> Option<Result<(Vec<String>, Vec<String>), &'static str>> {
+    use crate::source_state::static_applications::StaticMachineBindingValue;
+    let application = program.closed_requirement_application(instance)?;
+    if application.local_arguments.is_empty() {
+        return None;
+    }
+    Some((|| {
+        let (_, template) = program
+            .trait_machine_signature(application.template)
+            .ok_or("a requirement instance lost its exact template")?;
+        let receiver = application
+            .trait_scope
+            .scope(program)
+            .ok_or("a requirement instance lost its declaring application")?;
+        // As an enclosing invocation frame does: logical evidence and
+        // runtime values supply no type a reach row can name.
+        let arguments = program
+            .static_machine_application_bindings(application.application)
+            .iter()
+            .filter_map(|binding| {
+                let reference = match &binding.value {
+                    StaticMachineBindingValue::Type(reference)
+                    | StaticMachineBindingValue::Const(reference) => *reference,
+                    StaticMachineBindingValue::Machine(argument)
+                    | StaticMachineBindingValue::Conformance(argument) => argument.type_reference,
+                    StaticMachineBindingValue::Proof(_)
+                    | StaticMachineBindingValue::RuntimeValue { .. } => return None,
+                };
+                reference
+                    .is_valid()
+                    .then_some((binding.parameter, reference))
+            })
+            .collect::<Vec<_>>();
+        let lexical_owner = program
+            .static_machine_application(application.application)
+            .lexical_owner;
+        let declared = service_reach_names(program, Some(&receiver), template.service_reach_row)?;
+        let receiver = receiver
+            .under_invocation(
+                program,
+                application.template,
+                lexical_owner,
+                &arguments,
+                &[],
+            )
+            .ok_or("a requirement instance's method arguments do not apply")?;
+        let applied = service_reach_names(program, Some(&receiver), template.service_reach_row)?;
+        Ok((declared, applied))
+    })())
 }
 
 fn service_reach_names<'program>(

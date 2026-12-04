@@ -1,8 +1,6 @@
-use crate::integer_rules::fixed_integer::{
-    fixed_integer_as_i128, fixed_integer_term, integer_value_as_i128,
-};
 use crate::integer_rules::integer_affine::CheckedIntegerAffineForm;
 use crate::integer_rules::integer_affine::witness_checking::CheckedIntegerEndpointStep;
+use bignum::BigInt;
 use semantic_vocabulary::{
     IntegerMathLiteral, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, Proposition,
     ScalarTerm, ScalarType,
@@ -68,8 +66,9 @@ enum BoundRoute {
     CorrelatedMultiply,
     DirectAdd,
     DirectSubtract,
+    DirectWrappingAdditive,
     DirectMultiply,
-    DirectDivide,
+    DirectDivision,
     DirectShift,
     Chain,
 }
@@ -93,26 +92,31 @@ fn bound_route(form: &CheckedIntegerAffineForm) -> BoundRoute {
         }
         [CheckedIntegerEndpointStep::CorrelatedMultiplyMinimum]
         | [CheckedIntegerEndpointStep::CorrelatedMultiplyMaximum] => BoundRoute::CorrelatedMultiply,
-        [] => match form.target() {
-            ScalarTerm::ExactIntegerAdd { .. }
-            | ScalarTerm::WrappingIntegerAdd { .. }
-            | ScalarTerm::SaturatingIntegerAdd { .. } => BoundRoute::DirectAdd,
-            ScalarTerm::ExactIntegerSubtract { .. }
-            | ScalarTerm::WrappingIntegerSubtract { .. }
-            | ScalarTerm::SaturatingIntegerSubtract { .. } => BoundRoute::DirectSubtract,
-            ScalarTerm::ExactIntegerMultiply { .. }
-            | ScalarTerm::WrappingIntegerMultiply { .. }
-            | ScalarTerm::SaturatingIntegerMultiply { .. } => BoundRoute::DirectMultiply,
-            ScalarTerm::ExactIntegerDivide { .. } => BoundRoute::DirectDivide,
-            ScalarTerm::ExactIntegerShiftLeft { .. } => BoundRoute::DirectShift,
-            _ => BoundRoute::Chain,
-        },
+        [] => {
+            match form.target() {
+                ScalarTerm::ExactIntegerAdd { .. } | ScalarTerm::SaturatingIntegerAdd { .. } => {
+                    BoundRoute::DirectAdd
+                }
+                ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::SaturatingIntegerSubtract { .. } => BoundRoute::DirectSubtract,
+                ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. } => BoundRoute::DirectWrappingAdditive,
+                ScalarTerm::ExactIntegerMultiply { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+                | ScalarTerm::SaturatingIntegerMultiply { .. } => BoundRoute::DirectMultiply,
+                ScalarTerm::ExactIntegerDivide { .. }
+                | ScalarTerm::ExactIntegerRemainder { .. } => BoundRoute::DirectDivision,
+                ScalarTerm::ExactIntegerShiftLeft { .. }
+                | ScalarTerm::ExactIntegerShiftRight { .. } => BoundRoute::DirectShift,
+                _ => BoundRoute::Chain,
+            }
+        }
         _ => BoundRoute::Chain,
     }
 }
 
 struct ChainWalk {
-    mapped: i128,
+    mapped: BigInt,
     reverses_order: bool,
     required_evidence: Vec<Proposition>,
 }
@@ -124,7 +128,9 @@ fn walk_endpoint_steps(
     bound: &ScalarTerm,
     remainder_upper_bound: RemainderUpperBound,
 ) -> Result<ChainWalk, IntegerAffineBoundConversionError> {
-    let mut mapped = fixed_integer_as_i128(bound, form.integer_type())
+    let (integer, mut mapped) = bound
+        .integer_big()
+        .filter(|(integer, _)| *integer == form.integer_type())
         .ok_or(IntegerAffineBoundConversionError::RootBoundNotTypedLiteral)?;
     let mut reverses_order = false;
     let mut required_evidence = Vec::new();
@@ -134,87 +140,69 @@ fn walk_endpoint_steps(
             return Err(IntegerAffineBoundConversionError::StrictBoundNotTranslation);
         }
         mapped = match step {
-            CheckedIntegerEndpointStep::Add(value) => mapped.checked_add(*value),
+            CheckedIntegerEndpointStep::Add(value) => mapped.add(&BigInt::from_i128(*value)),
             CheckedIntegerEndpointStep::SaturatingAdd(value) => {
-                let minimum = form
-                    .integer_type()
-                    .minimum_value()
-                    .and_then(integer_value_as_i128)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-                let maximum = form
-                    .integer_type()
-                    .maximum_value()
-                    .and_then(integer_value_as_i128)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-                mapped
-                    .checked_add(*value)
-                    .map(|endpoint| endpoint.clamp(minimum, maximum))
-            }
-            CheckedIntegerEndpointStep::Subtract(value) => mapped.checked_sub(*value),
-            CheckedIntegerEndpointStep::Multiply(value) => {
-                if *value < 0 {
-                    reverses_order = !reverses_order;
-                }
-                mapped.checked_mul(*value)
-            }
-            CheckedIntegerEndpointStep::Divide(value) => {
-                if *value < 0 {
-                    reverses_order = !reverses_order;
-                }
-                mapped.checked_div(*value)
-            }
-            CheckedIntegerEndpointStep::Remainder(value) => {
-                let magnitude = value
-                    .checked_abs()
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                Some(
-                    if current_is_lower && form.integer_type().sign() == IntegerSign::Signed {
-                        if mapped >= 0 {
-                            0
-                        } else {
-                            1_i128
-                                .checked_sub(magnitude)
-                                .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
-                        }
-                    } else if current_is_lower
-                        || (form.integer_type().sign() == IntegerSign::Signed && mapped <= 0)
-                    {
-                        0
-                    } else {
-                        let image_maximum = magnitude
-                            .checked_sub(1)
-                            .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                        if form.integer_type().sign() == IntegerSign::Unsigned
-                            && matches!(
-                                remainder_upper_bound,
-                                RemainderUpperBound::DividendIntersection
-                            )
-                        {
-                            mapped.min(image_maximum)
-                        } else {
-                            image_maximum
-                        }
-                    },
+                mapped.add(&BigInt::from_i128(*value)).clamp(
+                    integer
+                        .minimum_big()
+                        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?,
+                    integer
+                        .maximum_big()
+                        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?,
                 )
             }
-            CheckedIntegerEndpointStep::ShiftLeft(count) => mapped.checked_mul(
-                1_i128
-                    .checked_shl(*count)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?,
-            ),
-            CheckedIntegerEndpointStep::ShiftRight(count) => Some(mapped >> count),
+            CheckedIntegerEndpointStep::Subtract(value) => mapped.sub(&BigInt::from_i128(*value)),
+            CheckedIntegerEndpointStep::Multiply(value) => {
+                reverses_order ^= *value < 0;
+                mapped.mul(&BigInt::from_i128(*value))
+            }
+            CheckedIntegerEndpointStep::Divide(value) => {
+                reverses_order ^= *value < 0;
+                mapped
+                    .div_rem(&BigInt::from_i128(*value))
+                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
+                    .0
+            }
+            CheckedIntegerEndpointStep::Remainder(value) => {
+                let maximum = BigInt::from_i128(*value).abs().sub(&BigInt::from_i64(1));
+                if current_is_lower {
+                    if integer.sign() == IntegerSign::Signed && mapped.is_negative() {
+                        maximum.negate()
+                    } else {
+                        BigInt::zero()
+                    }
+                } else if integer.sign() == IntegerSign::Signed && mapped <= BigInt::zero() {
+                    BigInt::zero()
+                } else if integer.sign() == IntegerSign::Unsigned
+                    && matches!(
+                        remainder_upper_bound,
+                        RemainderUpperBound::DividendIntersection
+                    )
+                {
+                    mapped.min(maximum)
+                } else {
+                    maximum
+                }
+            }
+            CheckedIntegerEndpointStep::ShiftLeft(count) => mapped.shl_bits(*count as usize),
+            CheckedIntegerEndpointStep::ShiftRight(count) => mapped.shr_bits(*count as usize),
             CheckedIntegerEndpointStep::BitwiseAndMask(mask) => {
-                Some(if current_is_lower { 0 } else { *mask })
+                if current_is_lower {
+                    BigInt::zero()
+                } else {
+                    mask.clone()
+                }
             }
             CheckedIntegerEndpointStep::BitwiseOrLiteralImage(literal) => {
-                Some(if current_is_lower {
+                if current_is_lower {
                     mapped
-                } else if mapped < 0 {
-                    -1
+                } else if mapped.is_negative() {
+                    BigInt::from_i64(-1)
                 } else {
-                    bitwise_or_image_maximum(mapped, *literal)
-                        .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
-                })
+                    let width = mapped.bit_length().max(literal.bit_length());
+                    let one = BigInt::from_i64(1);
+                    one.shl_bits(width).sub(&one)
+                }
             }
             CheckedIntegerEndpointStep::WrappingAdd { operand, literal } => {
                 if wrapping_side_needs_evidence(current_is_lower, *literal) {
@@ -225,7 +213,7 @@ fn walk_endpoint_steps(
                         *literal,
                     )?;
                 }
-                mapped.checked_add(*literal)
+                mapped.add(&BigInt::from_i128(*literal))
             }
             CheckedIntegerEndpointStep::WrappingAddBackward { operand, literal } => {
                 if wrapping_side_needs_evidence(!current_is_lower, *literal) {
@@ -236,7 +224,7 @@ fn walk_endpoint_steps(
                         *literal,
                     )?;
                 }
-                mapped.checked_sub(*literal)
+                mapped.sub(&BigInt::from_i128(*literal))
             }
             CheckedIntegerEndpointStep::CorrelatedAdd { .. }
             | CheckedIntegerEndpointStep::CorrelatedSubtractLower
@@ -251,8 +239,7 @@ fn walk_endpoint_steps(
             | CheckedIntegerEndpointStep::CorrelatedMultiplyMaximum => {
                 return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
             }
-        }
-        .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
+        };
     }
     Ok(ChainWalk {
         mapped,
@@ -286,10 +273,14 @@ fn map_integer_affine_bound_with_remainder_policy(
         }
         BoundRoute::DirectAdd => return map_direct_add_bound(form, root_bound),
         BoundRoute::DirectSubtract => return map_direct_subtract_bound(form, root_bound),
+        BoundRoute::DirectWrappingAdditive => return map_wrapping_additive_bound(form, root_bound),
         BoundRoute::DirectMultiply => return map_direct_multiply_bound(form, root_bound),
-        BoundRoute::DirectDivide => return map_direct_divide_bound(form, root_bound),
-        BoundRoute::DirectShift => return map_direct_shift_left_bound(form, root_bound),
+        BoundRoute::DirectDivision => return map_direct_division_bound(form, root_bound),
+        BoundRoute::DirectShift => return map_direct_shift_bound(form, root_bound),
         BoundRoute::Chain => {}
+    }
+    if super::bitwise_prefix::applies(form, root_bound) {
+        return super::bitwise_prefix::map(form, root_bound);
     }
     let ChainRootBound {
         strict,
@@ -320,8 +311,8 @@ fn map_integer_affine_bound_with_remainder_policy(
     if !walk.required_evidence.is_empty() {
         return Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing);
     }
-    let mapped = fixed_integer_term(form.integer_type(), walk.mapped)
-        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+    let mapped = ScalarTerm::integer_literal(form.integer_type(), walk.mapped)
+        .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
 
     let target_is_left = if walk.reverses_order {
         root_is_lower_endpoint
@@ -415,47 +406,21 @@ fn push_wrapping_evidence(
     operand: &ScalarTerm,
     literal: i128,
 ) -> Result<(), IntegerAffineBoundConversionError> {
-    let maximum = integer_type
-        .maximum_value()
-        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-    let evidence = match maximum {
-        IntegerValue::Unsigned(_) if literal < 0 => {
-            let floor =
-                ScalarTerm::integer(integer_type, IntegerValue::Unsigned(literal.unsigned_abs()))
-                    .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-            Proposition::LessOrEqual(floor, operand.clone())
-        }
-        IntegerValue::Unsigned(maximum) => {
-            let headroom = maximum
-                .checked_sub(u128::try_from(literal).unwrap_or(u128::MAX))
-                .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-            let bound = ScalarTerm::integer(integer_type, IntegerValue::Unsigned(headroom))
-                .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-            Proposition::LessOrEqual(operand.clone(), bound)
-        }
-        IntegerValue::Signed(maximum) => {
-            let Some(IntegerValue::Signed(minimum)) = integer_type.minimum_value() else {
-                return Err(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier);
-            };
-            let signed_bound = |value: Option<i128>| {
-                value
-                    .and_then(|value| {
-                        ScalarTerm::integer(integer_type, IntegerValue::Signed(value)).ok()
-                    })
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)
-            };
-            if literal > 0 {
-                Proposition::LessOrEqual(
-                    operand.clone(),
-                    signed_bound(maximum.checked_sub(literal))?,
-                )
-            } else {
-                Proposition::LessOrEqual(
-                    signed_bound(minimum.checked_sub(literal))?,
-                    operand.clone(),
-                )
-            }
-        }
+    // Existing unsigned zero-add certificates cite the upper carrier bound.
+    let upper = literal > 0 || (literal == 0 && integer_type.sign() == IntegerSign::Unsigned);
+    let endpoint = if upper {
+        integer_type.maximum_big()
+    } else {
+        integer_type.minimum_big()
+    }
+    .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+    let headroom =
+        ScalarTerm::integer_literal(integer_type, endpoint.sub(&BigInt::from_i128(literal)))
+            .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+    let evidence = if upper {
+        Proposition::LessOrEqual(operand.clone(), headroom)
+    } else {
+        Proposition::LessOrEqual(headroom, operand.clone())
     };
     if !required_evidence.contains(&evidence) {
         required_evidence.push(evidence);
@@ -579,37 +544,13 @@ fn map_correlated_multiply_bound(
     carrier_endpoint_image(form, product, lower)
 }
 
-fn carrier_bound_proposition(
-    target: &ScalarTerm,
-    scalar_type: IntegerType,
-    bound: IntegerValue,
-    lower: bool,
-    overflow_error: IntegerAffineBoundConversionError,
-) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    let literal = ScalarTerm::integer(scalar_type, bound).map_err(|_| overflow_error)?;
-    Ok(if lower {
-        Proposition::LessOrEqual(literal, target.clone())
-    } else {
-        Proposition::LessOrEqual(target.clone(), literal)
-    })
-}
-
 fn extract_four_bound_corners(
     form: &CheckedIntegerAffineForm,
     left: &ScalarTerm,
     right: &ScalarTerm,
     evidence: &Proposition,
     mismatch: IntegerAffineBoundConversionError,
-) -> Result<
-    (
-        bool,
-        IntegerMathLiteral,
-        IntegerMathLiteral,
-        IntegerMathLiteral,
-        IntegerMathLiteral,
-    ),
-    IntegerAffineBoundConversionError,
-> {
+) -> Result<(bool, BigInt, BigInt, BigInt, BigInt), IntegerAffineBoundConversionError> {
     let Proposition::Conjunction(parts) = evidence else {
         return Err(mismatch);
     };
@@ -653,17 +594,17 @@ fn extract_four_bound_corners(
     };
     let (left_lower, left_upper, right_lower, right_upper) = if lower {
         (
-            left_first.literal(form.integer_type(), true)?,
-            left_second.literal(form.integer_type(), false)?,
-            right_first.literal(form.integer_type(), true)?,
-            right_second.literal(form.integer_type(), false)?,
+            left_first.big(form.integer_type(), true)?,
+            left_second.big(form.integer_type(), false)?,
+            right_first.big(form.integer_type(), true)?,
+            right_second.big(form.integer_type(), false)?,
         )
     } else {
         (
-            left_second.literal(form.integer_type(), true)?,
-            left_first.literal(form.integer_type(), false)?,
-            right_second.literal(form.integer_type(), true)?,
-            right_first.literal(form.integer_type(), false)?,
+            left_second.big(form.integer_type(), true)?,
+            left_first.big(form.integer_type(), false)?,
+            right_second.big(form.integer_type(), true)?,
+            right_first.big(form.integer_type(), false)?,
         )
     };
     Ok((lower, left_lower, left_upper, right_lower, right_upper))
@@ -673,36 +614,6 @@ fn map_direct_add_bound(
     form: &CheckedIntegerAffineForm,
     evidence: &Proposition,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    if let ScalarTerm::WrappingIntegerAdd {
-        scalar_type,
-        left,
-        right,
-    } = form.target()
-    {
-        if *scalar_type != form.integer_type() {
-            return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
-        }
-        let (lower, left_lower, left_upper, right_lower, right_upper) = extract_four_bound_corners(
-            form,
-            left,
-            right,
-            evidence,
-            IntegerAffineBoundConversionError::DirectAddEvidenceMismatch,
-        )?;
-        let low = add_math_literals(left_lower, right_lower)?
-            .as_integer_value(*scalar_type)
-            .ok_or(IntegerAffineBoundConversionError::DirectAddBoundOverflow)?;
-        let high = add_math_literals(left_upper, right_upper)?
-            .as_integer_value(*scalar_type)
-            .ok_or(IntegerAffineBoundConversionError::DirectAddBoundOverflow)?;
-        return carrier_bound_proposition(
-            form.target(),
-            *scalar_type,
-            if lower { low } else { high },
-            lower,
-            IntegerAffineBoundConversionError::DirectAddBoundOverflow,
-        );
-    }
     let Proposition::Conjunction(parts) = evidence else {
         return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
     };
@@ -736,19 +647,32 @@ fn map_direct_add_bound(
         }
         _ => return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch),
     };
-    let left_bound = left_endpoint.literal(form.integer_type(), lower)?;
-    let right_bound = right_endpoint.literal(form.integer_type(), lower)?;
     if saturating {
-        let clamped = saturating_add_math_literals(left_bound, right_bound, scalar_type)?;
-        return carrier_bound_proposition(
-            form.target(),
+        let literal = saturating_additive_endpoint(
             scalar_type,
-            clamped,
+            &left_endpoint,
+            &right_endpoint,
             lower,
-            IntegerAffineBoundConversionError::DirectAddBoundOverflow,
-        );
+            false,
+        )
+        .ok_or(IntegerAffineBoundConversionError::DirectAddBoundOverflow)?;
+        let target = form.target().clone();
+        return Ok(if lower {
+            Proposition::LessOrEqual(literal, target)
+        } else {
+            Proposition::LessOrEqual(target, literal)
+        });
     }
-    let bound = add_math_literals(left_bound, right_bound)?;
+    let left_literal = left_endpoint.literal(form.integer_type(), lower);
+    let right_literal = right_endpoint.literal(form.integer_type(), lower);
+    let bound = match left_literal.and_then(|left| add_math_literals(left, right_literal?)) {
+        Ok(bound) => IntegerMathTerm::IntegerLiteral(bound),
+        Err(_) => {
+            let left_bound = left_endpoint.big(form.integer_type(), lower)?;
+            let right_bound = right_endpoint.big(form.integer_type(), lower)?;
+            IntegerMathTerm::big_literal(&left_bound.add(&right_bound))
+        }
+    };
     let sum = directed_op_term(
         form,
         left,
@@ -763,36 +687,6 @@ fn map_direct_subtract_bound(
     form: &CheckedIntegerAffineForm,
     evidence: &Proposition,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    if let ScalarTerm::WrappingIntegerSubtract {
-        scalar_type,
-        left,
-        right,
-    } = form.target()
-    {
-        if *scalar_type != form.integer_type() {
-            return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch);
-        }
-        let (lower, left_lower, left_upper, right_lower, right_upper) = extract_four_bound_corners(
-            form,
-            left,
-            right,
-            evidence,
-            IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch,
-        )?;
-        let low = subtract_math_literals(left_lower, right_upper)?
-            .as_integer_value(*scalar_type)
-            .ok_or(IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)?;
-        let high = subtract_math_literals(left_upper, right_lower)?
-            .as_integer_value(*scalar_type)
-            .ok_or(IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)?;
-        return carrier_bound_proposition(
-            form.target(),
-            *scalar_type,
-            if lower { low } else { high },
-            lower,
-            IntegerAffineBoundConversionError::DirectSubtractBoundOverflow,
-        );
-    }
     let Proposition::Conjunction(parts) = evidence else {
         return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch);
     };
@@ -825,9 +719,7 @@ fn map_direct_subtract_bound(
             if matches!(
                 (&left_endpoint, &right_endpoint),
                 (DirectAddEndpoint::Exact(left), DirectAddEndpoint::Carrier)
-                    if left.as_integer_value(form.integer_type())
-                        == form.integer_type().maximum_value()
-                        && form.integer_type().maximum_value().is_some()
+                    if form.integer_type().maximum_big().as_ref() == Some(left)
             ) =>
         {
             true
@@ -836,9 +728,7 @@ fn map_direct_subtract_bound(
             if matches!(
                 (&left_endpoint, &right_endpoint),
                 (DirectAddEndpoint::Exact(left), DirectAddEndpoint::Carrier)
-                    if left.as_integer_value(form.integer_type())
-                        == form.integer_type().minimum_value()
-                        && form.integer_type().minimum_value().is_some()
+                    if form.integer_type().minimum_big().as_ref() == Some(left)
             ) =>
         {
             false
@@ -848,19 +738,27 @@ fn map_direct_subtract_bound(
         }
         _ => return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch),
     };
-    let left_bound = left_endpoint.literal(form.integer_type(), lower)?;
-    let right_bound = right_endpoint.literal(form.integer_type(), !lower)?;
     if saturating {
-        let clamped = saturating_subtract_math_literals(left_bound, right_bound, scalar_type)?;
-        return carrier_bound_proposition(
-            form.target(),
-            scalar_type,
-            clamped,
-            lower,
-            IntegerAffineBoundConversionError::DirectSubtractBoundOverflow,
-        );
+        let literal =
+            saturating_additive_endpoint(scalar_type, &left_endpoint, &right_endpoint, lower, true)
+                .ok_or(IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)?;
+        let target = form.target().clone();
+        return Ok(if lower {
+            Proposition::LessOrEqual(literal, target)
+        } else {
+            Proposition::LessOrEqual(target, literal)
+        });
     }
-    let bound = subtract_math_literals(left_bound, right_bound)?;
+    let left_literal = left_endpoint.literal(form.integer_type(), lower);
+    let right_literal = right_endpoint.literal(form.integer_type(), !lower);
+    let bound = match left_literal.and_then(|left| subtract_math_literals(left, right_literal?)) {
+        Ok(bound) => IntegerMathTerm::IntegerLiteral(bound),
+        Err(_) => {
+            let left_bound = left_endpoint.big(form.integer_type(), lower)?;
+            let right_bound = right_endpoint.big(form.integer_type(), !lower)?;
+            IntegerMathTerm::big_literal(&left_bound.sub(&right_bound))
+        }
+    };
     let difference = directed_op_term(
         form,
         left,
@@ -869,6 +767,64 @@ fn map_direct_subtract_bound(
         |left, right| IntegerMathTerm::Subtract(Box::new(left), Box::new(right)),
     )?;
     Ok(literal_endpoint_image(difference, bound, lower))
+}
+
+fn map_wrapping_additive_bound(
+    form: &CheckedIntegerAffineForm,
+    evidence: &Proposition,
+) -> Result<Proposition, IntegerAffineBoundConversionError> {
+    use IntegerAffineBoundConversionError::{
+        DirectAddBoundOverflow, DirectAddEvidenceMismatch, DirectSubtractBoundOverflow,
+        DirectSubtractEvidenceMismatch,
+    };
+    let (integer, left, right, subtract, mismatch, overflow) = match form.target() {
+        ScalarTerm::WrappingIntegerAdd {
+            scalar_type,
+            left,
+            right,
+        } => (
+            *scalar_type,
+            left,
+            right,
+            false,
+            DirectAddEvidenceMismatch,
+            DirectAddBoundOverflow,
+        ),
+        ScalarTerm::WrappingIntegerSubtract {
+            scalar_type,
+            left,
+            right,
+        } => (
+            *scalar_type,
+            left,
+            right,
+            true,
+            DirectSubtractEvidenceMismatch,
+            DirectSubtractBoundOverflow,
+        ),
+        _ => return Err(DirectAddEvidenceMismatch),
+    };
+    if integer != form.integer_type() {
+        return Err(mismatch);
+    }
+    let (lower, left_lower, left_upper, right_lower, right_upper) =
+        extract_four_bound_corners(form, left, right, evidence, mismatch)?;
+    let (minimum, maximum) = if subtract {
+        (left_lower.sub(&right_upper), left_upper.sub(&right_lower))
+    } else {
+        (left_lower.add(&right_lower), left_upper.add(&right_upper))
+    };
+    // A bound at one end is sound only if neither end of the interval wraps.
+    if !integer.admits_big(&minimum) || !integer.admits_big(&maximum) {
+        return Err(overflow);
+    }
+    let bound = if lower { minimum } else { maximum };
+    let literal = ScalarTerm::integer_literal(integer, bound).map_err(|_| overflow)?;
+    Ok(if lower {
+        Proposition::LessOrEqual(literal, form.target().clone())
+    } else {
+        Proposition::LessOrEqual(form.target().clone(), literal)
+    })
 }
 
 fn map_direct_multiply_bound(
@@ -903,70 +859,32 @@ fn map_direct_multiply_bound(
         evidence,
         IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch,
     )?;
-    if saturating {
-        let corners = [
-            saturating_multiply_math_literals(left_lower, right_lower, scalar_type)?,
-            saturating_multiply_math_literals(left_lower, right_upper, scalar_type)?,
-            saturating_multiply_math_literals(left_upper, right_lower, scalar_type)?,
-            saturating_multiply_math_literals(left_upper, right_upper, scalar_type)?,
-        ];
-        let chosen = corners
-            .into_iter()
-            .reduce(|current, candidate| {
-                let ord = scalar_type.compare(candidate, current);
-                if (lower && ord == Some(std::cmp::Ordering::Less))
-                    || (!lower && ord == Some(std::cmp::Ordering::Greater))
-                {
-                    candidate
-                } else {
-                    current
-                }
-            })
-            .expect("four product corners");
-        return carrier_bound_proposition(
-            form.target(),
-            scalar_type,
-            chosen,
-            lower,
-            IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow,
-        );
-    }
     let products = [
-        multiply_math_literals(left_lower, right_lower)?,
-        multiply_math_literals(left_lower, right_upper)?,
-        multiply_math_literals(left_upper, right_lower)?,
-        multiply_math_literals(left_upper, right_upper)?,
+        left_lower.mul(&right_lower),
+        left_lower.mul(&right_upper),
+        left_upper.mul(&right_lower),
+        left_upper.mul(&right_upper),
     ];
-    if wrapping
-        && products
-            .iter()
-            .any(|corner| corner.as_integer_value(scalar_type).is_none())
-    {
+    if wrapping && products.iter().any(|value| !scalar_type.admits_big(value)) {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow);
     }
-    let bound = products
-        .into_iter()
-        .reduce(|current, candidate| {
-            if (lower && math_literal_less(candidate, current))
-                || (!lower && math_literal_less(current, candidate))
-            {
-                candidate
-            } else {
-                current
-            }
-        })
-        .expect("four product corners");
-    if wrapping {
-        let bound = bound
-            .as_integer_value(scalar_type)
-            .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?;
-        return carrier_bound_proposition(
-            form.target(),
-            scalar_type,
-            bound,
-            lower,
-            IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow,
-        );
+    let corners = products.into_iter();
+    let endpoint = if lower { corners.min() } else { corners.max() }.expect("four product corners");
+    if wrapping || saturating {
+        let bound = if saturating {
+            scalar_type
+                .saturate_big(&endpoint)
+                .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?
+        } else {
+            endpoint
+        };
+        let literal = ScalarTerm::integer_literal(scalar_type, bound)
+            .map_err(|_| IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?;
+        return Ok(if lower {
+            Proposition::LessOrEqual(literal, form.target().clone())
+        } else {
+            Proposition::LessOrEqual(form.target().clone(), literal)
+        });
     }
     let product = directed_op_term(
         form,
@@ -975,20 +893,29 @@ fn map_direct_multiply_bound(
         IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch,
         |left, right| IntegerMathTerm::Multiply(Box::new(left), Box::new(right)),
     )?;
-    Ok(literal_endpoint_image(product, bound, lower))
+    Ok(literal_endpoint_image(
+        product,
+        IntegerMathTerm::big_literal(&endpoint),
+        lower,
+    ))
 }
 
-fn map_direct_divide_bound(
+fn map_direct_division_bound(
     form: &CheckedIntegerAffineForm,
     evidence: &Proposition,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    let ScalarTerm::ExactIntegerDivide {
-        scalar_type,
-        left,
-        right,
-    } = form.target()
-    else {
-        return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
+    let (scalar_type, left, right, remainder) = match form.target() {
+        ScalarTerm::ExactIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        } => (scalar_type, left, right, false),
+        ScalarTerm::ExactIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        } => (scalar_type, left, right, true),
+        _ => return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch),
     };
     if *scalar_type != form.integer_type() {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
@@ -1000,55 +927,62 @@ fn map_direct_divide_bound(
         evidence,
         IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch,
     )?;
-    let zero = IntegerMathLiteral::new(false, 0)
-        .map_err(|_| IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?;
-    // Truncating division is monotone on `[left_lower, left_upper] x [right_lower, right_upper]`
-    // only when the divisor interval excludes zero (`0 < right_lower` or `right_upper < 0`).
-    if !math_literal_less(zero, right_lower) && !math_literal_less(right_upper, zero) {
+    let zero = BigInt::zero();
+    if right_lower <= zero && !right_upper.is_negative() {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
     }
-    let quotients = [
-        divide_math_literals(left_lower, right_lower)?,
-        divide_math_literals(left_lower, right_upper)?,
-        divide_math_literals(left_upper, right_lower)?,
-        divide_math_literals(left_upper, right_upper)?,
-    ];
-    // Reject signed `MIN / -1` (any corner whose quotient overflows the carrier).
-    if quotients
-        .iter()
-        .any(|corner| corner.as_integer_value(*scalar_type).is_none())
-    {
-        return Err(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow);
-    }
-    let bound = quotients
-        .into_iter()
-        .reduce(|current, candidate| {
-            if (lower && math_literal_less(candidate, current))
-                || (!lower && math_literal_less(current, candidate))
-            {
-                candidate
-            } else {
-                current
-            }
-        })
+    let endpoint = if remainder {
+        // The dividend supplies the sign and one magnitude limit. The
+        // remainder's magnitude is also strictly below the divisor's.
+        let one = BigInt::from_i64(1);
+        if scalar_type.sign() == IntegerSign::Signed
+            && right_upper == one.negate()
+            && scalar_type
+                .minimum_big()
+                .is_none_or(|minimum| left_lower <= minimum)
+        {
+            return Err(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow);
+        }
+        let magnitude = right_lower.abs().max(right_upper.abs()).sub(&one);
+        if lower {
+            left_lower.min(zero).max(magnitude.negate())
+        } else {
+            left_upper.max(zero).min(magnitude)
+        }
+    } else {
+        // A constant-sign divisor makes the four corners bound every
+        // truncating quotient.
+        let divide = |dividend, divisor| {
+            scalar_type
+                .exact_div_big(dividend, divisor)
+                .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
+        };
+        let quotients = [
+            divide(&left_lower, &right_lower)?,
+            divide(&left_lower, &right_upper)?,
+            divide(&left_upper, &right_lower)?,
+            divide(&left_upper, &right_upper)?,
+        ]
+        .into_iter();
+        if lower {
+            quotients.min()
+        } else {
+            quotients.max()
+        }
         .expect("four quotient corners")
-        .as_integer_value(*scalar_type)
-        .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?;
-    carrier_bound_proposition(
-        form.target(),
-        *scalar_type,
-        bound,
-        lower,
-        IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow,
-    )
+    };
+    let literal = ScalarTerm::integer_literal(*scalar_type, endpoint)
+        .map_err(|_| IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?;
+    Ok(if lower {
+        Proposition::LessOrEqual(literal, form.target().clone())
+    } else {
+        Proposition::LessOrEqual(form.target().clone(), literal)
+    })
 }
 
 enum DirectAddEndpoint {
-    Exact(IntegerMathLiteral),
-    Oriented {
-        literal: IntegerMathLiteral,
-        lower: bool,
-    },
+    Exact(BigInt),
+    Oriented { literal: BigInt, lower: bool },
     Carrier,
 }
 
@@ -1066,14 +1000,26 @@ impl DirectAddEndpoint {
         integer_type: IntegerType,
         lower: bool,
     ) -> Result<IntegerMathLiteral, IntegerAffineBoundConversionError> {
+        let value = self.big(integer_type, lower)?;
+        value
+            .abs()
+            .to_u128()
+            .and_then(|magnitude| IntegerMathLiteral::new(value.is_negative(), magnitude).ok())
+            .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)
+    }
+
+    fn big(
+        &self,
+        integer_type: IntegerType,
+        lower: bool,
+    ) -> Result<BigInt, IntegerAffineBoundConversionError> {
         match self {
-            Self::Exact(literal) | Self::Oriented { literal, .. } => Ok(*literal),
+            Self::Exact(literal) | Self::Oriented { literal, .. } => Ok(literal.clone()),
             Self::Carrier => if lower {
-                integer_type.minimum_value()
+                integer_type.minimum_big()
             } else {
-                integer_type.maximum_value()
+                integer_type.maximum_big()
             }
-            .map(IntegerMathLiteral::from_integer_value)
             .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier),
         }
     }
@@ -1084,13 +1030,11 @@ fn direct_operand_endpoint(
     evidence: &Proposition,
     integer_type: IntegerType,
 ) -> Result<DirectAddEndpoint, IntegerAffineBoundConversionError> {
-    if let ScalarTerm::Integer { scalar_type, value } = operand {
-        if *scalar_type != integer_type || evidence != &Proposition::Truth {
+    if let Some((scalar_type, value)) = operand.integer_big() {
+        if scalar_type != integer_type || evidence != &Proposition::Truth {
             return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
         }
-        return Ok(DirectAddEndpoint::Exact(
-            IntegerMathLiteral::from_integer_value(*value),
-        ));
+        return Ok(DirectAddEndpoint::Exact(value));
     }
     if evidence == &Proposition::Truth {
         return Ok(DirectAddEndpoint::Carrier);
@@ -1104,14 +1048,12 @@ fn direct_operand_endpoint(
             return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
         };
         let (actual, value) = literal
-            .integer_value()
+            .integer_big()
             .ok_or(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch)?;
         if actual != integer_type {
             return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
         }
-        return Ok(DirectAddEndpoint::Exact(
-            IntegerMathLiteral::from_integer_value(value),
-        ));
+        return Ok(DirectAddEndpoint::Exact(value));
     }
     let Proposition::LessOrEqual(left, right) = evidence else {
         return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
@@ -1127,13 +1069,13 @@ fn direct_operand_endpoint(
         return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
     };
     let (actual, value) = bound
-        .integer_value()
+        .integer_big()
         .ok_or(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch)?;
     if actual != integer_type {
         return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
     }
     Ok(DirectAddEndpoint::Oriented {
-        literal: IntegerMathLiteral::from_integer_value(value),
+        literal: value,
         lower,
     })
 }
@@ -1182,141 +1124,38 @@ fn subtract_math_literals(
         .map_err(|_| IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)
 }
 
-fn multiply_math_literals(
-    left: IntegerMathLiteral,
-    right: IntegerMathLiteral,
-) -> Result<IntegerMathLiteral, IntegerAffineBoundConversionError> {
-    let magnitude = left
-        .magnitude()
-        .checked_mul(right.magnitude())
-        .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?;
-    IntegerMathLiteral::new(
-        magnitude != 0 && left.negative() != right.negative(),
-        magnitude,
-    )
-    .map_err(|_| IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
-}
-
-fn clamp_math_literal(
-    value: IntegerMathLiteral,
-    integer_type: IntegerType,
-    overflow_error: IntegerAffineBoundConversionError,
-) -> Result<IntegerValue, IntegerAffineBoundConversionError> {
-    let min = integer_type
-        .minimum_value()
-        .ok_or_else(|| overflow_error.clone())?;
-    let max = integer_type
-        .maximum_value()
-        .ok_or_else(|| overflow_error.clone())?;
-    let min_math = IntegerMathLiteral::from_integer_value(min);
-    let max_math = IntegerMathLiteral::from_integer_value(max);
-    if math_literal_less(value, min_math) {
-        Ok(min)
-    } else if math_literal_less(max_math, value) {
-        Ok(max)
+fn saturating_additive_endpoint(
+    integer: IntegerType,
+    left: &DirectAddEndpoint,
+    right: &DirectAddEndpoint,
+    lower: bool,
+    subtract: bool,
+) -> Option<ScalarTerm> {
+    let right_lower = lower ^ subtract;
+    if integer.bits()? <= 128 {
+        let left = left
+            .literal(integer, lower)
+            .ok()?
+            .as_integer_value(integer)?;
+        let right = right
+            .literal(integer, right_lower)
+            .ok()?
+            .as_integer_value(integer)?;
+        let result = if subtract {
+            integer.saturating_sub(left, right)?
+        } else {
+            integer.saturating_add(left, right)?
+        };
+        return ScalarTerm::integer(integer, result).ok();
+    }
+    let left = left.big(integer, lower).ok()?;
+    let right = right.big(integer, right_lower).ok()?;
+    let result = if subtract {
+        integer.saturating_sub_big(&left, &right)?
     } else {
-        value.as_integer_value(integer_type).ok_or(overflow_error)
-    }
-}
-
-fn saturating_add_math_literals(
-    left: IntegerMathLiteral,
-    right: IntegerMathLiteral,
-    integer_type: IntegerType,
-) -> Result<IntegerValue, IntegerAffineBoundConversionError> {
-    match add_math_literals(left, right) {
-        Ok(sum) => clamp_math_literal(
-            sum,
-            integer_type,
-            IntegerAffineBoundConversionError::DirectAddBoundOverflow,
-        ),
-        Err(_) => {
-            if left.negative() {
-                integer_type
-                    .minimum_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectAddBoundOverflow)
-            } else {
-                integer_type
-                    .maximum_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectAddBoundOverflow)
-            }
-        }
-    }
-}
-
-fn saturating_subtract_math_literals(
-    left: IntegerMathLiteral,
-    right: IntegerMathLiteral,
-    integer_type: IntegerType,
-) -> Result<IntegerValue, IntegerAffineBoundConversionError> {
-    match subtract_math_literals(left, right) {
-        Ok(diff) => clamp_math_literal(
-            diff,
-            integer_type,
-            IntegerAffineBoundConversionError::DirectSubtractBoundOverflow,
-        ),
-        Err(_) => {
-            if left.negative() {
-                integer_type
-                    .minimum_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)
-            } else {
-                integer_type
-                    .maximum_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectSubtractBoundOverflow)
-            }
-        }
-    }
-}
-
-fn saturating_multiply_math_literals(
-    left: IntegerMathLiteral,
-    right: IntegerMathLiteral,
-    integer_type: IntegerType,
-) -> Result<IntegerValue, IntegerAffineBoundConversionError> {
-    match multiply_math_literals(left, right) {
-        Ok(prod) => clamp_math_literal(
-            prod,
-            integer_type,
-            IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow,
-        ),
-        Err(_) => {
-            if left.negative() != right.negative() {
-                integer_type
-                    .minimum_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
-            } else {
-                integer_type
-                    .maximum_value()
-                    .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
-            }
-        }
-    }
-}
-
-fn divide_math_literals(
-    left: IntegerMathLiteral,
-    right: IntegerMathLiteral,
-) -> Result<IntegerMathLiteral, IntegerAffineBoundConversionError> {
-    let divisor = right.magnitude();
-    if divisor == 0 {
-        return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
-    }
-    let quotient = left.magnitude() / divisor;
-    IntegerMathLiteral::new(
-        quotient != 0 && left.negative() != right.negative(),
-        quotient,
-    )
-    .map_err(|_| IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
-}
-
-fn math_literal_less(left: IntegerMathLiteral, right: IntegerMathLiteral) -> bool {
-    match (left.negative(), right.negative()) {
-        (true, false) => true,
-        (false, true) => false,
-        (true, true) => left.magnitude() > right.magnitude(),
-        (false, false) => left.magnitude() < right.magnitude(),
-    }
+        integer.saturating_add_big(&left, &right)?
+    };
+    ScalarTerm::integer_literal(integer, result).ok()
 }
 
 pub(crate) fn direct_math_leaf(
@@ -1331,8 +1170,10 @@ pub(crate) fn direct_math_leaf(
             source_type: expected,
             value: *id,
         }),
-        ScalarTerm::Integer { scalar_type, value } if *scalar_type == expected => {
-            Some(IntegerMathTerm::literal(*value))
+        semantic_vocabulary::scalar_integer_literal!()
+            if term.scalar_type().as_integer() == Some(expected) =>
+        {
+            IntegerMathTerm::embed(term.clone())
         }
         _ => None,
     }
@@ -1371,28 +1212,34 @@ fn carrier_endpoint_image(
 
 fn literal_endpoint_image(
     term: IntegerMathTerm,
-    literal: IntegerMathLiteral,
+    literal: IntegerMathTerm,
     lower: bool,
 ) -> Proposition {
     if lower {
-        Proposition::IntegerMathLessOrEqual(IntegerMathTerm::IntegerLiteral(literal), term)
+        Proposition::IntegerMathLessOrEqual(literal, term)
     } else {
-        Proposition::IntegerMathLessOrEqual(term, IntegerMathTerm::IntegerLiteral(literal))
+        Proposition::IntegerMathLessOrEqual(term, literal)
     }
 }
 
-fn map_direct_shift_left_bound(
+fn map_direct_shift_bound(
     form: &CheckedIntegerAffineForm,
     evidence: &Proposition,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    let ScalarTerm::ExactIntegerShiftLeft {
-        value_type,
-        count_type,
-        value,
-        count,
-    } = form.target()
-    else {
-        return Err(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch);
+    let (value_type, count_type, value, count, left_shift) = match form.target() {
+        ScalarTerm::ExactIntegerShiftLeft {
+            value_type,
+            count_type,
+            value,
+            count,
+        } => (value_type, count_type, value, count, true),
+        ScalarTerm::ExactIntegerShiftRight {
+            value_type,
+            count_type,
+            value,
+            count,
+        } => (value_type, count_type, value, count, false),
+        _ => return Err(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch),
     };
     let count: &ScalarTerm = count;
     let shifted_operand = direct_math_leaf(value, *value_type)
@@ -1405,7 +1252,7 @@ fn map_direct_shift_left_bound(
     };
     let mut root_bound = None;
     let mut exact_count = None;
-    let mut count_lower = count_type.sign() == IntegerSign::Unsigned;
+    let mut count_lower = (count_type.sign() == IntegerSign::Unsigned).then(|| count_type.zero());
     let mut count_upper = None;
     for part in parts {
         match part {
@@ -1429,8 +1276,15 @@ fn map_direct_shift_left_bound(
                 let (actual, value) = left
                     .integer_value()
                     .ok_or(IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch)?;
-                if actual == *count_type && integer_value_to_u128(value) == Some(0) {
-                    count_lower = true;
+                if actual != *count_type || integer_value_to_u128(value).is_none() {
+                    return Err(
+                        IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch,
+                    );
+                }
+                if count_lower.is_none_or(|prior| {
+                    count_type.compare(prior, value) == Some(std::cmp::Ordering::Less)
+                }) {
+                    count_lower = Some(value);
                 }
             }
             Proposition::LessOrEqual(left, right) if left == count => {
@@ -1458,19 +1312,11 @@ fn map_direct_shift_left_bound(
             return Err(IntegerAffineBoundConversionError::AmbiguousDirectShiftEvidence);
         }
         (exact, exact)
-    } else if let Some(upper) = count_upper {
-        if !count_lower {
-            return Err(IntegerAffineBoundConversionError::DirectShiftCountLowerMissing);
-        }
-        (count_type.zero(), upper)
     } else {
-        if !count_lower {
-            return Err(IntegerAffineBoundConversionError::DirectShiftCountLowerMissing);
-        }
         (
-            count_type.zero(),
-            count_type
-                .maximum_value()
+            count_lower.ok_or(IntegerAffineBoundConversionError::DirectShiftCountLowerMissing)?,
+            count_upper
+                .or_else(|| count_type.maximum_value())
                 .ok_or(IntegerAffineBoundConversionError::DirectShiftCountOutsideValueWidth)?,
         )
     };
@@ -1505,17 +1351,29 @@ fn map_direct_shift_left_bound(
         return Err(IntegerAffineBoundConversionError::RootBoundMismatch);
     };
     let (actual_type, bound) = bound
-        .integer_value()
+        .integer_big()
         .ok_or(IntegerAffineBoundConversionError::RootBoundNotTypedLiteral)?;
     if actual_type != form.integer_type() {
         return Err(IntegerAffineBoundConversionError::RootBoundNotTypedLiteral);
     }
-    let negative = matches!(bound, IntegerValue::Signed(value) if value < 0);
-    let count = match (root_is_lower_endpoint, negative) {
-        (true, true) | (false, false) => maximum_count,
-        (true, false) | (false, true) => minimum_count,
+    // Left shift increases magnitude as the count grows, and right shift
+    // decreases it. The endpoint's sign determines which count is extremal.
+    let use_maximum_count = (root_is_lower_endpoint == bound.is_negative()) == left_shift;
+    let count = if use_maximum_count {
+        maximum_count
+    } else {
+        minimum_count
     };
-    let shifted_bound = shift_math_literal(bound, count)?;
+    if !left_shift {
+        let literal = ScalarTerm::integer_literal(*value_type, bound.shr_bits(count as usize))
+            .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+        return Ok(if root_is_lower_endpoint {
+            Proposition::LessOrEqual(literal, form.target().clone())
+        } else {
+            Proposition::LessOrEqual(form.target().clone(), literal)
+        });
+    }
+    let shifted_bound = IntegerMathTerm::big_literal(&bound.shl_bits(count as usize));
     let shifted = IntegerMathTerm::ShiftLeft {
         value: Box::new(shifted_operand),
         count: Box::new(shifted_count),
@@ -1532,28 +1390,6 @@ fn integer_value_to_u128(value: IntegerValue) -> Option<u128> {
         IntegerValue::Signed(value) => u128::try_from(value).ok(),
         IntegerValue::Unsigned(value) => Some(value),
     }
-}
-
-fn bitwise_or_image_maximum(left_upper: i128, right_upper: i128) -> Option<i128> {
-    let wider = left_upper.max(right_upper);
-    if wider < 0 {
-        return None;
-    }
-    let width = 128 - (wider as u128).leading_zeros();
-    i128::try_from((1_u128 << width) - 1).ok()
-}
-
-fn shift_math_literal(
-    value: IntegerValue,
-    count: u32,
-) -> Result<IntegerMathLiteral, IntegerAffineBoundConversionError> {
-    let literal = IntegerMathLiteral::from_integer_value(value);
-    let magnitude = literal
-        .magnitude()
-        .checked_shl(count)
-        .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-    IntegerMathLiteral::new(literal.negative(), magnitude)
-        .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOverflow)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,0 +1,1 @@
+data Record { padding:u64; bytes:[u8;2]; }machine main()->u8{let mutable r:Record;r.bytes[1]=42;second((@r.bytes) as @[u8])}machine second(s:@[u8])->u8 requires s.length>=2{s[1]}

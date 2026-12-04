@@ -16,7 +16,7 @@ use register_model::{RegisterClassId, RegisterInstructionConstraint};
 use selected_instructions::{
     SelectedFunction, SelectedInstructionId, VirtualRegister, VirtualRegisterId,
 };
-use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+use semantic_vocabulary::{EdgeId, IntegerSign, IntegerType, ScalarType};
 use std::collections::BTreeSet;
 
 pub(crate) struct RuntimeSpillDerivation<'source> {
@@ -34,6 +34,7 @@ pub(crate) struct RuntimeSpillDerivation<'source> {
     pub definitions: Vec<StorageDefinition>,
     pub assignment: slot::Assignment,
     pub structural_uses: Vec<StructuralArgumentUse>,
+    pub resident_bindings: BTreeSet<(EdgeId, usize)>,
     pub first_instruction: u32,
     pub first_register: u32,
     pub address: &'source RegisterInstructionConstraint,
@@ -171,6 +172,7 @@ pub(crate) fn derive_runtime_spill<'source>(
         definitions: scanned.definitions,
         assignment,
         structural_uses: scanned.structural_uses,
+        resident_bindings: scanned.resident_bindings,
         first_instruction,
         first_register,
         address: checked.address,

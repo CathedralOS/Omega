@@ -1,0 +1,5 @@
+machine minor(a:u8,b:u8,index:u32)->u32 requires index<32 {
+        let params:u32=a as u32;
+        let motives:u32=b as u32;
+        params+motives+index
+    }machine main()->u8{match minor(10,12,20)==42 {true->42,_->7}}

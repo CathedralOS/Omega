@@ -19,7 +19,7 @@ pub(crate) fn parse_conformance<'tokens, 'source>(
         parse_generic_parameters(syntax_trees, rest, GenericParameterSyntax::StaticBinders)?;
     if rest.at_punctuation(PunctuationKind::Colon) {
         return Err(rest.error_here(
-            "data does not satisfy traits; declare a named implementation `Name satisfies Trait<Data> { ... }` that names each data type as an ordinary trait argument and binds every requirement row",
+            "`data` cannot satisfy traits directly; write `Name satisfies Trait<Data> { ... }` with the data type as a trait argument",
         ));
     }
     let rest = rest.take_contextual("satisfies")?;

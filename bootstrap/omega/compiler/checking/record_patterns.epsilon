@@ -1,0 +1,100 @@
+// A record pattern captures its subject once. Subsequent immutable locals
+// select checked fields of that storage. Full or explicitly partial coverage
+// is decided from the authored rows, including fields whose value is waived.
+machine OmegaScalarCompiler::check_pattern_subject(
+    @mutable self, source: @[u8], owner: i32, state: i32, before: i32,
+    slot: i32, pattern: OmegaPatternSyntax
+) -> i32 {
+    let value: i32 = self.parser.local_data_statements[slot].initial_value;
+    self.local_befores[slot] = before;
+    transition pattern.path_member_count {
+        0 -> record(value, self.expression_type(source, owner, state, before, value))
+        1 -> named(value, self.parser.members[pattern.first_path_member])
+        _ -> unsupported()
+    }
+    machine named(value: i32, name: OmegaRelativeSpan) {
+        let id: i32 = self.resolve_data(source, name.start, name.end);
+        transition id >= 0 { true -> record(value, 100000 + id) _ -> unsupported() }
+    }
+    machine record(value: i32, kind: i32) {
+        transition (kind >= 100000) && (kind < 104096) {
+            true -> shape(value, kind, self.parser.data_items[kind - 100000])
+            _ -> unsupported()
+        }
+    }
+    machine shape(value: i32, kind: i32, data_item: OmegaDataSyntax) {
+        transition (data_item.case_count == 0) && (self.has_known_layout(kind - 100000) == 1) &&
+            (self.type_copy(source, kind) == 1) {
+            true -> coverage(value, kind, data_item.field_count)
+            _ -> unsupported()
+        }
+    }
+    machine coverage(value: i32, kind: i32, fields: i32) {
+        transition (pattern.has_rest == 1) || (pattern.pattern_field_count == fields) {
+            true -> check_fields(value, kind, 0)
+            _ -> rejected(pattern.start)
+        }
+    }
+    machine check_fields(value: i32, kind: i32, offset: i32) {
+        transition offset < pattern.pattern_field_count {
+            true -> check_field(value, kind, offset, self.parser.transition_pattern_fields[pattern.first_pattern_field + offset])
+            _ -> subject(value, kind)
+        }
+    }
+    machine check_field(value: i32, kind: i32, offset: i32, field: OmegaTransitionPatternFieldSyntax) {
+        let name: OmegaRelativeSpan = self.parser.members[field.member];
+        let definition: i32 = self.resolve_field(source, kind - 100000, name.start, name.end);
+        self.pattern_field_definitions[pattern.first_pattern_field + offset] = definition;
+        transition definition >= 0 {
+            true -> unique(value, kind, offset, name, 0)
+            _ -> rejected(name.start)
+        }
+    }
+    machine unique(value: i32, kind: i32, offset: i32, name: OmegaRelativeSpan, prior: i32) {
+        transition prior < offset {
+            true -> previous(value, kind, offset, name, prior)
+            _ -> check_fields(value, kind, offset + 1)
+        }
+    }
+    machine previous(value: i32, kind: i32, offset: i32, name: OmegaRelativeSpan, prior: i32) {
+        transition self.pattern_field_definitions[pattern.first_pattern_field + prior] ==
+            self.pattern_field_definitions[pattern.first_pattern_field + offset] {
+            true -> rejected(name.start)
+            _ -> unique(value, kind, offset, name, prior + 1)
+        }
+    }
+    machine subject(value: i32, kind: i32) {
+        transition self.require_cell(source, state, 16384 + slot, kind) {
+            1 -> return self.check_value(source, owner, state, before, value, kind)
+            _ -> return 0
+        }
+    }
+    machine rejected(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported() { self.record_incomplete(4, pattern.start); return 0; }
+}
+
+machine OmegaScalarCompiler::check_pattern_local(
+    @mutable self, source: @[u8], state: i32, before: i32, slot: i32, pattern_field: i32
+) -> i32 {
+    let local: OmegaLocalDataStatementSyntax = self.parser.local_data_statements[slot];
+    let field: i32 = self.pattern_field_definitions[pattern_field];
+    transition field >= 0 { true -> check_name(local.name, field) _ -> return 0 }
+    machine check_name(name: OmegaRelativeSpan, field: i32) {
+        transition self.value_cell(source, state, before, name.start, name.end) < 0 {
+            true -> check_machine(name, field)
+            _ -> duplicate(name.start)
+        }
+    }
+    machine check_machine(name: OmegaRelativeSpan, field: i32) {
+        transition self.resolve_machine(source, name.start, name.end) < 0 {
+            true -> retain(field)
+            _ -> unsupported(name.start)
+        }
+    }
+    machine retain(field: i32) {
+        self.local_befores[slot] = before;
+        return self.require_cell(source, state, 16384 + slot, self.field_types[field]);
+    }
+    machine duplicate(at: i32) { self.record_reject(10, 4, at); return 0; }
+    machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
+}

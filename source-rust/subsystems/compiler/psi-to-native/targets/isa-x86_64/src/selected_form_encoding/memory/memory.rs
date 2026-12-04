@@ -1,4 +1,4 @@
-use super::emit::{modrm, rex, rex64, rr64};
+use super::emit::{append_base_displacement, modrm, rex, rex64, rr64};
 use super::request_validation::{guard_canonical, resolve_registers};
 use super::{
     MachineAlternativeFamily as Family, MachineAlternativeKey, MachineEncodedControlEffect,
@@ -119,11 +119,8 @@ fn ordinary_request(
     if narrow_load {
         bytes.push(0x0f);
     }
-    bytes.extend([opcode, modrm(2, reg, base)]);
-    if base & 7 == 4 {
-        bytes.push(0x24);
-    }
-    bytes.extend(disp.to_le_bytes());
+    bytes.push(opcode);
+    append_base_displacement(&mut bytes, reg, base, disp);
 
     let catalog = crate::x86_64_register_constraint_catalog_for(physical);
     let constraint = catalog

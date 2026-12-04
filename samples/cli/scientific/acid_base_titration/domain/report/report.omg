@@ -8,58 +8,58 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Scientific notation preserves tiny species; normalized mantissa fits i64.
 // Round magnitude half upward and retain the sign separately.
-machine mantissa(value: f64) reaches |process_authority|::StandardOutput {
+machine mantissa(value: f64) reaches |process_authority|::StandardOutput terminates? crashes? Trap {
     let mutable bytes: [u8; 18] = "+0.000000000000000";
     transition value < 0.0 {
         true -> negative(@mutable bytes, value),
         _ -> positive(@mutable bytes, value)
     }
-    machine negative(bytes: @mutable [u8; 18], value: f64) {
+    machine negative(bytes: @mutable [u8; 18], value: f64) terminates? crashes? Trap {
         bytes[0] = 45;
         let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64((0.0 - value) * 1000000000000000.0 + 0.5);
         transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 17 as + |numeric_policy|::Wrapping) }
     }
-    machine positive(bytes: @mutable [u8; 18], value: f64) {
+    machine positive(bytes: @mutable [u8; 18], value: f64) terminates? crashes? Trap {
         let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000000000000.0 + 0.5);
         transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 17 as + |numeric_policy|::Wrapping) }
     }
     machine digits(bytes: @mutable [u8; 18],
-                 remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
+                 remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         transition position > 0 && position < 18 {
             true -> separator(bytes, remaining, position),
             _ -> emit(bytes)
         }
     }
     machine separator(bytes: @mutable [u8; 18],
-                    remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
+                    remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         transition position == 2 {
             true -> digits(bytes, remaining, position - 1),
             _ -> store(bytes, remaining, position)
         }
     }
     machine store(bytes: @mutable [u8; 18],
-                remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
+                remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         let digit: i32 = |numeric_conversion|::narrow_i64_to_i32_trapping((remaining % 10 + 48) as - |numeric_policy|::Wrapping);
         bytes[position as - |numeric_policy|::Wrapping] = |numeric_conversion|::narrow_i32_to_u8_trapping(digit);
         transition { _ -> digits(bytes, remaining / 10, position - 1) }
     }
     machine emit(bytes: @[u8; 18]) { |console|::Console::write(@bytes[..]); }
 }
-machine emit_number(value: f64) reaches |process_authority|::StandardOutput {
+machine emit_number(value: f64) reaches |process_authority|::StandardOutput terminates? crashes? Trap {
     transition value < 0.0 { true -> normalize(0.0 - value, -1.0, 0 as + |numeric_policy|::Wrapping), _ -> normalize(value, 1.0, 0 as + |numeric_policy|::Wrapping) }
-    machine normalize(value: f64, sign: f64, exponent: i32 in |numeric_policy|::Wrapping) {
+    machine normalize(value: f64, sign: f64, exponent: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         transition value > 0.0 && value < 1.0 && exponent > -60 {
             true -> normalize(value * 10.0, sign, exponent - 1),
             _ -> upper(value, sign, exponent)
         }
     }
-    machine upper(value: f64, sign: f64, exponent: i32 in |numeric_policy|::Wrapping) {
+    machine upper(value: f64, sign: f64, exponent: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         transition value >= 10.0 && exponent < 60 {
             true -> normalize(value / 10.0, sign, exponent + 1),
             _ -> emit(value, sign, exponent)
         }
     }
-    machine emit(value: f64, sign: f64, exponent: i32 in |numeric_policy|::Wrapping) {
+    machine emit(value: f64, sign: f64, exponent: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         mantissa(value * sign);
         |console|::Console::write("e");
         transition exponent < 0 { true -> minus(0 - exponent), _ -> plus(exponent) }
@@ -75,7 +75,7 @@ machine emit_number(value: f64) reaches |process_authority|::StandardOutput {
 public machine report(volume: f64, result: @|equilibrium|::Equilibrium) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 crashes? Trap
-{
+terminates? {
     |console|::Console::write("volume="); emit_number(volume);
     |console|::Console::write("pH="); emit_number(result.ph);
     |console|::Console::write("H="); emit_number(result.hydrogen);

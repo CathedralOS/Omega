@@ -25,10 +25,12 @@ use terminal_psi::{
 use super::{TerminalRuntimeError, matches_platform_c_symbol, native_provider::rejection};
 use crate::execution::TerminalFilesystemDelegation;
 
+pub(super) mod darwin_mapped;
 pub(super) mod linux;
 pub(super) mod private_posix;
 #[path = "windows/windows.rs"]
 mod windows;
+pub(super) use darwin_mapped::DarwinFilesystemImport;
 pub(super) use linux::LinuxFilesystemWrite;
 pub(super) use windows::mapped::WindowsFilesystemImport;
 
@@ -46,6 +48,10 @@ pub(super) struct FilesystemContext {
     windows: Rc<RefCell<windows::Handles>>,
     #[cfg(windows)]
     windows_mapped: Option<Rc<RefCell<native_provider_runtime::WindowsFilesystem>>>,
+    #[cfg(target_os = "macos")]
+    darwin_mapped: Option<Rc<RefCell<native_provider_runtime::DarwinFilesystem>>>,
+    #[cfg(target_os = "macos")]
+    darwin_errno: Option<Rc<std::cell::Cell<i32>>>,
     linux: Rc<RefCell<native_provider_runtime::LinuxFilesystem>>,
     /// The runner's private namespace; when present it answers every Linux
     /// kernel filesystem call instead of `linux`.
@@ -204,6 +210,10 @@ impl FilesystemContext {
         let mut private = None;
         #[cfg(windows)]
         let mut windows_mapped = None;
+        #[cfg(target_os = "macos")]
+        let mut darwin_mapped = None;
+        #[cfg(target_os = "macos")]
+        let mut darwin_errno = None;
         let (supplied, rooted, linux) = match delegation {
             TerminalFilesystemDelegation::Unprovided
             | TerminalFilesystemDelegation::StandardStreamsOnly => {
@@ -247,7 +257,15 @@ impl FilesystemContext {
                     )));
                     (true, false, Default::default())
                 }
-                #[cfg(not(any(target_os = "linux", windows)))]
+                #[cfg(target_os = "macos")]
+                {
+                    darwin_mapped = Some(Rc::new(RefCell::new(
+                        native_provider_runtime::DarwinFilesystem::mapped(mappings),
+                    )));
+                    darwin_errno = Some(Rc::new(std::cell::Cell::new(0)));
+                    (true, false, Default::default())
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
                 {
                     let _ = mappings;
                     (true, false, Default::default())
@@ -269,6 +287,10 @@ impl FilesystemContext {
             windows: Rc::new(RefCell::new(windows::Handles::default())),
             #[cfg(windows)]
             windows_mapped,
+            #[cfg(target_os = "macos")]
+            darwin_mapped,
+            #[cfg(target_os = "macos")]
+            darwin_errno,
             descriptors: Rc::new(RefCell::new(BTreeMap::new())),
             linux: Rc::new(RefCell::new(linux)),
             private,
@@ -286,6 +308,18 @@ impl FilesystemContext {
 
     pub(super) fn is_mapped(&self) -> bool {
         self.mapped
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn darwin_mapped(
+        &self,
+    ) -> Option<&RefCell<native_provider_runtime::DarwinFilesystem>> {
+        self.darwin_mapped.as_deref()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn darwin_errno(&self) -> Option<&Rc<std::cell::Cell<i32>>> {
+        self.darwin_errno.as_ref()
     }
 
     pub(super) fn private(

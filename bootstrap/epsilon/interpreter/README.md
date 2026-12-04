@@ -1,26 +1,26 @@
 # Epsilon interpreter
 
-The Delta modules in this directory check and execute Epsilon programs. The
-[entry](../interpreter.delta) receives the source and stdin and publishes the
-result. The [compiler](../compiler/) also uses the frontend to check source
-before it emits Delta.
+The Delta modules in this directory check and run Epsilon programs. The
+[entry](../interpreter.delta) reads source and stdin and emits the result. The
+[compiler](../compiler/) shares this frontend to check source before emitting
+Delta.
 
-[`../LANGUAGE.md`](../LANGUAGE.md) is the normative Epsilon v1 contract.
-It is self-contained: a compiler, sample corpus, historical implementation, or
-Omega document cannot amend Epsilon by acceptance.
+[`../LANGUAGE.md`](../LANGUAGE.md) is the canonical Epsilon v1 spec. It stands
+alone: no compiler, sample corpus, old implementation, or Omega document can
+alter Epsilon by accepting different code.
 
 The ratified [expression-arm result rule](../LANGUAGE.md#8-machines-states-and-transitions)
-aligns transition values and terminal call results with Omega, with `{}` for
-resultless completion. The current evaluator and admitted source closure still
-use the earlier arm-return profile. Their coordinated migration and identity
-revalidation are deferred under **OMEGA-D** in [TASKS_BOOTSTRAP.md](../../../TASKS_BOOTSTRAP.md);
-this documentation decision changes no admitted artifact or proof identity.
+matches Omega for transition values and terminal call results, using `{}` for
+resultless completion. The current evaluator and checked-in source still use
+the older arm-return syntax; migrating them and re-verifying hashes is tracked
+under **OMEGA-D** in [TASKS_BOOTSTRAP.md](../../../TASKS_BOOTSTRAP.md) and
+changes no current artifact hash.
 
-Declaration identity, type formation, body/control premise dependencies, and
-entry diagnostics belong to the [language contract](../LANGUAGE.md#4-names-types-and-closure-checking).
-Its [resource classification](../LANGUAGE.md#10-resource-classification) separates
-valid source from bounded realization; implementation status below does not
-amend either contract.
+Declaration identity, type formation, body/control rules, and entry checks are
+specified in the [language contract](../LANGUAGE.md#4-names-types-and-closure-checking).
+Its [resource classification](../LANGUAGE.md#10-resource-classification)
+separates valid source from bounded execution limits; implementation status
+below never changes those rules.
 
 ## Construction edges
 
@@ -33,228 +33,193 @@ Remaining: bootstrap compiler + Omega compiler source + alpha_bootstrap
   └─ first Omega compiler tape
 ```
 
-The existing composition runs Epsilon and compiles exercised scalar Omega
-programs to Alpha tapes. It has not constructed the Omega compiler from its
-source. The [bootstrap compiler](../../omega/compiler/README.md) records implemented
-coverage and explicit refusals; the [compiled VM peer](../../../wiki/development/bootstrap/compiled-alpha.md)
-records its source construction and trust inputs. The first Omega compiler
-must then rebuild the same Omega compiler source reproducibly.
+This chain runs Epsilon and compiles tested scalar Omega programs to Alpha
+tapes, but it does not yet build the full Omega compiler from source. The
+[bootstrap compiler](../../omega/compiler/README.md) lists implemented features
+and explicit refusals; the [compiled VM peer](../../../wiki/development/bootstrap/compiled-alpha.md)
+documents its build and trust inputs. Once built, the first Omega compiler must
+rebuild its own source reproducibly.
 
 ## Implementation status
 
-- [`FEATURE_LEDGER.md`](FEATURE_LEDGER.md) records Epsilon feature rationale and
-  change control.
-- [`epsilon_compiler.delta`](epsilon_compiler.delta) is the in-progress
-  Delta-written evaluator's entry; `epsilon_compiler.delta.sources` orders the
-  concept-owned authoring members into one exact Delta translation unit.
-  The source currently
-  contains final compiler material through complete parsing, the
-  source-shaped identity census including receiver-only qualified-machine
-  syntax, structural type formation including final reserved entry-shape
-  judgment, the source-backed resolution catalog, ordered local-value
-  resolution, exact scalar and aggregate value/place facts, one generalized
-  callable ledger, direct
-  qualified applications, grouped/unqualified machine applications and
-  discarded postfix-statement category admission in settled non-continuation
-  contexts, ordinary named receiver binding for `self`, named-data
-  receiver applications, exact sealed-`Console` receiver applications, and
-  explicit transition state applications with state/machine collision
-  rejection and separate state completion custody, transition subject,
-  resolved-case, complete payload-binder, and retained sum-coverage facts,
-  settled field/index/slice projection failures, scalar and argument-
-  `never` category joins, let/assignment/assert and explicit-return relations,
-  first-following-statement terminal flow.
-  Bare-state-transfer checks, receiver-only qualified machines, resultless-argument
-  anchors, entry diagnostics, and transition-pattern diagnostics are implemented.
-  Every grammar-level expression, statement, control, and Console form has a
-  staging execution path; there is no private `Unsupported` fallback. This is
-  not complete conformance or checked evaluator refinement. Remaining work is
-  contract-derived checking/runtime conformance and resource-contained storage
-  realization.
-  The canonical evaluator boundary and `main` are realized by
-  [`EVALUATOR_ENTRY.md`](EVALUATOR_ENTRY.md): the packed closure plus the bound
-  [`interpreter.delta`](../interpreter.delta)
-  source compiles to the canonical receipt that consumes the EREQ envelope and
-  publishes canonical observations or EEOUT refusal frames within the
-  evaluator's current construct coverage. Complete-D composition and
-  `RunEpsilon` refinement over the exact D closure member sources share
-  each base execution in
-  [`tests/bootstrap/interpreted/epsilon/d-composition/`](../../../_recycling/tests/epsilon/d-composition/README.md).
-  The independent model and synthetic language corpus remain in
-  [`tests/bootstrap/interpreted/epsilon/refinement/`](../../../_recycling/tests/epsilon/refinement/README.md).
-  The
-  current fact pass does enforce contextual receiver/result relation and
-  separate array-view extra-call rejection.
-  The [execution status](#validation-and-completion) below describes the
-  staging executor and its remaining conformance obligations.
+- [`FEATURE_LEDGER.md`](FEATURE_LEDGER.md) tracks feature rationale and change
+  control.
+- [`epsilon_compiler.delta`](epsilon_compiler.delta) is the Delta evaluator's
+  library entry; `epsilon_compiler.delta.sources` orders its files into one
+  Delta translation unit. It currently implements full parsing, scoped name
+  collection (including receiver-only qualified machines), type formation
+  (including entry-shape checks), the resolution catalog, ordered local
+  resolution, scalar/aggregate value and place tracking, a unified callable
+  table, direct qualified calls, grouped/unqualified machine calls, discarded
+  call statements, ordinary receiver binding for `self`, named-data and
+  `Console` receiver calls, explicit state transfers (rejecting state/machine
+  name collisions), transition subjects, case/binder/coverage checks, field/
+  index/slice checks, scalar and argument `never` checks, let/assign/assert/
+  return checks, and post-`never` dead-code checks. Bare state transfers,
+  receiver-only qualified machines, resultless-argument anchors, entry checks,
+  and transition-pattern errors are all implemented. Every grammar construct has
+  an execution path with no `Unsupported` fallback. Remaining work is full
+  spec-derived conformance testing and resource-bounded storage. The canonical
+  entry and `main` live in [`EVALUATOR_ENTRY.md`](EVALUATOR_ENTRY.md): combining
+  the packed library with [`interpreter.delta`](../interpreter.delta) builds the
+  canonical receipt that parses EREQ requests and emits canonical observations or
+  EEOUT refusal frames. Full-D execution and `RunEpsilon` comparison share base
+  runs in
+  [`tests/bootstrap/interpreted/epsilon/d-composition/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/d-composition/README.md),
+  while the independent reference model and synthetic tests live in
+  [`tests/bootstrap/interpreted/epsilon/refinement/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/refinement/README.md).
+  The checker also enforces contextual receiver/result types and rejects
+  `array.as_slice()`. See [execution status](#validation-and-completion) for
+  details.
 
-The real evaluator edge owns its contract-derived positive/negative suite.
+The canonical evaluator owns its spec-derived positive and negative test suite.
 
 ## Boundaries
 
-- Epsilon is independent of Omega even when spelling overlaps.
-- The Epsilon evaluator is written in Delta. Its Gamma receipt can execute
-  through the Gamma evaluator or the source-built Gamma compiler's Alpha tape.
-- The Epsilon-written bootstrap compiler must support enough specified Omega
-  to construct the Omega-written compiler. Its current scalar subset is not
-  that complete source construction.
-- All fixed capacities are source-visible bounds, explicit profile parameters,
-  or private budgets whose exhaustion is `Incomplete` and publishes no tape.
-- Shell and Python may invoke tests or stamp tapes. They may not parse, lower,
-  manufacture semantic evidence, or become compiler stages.
-- The Rust compiler remains a comparator, not a producer in the canonical
-  sequence.
+- Epsilon is independent of Omega even where syntax overlaps.
+- The Epsilon evaluator is written in Delta. Its Gamma output runs either in the
+  Gamma evaluator or as an Alpha tape from the source-built Gamma compiler.
+- The Epsilon-written bootstrap compiler must support enough Omega to build the
+  Omega-written compiler; today's scalar subset is not yet enough.
+- Every fixed limit is either a source-visible bound, an explicit profile limit,
+  or a private budget whose exhaustion returns `Incomplete` and emits no tape.
+- Shell and Python scripts may run tests or stamp tapes; they may not parse,
+  lower, synthesize semantic data, or act as compiler stages.
+- The Rust compiler is a comparator only, never a build step in the bootstrap
+  chain.
 
-Active work is tracked in
-[`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
+Active work is tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
 ## Retention inventory
 
 | Retained child | Canonical role | Deletion condition |
 | --- | --- | --- |
-| `../LANGUAGE.md` and `FEATURE_LEDGER.md` | Normative contract and feature/change rationale. | Replace only with synchronized contracts and customer gates. |
-| `EVALUATOR_PROFILE.md` | Derived resource/request/observation profile of the composed diagnostic edge against the selected lower chain, with exact/adjacent refusal witnesses. | Replace only with a re-derived profile on a changed diagnostic composition. |
-| `EVALUATOR_ENTRY.md` | Realized section-11 request/observation envelope, canonical receipt composition, and its derived resource profile. | Replace only with a synchronized final-envelope revision on a changed canonical composition. |
-| `epsilon_compiler.delta` and `epsilon_compiler.delta.sources` | Evaluator entry and exact ordered Delta source closure. | Replace only atomically with an admitted immediate-predecessor evaluator edge. |
-| Concept-owned source files and folders below | Checking, execution, and shared representations within that closure. | Replace while preserving the exact compiler customer and required conformance evidence. |
+| `../LANGUAGE.md` and `FEATURE_LEDGER.md` | Canonical spec and feature/change rationale. | Replace only with synchronized specs and tests. |
+| `EVALUATOR_PROFILE.md` | Resource, request, and observation profile of the diagnostic entry on the lower chain, with exact/adjacent refusal tests. | Replace only when re-derived for a changed diagnostic build. |
+| `EVALUATOR_ENTRY.md` | Section-11 request/observation envelope, canonical receipt build, and resource profile. | Replace only with an updated envelope for a changed canonical build. |
+| `epsilon_compiler.delta` and `epsilon_compiler.delta.sources` | Evaluator library entry and exact ordered Delta file list. | Replace only atomically with a new evaluator stage. |
+| Source files and folders below | Checking, execution, and shared data types within that closure. | Replace while keeping the compiler customer and conformance tests passing. |
 
-Proposed programs without a compiler or a contract-derived test role are not
-retained as tests.
+Do not retain example programs that lack a compiler or spec-test purpose.
 
 ## Epsilon evaluator source guide
 
 Start at [`epsilon_compiler.delta`](epsilon_compiler.delta). Its
-`epsilon_evaluate_entry_slice` accepts source and sealed input, checks the source,
-distinguishes rejection from internal failure, and starts the checked entry
-invocation. This library entrance is the evaluator's semantic core, not the
-physical request boundary; the canonical `main` is
-[`interpreter.delta`](../interpreter.delta)
-and this file still exposes no artifact on its own.
-The [private execution driver](../../../_recycling/tests/epsilon/interpreted-omega-experiment/README.md#private-execution-observations)
-preserves full `i32` exit codes, trap kinds and stdout prefixes, and rejection
-reasons and coordinates in distinct tagged results. Its transport is not a new
-normative Epsilon request or observation envelope.
-[`EVALUATOR_PROFILE.md`](EVALUATOR_PROFILE.md) derives that edge's explicit
-resource, request, and observation profile against the selected lower chain,
-including the exact/adjacent refusal witnesses and the sparse-storage account.
-The canonical evaluator `main` and request/observation envelope are realized
-separately: [`EVALUATOR_ENTRY.md`](EVALUATOR_ENTRY.md) defines EREQ v1, the
-canonical observation grammar, the EEOUT refusal frame, the carry of every
-lower-chain refusal status to the outer `Incomplete`, and the bound
-canonical receipt, gated by
-[`tests/bootstrap/interpreted/epsilon/evaluator-entry/`](../../../_recycling/tests/epsilon/evaluator-entry/README.md).
+`epsilon_evaluate_entry_slice` takes source and stdin, checks the source,
+separates source rejections from internal errors, and runs entry execution. That
+function is the semantic core, not the wire entry; the canonical `main` is
+[`interpreter.delta`](../interpreter.delta), and this library produces no
+executable on its own. The
+[private execution driver](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/interpreted-omega-experiment/README.md#private-execution-observations)
+preserves full `i32` exit codes, trap kinds, stdout prefixes, and rejection
+reasons/offsets using private diagnostic tags (not a canonical Epsilon format).
+[`EVALUATOR_PROFILE.md`](EVALUATOR_PROFILE.md) records that diagnostic build's
+resource limits, refusal tests, and sparse storage.
+[`EVALUATOR_ENTRY.md`](EVALUATOR_ENTRY.md) defines the canonical `main`, EREQ v1
+envelope, canonical observations, EEOUT refusal frame, lower-chain `Incomplete`
+mapping, and canonical receipt, tested by
+[`tests/bootstrap/interpreted/epsilon/evaluator-entry/`](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md).
 
 ## Follow the program
 
 | Area | Entrance and ownership |
 | --- | --- |
-| Compiler source | [`source.delta`](source.delta) validates byte windows and owns source-relative reads. [`representations/source.delta`](representations/source.delta) defines their private representation; runtime views and Console bytes are separate. |
-| Checking | [`checking/check.delta`](checking/check.delta) sequences parsing and checking. Its subfolders own declarations, types, catalogs, resolution, calls, expressions, and control judgments. |
-| Lexical validation | [`lexical/validation.delta`](lexical/validation.delta) validates source bytes and lexical forms; [`tokens.delta`](lexical/tokens.delta) provides syntax-token lookahead. |
-| Parsing | [`parsing/machine_declarations.delta`](parsing/machine_declarations.delta) assembles the program from declarations. Sibling files own expressions, transitions, statements, blocks, and data declarations. |
-| Execution | [`execution/invocation.delta`](execution/invocation.delta) selects the entry and resumes states. [`control/blocks.delta`](execution/control/blocks.delta) coordinates statements and terminal control. |
-| Calls | [`execution/calls.delta`](execution/calls.delta) dispatches checked callable identities. [`calls/receivers.delta`](execution/calls/receivers.delta) selects the receiver place; [`arguments.delta`](execution/arguments.delta) captures value arguments; [`calls/parameters.delta`](execution/calls/parameters.delta) installs and releases callee homes. |
-| Expressions | [`execution/expressions.delta`](execution/expressions.delta) dispatches expression forms and carries effects into scalar operations, calls, and storage access. |
-| Sums | [`execution/sums/construction.delta`](execution/sums/construction.delta) captures checked constructor payloads; [`defaults.delta`](execution/sums/defaults.delta) normalizes lazy zero sums. [`transitions.delta`](execution/sums/transitions.delta) selects checked cases; [`bindings.delta`](execution/sums/bindings.delta) establishes independent arm-local payload homes. |
-| Runtime references | [`execution/references.delta`](execution/references.delta) prepares the shared index and complete linear fallback. [`rows.delta`](execution/references/rows.delta) sequences expression ledgers; [`control_rows.delta`](execution/references/control_rows.delta) selects state, subject, and completed-pattern records. [`construction.delta`](execution/references/construction.delta) owns interval insertion, [`buckets.delta`](execution/references/buckets.delta) preserves typed ledger order, and [`lookup.delta`](execution/references/lookup.delta) delegates exact queries. |
-| Projections | [`execution/projections/fields.delta`](execution/projections/fields.delta) selects checked record fields and contextual array/view members; [`indexes.delta`](execution/projections/indexes.delta) evaluates indexes and checks bounds before access. |
-| Views | [`execution/views/slices.delta`](execution/views/slices.delta) sequences base and bound evaluation. [`backing.delta`](execution/views/backing.delta) reads ultimate backing and implements place-only `.as_slice`; [`strings.delta`](execution/views/strings.delta) decodes literal bytes. |
-| Storage | [`execution/storage/homes.delta`](execution/storage/homes.delta) owns runtime roots, reads, writes, and reclamation. [`places.delta`](execution/storage/places.delta) walks projection paths; [`children.delta`](execution/storage/children.delta) selects record-field or indexed-array access. [`arrays.delta`](execution/storage/arrays.delta) validates array extents and delegates to [`arrays/lookup.delta`](execution/storage/arrays/lookup.delta) and [`arrays/updates.delta`](execution/storage/arrays/updates.delta). [`liveness.delta`](execution/storage/liveness.delta) retains backing roots needed by surviving state views. |
-| Console | [`execution/console.delta`](execution/console.delta) sequences argument effects and selects the operation. [`console/input.delta`](execution/console/input.delta) advances sealed input; [`console/output.delta`](execution/console/output.delta) owns byte/line output and exit. |
-| Runtime operations | [`execution/statements.delta`](execution/statements.delta) applies statements. `scalars/` and `control/` own scalar operations and block/state control. |
-| Shared representations | [`representations/`](representations) groups syntax, parsing outcomes, checked facts, diagnostics, and execution values by concept. |
+| Compiler source | [`source.delta`](source.delta) validates byte windows and reads source-relative bytes. [`representations/source.delta`](representations/source.delta) defines the private view type; runtime views and Console bytes stay separate. |
+| Checking | [`checking/check.delta`](checking/check.delta) runs parsing and checking in order. Subfolders handle declarations, types, catalogs, resolution, calls, expressions, and control flow. |
+| Lexical validation | [`lexical/validation.delta`](lexical/validation.delta) checks source bytes and tokens; [`tokens.delta`](lexical/tokens.delta) provides syntax-token lookahead. |
+| Parsing | [`parsing/machine_declarations.delta`](parsing/machine_declarations.delta) parses top-level declarations. Sibling files parse expressions, transitions, statements, blocks, and data declarations. |
+| Execution | [`execution/invocation.delta`](execution/invocation.delta) starts entry and switches states. [`control/blocks.delta`](execution/control/blocks.delta) runs statements and terminal control. |
+| Calls | [`execution/calls.delta`](execution/calls.delta) dispatches checked calls. [`calls/receivers.delta`](execution/calls/receivers.delta) resolves receiver places; [`arguments.delta`](execution/arguments.delta) evaluates arguments; [`calls/parameters.delta`](execution/calls/parameters.delta) binds and frees callee locals. |
+| Expressions | [`execution/expressions.delta`](execution/expressions.delta) evaluates expressions and threads side effects through operators, calls, and storage reads. |
+| Sums | [`execution/sums/construction.delta`](execution/sums/construction.delta) evaluates constructor payloads; [`defaults.delta`](execution/sums/defaults.delta) creates lazy zero sums. [`transitions.delta`](execution/sums/transitions.delta) picks matching cases; [`bindings.delta`](execution/sums/bindings.delta) creates independent arm-local payload bindings. |
+| Runtime references | [`execution/references.delta`](execution/references.delta) builds the lookup index and linear fallback. [`rows.delta`](execution/references/rows.delta) threads expression tables; [`control_rows.delta`](execution/references/control_rows.delta) looks up state, subject, and pattern records. [`construction.delta`](execution/references/construction.delta) inserts into the interval tree, [`buckets.delta`](execution/references/buckets.delta) preserves table order, and [`lookup.delta`](execution/references/lookup.delta) runs exact queries. |
+| Projections | [`execution/projections/fields.delta`](execution/projections/fields.delta) reads checked record fields and contextual array/view members; [`indexes.delta`](execution/projections/indexes.delta) checks index bounds before reading. |
+| Views | [`execution/views/slices.delta`](execution/views/slices.delta) evaluates slice bases and bounds. [`backing.delta`](execution/views/backing.delta) reads backing storage and handles place-only `.as_slice`; [`strings.delta`](execution/views/strings.delta) decodes string literals. |
+| Storage | [`execution/storage/homes.delta`](execution/storage/homes.delta) manages runtime roots, reads, writes, and cleanup. [`places.delta`](execution/storage/places.delta) walks field/index paths; [`children.delta`](execution/storage/children.delta) handles record-field and array-index access. [`arrays.delta`](execution/storage/arrays.delta) validates array bounds and calls [`arrays/lookup.delta`](execution/storage/arrays/lookup.delta) and [`arrays/updates.delta`](execution/storage/arrays/updates.delta). [`liveness.delta`](execution/storage/liveness.delta) keeps roots still referenced by live state views. |
+| Console | [`execution/console.delta`](execution/console.delta) evaluates arguments and dispatches Console calls. [`console/input.delta`](execution/console/input.delta) advances stdin; [`console/output.delta`](execution/console/output.delta) handles byte/line writes and exit. |
+| Runtime operations | [`execution/statements.delta`](execution/statements.delta) runs statements. `scalars/` and `control/` implement scalar ops and block/state flow. |
+| Shared representations | [`representations/`](representations) defines syntax trees, parse results, checked facts, diagnostics, and runtime values. |
 
-The 96 authoring members have at most 450 lines each; the root entrance has 26.
-Files end at complete top-level Delta forms. They are not independent Delta
-modules: they share one translation unit and the language gains no imports.
-The binary-operator and scalar-outcome declarations have separate shared leaf
-owners so the independent compiler's pure target needs no Epsilon syntax tree
-or evaluator dispatch. The ordered packed translation unit remains byte-exact.
+Each of the 96 source files has at most 450 lines; the entry file has 26. Every
+file ends on a top-level Delta definition. They are concatenated into one
+translation unit, not separate modules (Delta has no imports). Binary operators
+and scalar outcomes live in leaf files so the separate compiler's pure target
+needs no Epsilon AST or evaluator dispatch.
 
 ## Exact source closure
 
-[`epsilon_compiler.delta.sources`](epsilon_compiler.delta.sources) is the
-ordered source authority. Its `DeltaSourceClosureV1` rows bind a stable member
-identity, byte length, SHA-256 digest, and relative path. Declaration order is
-explicit. Directory enumeration never selects order; forward definitions share
-the same translation unit.
+[`epsilon_compiler.delta.sources`](epsilon_compiler.delta.sources) defines the
+exact file order. Its `DeltaSourceClosureV1` rows list each file's stable ID,
+byte length, SHA-256 hash, and relative path. Declaration order is explicit,
+never taken from directory listing; forward references share the same
+translation unit.
 
-`mbx xtask source-closure` checks those
-rows, closed ASCII source bytes, canonical nonsymlink member paths, and exact
-source inventory, then concatenates bytes without separators. It does not parse
-or lower Delta. Bootstrap callers use `OMEGA_PATH_EPSILON_EVALUATOR_SOURCES`
-from the shared role registry rather than reading the entrance as the full source.
+`mbx xtask source-closure` verifies each row, checks ASCII-only bytes and
+non-symlink paths, checks there are no unlisted files, and concatenates the
+bytes without separators. It never parses or compiles Delta. Callers read
+`OMEGA_PATH_EPSILON_EVALUATOR_SOURCES` from the shared registry instead of
+treating the entry file as the whole program.
 
-The packed evaluator is 12,175 lines / 620,203 bytes, SHA-256
-`22361da56e31d6169df6af5136c81d7dae2dd8cd9d7e78aa4a3400bc5350e2b4`.
-The manifest itself is 16,780 bytes, SHA-256
-`f4e0ea78d101d24d626241f9b1475a35d259712a44e2d27a6cdcf06be42da6a6`;
-`tools/bootstrap/epsilon/evaluator_env.sh` checks both identities against every
-materialization. The [portable envelope profile](../../../tests/bootstrap/interpreted/epsilon/README.md)
-checks refusals for each byte of the claimed closure digest.
-A digest is an identity check on the bytes being evaluated, not a proof that
-the evaluator implements Epsilon.
+The packed library is 12,209 lines / 622,547 bytes (SHA-256
+`ea40be3725182119158e0a8ecd72ff72dcba5aa42be2488cd6cb0503b7f55639`). The manifest
+is 16,780 bytes (SHA-256
+`f99a4552727b91c99a3e6294538a0208435b09532cd6c2cdc3321e0eca1a3065`).
+`tools/bootstrap/epsilon/evaluator_env.sh` verifies both hashes on every build.
+The [portable envelope profile](../../../tests/bootstrap/interpreted/epsilon/README.md)
+checks mismatch refusals for every byte of the closure hash. A hash verifies
+byte identity, not that the evaluator implements Epsilon correctly.
 
-The public entry appends [interpreter.delta](../interpreter.delta) to the
-packed evaluator. The Delta compiler produces a 706,415-byte Gamma program
-from that source. The [entry contract](EVALUATOR_ENTRY.md) gives its identity
-and request format. One [executable test](../../../tests/bootstrap/interpreted/omega-executable/README.md)
-appends its own diagnostic driver to exercise a private frame instead.
+The public entry appends [interpreter.delta](../interpreter.delta) to the packed
+library. Compiling that with Delta produces a 709,282-byte Gamma receipt; see
+the [entry contract](EVALUATOR_ENTRY.md) for its hash and request format. One
+[executable test](../../../tests/bootstrap/interpreted/omega-executable/README.md)
+appends its own diagnostic driver for private-frame tests instead.
 
-When editing a member, update its manifest length and digest; change membership
-explicitly when adding or removing source. Update exact test identities only
-after reviewing the semantic change and its generated receipt.
+When editing a file, update its length and SHA-256 in the manifest; add or
+remove rows explicitly when changing files. Update test hashes only after
+reviewing the semantic change and rebuilt receipt.
 
-Compiler source is a bounded view over existing Delta `Bytes`, not a newly
-constructed byte tree. `epsilon_source_view` admits the origin before subtracting
-it from the backing length, then checks the window extent. `epsilon_source_byte`
-requires a factory-established view and checks its relative index before adding
-the origin. Invalid reads retain ordinary Delta `Bytes` failure; they never
-substitute a dummy byte or expose the private header or sealed stdin. No new
-Delta or Gamma primitive is involved.
+Compiler source is a bounded window over existing Delta `Bytes`, not a copied
+byte tree. `epsilon_source_view` validates the start offset and length against
+the backing sequence; `epsilon_source_byte` requires a validated view and checks
+its relative index before adding the origin. Out-of-bounds reads fail via normal
+Delta `Bytes` checks without returning dummy bytes or exposing headers or stdin.
+No new Delta or Gamma primitive is needed.
 
-Raw-source checking and evaluation entrances wrap the complete byte sequence;
-their view-taking counterparts share the same checking and execution judgments.
-The framed driver selects only its source window. Syntax, checked facts, and
-diagnostics keep source-relative offsets, independent of the backing origin.
-Invocation contexts retain that view for name lookup and string decoding, while
-Console starts at the first input byte after the source and advances to the
-end of the same request. A read at the end returns EOF. Both entries validate
-the source extent before creating the cursor. Output, decoded literals and
-Epsilon runtime views retain their existing byte storage.
+Raw-source entries wrap the full byte sequence and share the exact same checking
+and execution logic as view-based entries. The framed driver slices out only the
+source window; AST spans, checked facts, and error offsets stay source-relative.
+Execution keeps that view for name lookups and string decoding, while Console
+reads stdin starting right after the source window through the end of the
+request, returning EOF at the end. Both entries validate source bounds before
+creating the cursor. Output, decoded strings, and runtime views keep their
+existing byte storage.
 
-Runtime reference lookup uses a derivative index, not a replacement checked
-program. Entry builds an immutable interval tree over source-start coordinates.
-Each branch retains its canonical midpoint, calculated and checked during
-construction. Lookup validates that the saved split lies inside the current
-interval and descends without recomputing midpoint division.
-Each leaf retains separate ordered local, field, callable, state-application,
-transition-subject, and completed-pattern ledgers. Original lookup helpers still
-own exact kind/span matching and progress precedence. Callable grouping is
-normalized before bucket selection; other queries retain their exact targets.
-State rows preserve both Complete and Resolved records, while only Complete
-pattern records enter the index. Missing completion cannot become executable.
-All invocations share the tree, never their local values or roots. Invalid build
-premises retain all six original query ledgers, including incomplete pattern
-facts, in a linear fallback. Coverage remains in the unchanged checking ledger
-and has no runtime query. Construction allocates logarithmic paths in the
-existing Gamma pair arena; it neither enlarges that profile nor establishes
-Epsilon's final physical storage bounds. A cached split adds one integer payload
-to each branch; it does not add a separate tree level or change leaf identity.
-Current Delta constructor lowering represents that payload with one additional
-Gamma pair per branch reconstruction, including paths superseded by later inserts.
+Runtime lookups use a read-only index built at entry, not a rewritten AST. Entry
+constructs an immutable interval tree keyed by source start offset, caching each
+branch's validated midpoint so lookups descend without recomputing division.
+Each leaf stores separate ordered lists for locals, fields, callables, state
+calls, transition subjects, and completed patterns, while existing helpers keep
+exact kind/span matching and precedence. Grouped call heads normalize before
+lookup; all other queries match exact targets. State lists keep both Complete
+and Resolved rows, while pattern lists keep only Complete rows so incomplete
+patterns cannot execute. Invocations share the tree without sharing locals or
+roots. Invalid build inputs fall back to linear search over all six original
+lists (including incomplete patterns). Sum coverage stays in the checking ledger
+and is never queried at runtime. Building the tree allocates logarithmic paths
+in Gamma's pair arena without changing profile limits. Each cached midpoint adds
+one integer payload (one extra Gamma pair per reconstructed branch).
 
 ## Validation and completion
 
-Call checking reuses the newest resolved-callable fact only when its kind and
-both span endpoints identify the current application. Children are checked
-first; receiver and unqualified callable resolution then prepend that exact
-fact. A resolved callable head has no value result to find, so this case avoids
-searching the accumulated whole-source expression ledger. Other heads retain
-the original value-category lookup and diagnostic ordering. This adds no index,
-cache, representation, or language/profile change. The
-[checking controls](../../../_recycling/tests/epsilon/checking/README.md) cover nested
-same-start calls, grouped/local value heads, and independent argument errors.
+Call checking reuses the newest resolved-callable fact when its kind and start/
+end span match the current call. Because children check first, receiver and
+unqualified resolution prepend that exact row; a resolved callable head has no
+value result, skipping a full-program ledger scan. Other call heads keep normal
+value lookup and error order, with no new cache, index, or language change. The
+[checking controls](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/checking/README.md)
+test nested same-start calls, grouped/local value heads, and independent
+argument errors.
 
 From the repository root:
 
@@ -274,54 +239,43 @@ sh tests/bootstrap/interpreted/epsilon/d-composition/run.sh
 sh tests/bootstrap/interpreted/delta/staged-compiler/run.sh
 ```
 
-[Implementation notes](implementation_notes.md) describe the supported checking
-and execution slices and their conformance controls.
-The staging executor supports unqualified calls, value/resultless returns,
-effect-threaded expressions, record/fixed-array/sum value copies, nested receiver
-places, and independent recursive invocation homes. Runtime places distinguish
-instances by root identifier and checked field/index path. Scope exit releases
-local roots without reusing their identifiers, retaining backing roots still
-referenced by views passed to the next state. Views retain literal, live-place,
-or existing snapshot backing and expose no assignable place; strings, range
-slices, `.as_slice`, indexing, lengths, and all four
-Console operations execute in this staging path. Sparse typed zero homes avoid
-eager array allocation; they do not establish the final application's physical
-storage profile. Record fields share immutable AVL subtrees keyed by checked declaration coordinates.
-A write of the existing integer value preserves the root, including a sparse
-zero default. The write still checks its destination, range and index.
-The projection entrance admits only a data-owned field and carries its owner
-start/end, member start/end, and field type into runtime storage. Comparisons
-check member coordinates first, then both owner coordinates; they do not unpack
-syntax declarations or compare names. The original checked ledger remains the
-authority. The type supplies zero defaults, not identity, and root identifiers
-still distinguish runtime instances. Replacing two syntax payloads with four
-coordinates and a type adds three Gamma payload pairs per new projection;
-existing projections and immutable child lists remain shared. There is no new
-index, primitive, or resource provision.
-The [complete-D comparison](../../../_recycling/tests/bootstrap/omega-parser/README.md#field-identity-comparison)
-supports retaining this representation: both runs pass, with 43.25% less
-wall time and 0.40% more cumulative pair allocation in the measured pair.
-Those results are customer-specific and include concurrent-run caveats.
-The [field controls](../../../_recycling/tests/epsilon/runtime-invariants/README.md) isolate
-all four coordinates and reject invalid projection owners and sum cases.
-Record snapshots and nested-place updates retain their ordinary execution tests;
-array children use an immutable interval tree keyed by element index. Reads and
-updates traverse at most 31 partitions, independent of the number of populated
-elements, and updates share untouched branches. Parent reconstruction has its
-own stack, separate from either child representation. The
-[array-storage gate](../../../_recycling/tests/epsilon/array-storage/README.md) covers an
-ordinary fill/read workload and private malformed-path controls.
-Sum constructors, first-case zero defaults, checked case
-transitions, and copied payload binders have staging execution paths. The
-[immediate payload establishment rule](../LANGUAGE.md#epsilon-constructor-payload-establishment-order)
-traps as `ByteRange` at a failing byte payload before later arguments run,
-preserving earlier output. This is not full evaluator completion. Remaining
-conformance obligations and final composition with D remain open.
-The [runtime-invariant controls](../../../_recycling/tests/epsilon/runtime-invariants/README.md)
-exercise internal-failure defenses with synthetic state that bypasses checking;
-they do not claim additional admitted Epsilon behavior or final publication.
-The [source-window controls](../../../_recycling/tests/epsilon/source-views/README.md) compare
-raw and bounded source routes, source-relative diagnostics, validated extents,
-and failure before publication for invalid internal source indexes.
-[LANGUAGE.md](../LANGUAGE.md) governs semantics;
-[TASKS_BOOTSTRAP.md](../../../TASKS_BOOTSTRAP.md) owns remaining work.
+[Implementation notes](implementation_notes.md) detail the checking and runtime
+coverage and conformance plans. The executor handles unqualified calls, value
+and resultless returns, effect-ordered expressions, record/array/sum value
+copies, nested receiver places, and independent recursive call frames. Runtime
+places track root ID plus checked field/index paths. Scope exit drops local
+roots without reusing IDs while keeping roots referenced by views passed to the
+next state. Views reference literal, live-place, or snapshot backing and are
+never assignable; strings, slices, `.as_slice`, indexing, lengths, and all four
+Console operations work. Sparse zero defaults avoid dense array allocation
+without changing physical profile bounds. Record fields live in immutable AVL
+trees keyed by checked declaration coordinates; writing an unchanged integer
+reuses the root (even for sparse zero defaults) after checking place, range, and
+index. Field projections accept only data-owned fields and pass owner start/end,
+member start/end, and field type into runtime storage. Comparisons check member
+coordinates then owner coordinates without unpacking AST nodes or comparing
+strings; the checked ledger remains the source of truth, the type supplies zero
+defaults, and root IDs separate instances. Carrying four coordinates and a type
+instead of two AST pointers adds three Gamma pairs per new projection while
+keeping existing nodes shared and adding no index or primitive. The
+[complete-D comparison](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/omega-parser/README.md#field-identity-comparison)
+measured 43.25% less wall time with 0.40% more pair allocations (customer-specific,
+with concurrent-run caveats). The
+[field controls](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/runtime-invariants/README.md)
+test all four coordinates and reject invalid owners and sum cases. Arrays use an
+immutable interval tree keyed by index: reads and writes touch at most 31
+partitions regardless of populated elements, sharing untouched branches, with a
+separate stack for parent reconstruction. The
+[array-storage gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/array-storage/README.md)
+tests fill/read workloads and malformed-path checks. Sum constructors,
+first-case defaults, case transitions, and copied payload binders all execute;
+the [immediate payload establishment rule](../LANGUAGE.md#epsilon-constructor-payload-establishment-order)
+traps as `ByteRange` on an out-of-range byte payload before later arguments run,
+preserving earlier output. Conformance tests and final D composition remain
+tracked. The
+[runtime-invariant controls](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/runtime-invariants/README.md)
+test internal-failure checks with synthetic unchecked state; the
+[source-window controls](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/source-views/README.md)
+compare raw vs. windowed source handling, source-relative offsets, and
+out-of-bounds failures. [LANGUAGE.md](../LANGUAGE.md) defines semantics;
+[TASKS_BOOTSTRAP.md](../../../TASKS_BOOTSTRAP.md) tracks remaining work.

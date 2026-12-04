@@ -1,0 +1,186 @@
+// Relocate only declaration ordinals. Expressions, type references, statements
+// and source spans keep exactly the same file-local handles as the first parse.
+machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, local: OmegaParser, first: OmegaConstructionUnit) {
+    self.restore_construction_headers(headers);
+    transition true { true -> machine_items(0) }
+    machine machine_items(index: i32) {
+        transition index < local.machine_count {
+            true -> machine_items_row(index)
+            _ -> machine_parameters(0)
+        }
+    }
+    machine machine_items_row(index: i32) {
+        let slot: i32 = first.machine_count + index;
+        self.machine_items[slot] = local.machine_items[index];
+        transition true { true -> machine_items(index + 1) }
+    }
+    machine machine_parameters(index: i32) {
+        transition index < local.machine_parameter_count {
+            true -> machine_parameters_row(index)
+            _ -> data_items(0)
+        }
+    }
+    machine machine_parameters_row(index: i32) {
+        let slot: i32 = first.parameter_count + index;
+        self.machine_parameters[slot] = local.machine_parameters[index];
+        transition true { true -> machine_parameters(index + 1) }
+    }
+    machine data_items(index: i32) {
+        transition index < local.data_count {
+            true -> data_items_row(index)
+            _ -> data_fields(0)
+        }
+    }
+    machine data_items_row(index: i32) {
+        let slot: i32 = first.data_count + index;
+        self.data_items[slot] = local.data_items[index];
+        self.data_items[slot].first_member = local.data_items[index].first_member + first.field_count + first.case_count;
+        self.data_items[slot].first_field = local.data_items[index].first_field + first.field_count;
+        self.data_items[slot].first_case = local.data_items[index].first_case + first.case_count;
+        transition true { true -> data_items(index + 1) }
+    }
+    machine data_fields(index: i32) {
+        transition index < local.data_field_count {
+            true -> data_fields_row(index)
+            _ -> data_members(0)
+        }
+    }
+    machine data_fields_row(index: i32) {
+        let slot: i32 = first.field_count + index;
+        self.data_fields[slot] = local.data_fields[index];
+        transition true { true -> data_fields(index + 1) }
+    }
+    machine data_members(index: i32) {
+        transition index < local.data_member_count {
+            true -> data_members_row(index)
+            _ -> data_cases(0)
+        }
+    }
+    machine data_members_row(index: i32) {
+        let slot: i32 = first.field_count + first.case_count + index;
+        self.data_members[slot] = local.data_members[index];
+        transition local.data_members[index].kind {
+            OmegaDataMemberKind::Field -> member_offset(index, slot, first.field_count)
+            OmegaDataMemberKind::Case -> member_offset(index, slot, first.case_count)
+        }
+    }
+    machine member_offset(index: i32, slot: i32, offset: i32) {
+        self.data_members[slot].item_index = local.data_members[index].item_index + offset;
+        transition true { true -> data_members(index + 1) }
+    }
+    machine data_cases(index: i32) {
+        transition index < local.data_case_count {
+            true -> data_cases_row(index)
+            _ -> data_payload_fields(0)
+        }
+    }
+    machine data_cases_row(index: i32) {
+        let slot: i32 = first.case_count + index;
+        self.data_cases[slot] = local.data_cases[index];
+        self.data_cases[slot].first_payload_field = local.data_cases[index].first_payload_field + first.payload_count;
+        transition true { true -> data_cases(index + 1) }
+    }
+    machine data_payload_fields(index: i32) {
+        transition index < local.data_payload_field_count {
+            true -> data_payload_fields_row(index)
+            _ -> boundary_traits(0)
+        }
+    }
+    machine data_payload_fields_row(index: i32) {
+        let slot: i32 = first.payload_count + index;
+        self.data_payload_fields[slot] = local.data_payload_fields[index];
+        transition true { true -> data_payload_fields(index + 1) }
+    }
+    machine boundary_traits(index: i32) {
+        transition index < local.boundary_trait_count {
+            true -> boundary_traits_row(index)
+            _ -> type_aliases(0)
+        }
+    }
+    machine boundary_traits_row(index: i32) {
+        let slot: i32 = first.service_count + index;
+        self.boundary_traits[slot] = local.boundary_traits[index];
+        transition true { true -> boundary_traits(index + 1) }
+    }
+    machine type_aliases(index: i32) {
+        transition index < local.type_alias_count {
+            true -> type_aliases_row(index)
+            _ -> consts(0)
+        }
+    }
+    machine type_aliases_row(index: i32) {
+        let slot: i32 = first.alias_count + index;
+        self.type_aliases[slot] = local.type_aliases[index];
+        transition true { true -> type_aliases(index + 1) }
+    }
+    machine consts(index: i32) {
+        transition index < local.const_count {
+            true -> consts_row(index)
+            _ -> states(0)
+        }
+    }
+    machine consts_row(index: i32) {
+        let slot: i32 = first.const_count + index;
+        self.consts[slot] = local.consts[index];
+        transition true { true -> consts(index + 1) }
+    }
+    machine states(index: i32) {
+        transition index < local.machine_state_count { true -> states_row(index) _ -> signatures(0) }
+    }
+    machine states_row(index: i32) {
+        self.machine_states[index].first_parameter = local.machine_states[index].first_parameter + first.parameter_count;
+        transition true { true -> states(index + 1) }
+    }
+    machine signatures(index: i32) {
+        transition index < local.callable_signature_count { true -> signatures_row(index) _ -> roots(0) }
+    }
+    machine signatures_row(index: i32) {
+        self.callable_signatures[index].first_parameter = local.callable_signatures[index].first_parameter + first.parameter_count;
+        transition true { true -> signatures(index + 1) }
+    }
+    machine roots(index: i32) {
+        transition index < local.root_count { true -> root(index, local.roots[index].kind) _ -> counts() }
+    }
+    machine root(index: i32, kind: OmegaRootKind) {
+        transition kind {
+            OmegaRootKind::Data -> root_offset(index, first.data_count)
+            OmegaRootKind::Machine -> root_offset(index, first.machine_count)
+            OmegaRootKind::BoundaryTrait -> root_offset(index, first.service_count)
+            OmegaRootKind::Const -> root_offset(index, first.const_count)
+            OmegaRootKind::TypeAlias -> root_offset(index, first.alias_count)
+            _ -> roots(index + 1)
+        }
+    }
+    machine root_offset(index: i32, offset: i32) {
+        self.roots[index].item_index = local.roots[index].item_index + offset;
+        transition true { true -> roots(index + 1) }
+    }
+    machine counts() {
+        self.machine_count = local.machine_count + first.machine_count;
+        self.machine_parameter_count = local.machine_parameter_count + first.parameter_count;
+        self.data_count = local.data_count + first.data_count;
+        self.data_field_count = local.data_field_count + first.field_count;
+        self.data_member_count = local.data_member_count + first.field_count + first.case_count;
+        self.data_case_count = local.data_case_count + first.case_count;
+        self.data_payload_field_count = local.data_payload_field_count + first.payload_count;
+        self.boundary_trait_count = local.boundary_trait_count + first.service_count;
+        self.type_alias_count = local.type_alias_count + first.alias_count;
+        self.const_count = local.const_count + first.const_count;
+    }
+}
+
+machine OmegaParser::restore_construction_headers(@mutable self, headers: OmegaParser) {
+    // File identities are complete after discovery, including roots parsed
+    // after this local syntax was retained.
+    self.sources = headers.sources;
+    self.machine_items = headers.machine_items;
+    self.machine_parameters = headers.machine_parameters;
+    self.data_items = headers.data_items;
+    self.data_fields = headers.data_fields;
+    self.data_members = headers.data_members;
+    self.data_cases = headers.data_cases;
+    self.data_payload_fields = headers.data_payload_fields;
+    self.boundary_traits = headers.boundary_traits;
+    self.type_aliases = headers.type_aliases;
+    self.consts = headers.consts;
+}

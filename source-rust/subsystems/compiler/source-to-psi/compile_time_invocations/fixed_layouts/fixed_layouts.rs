@@ -5,13 +5,15 @@
 use checked_program_to_psi as production;
 use std::sync::Arc;
 
+use crate::source_state::layout_storage::LayoutStorageArguments;
 use crate::source_state::references::{
     ComputationDependencyRows, DeclarationSelection, collect_layout_type_occurrences,
     collect_type_symbol_dependencies,
 };
 use crate::source_state::{
-    PlanLaidGeometry, PlanLaidLayout, PlanLaidRealizations, PlanLaidRetiredFieldIdentity,
-    PlanLaidSchemaArgument, PlanLaidTargetLayout, TypedTrees,
+    FixedStoragePlan, PlanLaidGeometry, PlanLaidLayout, PlanLaidRealizations,
+    PlanLaidRetiredIdentity, PlanLaidSchemaArgument, PlanLaidSchemaCase, PlanLaidTargetLayout,
+    TypedTrees,
 };
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use symbols::SymbolHandle;
@@ -26,6 +28,7 @@ mod placements;
 mod recasts;
 mod reflection;
 mod schema;
+mod tagged;
 #[cfg(test)]
 mod tests;
 mod validation;
@@ -83,7 +86,7 @@ struct Demand {
     /// The first demanded declaration that writes the application. The
     /// policy runs as its request.
     requester: SymbolHandle,
-    storage: crate::source_state::layout_storage::LayoutStorageArguments,
+    storage: LayoutStorageArguments,
     /// Every declaration that writes the application, sorted. Each stores
     /// through the plan once it is installed.
     holders: Vec<SymbolHandle>,
@@ -97,6 +100,35 @@ struct Demand {
 pub(super) struct Layouts<'scope> {
     scopes: &'scope [FixedLayoutTargetScope],
     demands: Vec<Demand>,
+}
+
+fn storage_is_closed(typed: &TypedTrees, storage: LayoutStorageArguments) -> bool {
+    typed
+        .closed_data_definition(storage.semantic_type)
+        .is_some_and(|data| data.type_parameters.is_empty())
+        && crate::source_state::domain::index_argument_is_closed(typed, storage.policy)
+}
+
+pub(super) fn has_missing_closed_storage(
+    typed: &TypedTrees,
+    scopes: &[FixedLayoutTargetScope],
+) -> bool {
+    !scopes.is_empty()
+        && typed
+            .type_reference_table
+            .type_reference_rows()
+            .any(|(reference, _)| {
+                let Some(storage) = typed.layout_storage_arguments(reference) else {
+                    return false;
+                };
+                storage_is_closed(typed, storage) && {
+                    let plan = typed.plan_laid_layout_for_type(storage.application);
+                    scopes.iter().any(|scope| {
+                        plan.and_then(|plan| plan.geometry_for_target(typed, Some(&scope.target)))
+                            .is_none()
+                    })
+                }
+            })
 }
 
 impl<'scope> Layouts<'scope> {
@@ -116,6 +148,19 @@ impl<'scope> Layouts<'scope> {
                 .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
             ]);
         }
+        let layouts = Self::inventory(typed, scopes, checked, dependencies)?;
+        if layouts.demands.is_empty() {
+            super::frontier::refresh_evaluated_requests(typed)?;
+        }
+        Ok(layouts)
+    }
+
+    pub(super) fn inventory(
+        typed: &TypedTrees,
+        scopes: &'scope [FixedLayoutTargetScope],
+        checked: &DeclarationSelection,
+        dependencies: &ComputationDependencyRows,
+    ) -> Result<Self, Vec<Diagnostic>> {
         // A containing schema may consume another application's layout. The
         // profile must therefore name the same immutable facts across every
         // scope, before any policy runs or nested geometry is consulted.
@@ -157,15 +202,14 @@ impl<'scope> Layouts<'scope> {
                 && scope.entry_declarations.is_empty()
                 && scope.provider_declarations.is_empty()
         }) {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         // Open library templates remain requests of their declarations.
         // Their concrete applications are judged when actually demanded.
         let closed_storage = |typed: &TypedTrees, reference| {
-            let storage = typed.layout_storage_arguments(reference)?;
-            let data = typed.closed_data_definition(storage.semantic_type)?;
-            data.type_parameters.is_empty().then_some(storage)
+            typed
+                .layout_storage_arguments(reference)
+                .filter(|storage| storage_is_closed(typed, *storage))
         };
         // Whether an occurrence names a closed storage application does not
         // depend on the deployment. Fast-check the flat tables before running
@@ -183,7 +227,6 @@ impl<'scope> Layouts<'scope> {
                 )
             });
         if !has_any_storage_or_recast {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         let (occurrences, recasts) = collect_layout_type_occurrences(typed);
@@ -194,7 +237,6 @@ impl<'scope> Layouts<'scope> {
             })
             .collect::<Vec<_>>();
         if written_storage.is_empty() && recasts.is_empty() {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         let selections = scopes
@@ -237,7 +279,6 @@ impl<'scope> Layouts<'scope> {
         requests.sort_by_key(|(scope, identity, _, _)| (*scope, *identity));
         requests.dedup_by_key(|(scope, identity, _, _)| (*scope, *identity));
         if requests.is_empty() {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         // Every declaration that writes a requested application holds its
@@ -273,6 +314,16 @@ impl<'scope> Layouts<'scope> {
         Ok(demanded)
     }
 
+    pub(super) fn retain_missing_targets(&mut self, typed: &TypedTrees) {
+        self.demands.retain(|demand| {
+            let target = &self.scopes[demand.scope].target;
+            typed
+                .plan_laid_layout_for_type(demand.storage.application)
+                .and_then(|plan| plan.geometry_for_target(typed, Some(target)))
+                .is_none()
+        });
+    }
+
     fn data_name(&self, typed: &TypedTrees, value: usize) -> Option<String> {
         typed
             .closed_data_definition(self.demands[value].storage.semantic_type)
@@ -293,7 +344,7 @@ impl<'scope> Layouts<'scope> {
         let Some(facts) = self.scopes.iter().find_map(|scope| scope.facts.as_ref()) else {
             return Vec::new();
         };
-        let Ok(dummy_schema) = schema::record_argument(&[], &[]) else {
+        let Ok(dummy_schema) = schema::argument(&reflection::LayoutSchema::default()) else {
             return Vec::new();
         };
         let arguments: Arc<[BuildTimeValue]> =
@@ -475,8 +526,7 @@ impl DemandedValues for Layouts<'_> {
 struct LayoutCall {
     plan: PlannedCall,
     policy: crate::source_state::expression::StaticMachineArgument,
-    fields: Vec<crate::source_state::PlanLaidSchemaField>,
-    retired: Vec<u64>,
+    schema: reflection::LayoutSchema,
 }
 
 /// Names the call of `storage`'s policy for `scope`'s target. The call
@@ -486,7 +536,7 @@ fn layout_call(
     typed: &TypedTrees,
     program: &PreparedBuildMachineProgram,
     requester: SymbolHandle,
-    storage: crate::source_state::layout_storage::LayoutStorageArguments,
+    storage: LayoutStorageArguments,
     facts: &layout_plans::LayoutTargetFacts,
 ) -> Result<LayoutCall, String> {
     let policy = typed.static_operand_from_type_reference(storage.policy)?;
@@ -496,13 +546,8 @@ fn layout_call(
     let data = typed
         .closed_data_definition(storage.semantic_type)
         .ok_or("layout application lost its closed semantic type")?;
-    let fields = reflection::record_fields(typed, data, facts)?;
-    let mut retired = data.retired_identities.clone();
-    retired.sort_unstable();
-    if retired.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("layout schema repeats a retired identity".into());
-    }
-    let argument = schema::record_argument(&fields, &retired)?;
+    let schema = reflection::layout_schema(typed, data, facts)?;
+    let argument = schema::argument(&schema)?;
     // The public call entrance checks the selected plan and its body using
     // this exact policy application.
     let plan = program
@@ -517,8 +562,7 @@ fn layout_call(
     Ok(LayoutCall {
         plan,
         policy,
-        fields,
-        retired,
+        schema,
     })
 }
 
@@ -528,7 +572,7 @@ fn evaluate_application(
     planned: Option<LayoutCall>,
     judged: Option<JudgedCall<'_>>,
     requester: SymbolHandle,
-    storage: crate::source_state::layout_storage::LayoutStorageArguments,
+    storage: LayoutStorageArguments,
     scope: &FixedLayoutTargetScope,
     accounting: &mut SourceCompletionAccounting,
 ) -> Result<(), String> {
@@ -539,8 +583,7 @@ fn evaluate_application(
     let LayoutCall {
         plan,
         policy,
-        fields,
-        retired,
+        schema,
     } = match planned {
         Some(call) => call,
         None => layout_call(typed, program, requester, storage, facts)?,
@@ -576,8 +619,17 @@ fn evaluate_application(
         },
         accounting,
     )?;
-    let validated_layout =
-        validation::record_plan(typed, data, &fields, &result.value, facts.little_endian)?;
+    let returned = validation::returned_plan(&result.value)?;
+    let validated_layout = if schema.cases.is_empty() {
+        validation::record_plan(typed, data, &schema.fields, returned, facts.little_endian)?
+    } else {
+        FixedStoragePlan::Tagged(tagged::placement(&schema, &returned)?)
+    };
+    let reflection::LayoutSchema {
+        fields,
+        cases,
+        retired,
+    } = schema;
     let data_symbol = data.symbol;
     let data_name = data.name.to_string();
     let geometry = PlanLaidGeometry {
@@ -593,20 +645,38 @@ fn evaluate_application(
         )?,
     };
     placements::validate(typed, &geometry, &fields, facts)?;
-    let retired = retired
-        .into_iter()
-        .map(|identity| PlanLaidRetiredFieldIdentity { identity })
-        .collect::<Vec<_>>();
+    let mut case_rows = Vec::with_capacity(cases.len());
+    for case in cases {
+        case_rows.push(PlanLaidSchemaCase {
+            symbol: case.symbol,
+            key: case.key,
+            identity: case.identity,
+            ordinal: case.ordinal,
+            fields: typed.plan_laid_schema_fields.insert_many(case.fields),
+            retired: typed.plan_laid_retired_identities.insert_many(
+                case.retired
+                    .into_iter()
+                    .map(|identity| PlanLaidRetiredIdentity { identity }),
+            ),
+        });
+    }
     let field_symbols = fields
         .iter()
         .map(|field| field.schema_field)
         .collect::<Vec<_>>();
     let schema_argument = PlanLaidSchemaArgument {
-        abi_version: 4,
+        abi_version: match &geometry.validated_layout {
+            FixedStoragePlan::Record(_) => 4,
+            FixedStoragePlan::Tagged(_) => 5,
+            FixedStoragePlan::Overlay { .. } => 6,
+        },
         fields: typed.plan_laid_schema_fields.insert_many(fields),
-        retired_field_identities: typed
-            .plan_laid_retired_field_identities
-            .insert_many(retired),
+        cases: typed.plan_laid_schema_cases.insert_many(case_rows),
+        retired_identities: typed.plan_laid_retired_identities.insert_many(
+            retired
+                .into_iter()
+                .map(|identity| PlanLaidRetiredIdentity { identity }),
+        ),
     };
     let target_layout = PlanLaidTargetLayout {
         schema_argument: Some(schema_argument),

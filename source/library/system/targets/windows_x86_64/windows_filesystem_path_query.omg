@@ -7,10 +7,11 @@ use targets/windows_x86_64/windows_filesystem_paths.omg as windows_filesystem_pa
 use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric_conversion.omg as numeric;
 
-// Canonicalization opens once for read-attributes, follows the final reparse
-// point, queries that private object, then closes it on every returning path.
-// Keep the normalized DOS spelling (including \\?\) without lossy conversion.
-// Neither a missing path nor an undersized caller buffer becomes success.
+// Canonicalize by opening the path once with read-attributes access (following
+// the final reparse point), querying the final path on that temporary handle,
+// and closing the handle on every exit path. Preserves the normalized DOS
+// prefix (`\\?\`) without lossy conversion; missing paths and undersized
+// caller buffers both return errors.
 
 machine windows_filesystem_native_canonicalize(path: @[u8] in |paths|::Path, output: @mutable [u8]) -> i32
 reaches |authority|::FilesystemMetadataQuery blocks? {

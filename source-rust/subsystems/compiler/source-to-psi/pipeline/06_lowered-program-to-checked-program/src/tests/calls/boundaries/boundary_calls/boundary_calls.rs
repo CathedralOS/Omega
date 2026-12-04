@@ -829,7 +829,7 @@ fn a_source_boundary_requires_an_explicit_reach_ceiling() {
     };
     assert_eq!(
         refusal.message,
-        "boundary-trait machine requirement `Probe::read` must declare an explicit `reaches` ceiling; write `reaches none` for empty reach"
+        "boundary trait method `Probe::read` must declare an explicit `reaches` clause (use `reaches none` for pure methods)"
     );
     let elaboration = boundary("reaches none", 7).unwrap();
     assert_eq!(elaboration.module.interfaces.boundary_machines.len(), 1);
@@ -2504,7 +2504,7 @@ fn changed_boundary_effects_must_match_the_published_call_envelope() {
         assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
             refusal.detail,
-            "published operational contract differs from its declared or inferred envelope"
+            "internal compiler error: exported operational contract differs from its declared or inferred signature"
         );
     }
 }
@@ -5552,5 +5552,128 @@ reaches none {{
     assert!(
         !matches!(negative, Ok(RouteVerdict::Accepted(_))),
         "out-of-bounds index through provider view must be rejected: {negative:?}"
+    );
+}
+
+#[test]
+fn lifetime_parameterized_traits_and_conformances_check_and_reject_contract_violations() {
+    let source = |read_nonzero_body: &str| {
+        format!(
+            r#"
+data Frame<'buf> {{ slot: @'buf u8; }}
+trait BaseMap<Source> {{
+    machine read(source: Source) -> u8;
+}}
+trait ViewMap<'buf> : BaseMap<Frame<'buf>> {{
+    machine read_nonzero(source: Frame<'buf>) -> u8
+    requires $source.slot > 0u8
+    ensures result == $source.slot && result > 0u8;
+}}
+Impl<'buf> satisfies ViewMap<'buf> {{
+    machine read(source: Frame<'buf>) -> u8 {{ $source.slot }}
+    machine read_nonzero(source: Frame<'buf>) -> u8
+    requires $source.slot > 0u8
+    ensures result == $source.slot && result > 0u8
+    {{ {read_nonzero_body} }}
+}}
+machine selected_read<'buf, const Selected: ViewMap<'buf>>(frame: Frame<'buf>) -> u8
+requires $frame.slot > 0u8
+ensures result == $frame.slot && result > 0u8
+{{ Selected::read_nonzero(frame) }}
+machine relay_base<Source, const Selected: BaseMap<Source>>(source: Source) -> u8 {{
+    Selected::read(source)
+}}
+machine observe<'caller>(slot: @'caller u8) -> u8
+requires $slot > 0u8
+ensures result == $slot
+{{
+    let direct: u8 = Impl::<'caller>::read_nonzero(Frame {{ slot: slot }});
+    let via_selected: u8 = selected_read::<Impl<'caller>>(Frame {{ slot: slot }});
+    let via_base: u8 = relay_base::<Frame<'caller>, Impl<'caller>>(Frame {{ slot: slot }});
+    via_selected
+}}
+machine entry() -> u8 {{
+    let value: u8 = 7u8;
+    observe(@value)
+}}
+"#
+        )
+    };
+    let positive = prepare_named_map(&source(
+        "let _sibling: u8 = read(Frame { slot: source.slot }); $source.slot",
+    ));
+    let verdicts = compilation_verdicts_of(&positive);
+    assert_named_invocation_value(verdicts, semantic_vocabulary::IntegerValue::Unsigned(7));
+
+    // Negative twin: violating the lifetime-parameterized conformance's ensures clause must reject.
+    let negative = prepare_named_map(&source("0u8"));
+    let verdicts = full_named_map_verdicts(&negative);
+    assert!(
+        verdicts
+            .iter()
+            .any(|verdict| !matches!(verdict, RouteVerdict::Accepted(_))),
+        "violated ensures on lifetime-parameterized conformance must be rejected"
+    );
+}
+
+#[test]
+fn lifetime_parameterized_const_record_rejects_mismatched_and_conflicting_lifetimes() {
+    let type_mismatch = r#"
+data Frame<'buf> { slot: @'buf u8; }
+trait BaseMap<Source> {
+    machine read(source: Source) -> u8;
+}
+trait ViewMap<'buf> : BaseMap<Frame<'buf>> {
+    machine read_view(source: Frame<'buf>) -> u8;
+}
+Impl<'buf> satisfies ViewMap<'buf> {
+    machine read(source: Frame<'buf>) -> u8 { $source.slot }
+    machine read_view(source: Frame<'buf>) -> u8 { $source.slot }
+}
+machine apply_base<Source, const Selected: BaseMap<Source>>(x: Source) -> u8 {
+    Selected::read(x)
+}
+machine caller<'a, 'b>(x: @'a u8, y: @'b u8) -> u8 {
+    apply_base::<Frame<'a>, Impl<'b>>(Frame { slot: x })
+}
+"#;
+    let mismatch = crate::preparation::prepare_typed_trees(typed(type_mismatch), &[], &[]);
+    assert!(
+        mismatch.is_err()
+            || !mismatch
+                .as_ref()
+                .unwrap()
+                .trees()
+                .deferred_refusals
+                .is_empty(),
+        "mismatched type and conformance lifetimes must be rejected"
+    );
+
+    let conflicting_binders = r#"
+data Frame<'buf> { slot: @'buf u8; }
+trait ViewMap<'buf> {
+    machine read(source: Frame<'buf>) -> u8;
+}
+Impl<'buf> satisfies ViewMap<'buf> {
+    machine read(source: Frame<'buf>) -> u8 { $source.slot }
+}
+machine apply_both<'buf, const Left: ViewMap<'buf>, const Right: ViewMap<'buf>>(x: Frame<'buf>) -> u8 {
+    let a: u8 = Left::read(x);
+    a
+}
+machine caller<'a, 'b>(x: @'a u8, y: @'b u8) -> u8 {
+    apply_both::<Impl<'a>, Impl<'b>>(Frame { slot: x })
+}
+"#;
+    let conflict = crate::preparation::prepare_typed_trees(typed(conflicting_binders), &[], &[]);
+    assert!(
+        conflict.is_err()
+            || !conflict
+                .as_ref()
+                .unwrap()
+                .trees()
+                .deferred_refusals
+                .is_empty(),
+        "conflicting inferred owner lifetimes across const binders must be rejected"
     );
 }

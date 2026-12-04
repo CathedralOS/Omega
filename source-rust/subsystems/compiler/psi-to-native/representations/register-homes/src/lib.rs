@@ -243,17 +243,17 @@ pub struct FunctionAllocatedCalleeSavedRequirements {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllocatedCalleeSavedRequirementPlan {
-    pub selected: Arc<SelectedInstructionPlan>, // Selected instruction plan
-    pub homes: Arc<RegisterHomePlan>,           // Register homes the requirements read
+    pub selected: selected_instructions::SelectedInstructionPlanHandle, // Selected instruction plan
+    pub homes: RegisterHomePlanHandle, // Register homes the requirements read
     pub post_allocation_manifest: Arc<PostAllocationOptimizationManifest>, // Allocation manifest
     pub register_environment: TargetRegisterEnvironmentIdentity, // Register environment digest
     pub physical_register_model: PhysicalRegisterModelIdentity, // Physical register model digest
-    pub target: NativeTarget,                   // Target architecture and format
-    pub abi: FrameAbiPreservationConvention,    // Frame ABI preservation convention
+    pub target: NativeTarget,          // Target architecture and format
+    pub abi: FrameAbiPreservationConvention, // Frame ABI preservation convention
     pub callee_saved_units: Vec<RegisterUnitId>, // ABI callee-saved register units
     pub policy: AllocatedCalleeSavedRequirementPolicy, // Requirement derivation policy
-    pub budget: OptimizationWorkBudget,         // Optimization work budget
-    pub usage: OptimizationWorkUsage,           // Optimization work usage
+    pub budget: OptimizationWorkBudget, // Optimization work budget
+    pub usage: OptimizationWorkUsage,  // Optimization work usage
     pub functions: Vec<FunctionAllocatedCalleeSavedRequirements>, // Per-function requirements
 }
 
@@ -281,6 +281,45 @@ impl AllocatedCalleeSavedRequirementPlan {
 /// use register_homes::register_homes;
 /// ```
 pub type AllocatedCalleeSavedRequirements = Arc<AllocatedCalleeSavedRequirementPlan>;
+
+/// Names a `RegisterHomePlan` without keeping its per-function home tables alive.
+#[derive(Clone)]
+pub struct RegisterHomePlanHandle(std::sync::Weak<RegisterHomePlan>);
+
+impl RegisterHomePlanHandle {
+    pub fn of(plan: &Arc<RegisterHomePlan>) -> Self {
+        Self(Arc::downgrade(plan))
+    }
+
+    pub fn names(&self, plan: &RegisterHomePlan) -> bool {
+        std::ptr::eq(self.0.as_ptr(), plan) || self.0.upgrade().is_some_and(|named| *named == *plan)
+    }
+
+    pub fn upgrade(&self) -> Option<Arc<RegisterHomePlan>> {
+        self.0.upgrade()
+    }
+}
+
+impl PartialEq for RegisterHomePlanHandle {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Weak::ptr_eq(&self.0, &other.0)
+            || match (self.0.upgrade(), other.0.upgrade()) {
+                (Some(left), Some(right)) => left == right,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for RegisterHomePlanHandle {}
+
+impl std::fmt::Debug for RegisterHomePlanHandle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("RegisterHomePlanHandle")
+            .field(&self.0.as_ptr())
+            .finish()
+    }
+}
 
 mod pressure_rematerialization;
 pub use pressure_rematerialization::{

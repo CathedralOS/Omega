@@ -1,4 +1,4 @@
-//! Conformance, callable-contract, and polymorphic-callback witness forms.
+//! Conformance, callable-contract, and polymorphic-callback refinement checks.
 
 #[cfg(any(test, feature = "test-support"))]
 use super::finish::capture_source_questions;
@@ -30,20 +30,17 @@ pub(crate) struct WitnessInputs<'scope> {
     pub(crate) parallel_machines: bool,
 }
 
-/// Elaborates the conformance witness of `implementation` for `requirement`:
-/// the witness entry has the requirement's formals, result and contract, and its
-/// body is one call of the implementation with those formals, returning its
-/// result. Checking it is checking that the implementation refines the
-/// requirement (machines.md, "Machines and contract refinement"): its call
-/// requirements are the implementation's `requires` under the requirement's,
-/// and its guarantees the requirement's `ensures` under the implementation's.
-/// It is a statement to prove, not a program: nothing calls or runs it.
+/// Builds the conformance check for `implementation` against `requirement`:
+/// a synthetic entry with the requirement's formals, result, and contract
+/// whose body calls `implementation` once and returns its result. Checking it
+/// proves that `implementation` refines `requirement` (machines.md, "Machines
+/// and contract refinement"): the requirement's `requires` implies the
+/// implementation's `requires`, and the implementation's `ensures` implies
+/// the requirement's `ensures`. Nothing ever runs this synthetic entry.
 ///
-/// `arguments` are the literals of the requirement's value parameters, in
-/// declaration order (`Selected::value_arguments`): the requirement's
-/// contract is read at them, and `implementation` is then the machine stage
-/// 04 generated for the member at the same arguments. Empty for a
-/// requirement with no value parameter.
+/// `arguments` supplies literal values for the requirement's value parameters
+/// in declaration order (`Selected::value_arguments`); `implementation` is the
+/// matching stage-04 specialization (or empty when there are no value parameters).
 #[cfg(any(test, feature = "test-support"))]
 pub fn elaborate_witness(
     typed: &TypedTrees,
@@ -70,7 +67,7 @@ pub fn elaborate_witness(
     .and_then(PreparedProgram::into_check_form)
 }
 
-/// The empty reading a conformance witness of `implementation` starts from.
+/// Creates the empty `read::Program` for checking `implementation`.
 fn witness_program<'source>(
     typed: &'source TypedTrees,
     implementation: SymbolHandle,
@@ -87,16 +84,13 @@ fn witness_program<'source>(
     program
 }
 
-/// Whether a call selecting `implementation` under the header `selected`
-/// proves the same statement as its conformance row read without a header,
-/// so the row's witness also decides the selection.
+/// Returns true if selecting `implementation` under `selected` proves the same
+/// refinement as its conformance row alone, so that row's proof covers it.
 ///
-/// `selected` changes a witness in two ways (`read::Program::witnessed`):
-/// it can refuse, when it names another declaration or disagrees with the
-/// row's own header, and it supplies the contract when the implementation
-/// owns no row of a trait with parameters. This reads only that header.
-/// Both refusals are judged here, and a contract the header supplied is
-/// never treated as the row's.
+/// `selected` can fail if it names another declaration or conflicts with the
+/// row's header, or it can supply a contract when `implementation` owns no
+/// parameterized trait row (`read::Program::witnessed`). This checks only the
+/// header and never treats a header-supplied contract as the row's own.
 pub(crate) fn selected_witness_is_declared<'source>(
     typed: &'source TypedTrees,
     declaring_trait: SymbolHandle,
@@ -200,7 +194,7 @@ pub enum CallableDeclaration<'a> {
     Machine(SymbolHandle),
 }
 
-/// Prepare the logical refinement witness without reading the supplied body.
+/// Prepares a logical refinement check without reading the supplied body.
 #[cfg(any(test, feature = "test-support"))]
 pub fn elaborate_callable_witness<'a>(
     typed: &'a TypedTrees,
@@ -219,9 +213,8 @@ pub fn elaborate_callable_witness<'a>(
     finish_logical_witness(program, entry, bodies).and_then(PreparedProgram::into_check_form)
 }
 
-/// Form the same positional call obligation for a body conformance or a
-/// purely logical callable contract. Each entrance retains its actual body
-/// ownership and publication rules when it finishes this checking form.
+/// Builds the positional forwarding call for a conformance or callable-contract
+/// check. Callers keep their own body ownership and publication rules.
 fn witness_call(
     program: &mut read::Program<'_>,
     entry: MachineId,
@@ -264,10 +257,8 @@ fn witness_call(
                         result: Some(*value_type),
                         source,
                     };
-                    // The witness forwards each formal's original passing
-                    // mode. A borrowed formal denotes incoming storage;
-                    // forwarding its value alone would read a scalar or move
-                    // its carrier instead of reborrowing that storage.
+                    // Preserve each formal's passing mode: reborrow borrowed
+                    // formals instead of reading a scalar or moving their value.
                     match required.borrowed(slot) {
                         Some(borrowed) => Expression {
                             call_context: None,
@@ -307,9 +298,9 @@ fn witness_call(
     Ok(bodies)
 }
 
-/// Check a polymorphic callback supplied to a closed specialization in its own
-/// rigid witness form so full parametric contract refinement is verified by
-/// Stage 06 without introducing type-parameter storage into the closed closure.
+/// Checks a polymorphic callback passed to a closed specialization in its own
+/// rigid check form so stage 06 verifies parametric contract refinement without
+/// leaking type-parameter storage into the closed module.
 pub(crate) fn prepare_callback_witness<'source>(
     typed: &'source TypedTrees,
     witness: CallbackWitness,
@@ -325,10 +316,9 @@ pub(crate) fn prepare_callback_witness<'source>(
     finish_reading(program, None, bodies, None, None, None, false)
 }
 
-/// A callable refines its requirement by making this call under the
-/// requirement's inputs and proving its normal completion afterward. Both
-/// ordinary and projected witnesses use the canonical call/return operations;
-/// the callee's guarantees become available only after that call completes.
+/// Builds the body that proves a callable refines its requirement by making
+/// `call` under the requirement's inputs and returning normally afterward.
+/// Callee guarantees become available only after the call completes.
 pub(crate) fn callable_refinement_body(required: &body::Signature, call: Expression) -> Body {
     let source = call.source;
     Body {
@@ -348,8 +338,8 @@ pub(crate) fn callable_refinement_body(required: &body::Signature, call: Express
     }
 }
 
-/// A logical witness has abstract dependencies and no executable closure. Read
-/// no dependency body and publish no inferred operational promise for it.
+/// Finishes a logical refinement check without reading dependency bodies or
+/// publishing inferred operational guarantees.
 #[cfg(any(test, feature = "test-support"))]
 fn finish_logical_witness<'source>(
     mut program: read::Program<'source>,
@@ -423,10 +413,10 @@ fn finish_logical_witness<'source>(
     Ok(witness)
 }
 
-/// Record a closed-conformance witness for an isolated boundary-requirement
-/// witness or generic check-form machine so domain-issuance checks recognize
-/// `BoundaryRequirement` routes without synthesizing nonexistent boundary rows
-/// in `module.interfaces.provider_candidates`.
+/// Records a closed conformance entry for an isolated boundary-requirement
+/// check or generic check-form machine so domain-issuance checks recognize
+/// `BoundaryRequirement` routes without adding fake rows to
+/// `module.interfaces.provider_candidates`.
 pub(super) fn record_witness_boundary_conformance(
     typed: &TypedTrees,
     program: &mut crate::Elaboration,

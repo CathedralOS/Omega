@@ -1,6 +1,6 @@
-//! Admit a published declaration for compiler evaluation using its exact artifact,
-//! target, provider selections, and the requester's package permissions.
-//! The interpreter consumes the receipt when it starts that invocation.
+//! Approves a published declaration for compile-time evaluation against its
+//! exact artifact, target, providers, and package permissions, issuing a
+//! receipt that the interpreter checks on entry.
 use declaration_scope::DeclarationSelectionAuthority;
 use declaration_scope::require_declaration_selection as require_selection;
 use psi_provider_selections::AdmittedProviderSelections;
@@ -60,8 +60,8 @@ impl AdmittedCompilerEvaluation {
     }
 }
 
-/// Consent to select unowned source inside this exact private invocation.
-/// This is not a declaration owner, package edge or execution admission.
+/// Grants permission to select unowned source inside one private evaluation;
+/// does not confer ownership, package dependencies, or execution rights.
 pub trait InvocationSourceSelection {
     fn allows_selection(
         &self,
@@ -152,9 +152,8 @@ pub fn admit_compiler_evaluation_with_source_consent<'code, 'target>(
     })
 }
 
-/// Admit the declarations an execution can select without imposing the
-/// effect-free floor of a constant evaluator. Build has separately admitted
-/// host effects, but still owes the same exact package-custody checks.
+/// Checks package-selection permissions for a Build entry without requiring
+/// compile-time purity (Build host effects are checked separately).
 pub fn admit_declaration_selections(
     artifact: terminal_codec::TerminalExecutionView<'_>,
     target: Option<&str>,
@@ -221,7 +220,7 @@ pub fn admit_declaration_selections(
     Ok(captured)
 }
 
-/// The source companion must discharge each selection before execution.
+/// Unowned source selections that the caller must verify before running Build.
 #[must_use]
 #[derive(Default)]
 pub struct CapturedBuildSelections {
@@ -310,9 +309,9 @@ fn require_invocation_selections(
                             return Err("selected invocation lost its supplier's admitted source-selection requests".into());
                         }
                     }
-                    // These exact requests were admitted above. The source
-                    // chose the map; its supplier chose this body. Do not
-                    // charge that physical edge as a new authored choice.
+                    // Both requester->supplier and supplier->body edges were
+                    // already checked above; do not charge this resolved call
+                    // as a direct caller->body dependency.
                     continue;
                 }
             }
@@ -326,9 +325,8 @@ fn require_invocation_selections(
     Ok(())
 }
 
-// For a graphless Build, resolve each actually required selection to its
-// physical operation. Equal declarations mentioned at different sites do
-// not confer one another's capture consent.
+// Resolves each required unowned Build selection to its call site so consent
+// stays scoped to the exact site rather than the target declaration.
 fn build_calls(
     module: &terminal_psi::TerminalModule,
     mut requests: Vec<(ProofDeclarationId, Option<usize>, ProofDeclarationId)>,
@@ -401,9 +399,9 @@ fn build_calls(
                     _ => CallableInvocationSite::Invocation(site),
                 })
             } else {
-                // The proof closure lists cleanup and machine-value targets
-                // without an ordinal. Discharge every matching cleanup action
-                // and require a descriptor if this is also a dynamic target.
+                // Cleanup and indirect targets have no call ordinal: record
+                // every matching cleanup action, and emit a `None` site if the
+                // target is also used as a machine value.
                 let target_is_dynamic = scope.plan.machines.iter().any(|(_, row)| {
                     row.machine == group[0].0
                         && scope
@@ -454,9 +452,8 @@ type CapturedCall = (
     TargetMachineCallable,
 );
 
-// Source call summaries put direct calls before boundary calls. Prepare
-// that same canonical order once, retaining the exact public application;
-// an unrelated call or a global body membership cannot supply this join.
+// Collects cross-package trait-dispatched calls in the same order as source
+// summaries (direct calls before boundary calls), matching each to its supplier.
 fn selected_call_request_sources(
     module: &terminal_psi::TerminalModule,
     closure: &proof_applications::ProofApplicationReachability<ProofDeclarationId>,
@@ -616,8 +613,7 @@ fn declaration_admission_preserves_authority_without_a_pure_effect_floor() {
         calls: Vec::new(),
         invocations: Vec::new(),
     };
-    // This model has no invocation edges: it checks root custody and
-    // source requests. Actual call associations use the source control.
+    // Checks root ownership and source selection requests without call edges.
     let scope_for = |facts: Result<CompilerEvaluationDeclaration, String>| {
         let mut scope = ProofApplicationScope::default();
         scope

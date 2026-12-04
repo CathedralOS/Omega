@@ -13,6 +13,8 @@ use crate::{Unserved, refuse};
 struct Component {
     members: std::ops::Range<usize>,
     cyclic: bool,
+    /// A cyclic component where some member supplies no measure.
+    unranked: bool,
     reaches_unranked_cycle: bool,
 }
 
@@ -152,6 +154,7 @@ impl Components {
             components.push(Component {
                 members: start..start + size,
                 cyclic: size > 1,
+                unranked: false,
                 reaches_unranked_cycle: false,
             });
             start += size;
@@ -197,7 +200,9 @@ impl Components {
             // checking prove the comparisons on the component's actual edges.
             let members = &self.members[self.components[component].members.clone()];
             let ranked = members.iter().all(|member| witnessed[index(*member)]);
-            let mut reaches_cycle = self.components[component].cyclic && !ranked;
+            let unranked = self.components[component].cyclic && !ranked;
+            self.components[component].unranked = unranked;
+            let mut reaches_cycle = unranked;
             for &member in members {
                 for site in calls.calls(index(member)) {
                     #[cfg(test)]
@@ -368,6 +373,31 @@ impl Components {
 
     pub(crate) fn reaches_unranked_cycle(&self, machine: usize) -> bool {
         self.components[self.machine_components[machine]].reaches_unranked_cycle
+    }
+
+    /// One member of an unranked cycle that `machine` reaches, so a refusal
+    /// can name the cycle that needs a measure or `terminates?`. Follows
+    /// calls into later components only, so the walk ends.
+    pub(super) fn unranked_cycle_member(
+        &self,
+        calls: &CallGraph,
+        machine: usize,
+    ) -> Option<MachineId> {
+        let mut component = self.machine_components[machine];
+        loop {
+            let current = &self.components[component];
+            let members = &self.members[current.members.clone()];
+            if current.unranked {
+                return members.first().copied();
+            }
+            component = members
+                .iter()
+                .flat_map(|member| calls.calls(index(*member)))
+                .map(|site| self.machine_components[index(site.callee)])
+                .find(|&callee| {
+                    callee != component && self.components[callee].reaches_unranked_cycle
+                })?;
+        }
     }
 
     pub(crate) fn same_component(&self, left: usize, right: usize) -> bool {

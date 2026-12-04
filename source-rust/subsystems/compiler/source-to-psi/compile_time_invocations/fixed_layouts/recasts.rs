@@ -20,11 +20,7 @@ pub(super) fn storage(
             continue;
         }
         if let Some(storage) = typed.layout_storage_arguments(reference) {
-            if typed
-                .closed_data_definition(storage.semantic_type)
-                .is_some_and(|schema| schema.type_parameters.is_empty())
-                && crate::source_state::domain::index_argument_is_closed(typed, storage.policy)
-            {
+            if super::storage_is_closed(typed, storage) {
                 applications.push(storage);
                 pending.push(storage.semantic_type);
             }

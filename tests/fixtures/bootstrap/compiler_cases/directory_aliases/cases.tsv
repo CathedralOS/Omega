@@ -1,0 +1,4 @@
+member-name-collision-forward	exit	42
+member-name-collision-reverse	exit	42
+same-alias-independent-files	exit	42
+repeated-alias-in-second-file	refuse	1	1	use second

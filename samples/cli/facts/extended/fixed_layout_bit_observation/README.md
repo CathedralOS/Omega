@@ -14,8 +14,9 @@ physical byte uninitialized and refuses the shared byte observation. The
 constrained fields and refuses reverse writes from arbitrary bytes. The earlier recipes used constrained wide integers on producer
 `a11e54c5d258b454ceecfcec4c1a68f300f82258`. The current recipes follow
 the [declared-width placement rule](../../../../../wiki/spec/layouts/plans.md#placement-vocabulary).
-The public compiler still needs to lower authored `Bits` recipes from the returned
-policy plan. [FIXED-LAYOUT-PLACEMENT](../../../../../TASKS.md) tracks the CLI checks.
+The compiler lowers the policy's returned `Bits` placements into Psi. The
+[CLI tests](../../../../../source-rust/application/tests/language/layouts/fixed_layout_bit_placements.rs)
+check the declared field width and exercise split fields in native code and saved Psi.
 
 The integrated producer87 (`bc022a133a9ab10d6ba88e5eb9fa893ee72e8ad2`) again observed all nine native/Terminal positives exiting zero and all nine Delivered=4 twins rejecting. [Forwarded mutable compositions](compositions/README.md) separately exercise complete unrestricted byte writes, preserved neighbors and split-field updates; the stronger-domain control retains the reverse-validity fence. Producer94 (`2ba727eefb59abae5e75b6b6f7e94a5ddcb58742`) freshly observed all nine positives at native/Terminal exit zero and all nine intended bound twins; its exact products and Source controls are retained in qualification evidence.
 

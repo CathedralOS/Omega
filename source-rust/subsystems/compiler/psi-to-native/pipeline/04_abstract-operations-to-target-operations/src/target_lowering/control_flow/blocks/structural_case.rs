@@ -13,7 +13,7 @@ use target_operations::{
 };
 use target_operations::{TargetUnitOperation, TerminalPsiProvenance};
 use terminal_psi::StructuralAccess;
-use terminal_psi::{StructuralPathSegment, StructuralTypeShape};
+use terminal_psi::StructuralPathSegment;
 
 pub(crate) fn observe(
     operation: &AbstractOperation,
@@ -151,7 +151,7 @@ fn case_projection(
         u32,
         u8,
         calling_conventions::SumDiscriminantEncoding,
-        u32,
+        u64,
         Vec<crate::target_lowering::structural_layout::RuntimeIndex>,
         Vec<target_operations::TargetCasePointerSlot>,
     ),
@@ -181,19 +181,20 @@ fn case_projection(
         })
         .collect::<Result<_, LoweringError>>()?;
     let identity = projection.selected;
-    let tag_byte_offset = projection.byte_offset;
     let declaration = types.get(identity).ok_or_else(invalid)?;
-    let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-        &declaration.shape
-    else {
+    let Some(cases) = declaration.shape.sum_cases() else {
         return Err(invalid());
     };
     let layout = crate::target_lowering::structural_layout::structural_sum_layout(identity, types)?;
     let tag_byte_size = u8::try_from(layout.tag_shape.byte_size).map_err(|_| invalid())?;
+    let tag_byte_offset = projection
+        .byte_offset
+        .checked_add(layout.tag_byte_offset)
+        .ok_or_else(invalid)?;
     let case_tag = cases
         .iter()
         .position(|candidate| candidate.id == case)
-        .and_then(|ordinal| u32::try_from(ordinal).ok())
+        .and_then(|ordinal| layout.case_selector(ordinal))
         .ok_or_else(invalid)?;
     Ok((
         tag_byte_offset,
@@ -270,14 +271,7 @@ pub(crate) fn lower(
     let declaration = structural_types
         .get(selected_type)
         .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-    let (StructuralTypeShape::Sum {
-        cases: declared_cases,
-    }
-    | StructuralTypeShape::Mixed {
-        cases: declared_cases,
-        ..
-    }) = &declaration.shape
-    else {
+    let Some(declared_cases) = declaration.shape.sum_cases() else {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     };
     let layout = crate::target_lowering::structural_layout::structural_sum_layout(
@@ -379,8 +373,9 @@ pub(crate) fn lower(
         lowered.push(TargetControlCaseSuccessor {
             psi_edge: case.psi_edge,
             case: case.case,
-            case_tag: i32::try_from(case_ordinal)
-                .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?,
+            case_tag: layout
+                .case_selector(case_ordinal)
+                .ok_or(LoweringError::unsupported_control_flow(function.machine))?,
             target: case.target,
             payloads,
             structural_bindings: case.structural_bindings.clone(),

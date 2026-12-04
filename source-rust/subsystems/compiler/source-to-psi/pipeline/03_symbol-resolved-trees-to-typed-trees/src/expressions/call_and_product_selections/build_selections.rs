@@ -73,6 +73,11 @@ pub(crate) fn lower(
         {
             Protocol::Select
         }
+        (BuildSelectionRequest::Declaration(binding), 1)
+            if binding.operation == BuildOperation::ServiceDescription =>
+        {
+            Protocol::DescribeService
+        }
         (BuildSelectionRequest::Declaration(binding), 2)
             if binding.operation == BuildOperation::ProviderSelection =>
         {

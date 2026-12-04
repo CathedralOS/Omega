@@ -8,38 +8,38 @@ use {system}/console.omg;
 // NEW071: exhaustive bounded manufacturing cut planner. All data is synthetic.
 
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable bytes: [u8; 32];
     let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable bytes[..]);
     transition observed {
-        |console|::LineReadResult::LineComplete { count } -> line(main, @bytes, count),
-        |console|::LineReadResult::EndOfInput { count } -> eof(main, @bytes, count),
+        |console|::LineReadResult::LineComplete { count } -> line(main, bytes, count),
+        |console|::LineReadResult::EndOfInput { count } -> eof(main, bytes, count),
         _ -> invalid(main)
     }
-    machine line(main: @mutable Main, bytes: @[u8; 32], count: u64) {
+    machine line(main: @mutable Main, bytes: [u8; 32], count: u64) terminates? {
         transition count == 26 && bytes[25] == 10 {
             true -> parse_orders(main, bytes),
             _ -> invalid(main)
         }
     }
-    machine eof(main: @mutable Main, bytes: @[u8; 32], count: u64) {
+    machine eof(main: @mutable Main, bytes: [u8; 32], count: u64) terminates? {
         transition count == 25 {
             true -> parse_orders(main, bytes),
             _ -> invalid(main)
         }
     }
-    machine parse_orders(main: @mutable Main, bytes: @[u8; 32]) {
+    machine parse_orders(main: @mutable Main, bytes: [u8; 32]) terminates? {
         let mutable orders: |model|::Orders;
-        let valid: bool = |input|::parse(bytes, @mutable orders);
+        let valid: bool = |input|::parse(@bytes, @mutable orders);
         transition valid {
-            true -> plan(main, @orders),
+            true -> plan(main, orders),
             _ -> invalid(main)
         }
     }
-    machine plan(main: @mutable Main, orders: @|model|::Orders) {
+    machine plan(main: @mutable Main, orders: |model|::Orders) terminates? {
         let mutable best: |model|::Plan;
-        |planner|::solve(orders, @mutable best);
-        let conserved: bool = |report|::emit(orders, @best);
+        |planner|::solve(@orders, @mutable best);
+        let conserved: bool = |report|::emit(@orders, @best);
         transition conserved {
             true -> done(main),
             _ -> internal(main)
@@ -57,7 +57,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

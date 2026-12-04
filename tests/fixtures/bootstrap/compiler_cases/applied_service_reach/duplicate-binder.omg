@@ -1,0 +1,1 @@
+boundary trait Port<T, T> {} machine main()->u8 {42}

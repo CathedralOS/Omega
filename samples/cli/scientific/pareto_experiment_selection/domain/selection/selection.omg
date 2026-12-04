@@ -18,16 +18,16 @@ public machine dominates(left: @|model|::Experiment, right: @|model|::Experiment
     left.cost <= right.cost && left.days <= right.days && left.gain >= right.gain
         && (left.cost < right.cost || left.days < right.days || left.gain > right.gain)
 }
-public machine witness(application: @|model|::Application, candidate: @|model|::Experiment) -> u64 {
+public machine witness(application: @|model|::Application, candidate: @|model|::Experiment) -> u64 terminates? {
     transition { _ -> scan(application, candidate, 0, 0) }
-    machine scan(application: @|model|::Application, candidate: @|model|::Experiment, index: u64, best: u64) -> u64 {
+    machine scan(application: @|model|::Application, candidate: @|model|::Experiment, index: u64, best: u64) -> u64 terminates? {
         transition index < application.count && index < 12 {
             true -> inspect(application, candidate, index, best),
             false -> best
         }
     }
     machine inspect(application: @|model|::Application, candidate: @|model|::Experiment, index: u64, best: u64) -> u64
-    requires index < 12 {
+    terminates? requires index < 12 {
         let rival: |model|::Experiment = application.rows[index];
         let mask: u64 = violations(@rival, application.budget, application.deadline, application.risk_limit);
         let better: bool = dominates(@rival, candidate);
@@ -37,16 +37,16 @@ public machine witness(application: @|model|::Application, candidate: @|model|::
         }
     }
 }
-public machine duplicate(application: @|model|::Application, identifier: u64, limit: u64) -> bool {
+public machine duplicate(application: @|model|::Application, identifier: u64, limit: u64) -> bool terminates? {
     transition { _ -> scan(application, identifier, limit, 0) }
-    machine scan(application: @|model|::Application, identifier: u64, limit: u64, index: u64) -> bool {
+    machine scan(application: @|model|::Application, identifier: u64, limit: u64, index: u64) -> bool terminates? {
         transition index < limit && index < 12 {
             true -> compare(application, identifier, limit, index),
             false -> false
         }
     }
     machine compare(application: @|model|::Application, identifier: u64, limit: u64, index: u64) -> bool
-    requires index < 12 {
+    terminates? requires index < 12 {
         transition application.rows[index].identifier == identifier {
             true -> true,
             false -> scan(application, identifier, limit, index + 1)

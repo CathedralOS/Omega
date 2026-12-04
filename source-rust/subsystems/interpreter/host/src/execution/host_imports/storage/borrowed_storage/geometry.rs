@@ -29,7 +29,10 @@ impl NativeCell<'_> {
     pub fn byte_size(&self) -> Result<usize, TerminalEffectRejection> {
         match self.kind {
             NativeCellKind::Scalar(field) => scalar_extent(field.stored_scalar),
-            NativeCellKind::Case(_) => Ok(4),
+            NativeCellKind::Case(discriminator) => match discriminator.tag_byte_size {
+                width @ 1..=8 => Ok(usize::from(width)),
+                _ => Err(invalid_operands()),
+            },
         }
     }
 
@@ -55,7 +58,7 @@ impl NativeCell<'_> {
                     .discriminator_cases(discriminator)
                     .find(|mapping| mapping.case == case)
                     .ok_or_else(invalid_operands)?;
-                Ok(mapping.native_tag.to_le_bytes().to_vec())
+                Ok(mapping.native_tag.to_le_bytes()[..self.byte_size()?].to_vec())
             }
             _ => Err(invalid_operands()),
         }

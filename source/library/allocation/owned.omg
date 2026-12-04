@@ -3,15 +3,15 @@ use {omega}/language/core/allocator.omg as alloc;
 use {omega}/language/core/extent.omg as range;
 use {omega}/language/core/layout.omg as layout;
 
-// Uniform linear owners over resident storage (`Extent in Granted & Resident<Placement, T>`).
+// Linear owning handles over resident storage (`Extent in Granted & Resident<Placement, T>`).
 //
-// `T` occurs only in the `Resident<Placement, T>` custody index, so any `some S`
-// package storing `ResidentOwner<Placement, Pool, S>` or
-// `Owned<'lifetime, Placement, Backing, Rights, Reclamation, S>` keeps a
-// witness-independent layout while preserving the resident value, its alignment,
-// and its provider return path. Two owners of the same `T` from different pools
-// (`PoolA` vs `PoolB`) have distinct types and cannot be returned to the wrong
-// provider.
+// Because `T` appears only in the `Resident<Placement, T>` type parameter,
+// existential values (`some S`) holding `ResidentOwner<Placement, Pool, S>` or
+// `Owned<'lifetime, Placement, Backing, Rights, Reclamation, S>` have a fixed
+// runtime layout independent of `T`, while still tracking the value,
+// alignment, and allocator return type. Two owners of the same `T` from
+// different pools (`PoolA` vs `PoolB`) have distinct types so a handle cannot
+// be freed into the wrong allocator.
 
 public data ResidentOwner<Placement, Pool, T> [linear]
 requires
@@ -105,9 +105,9 @@ public data RetiredOwned<'lifetime, Backing, Rights, Reclamation, T> [linear] {
     value: T;
 }
 
-// Establish an owned resident from a vacant allocator claim without allocating.
-// On failure, both the original vacant allocation and the unplaced value are
-// returned unchanged.
+// Initializes `value` inside an existing vacant `Allocation` without
+// allocating new memory. On failure, returns both the vacant allocation and
+// `value` unchanged.
 public machine establish<'lifetime, Placement, Backing, Rights, Reclamation, T>(
     allocation: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>,
     value: T
@@ -140,8 +140,9 @@ public machine establish<'lifetime, Placement, Backing, Rights, Reclamation, T>(
     }
 }
 
-// Retire the resident and recover both the owned value and the matching vacant
-// allocation claim for return to its `Allocator<Backing, Rights, Reclamation>`.
+// Moves the value out of an `Owned` handle and returns both the value and
+// its now-vacant `Allocation` so the caller can return it to
+// `Allocator<Backing, Rights, Reclamation>`.
 public machine retire<'lifetime, Placement, Backing, Rights, Reclamation, T>(
     owner: Owned<'lifetime, Placement, Backing, Rights, Reclamation, T>
 ) -> RetiredOwned<'lifetime, Backing, Rights, Reclamation, T>

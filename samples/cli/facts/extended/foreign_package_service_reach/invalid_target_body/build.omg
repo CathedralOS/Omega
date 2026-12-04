@@ -7,7 +7,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::start);
-    Build::accept_boundary::<|app|::Shouting>(builder);
+    Build::accept_boundary::<|app|::UpperShouting>(builder);
     Build::select_provider::<|app|::Shouting, |app|::UpperShouting>(builder, windows_x86_64);
     Build::select_provider::<|app|::Shouting, |app|::UpperShouting>(builder, linux_x86_64);
     Build::select_provider::<|app|::Shouting, |app|::UpperShouting>(builder, linux_arm64);

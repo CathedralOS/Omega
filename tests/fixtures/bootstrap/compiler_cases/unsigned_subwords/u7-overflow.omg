@@ -1,0 +1,1 @@
+machine main()->u8 {let x:u7 = 128; 42}

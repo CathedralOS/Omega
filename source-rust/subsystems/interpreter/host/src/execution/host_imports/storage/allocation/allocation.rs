@@ -277,7 +277,7 @@ impl TerminalEffectHandler for AllocationImport {
         storage: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid =
-            super::super::refusal("allocation operands differ from the admitted signature");
+            super::super::refusal("allocation arguments do not match the expected signature");
         let call = super::super::call_operands(effect, invalid)?;
         if *call.result != self.signature.result || !byte_buffers.is_empty() {
             return Err(invalid());

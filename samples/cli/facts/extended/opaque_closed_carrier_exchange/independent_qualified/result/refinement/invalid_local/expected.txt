@@ -1,3 +1,2 @@
-cannot prove default-domain field requirement
-classified_make
-Classified
+this cast adds `InternetAddress::Classified` in a machine that is not one of the domain's establishment routes
+in machine `AddressBridgeProvider::classified_make`

@@ -51,6 +51,9 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedSubF32x4
             | Kind::PackedMulF32x4
             | Kind::PackedFmaF32x4
+            | Kind::PackedDot1F32x8
+            | Kind::PackedDot1F32x64
+            | Kind::PackedDot4F32x1024x2048
             | Kind::PackedAbsDiffI16x8
             | Kind::PackedMulI16x8
             | Kind::PackedTblU8x16
@@ -427,6 +430,116 @@ fn encode(
                 vec![0, 1, 2, 3],
                 Vec::new(),
                 &["q0", "q1", "q2"],
+                MemEff::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedDot1F32x8 => {
+            check_alt(physical, alternative, Fam::PackedDot1F32x8)?;
+            let [a, b, dst]: [u8; 3] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let words = [
+                0x3dc0_0000 | (u32::from(a) << 5),   // ldr q0, [a, #0]
+                0x3dc0_0001 | (u32::from(b) << 5),   // ldr q1, [b, #0]
+                0x6e21_dc00,                         // fmul v0.4s, v0.4s, v1.4s
+                0x3dc0_0401 | (u32::from(a) << 5),   // ldr q1, [a, #16]
+                0x3dc0_0402 | (u32::from(b) << 5),   // ldr q2, [b, #16]
+                0x4e22_cc20,                         // fmla v0.4s, v1.4s, v2.4s
+                0x6e20_d400,                         // faddp v0.4s, v0.4s, v0.4s
+                0x6e20_d400,                         // faddp v0.4s, v0.4s, v0.4s
+                0xbd00_0000 | (u32::from(dst) << 5), // str s0, [dst, #0]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2],
+                Vec::new(),
+                &["q0", "q1", "q2"],
+                MemEff::PackedBinary16BytesV1 {
+                    left_pointer_operand: 0,
+                    right_pointer_operand: 1,
+                    destination_pointer_operand: 2,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedDot1F32x64 => {
+            check_alt(physical, alternative, Fam::PackedDot1F32x64)?;
+            let [a, b, off, dst, s0]: [u8; 5] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let mut words = Vec::with_capacity(57);
+            words.push(0xf940_0000 | (u32::from(off) << 5) | u32::from(s0)); // ldr s0, [off]
+            words.push(0xf101_001f | (u32::from(s0) << 5)); // cmp s0, #64
+            words.push(0x5400_0049); // b.ls +8
+            words.push(0xd280_0800 | u32::from(s0)); // mov s0, #64
+            words.push(
+                0x8b00_0800 | (u32::from(s0) << 16) | (u32::from(b) << 5) | u32::from(s0),
+            ); // add s0, b, s0, lsl #2
+            words.push(0x4f00_0400); // movi v0.4s, #0
+            for k in 0..16u32 {
+                words.push(0x3dc0_0001 | (k << 10) | (u32::from(a) << 5));
+                words.push(0x3dc0_0002 | (k << 10) | (u32::from(s0) << 5));
+                words.push(0x4e22_cc20); // fmla v0.4s, v1.4s, v2.4s
+            }
+            words.push(0x6e20_d400); // faddp v0.4s, v0.4s, v0.4s
+            words.push(0x6e20_d400); // faddp v0.4s, v0.4s, v0.4s
+            words.push(0xbd00_0000 | (u32::from(dst) << 5)); // str s0, [dst]
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2, 3],
+                vec![4],
+                &["q0", "q1", "q2", "nzcv"],
+                MemEff::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedDot4F32x1024x2048 => {
+            check_alt(physical, alternative, Fam::PackedDot4F32x1024x2048)?;
+            let [a, b, params, dst, s0, s1, s2]: [u8; 7] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let words = [
+                0xf940_0000 | (u32::from(params) << 5) | u32::from(s0), // ldr s0, [params, #0]
+                0xf10f_f01f | (u32::from(s0) << 5),                     // cmp s0, #1020
+                0x5400_0049,                                            // b.ls +8
+                0xd280_7f80 | u32::from(s0),                            // mov s0, #1020
+                0x8b00_0800 | (u32::from(s0) << 16) | (u32::from(b) << 5) | u32::from(s0), // add s0, b, s0, lsl #2
+                0xf940_0400 | (u32::from(params) << 5) | u32::from(s1), // ldr s1, [params, #8]
+                0xf110_001f | (u32::from(s1) << 5),                     // cmp s1, #1024
+                0x5400_0049,                                            // b.ls +8
+                0xd280_8000 | u32::from(s1),                            // mov s1, #1024
+                0xd37e_f400 | (u32::from(s1) << 5) | u32::from(s1),     // lsl s1, s1, #2
+                0x4f00_0400,                                            // movi v0.4s, #0
+                0xb400_0120 | u32::from(s1),                            // cbz s1, +36 (done)
+                0xd280_0000 | u32::from(s2),                            // mov s2, #0
+                0xbc60_6804 | (u32::from(s2) << 16) | (u32::from(a) << 5), // ldr s4, [a, s2]
+                0x4e04_0484,                                            // dup v4.4s, v4.s[0]
+                0x3ce0_6805 | (u32::from(s2) << 16) | (u32::from(s0) << 5), // ldr q5, [s0, s2]
+                0x4e25_cc80,                                            // fmla v0.4s, v4.4s, v5.4s
+                0x9100_1000 | (u32::from(s2) << 5) | u32::from(s2),     // add s2, s2, #4
+                0xeb00_001f | (u32::from(s1) << 16) | (u32::from(s2) << 5), // cmp s2, s1
+                0x54ff_ff43,                                            // b.lo -24 (loop)
+                0x3d80_0000 | (u32::from(dst) << 5),                    // str q0, [dst]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2, 3],
+                vec![4, 5, 6],
+                &["q0", "q1", "q2", "q3", "q4", "q5", "nzcv"],
                 MemEff::PackedTernary16BytesV1 {
                     a_pointer_operand: 0,
                     b_pointer_operand: 1,

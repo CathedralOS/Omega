@@ -11,9 +11,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedEvaluate32, |app|::ArmEvaluate32>(builder, linux_arm64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedBodyCheck, |app|::ArmBodyCheck>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedEvaluate32, |app|::ArmEvaluate32>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedEvaluate32, |app|::ArmEvaluate32>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedEvaluate32, |app|::X86Evaluate32>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedBodyCheck, |app|::X86BodyCheck>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedEvaluate32, |app|::X86Evaluate32>(builder, windows_x86_64);
 }

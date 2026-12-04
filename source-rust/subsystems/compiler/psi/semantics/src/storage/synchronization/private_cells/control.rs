@@ -133,7 +133,7 @@ struct FramePosition {
 }
 
 #[derive(PartialEq, Eq)]
-struct Coordinate(Vec<FramePosition>);
+struct Coordinate(Vec<FramePosition>, Rc<Vec<usize>>);
 
 impl Ord for Coordinate {
     fn cmp(&self, other: &Self) -> Ordering {
@@ -143,7 +143,11 @@ impl Ord for Coordinate {
                 return order;
             }
         }
-        other.0.len().cmp(&self.0.len())
+        other
+            .0
+            .len()
+            .cmp(&self.0.len())
+            .then_with(|| self.1.cmp(&other.1))
     }
 }
 
@@ -182,7 +186,7 @@ impl<'m> Frontier<'m> {
                     .collect()
             });
             let Some(&block_rank) = ranks.get(&frame.block.id) else {
-                return true;
+                return false;
             };
             coordinates.push(FramePosition {
                 machine: frame.machine.id,
@@ -193,7 +197,7 @@ impl<'m> Frontier<'m> {
                 arrival: frame.arrival.as_ref().map(|arrival| arrival.edge),
             });
         }
-        let key = Coordinate(coordinates);
+        let key = Coordinate(coordinates, path.memory.step_alternatives.clone());
         if self.visited.contains(&key) {
             return false;
         }

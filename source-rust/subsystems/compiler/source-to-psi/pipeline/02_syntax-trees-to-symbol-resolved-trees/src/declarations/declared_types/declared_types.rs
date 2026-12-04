@@ -251,11 +251,11 @@ impl Expansion<'_, '_> {
             .alias_body(declaration)
             .and_then(|body| body.declaration(declaration))
             .ok_or_else(|| {
-                Diagnostic::error("selected type alias has no authored body")
-                    .with_source_span(name.source_span())
-                    .with_refusal_kind(
-                        diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,
-                    )
+                Diagnostic::error(
+                    "internal compiler error: selected type alias is missing its body",
+                )
+                .with_source_span(name.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid)
             })?;
         if alias.lifetime_parameters.len() != lifetimes.len()
             || alias.type_parameters.count() as usize != arguments.len()
@@ -643,10 +643,12 @@ impl Expansion<'_, '_> {
                     .assembly_blocks(syntax.statements.assembly(*handle).blocks)
                     .to_vec();
                 for block in blocks {
-                    let requires = syntax
+                    let mut requires = syntax
                         .statements
                         .assembly_expressions(block.requires)
                         .to_vec();
+                    requires
+                        .extend_from_slice(syntax.statements.assembly_expressions(block.ranking));
                     for expression in requires {
                         self.expression_static_operands(syntax, expression, &bound)?;
                     }

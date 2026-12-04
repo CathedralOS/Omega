@@ -137,7 +137,7 @@ pub(in super::super) fn check_test_invocation(
     match invocation_on_return(module, entry, selected).map_err(|why| {
         vec![
             Diagnostic::error(format!(
-                "cannot verify the checked control flow of the test adapter: {why:?}"
+                "internal compiler error: cannot verify test adapter control flow: {why:?}"
             ))
             .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
         ]

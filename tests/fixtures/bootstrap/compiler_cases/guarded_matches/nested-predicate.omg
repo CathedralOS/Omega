@@ -1,0 +1,1 @@
+machine main()->u8 {match {match {false -> false, _ -> true} -> 42, _ -> 1}}

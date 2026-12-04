@@ -1,42 +1,31 @@
-// Each hosted target implements TimeHost with scalar clock readings and a
-// millisecond wait. A wall clock read returns one raw u64 value. The target supplies its
-// units per second and its epoch offset so the checked Time wrapper in
-// time.omg can convert the reading to Unix time.
-//
+// Raw per-target clock and sleep boundary trait (`TimeHost`).
+// Each hosted target returns scalar `u64` readings plus its `units` per second
+// and `epoch_offset` so `time.omg` can convert to Unix time:
 //
 //   unix_seconds          = raw / units - epoch_offset
 //   subsecond_nanoseconds = (raw % units) * 1_000_000_000 / units
-//     (fits u64 for every real clock: units <= 18_446_744_073, guarded once
-//      at calibration)
+//     (fits in `u64` for every real clock: `units <= 18_446_744_073`)
 //
-// A scalar trait surface does not mean every kernel hands back a scalar. Where
-// one does not, its provider owns exactly the irreducible assembly and nothing
-// more: the Linux providers turn `clock_gettime`'s two 64-bit timespec fields
-// into one tick count with a single multiply-and-add, and Windows reads
-// FILETIME's two DWORDs as the one little-endian u64 that ULARGE_INTEGER
-// names. Neither touches `units` or `epoch_offset`.
+// Providers whose OS returns a struct do only the minimal assembly into a
+// single `u64`: Linux combines `clock_gettime`'s two `timespec` fields into
+// nanoseconds, and Windows packs `FILETIME`'s two `DWORD`s into a little-endian
+// `u64`.
 //
-// Per-target reference — every hosted target has a provider:
-//   windows: QueryPerformanceCounter/-Frequency (out-param),
-//            GetSystemTimePreciseAsFileTime raw=FILETIME u64,
-//            units 10_000_000, epoch offset 11_644_473_600 (1601 -> 1970)
-//   darwin:  clock_gettime_nsec_np(CLOCK_UPTIME_RAW / CLOCK_REALTIME),
-//            units 1_000_000_000, epoch offset 0; arm64 and x86_64 share
-//            the checked implementation with separate target-keyed bindings
-//   linux:   clock_gettime(CLOCK_MONOTONIC / CLOCK_REALTIME) through a
-//            borrowed timespec, units 1_000_000_000, epoch offset 0. The
-//            syscall number is per-architecture, NOT per-OS: 228 on x86-64's
-//            own table, 113 on arm64's asm-generic table.
-//   uefi_x86_64 has no Console or ProcessExit provider either and keeps its
-//            settlement gap; it is not a hosted target.
+// Hosted target providers:
+//   windows: `QueryPerformanceCounter`/`Frequency`, `GetSystemTimePreciseAsFileTime`
+//            (`units = 10_000_000`, `epoch_offset = 11_644_473_600` for 1601 -> 1970)
+//   darwin:  `clock_gettime_nsec_np(CLOCK_UPTIME_RAW / CLOCK_REALTIME)`
+//            (`units = 1_000_000_000`, `epoch_offset = 0`; `arm64` and `x86_64`
+//            share the implementation with separate Build bindings)
+//   linux:   `clock_gettime(CLOCK_MONOTONIC / CLOCK_REALTIME)` (`units = 1_000_000_000`,
+//            `epoch_offset = 0`; syscall 228 on `x86_64`, 113 on `arm64`)
+//   (`uefi_x86_64` is freestanding and has no `TimeHost`, `Console`, or
+//   `ProcessExit` provider.)
 //
-// Psi runs the selected target's time provider. The CLI supplies the host
-// clock for raw reads and waits. An embedding can instead supply a clock
-// snapshot whose stored time advances only on waits.
+// Under Psi, the CLI supplies the host clock for reads and waits; embeddings
+// may supply a deterministic clock that advances only on waits.
 
-// Package Build selects each ordinary checked implementation. The two Darwin
-// targets share one implementation and raw requirement schema; their Build
-// rows still derive distinct target calling plans and native backing.
+// Selected per target in `system/build.omg`.
 public boundary trait TimeHost {
     // Monotonic, never-decreasing tick counter since an unspecified epoch.
     // Only differences are meaningful.

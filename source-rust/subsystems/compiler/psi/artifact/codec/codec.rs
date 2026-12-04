@@ -641,6 +641,13 @@ pub(crate) mod execution_code {
             }
         }
 
+        pub fn semantic_byte_count(&self) -> usize {
+            match self {
+                Self::Portable(artifact) => artifact.semantic_bytes().len(),
+                Self::Invocation(code) => code.0.0.semantic_bytes().len(),
+            }
+        }
+
         pub fn portable(
             &self,
         ) -> Result<&CanonicalTerminalArtifact, CanonicalTerminalArtifactError> {
@@ -890,11 +897,11 @@ mod tests {
         assert!(closed.semantic_bytes() == received.semantic_bytes());
         assert_eq!(
             hex(&content_identity(closed.semantic_bytes())),
-            "6e8c77049d95314000127ecab5c8071e8c0d6432176339d73dc5aa13a05229ea"
+            "06d896bf971a20c8afd64b9e5e300deeff61602b1b2c339b329bad828fa4f731"
         );
         assert_eq!(
             closed.identity().program_fingerprint.to_string(),
-            "b3988e4dba924c872ff99a312198903c1a87d45b96fbd5cceb70d58a45c35b1f"
+            "02b736b2de67e018dc68dadf0619343ed5f606464e9a750495d944a3dd0fc349"
         );
         let debug = received
             .debug_bytes()
@@ -914,12 +921,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             rebuilt.manifest().identity().to_string(),
-            "760b92d741e58fcc110b088f278908d4fc8489aea59d9fa02d74135fdfccc0bc"
+            "919a3f1cf7c4b961a9cecae7a6bf8203e4dc0d68e0c69bf470d08ff3d741c16f"
         );
         let encoded = rebuilt.to_bytes();
         assert_eq!(
             hex(&content_identity(&encoded)),
-            "ad9ded79b12d0f3f805821794586227b754263e049cffcdb388e3c4cfbc3e2ac"
+            "142b2a910814fddd4ae08c9bd8404f3aeb3ddde395f3c10d1d68d69aed504e24"
         );
         assert!(encoded.as_slice() == bytes);
     }

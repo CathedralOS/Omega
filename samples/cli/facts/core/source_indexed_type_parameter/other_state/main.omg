@@ -50,7 +50,7 @@ ensures result <= 80
 machine main() crashes? Trap {
     let nil [erased]: Vector<bool, 0, 0> = Vector::Nil;
     transition { _ -> consume(open_total::<bool, 0, 0, 1, 7>(nil, true)) }
-    machine consume(total: u64) requires total <= 80 {
+    machine consume(total: u64) crashes? Trap requires total <= 80 {
         let remaining: u64 = 80u64 - total;
         transition remaining == 73 { true -> done(), _ -> bad() }
     }

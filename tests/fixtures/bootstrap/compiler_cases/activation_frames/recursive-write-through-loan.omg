@@ -1,0 +1,7 @@
+data Cell {value:u8;}
+        machine run(cell:@mutable Cell, outer:bool)->u8 terminates? {
+            let next:u8 = match outer {true -> run(cell,false), _ -> set(cell)};
+            cell.value
+        }
+        machine set(cell:@mutable Cell)->u8 {cell.value=42; cell.value}
+        machine main()->u8 {let mutable cell:Cell; cell.value=7; run(@mutable cell,true)}

@@ -11,6 +11,7 @@ without substituting another OS's process query.
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerValue, ScalarType};
+use std::sync::{Arc, Mutex};
 use target::{ForeignLocatorCandidate, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
@@ -19,8 +20,8 @@ use terminal_interpreter::{
     TerminalImportSignature, TerminalProgram, TerminalScalarValue,
 };
 use terminal_psi::{
-    BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
-    StructuralMultiplicity,
+    BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, ByteSequenceCarrier,
+    StructuralAccess, StructuralMultiplicity, StructuralTypeShape,
 };
 
 use super::TerminalRuntimeError;
@@ -152,7 +153,7 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
         storage_buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid = super::refusal(
-            "Linux process identity operands differ from the admitted syscall contract",
+            "Linux process ID arguments do not match the expected syscall signature",
         );
         let call = super::call_operands(effect, invalid)?;
         if *call.boundary != self.boundary
@@ -195,7 +196,44 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
 }
 
 const MODELED_WINDOWS_CMDLINE_TOKEN: u128 = 1;
-const MODELED_WINDOWS_CMDLINE: &[u8] = b"omega-program.exe";
+const MODELED_WINDOWS_CMDLINE: &str = "omega-program.exe";
+
+fn format_windows_cmdline(guest_arguments: &[String]) -> Vec<u8> {
+    let mut line = String::from(MODELED_WINDOWS_CMDLINE);
+    for arg in guest_arguments {
+        line.push(' ');
+        let needs_quotes =
+            arg.is_empty() || arg.bytes().any(|b| b == b' ' || b == b'\t' || b == b'"');
+        if !needs_quotes {
+            line.push_str(arg);
+            continue;
+        }
+        line.push('"');
+        let mut backslashes = 0usize;
+        for ch in arg.chars() {
+            if ch == '\\' {
+                backslashes += 1;
+            } else if ch == '"' {
+                for _ in 0..(backslashes * 2 + 1) {
+                    line.push('\\');
+                }
+                line.push('"');
+                backslashes = 0;
+            } else {
+                for _ in 0..backslashes {
+                    line.push('\\');
+                }
+                backslashes = 0;
+                line.push(ch);
+            }
+        }
+        for _ in 0..(backslashes * 2) {
+            line.push('\\');
+        }
+        line.push('"');
+    }
+    line.into_bytes()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WindowsCommandLineOperation {
@@ -248,6 +286,7 @@ pub(super) struct WindowsCommandLineImport {
     u64_type: IntegerType,
     i32_type: IntegerType,
     layout: Option<NativeBorrowedStorageLayout>,
+    command_line: Vec<u8>,
 }
 
 impl WindowsCommandLineImport {
@@ -256,6 +295,7 @@ impl WindowsCommandLineImport {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
+        guest_arguments: &[String],
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let Some(operation) = WindowsCommandLineOperation::from_binding(binding)? else {
             return Ok(None);
@@ -331,6 +371,7 @@ impl WindowsCommandLineImport {
             u64_type,
             i32_type,
             layout,
+            command_line: format_windows_cmdline(guest_arguments),
         }))
     }
 
@@ -376,7 +417,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
         storage_buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let invalid =
-            super::refusal("Windows command-line operands differ from the admitted contract");
+            super::refusal("Windows command-line arguments do not match the expected signature");
         let call = super::call_operands(effect, invalid)?;
         if *call.boundary != self.boundary
             || *call.result != self.signature.result
@@ -416,7 +457,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                     return self.u64_result(0);
                 }
                 let layout = self.layout.as_ref().ok_or_else(invalid)?;
-                let copy_len = MODELED_WINDOWS_CMDLINE.len().min(max_len - 1);
+                let copy_len = self.command_line.len().min(max_len - 1);
                 let write_len = copy_len + 1;
                 let mut captured = CapturedStorage::capture(
                     0,
@@ -426,10 +467,668 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                     write_len,
                     StorageTransfer::ReplacePrefix,
                 )?;
-                captured.bytes[..copy_len].copy_from_slice(&MODELED_WINDOWS_CMDLINE[..copy_len]);
+                captured.bytes[..copy_len].copy_from_slice(&self.command_line[..copy_len]);
                 captured.bytes[copy_len] = 0;
                 captured.stage(storage_buffers, write_len)?;
                 self.u64_result(MODELED_WINDOWS_CMDLINE_TOKEN)
+            }
+        }
+    }
+}
+
+const MODELED_LINUX_CMDLINE_FD: i32 = 1000;
+const MODELED_MACOS_PID: i32 = 1000;
+const MODELED_POSIX_ARGV0: &str = "omega-program";
+
+fn format_linux_proc_cmdline(guest_arguments: &[String]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(MODELED_POSIX_ARGV0.as_bytes());
+    bytes.push(0);
+    for arg in guest_arguments {
+        bytes.extend_from_slice(arg.as_bytes());
+        bytes.push(0);
+    }
+    bytes
+}
+
+fn format_macos_procargs2(guest_arguments: &[String]) -> Vec<u8> {
+    let argc = u32::try_from(1 + guest_arguments.len()).unwrap_or(u32::MAX);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&argc.to_le_bytes());
+    bytes.extend_from_slice(MODELED_POSIX_ARGV0.as_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(MODELED_POSIX_ARGV0.as_bytes());
+    bytes.push(0);
+    for arg in guest_arguments {
+        bytes.extend_from_slice(arg.as_bytes());
+        bytes.push(0);
+    }
+    bytes
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinuxCommandLineOperation {
+    OpenAt,
+    Read,
+    Close,
+}
+
+impl LinuxCommandLineOperation {
+    fn from_binding(
+        program: &TerminalProgram,
+        declaration: &BoundaryMachineDeclaration,
+        binding: &NormalizedForeignCallBinding,
+    ) -> Option<Self> {
+        let identity = program.module().identities.text(declaration.identity)?;
+        let is_cmdline_trait = identity.contains("LinuxX64CommandLineIo::")
+            || identity.contains("LinuxArm64CommandLineIo::");
+        if !is_cmdline_trait {
+            return None;
+        }
+        let system_call = binding.system_call()?;
+        match (system_call.target, system_call.number) {
+            (TargetProfile::LinuxX64, 257) | (TargetProfile::LinuxArm64, 56) => Some(Self::OpenAt),
+            (TargetProfile::LinuxX64, 0) | (TargetProfile::LinuxArm64, 63) => Some(Self::Read),
+            (TargetProfile::LinuxX64, 3) | (TargetProfile::LinuxArm64, 57) => Some(Self::Close),
+            _ => None,
+        }
+    }
+}
+
+pub(super) struct LinuxCommandLineImport {
+    signature: TerminalImportSignature,
+    boundary: BoundaryMachineId,
+    operation: LinuxCommandLineOperation,
+    i32_type: IntegerType,
+    i64_type: IntegerType,
+    path_layout: Option<NativeBorrowedStorageLayout>,
+    payload: Vec<u8>,
+    cursor: Arc<Mutex<Option<usize>>>,
+}
+
+impl LinuxCommandLineImport {
+    pub(super) fn admit(
+        program: &TerminalProgram,
+        declaration: &BoundaryMachineDeclaration,
+        binding: &NormalizedForeignCallBinding,
+        storage_layouts: &[NativeBorrowedStorageLayout],
+        guest_arguments: &[String],
+        cursor: Arc<Mutex<Option<usize>>>,
+    ) -> Result<Option<Self>, TerminalRuntimeError> {
+        let Some(operation) =
+            LinuxCommandLineOperation::from_binding(program, declaration, binding)
+        else {
+            return Ok(None);
+        };
+        let invalid = super::unprovisioned(
+            "Linux command-line import differs from its exact declaration/ABI",
+        );
+        let i32_type = IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
+        let i64_type = IntegerType::new(IntegerSign::Signed, 64).map_err(|_| invalid())?;
+        let i32_scalar = ScalarType::Integer(i32_type);
+        let i64_scalar = ScalarType::Integer(i64_type);
+        let signature = TerminalImportSignature::from(declaration);
+        let (native_parameters, result, path_layout) = match operation {
+            LinuxCommandLineOperation::OpenAt => {
+                let [formal] = signature.structural_parameters.as_slice() else {
+                    return Err(invalid());
+                };
+                if signature.scalar_parameters != [i32_scalar, i32_scalar, i32_scalar]
+                    || signature.result != BoundaryMachineResult::Scalar(i32_scalar.into())
+                    || declaration.parameter_order
+                        != [
+                            BoundaryParameterKind::Scalar,
+                            BoundaryParameterKind::Structural,
+                            BoundaryParameterKind::Scalar,
+                            BoundaryParameterKind::Scalar,
+                        ]
+                    || formal.access != StructuralAccess::SharedBorrow
+                    || formal.multiplicity != StructuralMultiplicity::Unrestricted
+                    || !formal.qualifications.is_empty()
+                    || !formal.projected_qualifications.is_empty()
+                {
+                    return Err(invalid());
+                }
+                let layout = storage_layouts
+                    .iter()
+                    .find(|layout| layout.structural_type == formal.structural_type)
+                    .ok_or_else(invalid)?
+                    .clone();
+                (
+                    vec![
+                        ValueShape::integer(4, 4),
+                        ValueShape::integer(8, 8),
+                        ValueShape::integer(4, 4),
+                        ValueShape::integer(4, 4),
+                    ],
+                    Some(ValueShape::integer(4, 4)),
+                    Some(layout),
+                )
+            }
+            LinuxCommandLineOperation::Read => {
+                let [formal] = signature.structural_parameters.as_slice() else {
+                    return Err(invalid());
+                };
+                let is_mutable_bytes = matches!(
+                    program
+                        .structural_type(formal.structural_type)
+                        .map(|row| &row.shape),
+                    Some(StructuralTypeShape::ByteSequence(
+                        ByteSequenceCarrier::BorrowedView { access }
+                    )) if access.is_none_or(|access| access == StructuralAccess::MutableBorrow)
+                );
+                if !is_mutable_bytes
+                    || signature.scalar_parameters != [i32_scalar]
+                    || signature.result != BoundaryMachineResult::Scalar(i64_scalar.into())
+                    || declaration.parameter_order
+                        != [
+                            BoundaryParameterKind::Scalar,
+                            BoundaryParameterKind::Structural,
+                        ]
+                    || formal.access != StructuralAccess::MutableBorrow
+                    || formal.multiplicity != StructuralMultiplicity::Unrestricted
+                    || !formal.qualifications.is_empty()
+                    || !formal.projected_qualifications.is_empty()
+                {
+                    return Err(invalid());
+                }
+                (
+                    vec![ValueShape::integer(4, 4), ValueShape::integer(16, 8)],
+                    Some(ValueShape::integer(8, 8)),
+                    None,
+                )
+            }
+            LinuxCommandLineOperation::Close => {
+                if signature.scalar_parameters != [i32_scalar]
+                    || !signature.structural_parameters.is_empty()
+                    || signature.result != BoundaryMachineResult::Scalar(i32_scalar.into())
+                    || declaration.parameter_order != [BoundaryParameterKind::Scalar]
+                {
+                    return Err(invalid());
+                }
+                (
+                    vec![ValueShape::integer(4, 4)],
+                    Some(ValueShape::integer(4, 4)),
+                    None,
+                )
+            }
+        };
+        super::admit_exact_foreign_call(
+            &signature,
+            declaration,
+            binding,
+            &CallSignature {
+                parameters: native_parameters,
+                result,
+            },
+        )?;
+        Ok(Some(Self {
+            signature,
+            boundary: declaration.id,
+            operation,
+            i32_type,
+            i64_type,
+            path_layout,
+            payload: format_linux_proc_cmdline(guest_arguments),
+            cursor,
+        }))
+    }
+
+    fn i32_result(&self, value: i32) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+            scalar_type: self.i32_type,
+            value: IntegerValue::Signed(i128::from(value)),
+        }))
+    }
+
+    fn i64_result(&self, value: i64) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+            scalar_type: self.i64_type,
+            value: IntegerValue::Signed(i128::from(value)),
+        }))
+    }
+}
+
+import_signature_via_clone!(LinuxCommandLineImport, contained: |_adapter| true);
+
+impl TerminalEffectHandler for LinuxCommandLineImport {
+    fn storage_requirements(
+        &self,
+        _boundary: BoundaryMachineId,
+        _arguments: &[TerminalScalarValue],
+    ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
+        terminal_interpreter::TerminalCallStorageRequirements {
+            original: false,
+            arguments: match self.operation {
+                LinuxCommandLineOperation::OpenAt => &[0],
+                LinuxCommandLineOperation::Read | LinuxCommandLineOperation::Close => &[],
+            },
+        }
+    }
+
+    handle_effect_requires_dispatch!(
+        "Linux command-line import requires authenticated buffer dispatch"
+    );
+
+    fn handle_effect_with_buffers(
+        &mut self,
+        effect: &TerminalEffect,
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let invalid =
+            super::refusal("Linux command-line arguments do not match the expected signature");
+        let call = super::call_operands(effect, invalid)?;
+        if *call.boundary != self.boundary || *call.result != self.signature.result {
+            return Err(invalid());
+        }
+        match self.operation {
+            LinuxCommandLineOperation::OpenAt => {
+                if !byte_buffers.is_empty() {
+                    return Err(invalid());
+                }
+                let [
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(dirfd),
+                        ..
+                    },
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(flags),
+                        ..
+                    },
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(mode),
+                        ..
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                let layout = self.path_layout.as_ref().ok_or_else(invalid)?;
+                let captured = CapturedStorage::capture(
+                    0,
+                    storage_buffers,
+                    StructuralAccess::SharedBorrow,
+                    Some(layout),
+                    layout.byte_size as usize,
+                    StorageTransfer::Observe,
+                )?;
+                let nul_pos = captured
+                    .bytes
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(captured.bytes.len());
+                if *dirfd == -100
+                    && *flags == 0
+                    && *mode == 0
+                    && &captured.bytes[..nul_pos] == b"/proc/self/cmdline"
+                {
+                    let mut guard = self.cursor.lock().map_err(|_| {
+                        TerminalEffectRejection::new("command-line cursor poisoned")
+                    })?;
+                    *guard = Some(0);
+                    self.i32_result(MODELED_LINUX_CMDLINE_FD)
+                } else {
+                    self.i32_result(-2)
+                }
+            }
+            LinuxCommandLineOperation::Read => {
+                if !storage_buffers.is_empty() {
+                    return Err(invalid());
+                }
+                let [
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(fd),
+                        ..
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                let [buffer] = byte_buffers else {
+                    return Err(invalid());
+                };
+                if *fd != i128::from(MODELED_LINUX_CMDLINE_FD) {
+                    return self.i64_result(-9);
+                }
+                let mut guard = self
+                    .cursor
+                    .lock()
+                    .map_err(|_| TerminalEffectRejection::new("command-line cursor poisoned"))?;
+                let Some(pos) = *guard else {
+                    return self.i64_result(-9);
+                };
+                let remaining = self.payload.get(pos..).unwrap_or(&[]);
+                let dst = buffer.bytes_mut();
+                let copy_len = remaining.len().min(dst.len());
+                dst[..copy_len].copy_from_slice(&remaining[..copy_len]);
+                *guard = Some(pos + copy_len);
+                self.i64_result(i64::try_from(copy_len).unwrap_or(0))
+            }
+            LinuxCommandLineOperation::Close => {
+                if !byte_buffers.is_empty() || !storage_buffers.is_empty() {
+                    return Err(invalid());
+                }
+                let [
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(fd),
+                        ..
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                if *fd != i128::from(MODELED_LINUX_CMDLINE_FD) {
+                    return self.i32_result(-9);
+                }
+                let mut guard = self
+                    .cursor
+                    .lock()
+                    .map_err(|_| TerminalEffectRejection::new("command-line cursor poisoned"))?;
+                *guard = None;
+                self.i32_result(0)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MacosCommandLineOperation {
+    GetPid,
+    Sysctl,
+}
+
+impl MacosCommandLineOperation {
+    fn from_binding(
+        program: &TerminalProgram,
+        declaration: &BoundaryMachineDeclaration,
+        binding: &NormalizedForeignCallBinding,
+    ) -> Result<Option<Self>, TerminalRuntimeError> {
+        let Some(identity) = program.module().identities.text(declaration.identity) else {
+            return Ok(None);
+        };
+        if !identity.contains("MacosArm64CommandLineIo::") {
+            return Ok(None);
+        }
+        let Some(locator) = binding.foreign_import_locator() else {
+            return Ok(None);
+        };
+        let target = locator.target();
+        if !matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
+            return Ok(None);
+        }
+        for (symbol, operation) in [
+            (b"_getpid".as_slice(), Self::GetPid),
+            (b"_sysctl".as_slice(), Self::Sysctl),
+        ] {
+            let offered = target::normalize_foreign_locator(
+                ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                    symbol: symbol.to_vec(),
+                },
+                target,
+            )
+            .map_err(|_| {
+                TerminalRuntimeError::InvalidProvision(
+                    "macOS command-line import has an invalid locator",
+                )
+            })?;
+            if offered == *locator {
+                return Ok(Some(operation));
+            }
+        }
+        Ok(None)
+    }
+}
+
+pub(super) struct MacosCommandLineImport {
+    signature: TerminalImportSignature,
+    boundary: BoundaryMachineId,
+    operation: MacosCommandLineOperation,
+    i32_type: IntegerType,
+    name_layout: Option<NativeBorrowedStorageLayout>,
+    oldp_layout: Option<NativeBorrowedStorageLayout>,
+    payload: Vec<u8>,
+}
+
+impl MacosCommandLineImport {
+    pub(super) fn admit(
+        program: &TerminalProgram,
+        declaration: &BoundaryMachineDeclaration,
+        binding: &NormalizedForeignCallBinding,
+        storage_layouts: &[NativeBorrowedStorageLayout],
+        guest_arguments: &[String],
+    ) -> Result<Option<Self>, TerminalRuntimeError> {
+        let Some(operation) =
+            MacosCommandLineOperation::from_binding(program, declaration, binding)?
+        else {
+            return Ok(None);
+        };
+        let invalid = super::unprovisioned(
+            "macOS command-line import differs from its exact declaration/ABI",
+        );
+        let i32_type = IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
+        let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).map_err(|_| invalid())?;
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?;
+        let i32_scalar = ScalarType::Integer(i32_type);
+        let u32_scalar = ScalarType::Integer(u32_type);
+        let u64_scalar = ScalarType::Integer(u64_type);
+        let signature = TerminalImportSignature::from(declaration);
+        if signature.result != BoundaryMachineResult::Scalar(i32_scalar.into()) {
+            return Err(invalid());
+        }
+        let (native_parameters, name_layout, oldp_layout) = match operation {
+            MacosCommandLineOperation::GetPid => {
+                if !signature.scalar_parameters.is_empty()
+                    || !signature.structural_parameters.is_empty()
+                    || !declaration.parameter_order.is_empty()
+                {
+                    return Err(invalid());
+                }
+                (Vec::new(), None, None)
+            }
+            MacosCommandLineOperation::Sysctl => {
+                let [name_formal, oldp_formal, oldlenp_formal] =
+                    signature.structural_parameters.as_slice()
+                else {
+                    return Err(invalid());
+                };
+                if signature.scalar_parameters != [u32_scalar, u64_scalar, u64_scalar]
+                    || declaration.parameter_order
+                        != [
+                            BoundaryParameterKind::Structural,
+                            BoundaryParameterKind::Scalar,
+                            BoundaryParameterKind::Structural,
+                            BoundaryParameterKind::Structural,
+                            BoundaryParameterKind::Scalar,
+                            BoundaryParameterKind::Scalar,
+                        ]
+                    || name_formal.access != StructuralAccess::SharedBorrow
+                    || oldp_formal.access != StructuralAccess::MutableBorrow
+                    || oldlenp_formal.access != StructuralAccess::MutableBorrow
+                {
+                    return Err(invalid());
+                }
+                let name_layout = storage_layouts
+                    .iter()
+                    .find(|layout| layout.structural_type == name_formal.structural_type)
+                    .ok_or_else(invalid)?
+                    .clone();
+                let oldp_layout = storage_layouts
+                    .iter()
+                    .find(|layout| layout.structural_type == oldp_formal.structural_type)
+                    .ok_or_else(invalid)?
+                    .clone();
+                (
+                    vec![
+                        ValueShape::integer(8, 8),
+                        ValueShape::integer(4, 4),
+                        ValueShape::integer(8, 8),
+                        ValueShape::integer(8, 8),
+                        ValueShape::integer(8, 8),
+                        ValueShape::integer(8, 8),
+                    ],
+                    Some(name_layout),
+                    Some(oldp_layout),
+                )
+            }
+        };
+        super::admit_exact_foreign_call(
+            &signature,
+            declaration,
+            binding,
+            &CallSignature {
+                parameters: native_parameters,
+                result: Some(ValueShape::integer(4, 4)),
+            },
+        )?;
+        Ok(Some(Self {
+            signature,
+            boundary: declaration.id,
+            operation,
+            i32_type,
+            name_layout,
+            oldp_layout,
+            payload: format_macos_procargs2(guest_arguments),
+        }))
+    }
+
+    fn i32_result(&self, value: i32) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+            scalar_type: self.i32_type,
+            value: IntegerValue::Signed(i128::from(value)),
+        }))
+    }
+}
+
+import_signature_via_clone!(MacosCommandLineImport, contained: |_adapter| true);
+
+impl TerminalEffectHandler for MacosCommandLineImport {
+    fn storage_requirements(
+        &self,
+        _boundary: BoundaryMachineId,
+        _arguments: &[TerminalScalarValue],
+    ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
+        terminal_interpreter::TerminalCallStorageRequirements {
+            original: false,
+            arguments: match self.operation {
+                MacosCommandLineOperation::GetPid => &[],
+                // `name` (`@[i32; 3]`, arg 0) and `oldp` (`@mutable [u8; 4096]`, arg 1)
+                // are aggregate structural buffers; `oldlenp` (`@mutable u64`, arg 2)
+                // is a scalar borrow delivered automatically by the interpreter.
+                MacosCommandLineOperation::Sysctl => &[0, 1],
+            },
+        }
+    }
+
+    handle_effect_requires_dispatch!(
+        "macOS command-line import requires authenticated buffer dispatch"
+    );
+
+    fn handle_effect_with_buffers(
+        &mut self,
+        effect: &TerminalEffect,
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let invalid =
+            super::refusal("macOS command-line arguments do not match the expected signature");
+        let call = super::call_operands(effect, invalid)?;
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
+            || !byte_buffers.is_empty()
+        {
+            return Err(invalid());
+        }
+        match self.operation {
+            MacosCommandLineOperation::GetPid => {
+                if !call.arguments.is_empty() || !storage_buffers.is_empty() {
+                    return Err(invalid());
+                }
+                self.i32_result(MODELED_MACOS_PID)
+            }
+            MacosCommandLineOperation::Sysctl => {
+                let [
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Unsigned(namelen),
+                        ..
+                    },
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Unsigned(newp),
+                        ..
+                    },
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Unsigned(newlen),
+                        ..
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                if *namelen != 3 || *newp != 0 || *newlen != 0 {
+                    return self.i32_result(-1);
+                }
+                let slot_for = |argument: usize| -> Result<usize, TerminalEffectRejection> {
+                    storage_buffers
+                        .iter()
+                        .position(|buffer| match buffer {
+                            TerminalBoundaryStorageBuffer::Scalar(b) => {
+                                b.argument_index() == argument
+                            }
+                            TerminalBoundaryStorageBuffer::Structural(b) => {
+                                b.argument_index() == argument
+                            }
+                            TerminalBoundaryStorageBuffer::ByteView(b) => {
+                                b.argument_index() == argument
+                            }
+                        })
+                        .ok_or_else(invalid)
+                };
+                let name_slot = slot_for(0)?;
+                let oldp_slot = slot_for(1)?;
+                let oldlenp_slot = slot_for(2)?;
+                let name_layout = self.name_layout.as_ref().ok_or_else(invalid)?;
+                let oldp_layout = self.oldp_layout.as_ref().ok_or_else(invalid)?;
+                let mib = CapturedStorage::capture(
+                    0,
+                    &storage_buffers[name_slot..=name_slot],
+                    StructuralAccess::SharedBorrow,
+                    Some(name_layout),
+                    12,
+                    StorageTransfer::Observe,
+                )?;
+                let m0 = i32::from_le_bytes(mib.bytes[0..4].try_into().unwrap());
+                let m1 = i32::from_le_bytes(mib.bytes[4..8].try_into().unwrap());
+                let m2 = i32::from_le_bytes(mib.bytes[8..12].try_into().unwrap());
+                if (m0, m1, m2) != (1, 49, MODELED_MACOS_PID) {
+                    return self.i32_result(-1);
+                }
+                let mut oldlenp = CapturedStorage::capture(
+                    2,
+                    &storage_buffers[oldlenp_slot..=oldlenp_slot],
+                    StructuralAccess::MutableBorrow,
+                    None,
+                    8,
+                    StorageTransfer::Observe,
+                )?;
+                let cap =
+                    usize::try_from(u64::from_le_bytes(oldlenp.bytes[0..8].try_into().unwrap()))
+                        .unwrap_or(0)
+                        .min(oldp_layout.byte_size as usize);
+                let write_len = self.payload.len().min(cap);
+                let mut oldp = CapturedStorage::capture(
+                    1,
+                    &storage_buffers[oldp_slot..=oldp_slot],
+                    StructuralAccess::MutableBorrow,
+                    Some(oldp_layout),
+                    write_len,
+                    StorageTransfer::ReplacePrefix,
+                )?;
+                oldp.bytes[..write_len].copy_from_slice(&self.payload[..write_len]);
+                oldp.stage(&mut storage_buffers[oldp_slot..=oldp_slot], write_len)?;
+                oldlenp.bytes[0..8].copy_from_slice(&(write_len as u64).to_le_bytes());
+                oldlenp.stage(&mut storage_buffers[oldlenp_slot..=oldlenp_slot], 8)?;
+                self.i32_result(0)
             }
         }
     }

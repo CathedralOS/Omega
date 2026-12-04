@@ -101,6 +101,9 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedClmulStepU64x2Reg
         | PackedClmulXorU64x2Reg
         | PackedAddF32x4Reg
+        | ScalarFloatBinaryReg { .. }
+        | ScalarFloatUnaryReg { .. }
+        | ScalarFloatCompareReg { .. }
         | PackedSubF32x4Reg
         | PackedMulF32x4Reg
         | PackedFmaF32x4Reg => UnrosteredReach::Private,
@@ -194,6 +197,9 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedSubF32x4
         | PackedMulF32x4
         | PackedFmaF32x4
+        | PackedDot1F32x8
+        | PackedDot1F32x64
+        | PackedDot4F32x1024x2048
         | PackedStore128 { .. }
         | PackedStore64 { .. }
         | PackedStore32 { .. }

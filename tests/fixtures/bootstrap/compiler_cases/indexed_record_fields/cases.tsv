@@ -1,0 +1,13 @@
+nested-offset	exit	42
+shared-read	exit	42
+dynamic-inner	exit	42
+disjoint-arguments	exit	42
+shared-write	refuse	1
+outer-bounds	refuse	1
+inner-bounds	refuse	1
+missing-field	refuse	1
+uncertain-element	refuse	2
+field-bound	refuse	2
+overlapping-arguments	refuse	1
+valid-field-bound	exit	42
+computed-alias	refuse	1

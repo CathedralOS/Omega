@@ -55,11 +55,7 @@ pub enum WholeFunctionHardeningPolicy {
     NoAdditionalEntryExitHardeningV1,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WholeFunctionExitLayoutCustody {
-    BaselineNearLayoutV1,
-    X86RelaxConditionalBranchesToRel8,
-}
+pub type WholeFunctionExitLayoutCustody = crate::layout::relaxation_policy::SelectedLayoutRules;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WholeFunctionEntryAssumption {
@@ -144,7 +140,7 @@ pub struct WholeFunctionExitEvidence {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WholeFunctionExitContract {
-    pub post_allocation_machine: std::sync::Arc<post_allocation_machine::PostAllocationMachinePlan>,
+    pub post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle,
     pub register_environment: register_model::TargetRegisterEnvironmentIdentity,
     pub physical_register_model: register_model::PhysicalRegisterModelIdentity,
     pub pre_layout: SelectedFormEncodingHandle,

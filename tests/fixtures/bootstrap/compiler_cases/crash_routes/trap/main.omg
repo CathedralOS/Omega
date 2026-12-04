@@ -1,0 +1,1 @@
+use part1.omg; machine main()->u8 crashes? Trap {dispatch() machine dispatch()->u8 crashes? Trap {transition {_->|part1|::read()}}}

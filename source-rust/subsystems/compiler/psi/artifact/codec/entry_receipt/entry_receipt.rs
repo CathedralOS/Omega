@@ -39,10 +39,25 @@ pub fn prepare_program_entry_receipt(
     source_signature_identity: [u8; 32],
     artifact: &CanonicalTerminalArtifact,
 ) -> Result<CheckedProgramEntryTerminalReceipt, ProgramEntryTerminalReceiptError> {
+    let module = artifact.semantic_module();
     let entry = declaration
-        .resolve(artifact.semantic_module())
+        .resolve(module)
         .map_err(ProgramEntryTerminalReceiptError::from)?;
-    if entry.result != TerminalMachineResult::Unit {
+    let is_uefi_physical_entry = matches!(entry.result, TerminalMachineResult::Structural(_))
+        && module
+            .interfaces
+            .program_entry_contracts
+            .iter()
+            .any(|contract| {
+                contract.entry == entry.id
+                    && module
+                        .service_schema(contract.schema_declaration, contract.schema_application)
+                        .is_ok_and(|schema| {
+                            schema.surface.identity_text(schema.surface.trait_name)
+                                == "UefiPhysicalImage"
+                        })
+            });
+    if entry.result != TerminalMachineResult::Unit && !is_uefi_physical_entry {
         return Err(ProgramEntryTerminalReceiptError::NonUnitEntry);
     }
     let source_declaration = entry

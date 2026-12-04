@@ -1,7 +1,7 @@
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "progress_selector_through_field" };
-    Build::accept_boundary::<|app|::Grants>(builder);
+    Build::accept_boundary::<|app|::Provider>(builder);
     Build::select_provider::<|app|::Grants, |app|::Provider>(builder, linux_arm64);
     Build::select_provider::<|app|::Grants, |app|::Provider>(builder, linux_x86_64);
     Build::select_provider::<|app|::Grants, |app|::Provider>(builder, macos_arm64);

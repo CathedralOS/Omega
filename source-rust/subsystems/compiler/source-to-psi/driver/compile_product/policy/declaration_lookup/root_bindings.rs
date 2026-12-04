@@ -232,9 +232,7 @@ mod tests {
             .symbols
             .symbol_source_span(typed.machines()[0].symbol)
             .unwrap();
-        let declarations = crate::ProductDeclarations {
-            typed: std::sync::Arc::new(typed),
-        };
+        let declarations = crate::ProductDeclarations::new(std::sync::Arc::new(typed));
         let schema = declarations
             .describe_schema(occurrence, b"Record")
             .expect("Record is a visible data declaration");

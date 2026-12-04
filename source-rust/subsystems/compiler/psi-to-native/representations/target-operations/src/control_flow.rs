@@ -234,7 +234,7 @@ impl TargetStructuralCaseSource {
 pub struct TargetControlCaseSuccessor {
     pub psi_edge: EdgeId,
     pub case: semantic_vocabulary::StructuralCaseId,
-    pub case_tag: i32,
+    pub case_tag: u64,
     pub target: BlockId,
     pub payloads: Vec<TargetControlCasePayload>,
     pub structural_bindings: Vec<operation_operands::values::AbstractStructuralBinding>,

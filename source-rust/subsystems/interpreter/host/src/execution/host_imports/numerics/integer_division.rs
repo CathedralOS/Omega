@@ -57,8 +57,9 @@ impl TerminalEffectHandler for IntegerDivisionImport {
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid =
-            super::super::refusal("lldiv operands or result differ from the admitted signature");
+        let invalid = super::super::refusal(
+            "lldiv arguments or return type do not match the expected signature",
+        );
         let call = super::super::call_operands(effect, invalid)?;
         let integer = IntegerType::new(IntegerSign::Signed, 64).map_err(|_| invalid())?;
         let [

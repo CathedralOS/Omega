@@ -1,55 +1,52 @@
+; Rebuild only after the selected projection was read successfully from
+; this immutable parent. The walk established every stored split and leaf.
+; Two distinct in-range indices separate in at most 31 midpoint partitions.
+; A leaf already carries its exact index. A branch needs its original interval
+; when attached below a wider one. Joined nodes always have two occupied sides.
+(def epsilon_runtime_array_window ((lower Int) (upper Int) (lo Int) (hi Int)
+  (tree EpsilonRuntimeArrayTree)) EpsilonRuntimeArrayTree
+  (if (if (eq lo lower) (eq hi upper) 0) tree
+    (match tree
+      (EmptyEpsilonRuntimeArrayTree tree)
+      ((LeafEpsilonRuntimeArrayTree index value) tree)
+      ((BranchEpsilonRuntimeArrayTree split left right) (WindowEpsilonRuntimeArrayTree lo hi tree))
+      ((WindowEpsilonRuntimeArrayTree start end inner) tree))))
 
-; Updates share untouched siblings and rebuild only one bounded index path.
-; The explicit frames keep both descent and reconstruction proper-tail calls.
-(def epsilon_runtime_array_rebuild ((tree EpsilonRuntimeArrayTree)
-  (frames EpsilonRuntimeArrayFrames)) EpsilonRuntimeArrayUpdate
-  (match frames
-    (NoEpsilonRuntimeArrayFrames (EpsilonRuntimeArrayUpdated tree))
-    ((EpsilonRuntimeArrayLeftFrame split right rest)
-      (epsilon_runtime_array_rebuild
-        (BranchEpsilonRuntimeArrayTree split tree right) rest))
-    ((EpsilonRuntimeArrayRightFrame split left rest)
-      (epsilon_runtime_array_rebuild
-        (BranchEpsilonRuntimeArrayTree split left tree) rest))))
-
-; Split two distinct, admitted leaves only until their index intervals diverge.
-; No complete array or unused element is materialized.
-(def epsilon_runtime_array_separate ((index Int) (newLeaf EpsilonRuntimeArrayTree)
-  (storedIndex Int) (oldLeaf EpsilonRuntimeArrayTree) (lower Int) (upper Int)
-  (frames EpsilonRuntimeArrayFrames)) EpsilonRuntimeArrayUpdate
-  (let split Int (epsilon_runtime_array_midpoint lower upper)
-    (if (epsilon_runtime_array_split_valid lower upper split)
-      (if (lt index split)
-        (if (lt storedIndex split)
-          (epsilon_runtime_array_separate index newLeaf storedIndex oldLeaf lower split
-            (EpsilonRuntimeArrayLeftFrame split EmptyEpsilonRuntimeArrayTree frames))
-          (epsilon_runtime_array_rebuild
-            (BranchEpsilonRuntimeArrayTree split newLeaf oldLeaf) frames))
-        (if (lt storedIndex split)
-          (epsilon_runtime_array_rebuild
-            (BranchEpsilonRuntimeArrayTree split oldLeaf newLeaf) frames)
-          (epsilon_runtime_array_separate index newLeaf storedIndex oldLeaf split upper
-            (EpsilonRuntimeArrayRightFrame split EmptyEpsilonRuntimeArrayTree frames))))
-      EpsilonRuntimeArrayInvalid)))
+; Find the first partition separating the new key from an occupied interval.
+; Calls that skip a common prefix allocate nothing. Exactly one final window
+; can put the resulting branch back under the original interval.
+(def epsilon_runtime_array_join ((lower Int) (upper Int) (start Int) (end Int)
+  (index Int) (leaf EpsilonRuntimeArrayTree) (lo Int) (hi Int)
+  (tree EpsilonRuntimeArrayTree)) EpsilonRuntimeArrayTree
+  (let split Int (epsilon_runtime_array_midpoint start end)
+    (if (lt index split)
+      (if (lt lo split)
+        (epsilon_runtime_array_join lower upper start split index leaf lo hi tree)
+        (epsilon_runtime_array_window lower upper start end
+          (BranchEpsilonRuntimeArrayTree split leaf
+            (epsilon_runtime_array_window split end lo hi tree))))
+      (if (lt lo split)
+        (epsilon_runtime_array_window lower upper start end
+          (BranchEpsilonRuntimeArrayTree split
+            (epsilon_runtime_array_window start split lo hi tree) leaf))
+        (epsilon_runtime_array_join lower upper split end index leaf lo hi tree)))))
 
 (def epsilon_runtime_array_insert ((index Int) (value EpsilonRuntimeValue)
-  (lower Int) (upper Int) (tree EpsilonRuntimeArrayTree)
-  (frames EpsilonRuntimeArrayFrames)) EpsilonRuntimeArrayUpdate
+  (lower Int) (upper Int) (tree EpsilonRuntimeArrayTree)) EpsilonRuntimeArrayTree
   (match tree
-    (EmptyEpsilonRuntimeArrayTree
-      (epsilon_runtime_array_rebuild (LeafEpsilonRuntimeArrayTree index value) frames))
+    (EmptyEpsilonRuntimeArrayTree (LeafEpsilonRuntimeArrayTree index value))
     ((LeafEpsilonRuntimeArrayTree storedIndex previous)
-      (if (epsilon_runtime_array_leaf_valid lower upper storedIndex)
-        (if (eq index storedIndex)
-          (epsilon_runtime_array_rebuild (LeafEpsilonRuntimeArrayTree index value) frames)
-          (epsilon_runtime_array_separate index (LeafEpsilonRuntimeArrayTree index value)
-            storedIndex tree lower upper frames))
-        EpsilonRuntimeArrayInvalid))
+      (if (eq index storedIndex) (LeafEpsilonRuntimeArrayTree index value)
+        (epsilon_runtime_array_join lower upper lower upper index (LeafEpsilonRuntimeArrayTree index value)
+          storedIndex (+ storedIndex 1) tree)))
     ((BranchEpsilonRuntimeArrayTree split left right)
-      (if (epsilon_runtime_array_split_valid lower upper split)
-        (if (lt index split)
-          (epsilon_runtime_array_insert index value lower split left
-            (EpsilonRuntimeArrayLeftFrame split right frames))
-          (epsilon_runtime_array_insert index value split upper right
-            (EpsilonRuntimeArrayRightFrame split left frames)))
-        EpsilonRuntimeArrayInvalid))))
+      (if (lt index split)
+        (BranchEpsilonRuntimeArrayTree split
+          (epsilon_runtime_array_insert index value lower split left) right)
+        (BranchEpsilonRuntimeArrayTree split left
+          (epsilon_runtime_array_insert index value split upper right))))
+    ((WindowEpsilonRuntimeArrayTree lo hi inner)
+      (if (epsilon_runtime_array_leaf_valid lo hi index)
+        (WindowEpsilonRuntimeArrayTree lo hi (epsilon_runtime_array_insert index value lo hi inner))
+        (epsilon_runtime_array_join lower upper lower upper index
+          (LeafEpsilonRuntimeArrayTree index value) lo hi inner)))))

@@ -15,8 +15,15 @@ the unselected machine named `main` traps.
 The nearest row, [foreign_scalar_record_result](../../foreign_scalar_record_result),
 returns owned scalar payloads. This row returns an alias of existing mutable
 storage, so copying payload bits cannot satisfy it. Its reject twin removes only
-`mutable` from the boundary input and rejects because that input cannot supply the
-returned reference's access. [build_activation_borrow](../../build_activation_borrow)
+`mutable` from the boundary result and rejects because a shared foreign result
+cannot supply the mutable reference the guest writes through: nothing widens the
+access a reference already has
+([reborrow lineage and access](../../../../../wiki/spec/terminal-psi/loans.md#reborrow-lineage-and-access)).
+Removing `mutable` from the boundary input instead is not an error. An admitted
+foreign boundary may return a mutable view of provider-owned storage for a
+shared input's lifetime
+([provider-owned views](../../../../../wiki/spec/build/foreign_storage.md#provider-owned-views-and-completion)),
+and the compiler does not prove what the opaque provider does. [build_activation_borrow](../../build_activation_borrow)
 transports checked guest-call loans; this row crosses an opaque native host call
 and must correlate the actual returned address with an admitted captured endpoint.
 
@@ -42,7 +49,7 @@ and must correlate the actual returned address with an admitted captured endpoin
   A distinct invocation's selector cannot borrow this invocation's storage.
 - Composition: all nine places transport the same returned loan and consume the
   same provider write and guest write obligations.
-- Soundness boundaries: each one-token shared-input control must reject before
+- Soundness boundaries: each one-token shared-result control must reject before
   effects. Host admission, exact capture identity, access attenuation, typed
   endpoint bounds and source-region checks remain independent obligations.
 - Psi 06–08: checking must retain the public result regions; lowering consumes

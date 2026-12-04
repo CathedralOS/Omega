@@ -1,1 +1,1 @@
-requires the sealed AtomicCompareExchangeOnceOutcome with the exact resident type
+atomic exchange requires its exact core outcome `AtomicCompareExchangeOnceOutcome` for the resident

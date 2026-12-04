@@ -17,11 +17,11 @@ fn shared_rows_and_cloned_encodings_mutate_independently() {
     let mut store = SharedFootprints::default();
     let first = store.intern(footprint(1));
     let second = store.intern(footprint(1));
-    assert_ne!(first, second);
-    assert!(Arc::ptr_eq(&store.rows[first], &store.rows[second]));
+    assert_eq!(first, second);
     let original = store.clone();
-    store.get_mut(first).unwrap().register_reads[0] = RegisterViewId(2);
-    assert_eq!(store.get(first), Some(&footprint(2)));
+    let detached = store.detach_for_mut(first).unwrap();
+    store.get_mut(detached).unwrap().register_reads[0] = RegisterViewId(2);
+    assert_eq!(store.get(detached), Some(&footprint(2)));
     assert_eq!(store.get(second), Some(&footprint(1)));
     assert_eq!(original.get(first), Some(&footprint(1)));
 }
@@ -34,14 +34,15 @@ fn digest_collision_does_not_identify_different_evidence() {
     let repeated = store.intern_in_bucket(footprint(1), [0; 32]);
     assert_eq!(store.get(first), Some(&footprint(1)));
     assert_eq!(store.get(second), Some(&footprint(2)));
-    assert!(Arc::ptr_eq(&store.rows[first], &store.rows[repeated]));
-    assert!(!Arc::ptr_eq(&store.rows[first], &store.rows[second]));
+    assert_eq!(first, repeated);
+    assert_ne!(first, second);
 }
 
 #[test]
 fn mutated_unique_row_cannot_poison_its_old_content_bucket() {
     let mut store = SharedFootprints::default();
-    let changed = store.intern(footprint(1));
+    let initial = store.intern(footprint(1));
+    let changed = store.detach_for_mut(initial).unwrap();
     store.get_mut(changed).unwrap().register_reads[0] = RegisterViewId(2);
     let original = store.intern(footprint(1));
     assert_eq!(store.get(changed), Some(&footprint(2)));

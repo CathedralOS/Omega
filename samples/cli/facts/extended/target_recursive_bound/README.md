@@ -10,9 +10,12 @@ An acknowledged selected tail-recursive countdown carries its result bound
 of at most 60 into exact subtraction `60 - result`. Each place copies this fact
 and operation unchanged: local, field, parameter, call result, match join, const
 name, a nested machine, another machine and another target body. The public `Countdown` requirement publishes that contract and bare termination;
-one ordinary `CountdownCode` implementation retains the private `remaining`
-ranking witness. Build selects it for all four targets because the former
-bodies were identical. The target-body place also selects an ordinary
+one ordinary `CountdownCode` implementation delegates to the private machine
+`count`, which recurses and retains the `remaining` ranking witness. A boundary
+conformer cannot be called by name, and a call back through its own slot would
+make the `invokes` graph cyclic, so the recursion lives in `count`. Every
+machine that calls the blocking `Countdown` declares `blocks?`. Build selects
+`CountdownCode` for all four targets because the former bodies were identical. The target-body place also selects an ordinary
 `EvaluationCode` implementation whose public requirement retains `invokes Countdown`.
 
 Each positive binds all four hosted `ProgramEntry` targets and has exit 0 as its
@@ -80,8 +83,9 @@ All nested blocking transition-arm calls acknowledge `block`, as required by
 The current baseline rejects all nine old positives for their missing `step`
 acknowledgement; this is a source migration, not a claimed compiler repair.
 Reject twins still supply only 61 instead of 60 and fail the same `value <= 60`
-obligation. Ordinary requirement calls report `cannot prove requires contract`;
-the other-machine twin still fails at `Worker::deliver` with `violates required fact`.
+obligation. Calls through the `Countdown` slot report `cannot prove requires
+clause` and state the failed clause over the call's actuals; the other-machine
+twin fails at its ordinary `deliver` call with `cannot prove requires contract`.
 
 The match-join place keeps the input 60, result bound 60, and exact subtraction.
 Its two arms additionally write 17 and 23 through an ordinary caller-owned marker;

@@ -1,9 +1,9 @@
-// Portable program launch types, grant table, subset delegation, and
+// Portable program launch types, grant table, subset delegation, and the
 // `ProgramLauncher` boundary trait (`wiki/spec/build/program_launch.md`).
 //
-// `RunResult::NotRun` is case 0 (ZII-valid default), so untouched result
-// storage records no attempt. Every normal return from `ProgramLauncher`
-// establishes `!(result in RunResult::NotRun)`.
+// `RunResult::NotRun` is case 0 (the zero-initialized default), so untouched
+// result storage records no attempt. Every normal return from `ProgramLauncher`
+// guarantees `!(result in RunResult::NotRun)`.
 
 use {omega}/language/core/program_launch.omg as authority;
 
@@ -27,6 +27,9 @@ public data CapturedRunResult [copy] {
     stderr_len: u64;
     stdout_truncated: bool;
     stderr_truncated: bool;
+    elapsed_ns: u64;
+    cpu_ns: u64;
+    peak_rss_bytes: u64;
 }
 
 public data GrantPath [copy] {

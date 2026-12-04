@@ -1,0 +1,10 @@
+clamped	exit	42
+multiple	exit	42
+fallthrough	exit	42
+literal_subject	exit	42
+wide	exit	42
+wrong-fact	refuse	2
+wrong-arm	refuse	2
+bad-fallback	refuse	2
+mutable-guard	refuse	2
+pattern-is-no-fact	refuse	2

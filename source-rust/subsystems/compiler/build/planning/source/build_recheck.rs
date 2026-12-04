@@ -1,5 +1,5 @@
-//! Check a returned Build again on its opened Product's sources, either at once
-//! or while the caller keeps working on the Products that consume it.
+//! Recheck a Build on its Product's sources, either immediately or in
+//! parallel while downstream Products continue.
 
 use super::{PlannedProduct, locate_failure, refusal};
 use artifacts::compile_timings::CompileTimings;
@@ -10,10 +10,8 @@ use source_compiler::SourcePreparation;
 use source_compiler::compile_time_invocations::SourceCompletionAccounting;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-/// The returned Build entry checked again on its Product's sources, so the
-/// constants it read are judged in the context the Product compiles. The check
-/// owns everything it reads, so it can run while the Product is used to form
-/// its handoff and while the Products that consume it are opened and checked.
+/// Self-contained recheck of a Build entry on its Product's sources so constants
+/// are verified in the compiled context while downstream work runs in parallel.
 pub(super) struct BuildRecheck {
     stage: Result<package_compilation::source_assembly::BuildScopeStageInputs, Vec<Diagnostic>>,
     files: Arc<source_compiler::representations::source_inputs::SourceMap>,
@@ -27,11 +25,11 @@ pub(super) struct BuildRecheck {
     interpreter_providers: source_compiler::InterpretedProviderSelections,
     subject_validation: BuildSubjectValidation,
     timings: bool,
-    /// Pairs the result with the one Product it settles.
+    /// Token pairing this result with the single Product it validates.
     product: Arc<()>,
 }
 
-/// The outcome of one [`BuildRecheck`], applied only to the Product it checked.
+/// Outcome of one [`BuildRecheck`], valid only for the Product it checked.
 pub(super) struct CheckedBuildRecheck {
     product: Arc<()>,
     result: Result<SourceCompletionAccounting, CompileFailure>,
@@ -39,8 +37,7 @@ pub(super) struct CheckedBuildRecheck {
 }
 
 impl CheckedBuildRecheck {
-    /// The result that settles the Product holding `owed`: a missing result,
-    /// or one checked for another Product, is refused.
+    /// Returns `checked` only if present and matching the Product's `owed` token.
     fn owed_to(owed: &Arc<()>, checked: Option<Self>) -> Result<Self, CompileFailure> {
         checked
             .filter(|checked| Arc::ptr_eq(&checked.product, owed))
@@ -49,8 +46,7 @@ impl CheckedBuildRecheck {
 }
 
 impl BuildRecheck {
-    /// The recheck `product` owes, or `None` when its Build read no constant
-    /// and owes no check under its real owner.
+    /// Builds a recheck for `product`, or `None` if its Build needs no recheck.
     pub(super) fn owed_by(product: &PlannedProduct) -> Option<(Self, Arc<()>)> {
         let evaluated = &product.evaluated;
         let constants = &evaluated.constants;
@@ -107,7 +103,7 @@ impl BuildRecheck {
         }
     }
 
-    /// Start this recheck on an idle worker of the invocation's budget.
+    /// Starts this recheck on an idle worker in the invocation's worker budget.
     pub(super) fn start(self) -> PendingRecheck {
         PendingRecheck::start(move || self.run())
     }
@@ -135,8 +131,7 @@ impl BuildRecheck {
                 )
             })
             .map(Arc::new);
-        // Checking the rejoined subject reads only Build-scope sources and
-        // names any refusal by its file, line, and column.
+        // Recheck only Build-scope sources and attach file/line/column locations.
         let checked = (|| {
             let stage = self.stage?.prepare(timings)?;
             let (typed, entry) = stage.rejoin_build_entry(
@@ -178,10 +173,8 @@ enum RecheckState {
     Spent,
 }
 
-/// One recheck shared by the worker that may run it and the Product that
-/// waits for it. Whichever claims it first runs it: a worker that picks it
-/// up, or the thread that needs its result. So waiting never depends on a
-/// free worker, and a check nobody started is never run after it is dropped.
+/// Shared slot between a background worker and the waiting thread. Whichever
+/// claims it first runs it, avoiding deadlock and skipping dropped rechecks.
 struct RecheckSlot {
     state: Mutex<RecheckState>,
     finished: Condvar,
@@ -273,8 +266,7 @@ impl Drop for PendingRecheck {
 }
 
 impl PlannedProduct {
-    /// Settle this Product with the recheck it owed. A result for another
-    /// Product is refused, and so is a missing one.
+    /// Applies a completed recheck to this Product, refusing missing or mismatched results.
     pub(super) fn settle_recheck(
         mut self,
         owed: Option<Arc<()>>,
@@ -294,9 +286,8 @@ impl PlannedProduct {
     }
 }
 
-/// A dependency Product whose Build recheck may still be running. Only its
-/// handoff can be read; the Product itself is returned by [`Self::settle`]
-/// once its recheck passes.
+/// Dependency Product with an in-flight Build recheck; callers may read its
+/// handoff before [`Self::settle`] waits for the recheck to pass.
 pub struct PendingProduct {
     product: PlannedProduct,
     owed: Option<(Arc<()>, PendingRecheck)>,
@@ -316,7 +307,7 @@ impl PendingProduct {
         self.product.build_handoff(profile)
     }
 
-    /// Wait for this Product's recheck and return the Product once it passed.
+    /// Waits for the recheck and returns the Product if it passed.
     pub fn settle(self) -> Result<PlannedProduct, CompileFailure> {
         let (owed, checked) = match self.owed {
             Some((token, pending)) => (Some(token), pending.join()),
@@ -325,13 +316,10 @@ impl PendingProduct {
         self.product.settle_recheck(owed, checked)
     }
 
-    /// Release the Product to a caller that only checks it, while its Build
-    /// recheck may still run. `omega --check` writes nothing, so it can check
-    /// the Product meanwhile; it must settle the returned recheck before it
-    /// reports anything about the Product, and a refused recheck replaces the
-    /// Product's own result. The released Product's timings and accounting
-    /// are those of its original Build: the recheck's are reported and
-    /// validated by [`OwedBuildRecheck::settle`].
+    /// Releases the Product to `omega --check` while its Build recheck runs in
+    /// parallel. The caller must settle the returned [`OwedBuildRecheck`] before
+    /// reporting results; a failed recheck overrides the Product's result and
+    /// validates the recheck's own timings and charges.
     pub fn release_for_check(self) -> (PlannedProduct, Option<OwedBuildRecheck>) {
         let owed = self
             .owed
@@ -348,9 +336,7 @@ pub struct OwedBuildRecheck {
 }
 
 impl OwedBuildRecheck {
-    /// Wait for the recheck and return the Build work it measured, or its
-    /// refusal. A released Product's check validated only its original
-    /// Build's charges, so the charges this recheck spent are validated here.
+    /// Waits for the recheck, validates its charges, and returns its measured timings.
     pub fn settle(self) -> Result<CompileTimings, CompileFailure> {
         let checked = CheckedBuildRecheck::owed_to(&self.token, self.pending.join())?;
         checked.result?.validate_charges().map_err(|reason| {
@@ -363,16 +349,14 @@ impl OwedBuildRecheck {
     }
 }
 
-/// Run `body`, which opens Products and settles their Build rechecks, on a
-/// worker of the invocation's budget. A recheck then runs on that budget, or
-/// on the thread that settles it, and never on a small-stack thread.
+/// Runs `body` on the invocation's worker budget so spawned rechecks use
+/// budgeted workers rather than small-stack threads.
 pub fn with_build_rechecks<R: Send>(body: impl FnOnce() -> R + Send) -> R {
     worker_budget::within_budget(body)
 }
 
-/// Whether a recheck started now keeps its workers after the caller returns.
-/// Off the invocation's budget, `with_build_rechecks` lends a pool only for
-/// its own call, so its rechecks must settle inside it.
+/// Returns true if a spawned recheck can outlive the caller (already on the
+/// worker budget; otherwise `with_build_rechecks` must wait before returning).
 pub fn rechecks_outlive_caller() -> bool {
     worker_budget::on_budget_worker()
 }
@@ -391,7 +375,7 @@ mod tests {
         }
     }
 
-    /// A recheck's result settles only the Product that owes it.
+    /// Rejects missing results and results produced for another Product.
     #[test]
     fn a_recheck_result_settles_only_the_product_that_owes_it() {
         let [first, second] = [Arc::new(()), Arc::new(())];
@@ -405,7 +389,7 @@ mod tests {
         assert!(CheckedBuildRecheck::owed_to(&first, None).is_err());
     }
 
-    /// A refused recheck keeps its refusal for the Product that settles it.
+    /// Preserves a recheck failure when settling the Product.
     #[test]
     fn a_refused_recheck_refuses_its_product() {
         let product = Arc::new(());
@@ -423,8 +407,7 @@ mod tests {
         );
     }
 
-    /// With every budget worker busy, the thread that waits runs the check
-    /// itself, and a worker that reaches it later does not run it again.
+    /// Runs unclaimed rechecks on the waiting thread and never runs them twice.
     #[test]
     fn the_waiting_thread_runs_a_recheck_no_worker_started() {
         let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
@@ -448,7 +431,7 @@ mod tests {
         assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
 
-    /// A recheck nobody started never runs once its Product is dropped.
+    /// Skips unstarted rechecks once dropped.
     #[test]
     fn a_dropped_recheck_that_never_started_never_runs() {
         let ran = Arc::new(AtomicBool::new(false));
@@ -461,8 +444,7 @@ mod tests {
         assert!(!ran.load(Ordering::SeqCst));
     }
 
-    /// A recheck owed by a released Product settles only with the result
-    /// made for that Product, and a refused one keeps its refusal.
+    /// Settles a released Product only with its own result and preserves failures.
     #[test]
     fn a_released_products_recheck_settles_only_with_its_own_result() {
         let owed = |token: &Arc<()>, made_for: &Arc<()>, refused: bool| {
@@ -492,7 +474,7 @@ mod tests {
         );
     }
 
-    /// A panic inside the check resumes on the thread that waits for it.
+    /// Re-raises panics from the recheck on the waiting thread.
     #[test]
     fn a_panicking_recheck_panics_where_it_is_awaited() {
         let pending = PendingRecheck::start(|| panic!("recheck panicked"));
@@ -653,8 +635,8 @@ machine build(builder: @mutable BuildPlan) {
             build_execution::BuildSubjectValidation::Checked
         );
 
-        // A package subject owes every declaration in its Build entry file,
-        // even when the dependency activation that first typed it only needed the entry.
+        // A package Build checks every declaration in its entry file, even if
+        // dependency activation only typed the entry.
         let mut with_invalid = std::fs::read_to_string(&entry).unwrap();
         with_invalid.push_str("machine unused_invalid() { let bad: u8 = true; }\n");
         std::fs::write(&entry, with_invalid).unwrap();

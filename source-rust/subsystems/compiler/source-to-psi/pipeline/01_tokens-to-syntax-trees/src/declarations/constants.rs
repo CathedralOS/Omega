@@ -78,7 +78,7 @@ fn initializer_shown_type(
         ShownType::Anonymous => {
             return Err(ParseError::with_kind(
                 diagnostics::ParseRefusalKind::UntypedAnonymousConstant,
-                "this constant has no type annotation and its initializer is wholly anonymous, so the declaration does not say what it holds: annotate the constant, as in `const LIMIT: u8 = 5;`, or give a literal a suffix, as in `5u8`",
+                "constant needs a type annotation (e.g. `const LIMIT: u8 = 5;`) or a typed literal suffix (e.g. `5u8`)",
                 span,
             ));
         }

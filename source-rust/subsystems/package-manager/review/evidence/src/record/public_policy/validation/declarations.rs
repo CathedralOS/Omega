@@ -77,7 +77,7 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
             0,
         )?;
         if requirement.service_reach_is_installation_bound && requirement.service_reach.is_none() {
-            return Err("an installation-bound public requirement has no declared service ceiling");
+            return Err("installation-bound public requirement has no declared service limit");
         }
         let positions = requirement
             .structural_parameter_positions()
@@ -329,7 +329,9 @@ fn application<'a>(
     if lifetime_arguments.len() != declaration.lifetime_parameter_count
         || arguments.len() != declaration.type_parameters.len()
     {
-        return Err("public trait application changes its retained declaration telescope");
+        return Err(
+            "internal compiler error: public trait application changed its saved parameter list",
+        );
     }
     Ok(Some(declaration))
 }
@@ -370,7 +372,9 @@ fn evidence(
                 .iter()
                 .any(|value| value.identity == requirement.requirement)
         {
-            return Err("public evidence requirement is absent from its retained declaring trait");
+            return Err(
+                "internal compiler error: public evidence requirement is missing from its saved declaring trait",
+            );
         }
     }
     Ok(())

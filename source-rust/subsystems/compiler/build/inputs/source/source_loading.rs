@@ -1,5 +1,5 @@
 //! Acquire one requested source frontier before source settlement parses it.
-use artifacts::compile_timings::{CompileTimings, source as stages};
+use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use diagnostics::Diagnostic;
 use source_acquisition::capture::SourceFileSystem;
 use source_admission::SourceContents;
@@ -11,26 +11,39 @@ pub(crate) fn load_source_files(
     filesystem: &SourceFileSystem,
     timings: &mut CompileTimings,
 ) -> Result<Vec<SourceContents>, Vec<Diagnostic>> {
-    timings.record_result(stages::LOAD_FILES, || {
-        let mut loaded = Vec::with_capacity(frontier.len());
+    let file_count = frontier.len() as u64;
+    timings.record_result_counted(
+        stages::LOAD_FILES,
+        || {
+            let mut loaded = Vec::with_capacity(frontier.len());
 
-        for (path, scope) in frontier {
-            let source = filesystem.read_to_string(&path).map_err(|error| {
-                vec![
-                    Diagnostic::error(format!("failed to read {}: {error}", path.display()))
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-                ]
-            })?;
+            for (path, scope) in frontier {
+                let source = filesystem.read_to_string(&path).map_err(|error| {
+                    vec![
+                        Diagnostic::error(format!("failed to read {}: {error}", path.display()))
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                    ]
+                })?;
 
-            loaded.push(SourceContents {
-                path,
-                source,
-                scope,
-            });
-        }
+                loaded.push(SourceContents {
+                    path,
+                    source,
+                    scope,
+                });
+            }
 
-        Ok(loaded)
-    })
+            Ok(loaded)
+        },
+        |result| match result {
+            Ok(loaded) => BoundaryCounts::new(
+                file_count,
+                "files",
+                loaded.iter().map(|file| file.source.len() as u64).sum(),
+                "bytes",
+            ),
+            Err(_) => BoundaryCounts::input(file_count, "files"),
+        },
+    )
 }
 
 #[cfg(test)]

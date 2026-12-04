@@ -106,6 +106,19 @@ impl<'a> Replay<'a> {
             machine
                 .place_definition(*source)
                 .ok_or("captured storage source has no current declaration")?;
+            // A view the invocation's own region bounds is named by its
+            // descriptor's declared path, whatever its address lost.
+            let valid_within_region = || {
+                self.slot_kind.tracks_references()
+                    && projection.is_within_region_enclosing_storage()
+                    && projection.original_descriptor_path().is_some_and(|path| {
+                        path.is_empty()
+                            || crate::runtime_read_projection_tip(&*self.type_index, ty, path)
+                                .is_some()
+                            || crate::runtime_structural_field(&*self.type_index, ty, path)
+                                .is_some()
+                    })
+            };
             match projection.validate_captured_storage_address(|at| machine.flow.contains_key(&at))
             {
                 Ok(Some(path)) => {
@@ -130,7 +143,11 @@ impl<'a> Replay<'a> {
                                 "captured storage crossing needs reference-tracking replay",
                             );
                         }
-                        return Err("captured storage window has an unresolved reference crossing");
+                        if !valid_within_region() {
+                            return Err(
+                                "captured storage window has an unresolved reference crossing",
+                            );
+                        }
                     }
                 }
                 Err(error) => {
@@ -179,16 +196,7 @@ impl<'a> Replay<'a> {
                                     )
                                     .is_some()
                             });
-                    let valid_within_region = self.slot_kind.tracks_references()
-                        && projection.is_within_region_enclosing_storage()
-                        && projection.original_descriptor_path().is_some_and(|path| {
-                            path.is_empty()
-                                || crate::runtime_read_projection_tip(&*self.type_index, ty, path)
-                                    .is_some()
-                                || crate::runtime_structural_field(&*self.type_index, ty, path)
-                                    .is_some()
-                        });
-                    if !valid_element_reference && !valid_within_region {
+                    if !valid_element_reference && !valid_within_region() {
                         return Err(error);
                     }
                 }
@@ -604,8 +612,36 @@ impl<'a> Replay<'a> {
                     )?);
                     continue;
                 }
+                Origin::Backing(DescriptorCallOrigin::Empty) => continue,
+                Origin::Backing(
+                    origin @ (DescriptorCallOrigin::NativeAddress { .. }
+                    | DescriptorCallOrigin::AccessFormation { .. }),
+                ) => {
+                    resolutions.push(self.append_storage_capture(
+                        machine,
+                        state,
+                        &StorageResolution::Projected(origin.clone()),
+                        &suffix_path,
+                        depth,
+                        expansions.clone(),
+                    )?);
+                    continue;
+                }
                 Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {
                     (*source, projection.clone())
+                }
+                Origin::Incoming(incoming) => {
+                    let mut target = incoming.clone();
+                    target.path.extend(current.path.iter().copied());
+                    resolutions.push(self.resolve_storage_branch(
+                        machine,
+                        state,
+                        target,
+                        depth,
+                        Some(incoming.clone()),
+                        expansions.clone(),
+                    )?);
+                    continue;
                 }
                 Origin::IncomingContents(query, projection) => {
                     let location = query.exact_location()?;
@@ -642,6 +678,59 @@ impl<'a> Replay<'a> {
                 Some(reason) => StorageResolution::OpaqueProjection(origin, reason),
                 None => StorageResolution::Projected(origin),
             });
+        }
+        if resolutions.len() == 1 {
+            resolutions.pop()
+        } else {
+            self.storage_alternatives(machine, resolutions)
+        }
+    }
+
+    /// Resolve the backing storage lent by a view descriptor held at `location`.
+    ///
+    /// Unlike `captured_value_storage`, `origins` are already the descriptor's
+    /// own origins at `location`, so `location.path` is the path to the
+    /// descriptor slot — never a suffix to project onto its backing storage.
+    /// Origins whose backing lives outside this machine (`OwnerBacking`,
+    /// `ProducedContents`, `Provider`) have no separate local owner, so the
+    /// displayed descriptor `location` itself supplies its declared domains.
+    pub(crate) fn descriptor_backing_storage(
+        &self,
+        machine: &DescriptorMachine,
+        state: &State,
+        location: &DescriptorLocation,
+        origins: &BTreeSet<Origin>,
+        depth: &DescriptorReadDepth<'_>,
+    ) -> Option<StorageResolution> {
+        let empty_suffix = DescriptorLocation::whole(location.root);
+        let mut captured = BTreeSet::new();
+        let mut resolutions = Vec::with_capacity(origins.len());
+        let mut has_external = false;
+        for origin in origins {
+            match origin {
+                Origin::Backing(DescriptorCallOrigin::Empty) => continue,
+                Origin::OwnerBacking(_) | Origin::ProducedContents(_) | Origin::Provider(_) => {
+                    has_external = true;
+                }
+                _ => {
+                    captured.insert(origin.clone());
+                }
+            }
+        }
+        if !captured.is_empty() {
+            resolutions.push(self.captured_value_storage(
+                machine,
+                state,
+                &empty_suffix,
+                &captured,
+                depth,
+                None,
+                BTreeMap::new(),
+                None,
+            )?);
+        }
+        if has_external {
+            resolutions.push(self.resolve_storage_with_depth(machine, state, location, depth)?);
         }
         if resolutions.len() == 1 {
             resolutions.pop()

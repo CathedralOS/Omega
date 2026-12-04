@@ -200,15 +200,14 @@ pub struct TargetSemantics;
 
 impl TargetSemantics {
     pub fn close_address_model(profile: TargetProfile) -> Option<TargetAddressModel> {
-        use sha2::{Digest, Sha256};
         let carrier =
             semantic_vocabulary::ClosedIntegerType::try_from(profile.address_model()?).ok()?;
         let semantics_version = 1_u32;
-        let mut commitment = Sha256::new();
+        let mut commitment = blake3::Hasher::new();
         commitment.update(b"omega.target-semantics.default-address-model.v1");
         commitment.update(profile.identity().as_str().as_bytes());
-        commitment.update(semantics_version.to_le_bytes());
-        commitment.update(carrier.bits().to_le_bytes());
+        commitment.update(&semantics_version.to_le_bytes());
+        commitment.update(&carrier.bits().to_le_bytes());
         Some(TargetAddressModel {
             profile,
             carrier,

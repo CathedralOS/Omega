@@ -1,15 +1,13 @@
-//! Inventory operator families in the package’s captured source units.
+//! Inventories operator families across a package's captured source units.
 //!
-//! Discovery uses the normal parser, one standalone page per unit. Its
-//! coordinates and declarations never join a checked source cohort: the
-//! selected paths go through the ordinary scope, owner and stratum admission
-//! afterwards.
+//! Discovery parses each unit standalone without admitting it into the checked
+//! source set; selected paths go through scope, owner, and stratum checks
+//! afterward.
 //!
-//! Each unit's parse is retained beside that record. When admission later
-//! selects the same bytes, it adopts the retained page under the admitted
-//! source identity (`retained_unit`) instead of lexing and parsing the file a
-//! second time. The page carries syntax only: owner, scope, stratum and
-//! bindings are still decided by admission.
+//! Each parsed unit is cached beside its record. When admission later selects
+//! the same bytes, it reuses the cached syntax (`retained_unit`) under the
+//! admitted source ID instead of re-lexing and re-parsing. Owner, scope,
+//! stratum, and bindings are still decided by admission.
 
 use super::frontier::RegisteredPackageRoot;
 use diagnostics::Diagnostic;
@@ -27,8 +25,8 @@ pub(crate) struct LogicalSourceInventory {
     filesystem: SourceFileSystem,
     excluded_paths: Vec<PathBuf>,
     units: Vec<LogicalSourceUnit>,
-    /// Positions in `units`, ordered by path, for admission's lookup of a
-    /// retained parse. `units` keeps capture order, which selection reports.
+    /// Indices into `units`, sorted by path, for lookup of cached parses.
+    /// `units` keeps capture order for deterministic selection.
     by_path: Vec<u32>,
 }
 
@@ -36,7 +34,7 @@ pub(crate) struct LogicalSourceInventory {
 struct LogicalSourceUnit {
     path: PathBuf,
     declares_operator_family: bool,
-    /// The unit's parse under discovery's private coordinates.
+    /// Parsed syntax under discovery's private source coordinates.
     syntax: Arc<RetainedSourceParse>,
 }
 
@@ -60,8 +58,8 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
         excluded_paths: Vec<PathBuf>,
         catalogue: &mut CompilationSources,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
-        // A Product may explicitly select one of its own Build files. It must
-        // acquire the same operator homes as any other admitted Product unit.
+        // A Product may select one of its own Build files; include the same
+        // operator homes as any other admitted Product unit.
         let selected_build = self
             .iter()
             .any(|owner| owner.root == root && owner.build_files.contains(source));
@@ -72,10 +70,9 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
         Ok(inventory
             .units
             .iter()
-            // Closed families are declared across their owning package, even
-            // when their lexical module is not imported. Acquire those units
-            // through the same Product queue; this grants no namespace exposure
-            // or authority and leaves exact home/duplicate checks to resolution.
+            // Closed operator families span their owning package even when
+            // unimported. Queue those units without exposing namespaces;
+            // resolution handles home and duplicate checks.
             .filter(|unit| unit.declares_operator_family)
             .map(|unit| unit.path.clone())
             .collect())
@@ -125,8 +122,8 @@ impl LogicalSourceInventory {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         })?;
-        // Nested package owners come from the admitted graph, never from a
-        // filename convention or a second package-discovery authority.
+        // Nested package roots come from the admitted graph, never from
+        // filename conventions or a second discovery pass.
         let paths = inventory
             .iter()
             .filter(|path| {
@@ -146,9 +143,9 @@ impl LogicalSourceInventory {
                 filesystem
                     .read_to_string(path)
                     .map(|source| LoadedSource {
-                        // Private IDs count down from the top so they never
-                        // equal the default ID a parser leaves on spans that
-                        // name no source; adoption moves only this unit's ID.
+                        // Count private IDs down from `usize::MAX` so they
+                        // never collide with default parser spans; adoption
+                        // remaps only this unit's ID.
                         source_id: SourceId(usize::MAX - index),
                         path: path.clone(),
                         source,
@@ -165,10 +162,9 @@ impl LogicalSourceInventory {
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| vec![error])?;
-        // SourceInput renders lexical/parser locations against these private
-        // loaded units before returning diagnostics. A private source ID or
-        // page generation never reaches the checked-source cohort: adoption
-        // moves the retained page to admitted coordinates first.
+        // `SourceInput` formats parse diagnostics against these private IDs.
+        // Private IDs never enter checked sources; adoption rebinds the cached
+        // parse to admitted coordinates first.
         let parsed = catalogue.parsed_units(&loaded, &mut CompileTimings::default())?;
         let mut result = Self {
             filesystem: filesystem.clone(),
@@ -211,9 +207,8 @@ impl LogicalSourceInventory {
     }
 }
 
-/// The parse discovery already made of the captured file at `path`, if an
-/// owner's current inventory holds it. The caller adopts it only for the same
-/// bytes (`SourceInput::append_reusing`), so a changed capture parses afresh.
+/// Returns the cached parse for `path` if an owner's inventory holds it.
+/// Callers reuse it only when bytes match (`SourceInput::append_reusing`).
 pub(crate) fn retained_unit<'a>(
     owners: &'a [RegisteredPackageRoot],
     path: &Path,
@@ -272,9 +267,8 @@ mod tests {
         owners
     }
 
-    // Discovery's parse of each eligible unit stays with its owner's
-    // inventory, so admission can adopt it by path. Build files and paths
-    // outside the inventory have none and are parsed by admission itself.
+    // Eligible units keep their cached parse for admission; build files and
+    // paths outside the inventory are parsed by admission directly.
     #[test]
     fn discovery_retains_each_unit_parse_for_admission() {
         let filesystem = captured(&[

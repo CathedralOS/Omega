@@ -313,6 +313,108 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
 }
 
 #[test]
+fn a_product_member_description_keeps_the_closed_data_application() {
+    let source = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+use {api}/main.omg as outcomes;
+use {api}/types.omg as model;
+machine build(plan: @mutable BuildPlan) crashes? Trap {
+    plan.product = BuildProduct::Package { name: "client" };
+    let mutable dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
+    |dependency|::with_alias(@mutable dependency, "api");
+    let registration: DependencyRegistration = Build::dependency(plan, dependency);
+    let ready: |reflect|::CaseInfo = |reflect|::case_of(|outcomes|::Outcome::<u64>::Ready);
+    let payload: |reflect|::FieldInfo = |reflect|::field(|outcomes|::Outcome::<u64>::Ready::value);
+    let external: |reflect|::FieldInfo = |reflect|::field(|outcomes|::Outcome::<|model|::FileArgument>::Ready::value);
+    let same: |reflect|::CaseInfo = ready_case::<u64>();
+    let different: |reflect|::CaseInfo = ready_case::<u8>();
+    let nested: |reflect|::CaseInfo = |reflect|::case_of(|outcomes|::Outcome::<|outcomes|::PublicArgument>::Ready);
+    transition ready.stable_number == 7 && payload.stable_number == 5
+        && ready.owner_identity == nested.owner_identity && ready.owner_application != nested.owner_application
+        && ready.owner_application == payload.owner_application && ready.member_identity == payload.case_identity
+        && ready.member_identity == external.case_identity && ready.owner_application != external.owner_application
+        && payload.member_identity == external.member_identity && payload.qualified_type != external.qualified_type
+        && same.owner_application == ready.owner_application && different.owner_application != same.owner_application {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+machine ready_case<Payload>() -> |reflect|::CaseInfo {
+    |reflect|::case_of(|outcomes|::Outcome::<Payload>::Ready)
+}"#;
+    let dependency = build(r#"builder.product = BuildProduct::Package { name: "library" };"#);
+    for (argument, refusal) in [
+        ("|outcomes|::PublicArgument", None),
+        ("|outcomes|::PrivateArgument", Some("visible")),
+        ("u64, u8", Some("needs 1")),
+    ] {
+        let source = source.replace("|outcomes|::PublicArgument", argument);
+        let (status, report) = invoke(
+            &[
+                ("build.omg", &source),
+                ("main.omg", "public data Header { value: u32; }"),
+                ("library/build.omg", &dependency),
+                (
+                    "library/main.omg",
+                    "public data Outcome<T> { #3 case Empty; #7 case Ready(#5 value: T); } public data PublicArgument { byte: u8; } data PrivateArgument { byte: u8; }",
+                ),
+                (
+                    "library/types.omg",
+                    "public data FileArgument { count: u32; }",
+                ),
+            ],
+            &["--check"],
+        );
+        assert_eq!(status.success(), refusal.is_none(), "{argument}: {report}");
+        if let Some(refusal) = refusal {
+            assert!(report.contains(refusal), "{argument}: {report}");
+        }
+    }
+}
+
+#[test]
+fn product_member_selectors_preserve_the_declaring_helpers_lifetime() {
+    let source = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+use {api}/main.omg as outcomes;
+machine build(plan: @mutable BuildPlan) crashes? Trap {
+    plan.product = BuildProduct::Package { name: "client" };
+    let mutable dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
+    |dependency|::with_alias(@mutable dependency, "api");
+    let registration: DependencyRegistration = Build::dependency(plan, dependency);
+    let witness: u64 = 7u64;
+    let other: u64 = 5u64;
+    transition selected(@witness, @other) { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+machine selected<'source, 'other>(witness: @'source u64, other: @'other u64) -> bool {
+    let ready: |reflect|::CaseInfo = |reflect|::case_of(|outcomes|::Outcome::<'source>::Ready);
+    let payload: |reflect|::FieldInfo = |reflect|::field(|outcomes|::Outcome::<'source>::Ready::value);
+    let other_field: |reflect|::FieldInfo = |reflect|::field(|outcomes|::Outcome::<'other>::Ready::value);
+    ready.stable_number == 7 && payload.stable_number == 5
+        && ready.owner_application == payload.owner_application && ready.member_identity == payload.case_identity
+        && payload.member_identity == other_field.member_identity && payload.owner_application != other_field.owner_application
+        && payload.qualified_type != other_field.qualified_type
+}"#;
+    let dependency = build(r#"builder.product = BuildProduct::Package { name: "library" };"#);
+    let (status, report) = invoke(
+        &[
+            ("build.omg", source),
+            ("main.omg", "public data Header { value: u32; }"),
+            ("library/build.omg", &dependency),
+            (
+                "library/main.omg",
+                "public data Outcome<'source> { #3 case Empty; #7 case Ready(#5 value: @'source u64); }",
+            ),
+        ],
+        &["--check"],
+    );
+    assert!(status.success(), "{report}");
+}
+
+#[test]
 fn only_the_returned_workspace_catalog_selects_members() {
     let workspace = r#"use {omega}/build/workspace.omg;
 machine build(plan: @mutable BuildPlan) {

@@ -1,0 +1,18 @@
+exported-boundary-parent	exit	42
+private-boundary-parent	refuse	1	0	|read|::Device
+same-service	exit	42
+inferred	exit	42
+separate-ceilings	exit	42
+pure	exit	42
+empty	refuse	1	0	relay()}
+wrong-service	refuse	1	0	relay()}
+same-spelling-other-owner	refuse	1	0	relay()}
+absent-edge	refuse	1	0	use {dep}
+untrusted-core	refuse	1	0	use {omega}
+ordinary-name	refuse	1	0	read_value {
+mixed-empty	refuse	1	0	none +
+duplicate-declaration	refuse	1	0	A {} machine relay
+reserved-type	refuse	1	0	u97
+retired-marker	refuse	1	0	Block {relay()}
+private-import	refuse	1	0	|read|::read_value
+uninstalled-exit	refuse	2	1	boundary trait ProcessExit

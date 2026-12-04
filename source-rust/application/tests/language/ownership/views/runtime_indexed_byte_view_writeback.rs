@@ -111,8 +111,7 @@ fn an_indexed_store_refuses_an_owned_array_with_a_moved_element() {
     let refused = report(&output);
     assert_eq!(output.status.code(), Some(1), "{refused}");
     assert!(
-        refused.contains("runtime-indexed replacement in an incomplete affine array")
-            && refused.contains("main.omg:10:21"),
+        refused.contains("unestablished storage") && refused.contains("main.omg:11:39"),
         "{refused}"
     );
 }

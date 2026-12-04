@@ -271,10 +271,9 @@ pub(super) fn writes_incoming_bytes(
     machine: &DescriptorMachine,
     analysis: &mut DescriptorAnalysis<'_>,
     position: DescriptorPosition,
-    destination: PlaceId,
+    query: &DescriptorContentsQuery,
 ) -> bool {
-    let query = DescriptorContentsQuery::from_location(&DescriptorLocation::whole(destination));
-    let Some(&ty) = machine.place_types.get(&destination) else {
+    let Some(&ty) = machine.place_types.get(&query.root) else {
         return false;
     };
     if !query
@@ -284,7 +283,7 @@ pub(super) fn writes_incoming_bytes(
     {
         return false;
     }
-    let Some(origins) = analysis.symbolic_contents_origins(machine.id, position, &query) else {
+    let Some(origins) = analysis.symbolic_contents_origins(machine.id, position, query) else {
         return false;
     };
     !origins.is_empty()

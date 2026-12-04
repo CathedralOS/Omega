@@ -54,7 +54,7 @@ ArmConsume satisfies SelectedConsume {
     }
 }
 
-machine probe() -> u64 {
+machine probe() -> u64 crashes? Trap {
     let token: Token = Token { value: 42 };
     SelectedConsume::consume(token)
 }

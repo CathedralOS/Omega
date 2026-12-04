@@ -1,0 +1,14 @@
+scoped	refuse	2
+independent-binders	refuse	2
+const-extent	refuse	2
+mixed-binders	refuse	2
+type-is-not-lifetime	refuse	1
+duplicate-kinds	refuse	1
+nested-unbound	refuse	1
+nested-bound	refuse	2
+const-unbound	refuse	1
+duplicate-binder	refuse	1
+second-binder-list	refuse	1
+unbound-result	refuse	1
+unbound-parameter	refuse	1
+sibling-binder	refuse	1

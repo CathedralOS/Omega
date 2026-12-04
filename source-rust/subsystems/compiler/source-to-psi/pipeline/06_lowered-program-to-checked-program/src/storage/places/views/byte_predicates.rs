@@ -80,8 +80,7 @@ impl<'a> Storage<'a> {
                         None => Err(self.unsupported(
                             concerns,
                             &format!(
-                                "a byte view stored into a field of a byte domain has no \
-                                 reconstructed source predicates: {source:?}",
+                                "internal compiler error: byte view stored in a byte-domain field is missing source predicates: {source:?}",
                             ),
                         )),
                     };
@@ -128,8 +127,7 @@ impl<'a> Storage<'a> {
             return Err(self.unsupported(
                 concerns,
                 &format!(
-                    "byte literal qualifications do not name exact pure primitive byte domains: \
-                     carrier {structural_type:?}, domains {qualifications:?}",
+                    "internal compiler error: byte literal qualifications are not pure primitive byte domains: type {structural_type:?}, domains {qualifications:?}",
                 ),
             ));
         }
@@ -166,21 +164,36 @@ impl<'a> Storage<'a> {
         let carrier_fields = |destination, path: &[StructuralPathSegment]| {
             let carrier = self.stored_at(destination, path, concerns)?;
             match self.shape(&carrier, concerns)? {
-                Shape::Typed(owner) => match &self.declaration(owner, concerns)?.shape {
-                    StructuralTypeShape::Record { fields, .. } => Ok(fields.as_slice()),
-                    _ => Err(self.foreign(concerns, "a field store into no record")),
-                },
+                Shape::Typed(owner) => self
+                    .declaration(owner, concerns)?
+                    .shape
+                    .direct_fields()
+                    .ok_or_else(|| self.foreign(concerns, "a field store into no record")),
                 Shape::Payload(case) => Ok(case.fields.as_slice()),
                 _ => Err(self.foreign(concerns, "a field store into no record")),
             }
         };
         let mut found = Vec::new();
-        let mut initialized = |fields: &[StructuralFieldDeclaration],
-                               initializers: &[terminal_psi::RecordFieldInitializer]|
+        let mut initialized = |selected_case,
+                               fields: &[terminal_psi::RecordFieldInitializer]|
          -> Checked<()> {
-            for initializer in initializers {
+            let built = self.produced_type(operation, concerns)?;
+            let shape = &self.declaration(built, concerns)?.shape;
+            let mut declared =
+                terminal_psi::structural_initializer_declarations(shape, selected_case)
+                    .ok_or_else(|| {
+                        self.foreign(
+                            concerns,
+                            "a literal does not build the declared record or case",
+                        )
+                    })?;
+            for initializer in fields {
+                let (_, member) = declared
+                    .next()
+                    .filter(|(_, member)| member.id == initializer.field)
+                    .ok_or_else(|| self.foreign(concerns, "a field is not of the type it names"))?;
                 if let terminal_psi::RecordFieldValue::Structural(source) = &initializer.value {
-                    let predicates = in_fields(fields, initializer.field)?;
+                    let predicates = member.field_type.byte_predicates();
                     if !predicates.is_empty() {
                         found.push((predicates, source.clone()));
                     }
@@ -189,30 +202,12 @@ impl<'a> Storage<'a> {
             Ok(())
         };
         match &operation.kind {
-            OperationKind::EstablishRecord { fields } => {
-                let built = self.produced_type(operation, concerns)?;
-                let StructuralTypeShape::Record {
-                    fields: declared, ..
-                } = &self.declaration(built, concerns)?.shape
-                else {
-                    return Err(self.foreign(concerns, "a record literal of no record type"));
-                };
-                initialized(declared, fields)?;
-            }
+            OperationKind::EstablishRecord { fields } => initialized(None, fields)?,
             OperationKind::EstablishStructuralCase {
                 result_case,
                 fields,
             } => {
-                let built = self.produced_type(operation, concerns)?;
-                let StructuralTypeShape::Sum { cases } = &self.declaration(built, concerns)?.shape
-                else {
-                    return Err(self.foreign(concerns, "a case literal of no sum type"));
-                };
-                let case = cases
-                    .iter()
-                    .find(|case| case.id == *result_case)
-                    .ok_or_else(|| self.foreign(concerns, "a case is not of the sum it builds"))?;
-                initialized(&case.fields, fields)?;
+                initialized(Some(*result_case), fields)?;
             }
             OperationKind::StoreStructuralField {
                 destination,
