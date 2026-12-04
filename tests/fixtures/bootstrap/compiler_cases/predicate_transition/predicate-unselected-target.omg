@@ -1,0 +1,1 @@
+machine main()->u8{transition{false->missing(),_ ->42}}

@@ -205,18 +205,18 @@ def cases():
     yield from construction_unit_cases(encode)
     yield from nominal_record_cases(encode)
     yield from record_bound_cases(encode)
-    yield from parameter_order_cases(encode)
+    yield from authored_cases("parameter_order")
     yield from record_reference_cases(encode)
-    yield from evaluated_guard_cases(encode)
+    yield from authored_cases("evaluated_guard")
     yield from nominal_sum_cases(encode)
     yield from sum_equality_cases(encode)
     yield from storage_window_cases(encode)
     yield from nominal_array_cases(encode)
     yield from nested_state_cases(encode)
     yield from nested_parameter_cases(encode)
-    yield from predicate_transition_cases(encode)
+    yield from authored_cases("predicate_transition")
     yield from private_arrival_cases(encode)
-    yield from slice_conjunction_cases(encode)
+    yield from authored_cases("slice_conjunction")
     yield from slice_successor_cases(encode)
 
 
@@ -601,45 +601,6 @@ machine main()->u8{
     yield "source-unit-hidden-referent", wire, struct.pack("<BII", 0, 1, rows[1][1] + wrapper.index(b"unit:@mutable"))
 
 
-def evaluated_guard_cases(encode):
-    array = (b"machine main()->u8{let bytes:[u8;1]=[42];choose(@bytes[..],0)}"
-             b"machine inspect(bytes:@[u8])->bool{bytes.length>0}")
-    signature = b"machine choose(bytes:@[u8],i:u64)->u8 "
-    transfer = b"{transition inspect(bytes){true->read(bytes,i),_ ->0}"
-    read = b"machine read(bytes:@[u8],i:u64)->u8 requires i<bytes.length {bytes[i]}}"
-    cases = [
-        ("guard-call-preserved-slice", signature + b"requires i<bytes.length " + transfer + read + array, 42),
-        ("guard-call-without-bound", signature + transfer + read + array, (2, b"read(bytes,i)")),
-    ]
-    header = (b"data Cell{value:u8;}"
-              b"machine dirty(c:@mutable Cell)->bool{c.value=2;true}"
-              b"machine drive(stable:@Cell,other:@mutable Cell)->u8 {"
-              b"transition stable.value<2 {true->choose(stable,other),_ ->7}"
-              b"machine choose(stable:@Cell,other:@mutable Cell)->u8 requires stable.value<2 {")
-    use = (b"transition dirty(other){true->use(stable),_ ->7}}"
-           b"machine use(stable:@Cell)->u8 requires stable.value<2 {42}}"
-           b"machine main()->u8{let mutable left:Cell;let mutable right:Cell;drive(@left,@mutable right)}")
-    cases.append(("guard-call-disjoint-write", header + use, 42))
-    overlap = (b"data Cell{value:u8;}machine dirty(c:@mutable Cell)->bool{c.value=2;true}"
-               b"machine drive(c:@mutable Cell)->u8{transition c.value<2{true->choose(c),_ ->7}"
-               b"machine choose(c:@mutable Cell)->u8 requires c.value<2 {"
-               b"transition dirty(c){true->use(c),_ ->7}}"
-               b"machine use(c:@mutable Cell)->u8 requires c.value<2 {42}}"
-               b"machine main()->u8{let mutable cell:Cell;drive(@mutable cell)}")
-    cases.append(("guard-call-overlapping-write", overlap, (2, b"use(c)")))
-    # A left conjunct was true before dirty wrote its referent. The target
-    # must not recover it from the Boolean value of the whole condition.
-    old = overlap.replace(b" requires c.value<2 {transition dirty(c)",
-                          b" {transition c.value<2 && dirty(c)")
-    cases.append(("guard-call-stale-conjunct", old, (2, b"use(c)")))
-    for name, source, expected in cases:
-        packet, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
-        if isinstance(expected, tuple):
-            status, anchor = expected
-            expected = struct.pack("<BII", 0, status, rows[0][1] + source.index(anchor))
-        yield name, packet, expected
-
-
 def nominal_sum_cases(encode):
     def packet(sources, paths, library="numeric"):
         units = [(0, sources[0])] + [(1, source) for source in sources[1:]]
@@ -820,102 +781,6 @@ def sum_equality_cases(encode):
     ]:
         wire, start = packet(source)
         yield name, wire, struct.pack("<BII", 0, status, start + source.index(marker))
-
-
-def parameter_order_cases(encode):
-    # The original build-path scanner passes both relations together. The
-    # strict byte reader needs fresh evidence before it may index at an endpoint.
-    signature = b"machine scan(path:@[u8],start:u64,index:u64)->u8 "
-    bounded = b"requires start<=index && index<=path.length "
-    reader = b"machine byte(path:@[u8],start:u64,index:u64)->u8 requires start<=index && index<path.length {path[index]}"
-    dispatcher = signature + bounded + b"{transition index<path.length {true->byte(path,start,index),_ ->7}" + reader + b"}"
-    entry = b"machine main()->u8{let path:[u8;1]=[42];scan(@path[..],0,0)}"
-    samples = [
-        ("order-slice-first-byte", dispatcher + entry, 42),
-        ("order-slice-endpoint", dispatcher + entry.replace(b",0,0)", b",1,1)"), 7),
-        ("order-slice-empty", dispatcher + entry.replace(b"@path[..]", b"@path[0..0]"), 7),
-        ("order-slice-inverted", dispatcher + entry.replace(b",0,0)", b",1,0)"), (2, b"scan(@path")),
-        ("order-slice-past-end", dispatcher + entry.replace(b",0,0)", b",0,2)"), (2, b"scan(@path")),
-        ("order-slice-end-is-not-byte", signature + bounded + b"{path[index]}" + entry, (2, b"path[index]")),
-    ]
-    receiver = b"machine take(a:u64,b:u64)->u8 requires a<=b {42}"
-    caller = b"machine pass(x:u64,y:u64)->u8 "
-    main = b"machine main()->u8{pass(0,1)}"
-    samples.append(("unsupported-entry-predicate", caller + b"requires x+1 {42}" + main,
-                    (2, b"requires x+1")))
-    for name, requirements, arguments, expected in [
-        ("order-scalar-forward", b"requires x<=y ", b"x,y", 42),
-        ("order-scalar-reverse-spelling", b"requires y>=x ", b"x,y", 42),
-        ("order-scalar-strict-implies-inclusive", b"requires x<y ", b"x,y", 42),
-        ("order-scalar-reflexive", b"", b"x,x", 42),
-        ("order-scalar-reversed-actuals", b"requires x<=y ", b"y,x", (2, b"take(")),
-        ("order-scalar-unproved", b"", b"x,y", (2, b"take(")),
-    ]:
-        samples.append((name, caller + requirements + b"{take(" + arguments + b")}" + receiver + main, expected))
-    guard = caller + b"{transition x>y {false->take(x,y),_ ->7}" + receiver + b"}"
-    samples.append(("order-scalar-negative-guard", guard + main, 42))
-    samples.append(("order-scalar-wrong-direction", guard.replace(b"x>y", b"x<y") + main, (2, b"take(")))
-    samples.append(("order-scalar-inclusive-is-not-strict", caller + b"requires x<=y {take(x,y)}" +
-                    receiver.replace(b"a<=b", b"a<b") + main, (2, b"take(")))
-    samples.append(("order-scalar-effectful-argument", caller + b"requires x<=y {take(x,copy(y))}" + receiver +
-                    b"machine copy(n:u64)->u64{n}" + main, (2, b"take(")))
-    two = b"machine choose(left:@[u8],right:@[u8],n:u64)->u8 requires n<=left.length {"
-    two_entry = (b"machine main()->u8{let a:[u8;1]=[42];let b:[u8;1]=[7];"
-                 b"choose(@a[..],@b[..],1)}")
-    end = b"machine end(path:@[u8],n:u64)->u8 requires n<=path.length {42}"
-    samples.append(("order-slice-forward", two + b"end(left,n)}" + end + two_entry, 42))
-    samples.append(("order-slice-wrong-length", two + b"end(right,n)}" + end + two_entry,
-                    (2, b"end(right,n)")))
-    # The construction application's has_build_file passes a u32 unit and
-    # limit. Its nested file machine requires unit < limit on that arrival.
-    for carrier in (b"u32", b"u8"):
-        sig = b"machine search(unit:" + carrier + b",limit:" + carrier + b")->u8 "
-        visitor = b"machine file(unit:" + carrier + b",limit:" + carrier + b")->u8 requires unit<limit {42}"
-        body = b"{transition unit<limit {true->file(unit,limit),_ ->7}" + visitor + b"}"
-        invoke = b"machine main()->u8{search(0,1)}"
-        stem = "order-" + carrier.decode()
-        samples.append((stem + "-unit-limit", sig + body + invoke, 42))
-        samples.append((stem + "-empty", sig + body + invoke.replace(b"(0,1)", b"(1,1)"), 7))
-        samples.append((stem + "-wrong-pair", sig + body.replace(b"file(unit,limit)", b"file(limit,unit)") +
-                        invoke, (2, b"file(limit,unit)")))
-        step = (b"machine step(unit:" + carrier + b",limit:" + carrier + b")->" + carrier +
-                b" requires unit<limit {unit+1}")
-        use = b"machine main()->u8{let next:" + carrier + b"=step(254,255);transition next==255{true->42,_ ->7}}"
-        samples.append((stem + "-successor", step + use, 42))
-        samples.append((stem + "-successor-inclusive", step.replace(b"unit<limit", b"unit<=limit") + use,
-                        (2, b"+1")))
-        samples.append((stem + "-successor-wrong-base", step.replace(b"{unit+1}", b"{limit+1}") + use,
-                        (2, b"+1")))
-        samples.append((stem + "-successor-two", step.replace(b"{unit+1}", b"{unit+2}") + use,
-                        (2, b"+2")))
-    # Exercise arithmetic above the bootstrap proof ledger's signed 32-bit
-    # interval range. The runtime guard supplies the precondition.
-    top = (b"machine pass(unit:u32,limit:u32)->u32{transition unit<limit{true->step(unit,limit),_ ->0}"
-           b"machine step(unit:u32,limit:u32)->u32 requires unit<limit{unit+1}}"
-           b"machine main()->u8{let next:u32=pass(4294967294,4294967295);"
-           b"transition next==4294967295{true->42,_ ->7}}")
-    samples.append(("order-u32-last-successor", top, 42))
-    mixed = b"machine wrong(unit:u8,limit:u32)->u8 requires unit<limit {42}machine main()->u8{wrong(0,1)}"
-    samples.append(("order-unsigned-carrier-mismatch", mixed, (2, b"requires ")))
-    narrow = b"machine wrong(path:@[u8],index:u32)->u8 requires index<path.length {42}" + entry.replace(b"scan(@path[..],0,0)", b"wrong(@path[..],0)")
-    samples.append(("order-narrow-index-slice-length", narrow, (2, b"requires ")))
-    for name, source, expected in samples:
-        packet, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
-        if isinstance(expected, tuple):
-            status, anchor = expected
-            expected = struct.pack("<BII", 0, status, rows[0][1] + source.index(anchor))
-        yield name, packet, expected
-
-    # The callee's argument positions belong to its own file. Callers can
-    # spell and order their parameters differently.
-    provider = b"public machine take(high:u64,low:u64)->u8 requires low<=high {42}"
-    for name, actuals, accepted in [("order-cross-file", b"y,x", True),
-                                    ("order-cross-file-swapped", b"x,y", False)]:
-        client = b"use limits.omg;" + caller + b"requires x<=y {|limits|::take(" + actuals + b")}" + main
-        packet, _, _, rows = encode([("app", 0)], [], [(0, client), (0, provider)], 0,
-                                    b"main", paths=["main.omg", "limits.omg"])
-        expected = 42 if accepted else struct.pack("<BII", 0, 2, rows[0][1] + client.index(b"|limits|::take("))
-        yield name, packet, expected
 
 
 def storage_window_cases(encode):
@@ -1107,110 +972,6 @@ def nested_state_cases(encode):
             group, missing = (groups - 2, b"only_final()") if name == "nested-state-wrong-owner" else (groups - 1, b"unknown_late()")
             coordinate = rows[group][1] + sources[group].index(missing)
             yield name, data, struct.pack("<BII", 0, 1, coordinate)
-
-
-def predicate_transition_sources():
-    """Ordered subjectless predicates, with the product's projected-guard shape."""
-    form = (b"data Form [copy] {kind:u8;access:u8;argument_count:u8;} "
-            b"machine same_type_form(left:Form,right:Form)->bool {transition {"
-            b"left.kind != right.kind || left.access != right.access || left.argument_count != right.argument_count -> different(),"
-            b"_ -> equal()} machine different()->bool{false} machine equal()->bool{true}} ")
-    for name, right, expected in [
-        ("same", b"Form{kind:1,access:2,argument_count:3}", 42),
-        ("changed-kind", b"Form{kind:0,access:2,argument_count:3}", 43),
-        ("changed-access", b"Form{kind:1,access:0,argument_count:3}", 43),
-        ("changed-count", b"Form{kind:1,access:2,argument_count:0}", 43),
-    ]:
-        source = (form + b"machine main()->u8 {let left:Form=Form{kind:1,access:2,argument_count:3};"
-                  b"let right:Form=" + right + b";transition same_type_form(left,right) {true->42,_ ->43}}")
-        yield "predicate-product-shape-" + name, source, expected
-
-    choose = (b"machine choose(x:u8)->u8 {transition {x==0->42,x==1->43,_ ->44}} "
-              b"machine main()->u8{choose(")
-    for value, expected in [(0, 42), (1, 43), (2, 44)]:
-        yield f"predicate-choice-{value}", choose + str(value).encode() + b")}", expected
-
-    yield "predicate-true-coverage", b"machine main()->u8{transition{true->42}}", 42
-    yield "predicate-first-wildcard", b"machine main()->u8{transition{_ ->42,true->7}}", 42
-    yield "predicate-first-true", b"machine main()->u8{transition{true->42,true->7,_ ->1}}", 42
-    yield "predicate-effects-ordered", (
-        b"data Counter {value:u8;} "
-        b"machine mark(counter:@mutable Counter, expected:u8, next:u8)->bool {"
-        b"let answer:bool=counter.value==expected;counter.value=next;answer} "
-        b"machine main()->u8{let mutable counter:Counter;transition{"
-        b"mark(@mutable counter,9,1)->99,mark(@mutable counter,1,2)->counter.value,"
-        b"mark(@mutable counter,2,3)->98,_ ->97}}"), 2
-    yield "predicate-evaluated-once", (
-        b"data Counter {flipped:bool;} machine flip(counter:@mutable Counter)->bool {"
-        b"let old:bool=counter.flipped;counter.flipped=!old;!old} "
-        b"machine main()->u8{let mutable counter:Counter;transition{flip(@mutable counter)->selected(counter.flipped),_ ->1}"
-        b"machine selected(flipped:bool)->u8{transition flipped{true->42,_ ->7}}}"), 42
-    yield "predicate-short-circuit", (
-        b"data Counter {value:u8;} machine touch(counter:@mutable Counter)->bool{counter.value=9;true} "
-        b"machine main()->u8{let mutable counter:Counter;transition{"
-        b"false && touch(@mutable counter)->98,true || touch(@mutable counter)->counter.value,_ ->97}}"), 0
-
-    # A refusal tuple is (guest status, exact source-coordinate spelling).
-    yield "predicate-nonboolean", b"machine main()->u8{transition{1->42,_ ->0}}", (1, b"1->")
-    yield "predicate-unselected-result-type", b"machine main()->u8{transition{true->42,_ ->false}}", (1, b"false")
-    yield "predicate-unselected-guard-type", b"machine main()->u8{transition{_ ->42,1->0}}", (1, b"1->")
-    yield "predicate-unselected-target", b"machine main()->u8{transition{false->missing(),_ ->42}}", (1, b"missing")
-    yield "predicate-missing-comma", b"machine main()->u8{transition{true->42 _ ->0}}", (1, b"_ ->")
-    # More general coverage proofs remain outside this bootstrap provision.
-    yield "predicate-unproved-coverage", b"machine main()->u8{transition{false->42}}", (2, b"->42")
-
-    yield "predicate-checked-arrival", (
-        b"data B {bytes:[u8;2];} machine choose(index:u64)->u8{transition{index<2->read(index),_ ->0}"
-        b"machine read(index:u64)->u8 requires index<2 {let mutable b:B;b.bytes[1]=42;b.bytes[index]}}"
-        b"machine main()->u8{choose(1)}"), 42
-    yield "predicate-failed-guard-kills-entry-fact", (
-        b"data Cell requires length<=2,{bytes:[u8;2];length:u64;} "
-        b"machine mutate(cell:@mutable Cell)->bool{cell.length=2;false} "
-        b"machine choose(cell:@mutable Cell)->u8 requires cell.length<2 {transition{mutate(cell)->0,_ ->cell.bytes[cell.length]}} "
-        b"machine main()->u8{0}"), (2, b"machine choose")
-
-
-def predicate_transition_cases(encode):
-    for name, source, expected in predicate_transition_sources():
-        request, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
-        if isinstance(expected, tuple):
-            status, spelling = expected
-            expected = struct.pack("<BII", 0, status, rows[0][1] + source.index(spelling))
-        yield name, request, expected
-
-
-def slice_conjunction_sources():
-    signature = b"machine choose(left:@[u8],right:@[u8],index:u64)->u8{transition "
-    read = (b"machine read(left:@[u8],right:@[u8],index:u64)->u8 "
-            b"requires index<left.length && index<right.length {left[index]}} ")
-    main = (b"machine main()->u8{let left:[u8;1]=[42];let right:[u8;1]=[9];"
-            b"let answer:u8=choose(@left[..],@right[..],0);answer}")
-    guards = [
-        ("slice-guard-conjunction", b"index<left.length && index<right.length", 42),
-        ("slice-guard-reversed-conjunction", b"index<right.length && index<left.length", 42),
-        ("slice-guard-nested-conjunction", b"true && (index<left.length && index<right.length)", 42),
-        ("slice-guard-disjunction", b"index<left.length || index<right.length", (2, b"read(left,right,")),
-        ("slice-guard-wrong-slice", b"index<left.length && index<left.length", (2, b"read(left,right,")),
-    ]
-    for name, guard, expected in guards:
-        source = signature + guard + b"{true->read(left,right,index),_ ->0}" + read + main
-        yield name, source, expected
-    source = (signature + b"index<left.length && index<right.length{true->0,_ ->read(left,right,index)}" + read + main)
-    yield "slice-guard-false-arm", source, (2, b"read(left,right,")
-    source = (signature + b"index<left.length && index<right.length{true->read(left,right,index),_ ->0}" + read + main)
-    yield "slice-guard-empty-right", source.replace(b"@right[..]", b"@right[0..0]"), 0
-    signature_other = b"machine choose(left:@[u8],right:@[u8],index:u64,other:u64)->u8{transition "
-    source = (signature_other + b"index<left.length && index<right.length{true->read(left,right,other),_ ->0}" + read + main.replace(b"@right[..],0)", b"@right[..],0,0)"))
-    yield "slice-guard-wrong-index", source, (2, b"read(left,right,")
-
-
-def slice_conjunction_cases(encode):
-    for name, source, expected in slice_conjunction_sources():
-        request, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
-        if isinstance(expected, tuple):
-            status, spelling = expected
-            expected = struct.pack("<BII", 0, status, rows[0][1] + source.index(spelling))
-        yield name, request, expected
 
 
 def slice_successor_sources():
