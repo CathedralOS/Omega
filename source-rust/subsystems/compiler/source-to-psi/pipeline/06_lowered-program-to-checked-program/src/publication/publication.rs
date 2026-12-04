@@ -270,7 +270,9 @@ fn accept_compilation(
 }
 
 fn incomplete_diagnostic(entry: &crate::UnprovedObligation) -> Diagnostic {
-    let mut diagnostic = entry.reject_diagnostic();
+    let mut diagnostic = entry
+        .reject_diagnostic()
+        .with_refusal_kind(CheckingRefusalKind::IncompleteProof);
     let note = match entry.cause {
         UnprovedCause::BudgetExhausted | UnprovedCause::GoalStepsExhausted { .. } => {
             "proof search ran out of steps, so the checker could not judge it either way"
