@@ -49,6 +49,11 @@ pub(crate) trait ProofValues {
     fn is_block_parameter(&self, _: ValueId) -> bool {
         false
     }
+
+    // Declaration-only values have no incoming storage.
+    fn is_entry_storage_content(&self, _: ValueId) -> bool {
+        false
+    }
 }
 
 impl ProofValues for terminal_check_tables::MachineValues {
@@ -79,6 +84,16 @@ impl ProofValues for terminal_check_tables::MachineValues {
         self.get(value)
             .is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
     }
+
+    fn is_entry_storage_content(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            matches!(
+                row.origin,
+                ValueOrigin::StorageContent { after: None, .. }
+                    | ValueOrigin::StorageCase { after: None, .. }
+            )
+        })
+    }
 }
 
 impl ProofValues for IdTable<ValueId, ValueRow> {
@@ -108,6 +123,16 @@ impl ProofValues for IdTable<ValueId, ValueRow> {
     fn is_block_parameter(&self, value: ValueId) -> bool {
         self.get(value)
             .is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
+    }
+
+    fn is_entry_storage_content(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            matches!(
+                row.origin,
+                ValueOrigin::StorageContent { after: None, .. }
+                    | ValueOrigin::StorageCase { after: None, .. }
+            )
+        })
     }
 }
 

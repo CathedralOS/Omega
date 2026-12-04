@@ -180,6 +180,8 @@ impl Statement {
 pub struct AssemblyGraphBlock {
     pub label: String,
     pub requires: Vec<Proposition>,
+    /// The register slot this block's `terminates by` clause ranks its loop by.
+    pub ranking: Option<usize>,
     pub statements: Vec<Statement>,
     pub ensures: Vec<Proposition>,
     pub exit: AssemblyGraphExit,

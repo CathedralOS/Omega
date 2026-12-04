@@ -38,7 +38,12 @@ impl AuthoredAssembly {
             visit(operand);
         }
         for block in &self.blocks {
-            for &operand in block.requires.iter().chain(&block.ensures) {
+            for &operand in block
+                .requires
+                .iter()
+                .chain(&block.ensures)
+                .chain(&block.ranking)
+            {
                 visit(operand);
             }
             for instruction in &block.instructions {
@@ -76,6 +81,9 @@ pub struct AuthoredAssemblyBlock {
     pub label: Option<Identifier>,
     pub requires: Box<[ExpressionHandle]>,
     pub ensures: Box<[ExpressionHandle]>,
+    /// The register a cyclic `asm machine` block ranks its loop by
+    /// (`terminates by eax -> |nat|::Nat::Descending`).
+    pub ranking: Option<ExpressionHandle>,
     pub instructions: Box<[AssemblyInstruction]>,
 }
 
@@ -143,6 +151,8 @@ pub struct AssemblyBlock {
     pub label: Identifier,
     pub requires: HandleSpan<ExpressionHandle>,
     pub ensures: HandleSpan<ExpressionHandle>,
+    /// Empty, or the one register `terminates by` ranks this block's loop by.
+    pub ranking: HandleSpan<ExpressionHandle>,
     pub instructions: HandleSpan<StatementHandle>,
     pub exit: AssemblyExit,
 }

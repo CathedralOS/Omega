@@ -2574,11 +2574,16 @@ public machine ieee_f64_to_int(a: u64, dst_ty: u16, pol: u64) -> F2IRes terminat
             _ -> F2IRes { ok: false, val: 0 }
         },
         exp_r < 1023 -> F2IRes { ok: true, val: 0 },
-        exp_r - 1023 >= 64 -> match pol == |fir|::ARITH_SAT {
-            true -> F2IRes { ok: true, val: match sign == 1 { true -> min_s_bits, _ -> match is_sig { true -> max_s, _ -> max_u } } },
-            _ -> F2IRes { ok: false, val: 0 }
-        },
-        _ -> fin(sign, exp_r - 1023, frac, is_sig, pol, max_u, max_s, min_s_mag, min_s_bits)
+        _ -> fin_hi(sign, exp_r - 1023, frac, is_sig, pol, max_u, max_s, min_s_mag, min_s_bits)
+    }
+    machine fin_hi(sign: u64, e: u64, frac: u64, is_sig: bool, pol: u64, max_u: u64, max_s: u64, min_s_mag: u64, min_s_bits: u64) -> F2IRes terminates? {
+        transition e >= 64 {
+            true -> match pol == |fir|::ARITH_SAT {
+                true -> F2IRes { ok: true, val: match sign == 1 { true -> min_s_bits, _ -> match is_sig { true -> max_s, _ -> max_u } } },
+                _ -> F2IRes { ok: false, val: 0 }
+            },
+            _ -> fin(sign, e, frac, is_sig, pol, max_u, max_s, min_s_mag, min_s_bits)
+        }
     }
     machine fin(sign: u64, e: u64, frac: u64, is_sig: bool, pol: u64, max_u: u64, max_s: u64, min_s_mag: u64, min_s_bits: u64) -> F2IRes
     requires e < 64 terminates? {
@@ -2638,6 +2643,12 @@ requires f < 1024, oidx < 2048 terminates? {
     let v1: u64 = get_val(st, f, a1);
     let v2: u64 = get_val(st, f, imm);
     let pv: u64 = get_place(st, f, a0);
+    transition tag <= 95 {
+        true -> eval_lo(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv),
+        _ -> eval_hi(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv)
+    }
+    machine eval_lo(m: @PsiModule, st: @mutable PsiExecState, f: u64, tag: u8, rty: u16, dst: u64, a0: u64, a1: u64, imm: u64, v0: u64, v1: u64, v2: u64, pv: u64) -> bool
+    requires f < 1024 terminates? {
     transition tag {
         1  -> do_set(st, f, dst, mask_carrier(rty, imm)),
         2  -> do_set(st, f, dst, imm & 1),
@@ -2647,6 +2658,38 @@ requires f < 1024, oidx < 2048 terminates? {
         46 -> do_field_write(st, f, dst, rty, v0, imm),
         47 -> do_field_read(st, f, dst, rty, a0, imm),
         66 -> do_get_tag(st, f, dst, a0, imm),
+        44 -> do_set(st, f, dst, imm),
+        45 -> do_ffma(st, f, dst, rty, v0, v1, v2),
+        65 -> do_fcmp(st, f, dst, v0, v1, imm),
+        93 -> atomic(st, f, dst, a1, pv, v1, rty, imm),
+        3  -> do_add_wrap(st, f, dst, rty, v0, v1),
+        5  -> do_sub_wrap(st, f, dst, rty, v0, v1),
+        24 -> do_add_trap(st, f, dst, rty, v0, v1, imm),
+        25 -> do_sub_trap(st, f, dst, rty, v0, v1, imm),
+        26 -> do_mul_trap(st, f, dst, rty, v0, v1, imm),
+        27 -> do_div_trap(st, f, dst, rty, v0, v1),
+        28 -> do_mod_trap(st, f, dst, rty, v0, v1),
+        69 -> { let addr: u64 = place_addr(st, f, a0); do_set(st, f, dst, addr) },
+        56 -> do_slice_read(st, f, dst, rty, a0, v1),
+        63 -> do_slice_write(st, f, dst, rty, v0, v1),
+        11 -> do_set(st, f, dst, match v0 == v1 { true -> 1, _ -> 0 }),
+        12 -> do_cmp_lt(st, f, dst, v0, v1, imm),
+        13 -> do_cmp_le(st, f, dst, v0, v1, imm),
+        14 -> do_set(st, f, dst, mask_carrier(rty, v0 & v1)),
+        15 -> do_set(st, f, dst, mask_carrier(rty, v0 | v1)),
+        16 -> do_set(st, f, dst, mask_carrier(rty, v0 ^ v1)),
+        9  -> do_set(st, f, dst, match v0 == 0 { true -> 1, _ -> 0 }),
+        19 -> do_set(st, f, dst, mask_carrier(rty, ~v0)),
+        20 -> do_set(st, f, dst, mask_carrier(rty, v0)),
+        21 -> do_set(st, f, dst, mask_carrier(rty, v0)),
+        22 -> do_shr(st, f, dst, rty, v0, v1),
+        23 -> do_shl(st, f, dst, rty, v0, v1),
+        _  -> false
+    }
+    }
+    machine eval_hi(m: @PsiModule, st: @mutable PsiExecState, f: u64, tag: u8, rty: u16, dst: u64, a0: u64, a1: u64, imm: u64, v0: u64, v1: u64, v2: u64, pv: u64) -> bool
+    requires f < 1024 terminates? {
+    transition tag {
         155 -> do_set(st, f, dst, match v0 != v1 { true -> 1, _ -> 0 }),
         156 -> do_set(st, f, dst, match v0 != 0 && v1 != 0 { true -> 1, _ -> 0 }),
         157 -> do_set(st, f, dst, match v0 != 0 || v1 != 0 { true -> 1, _ -> 0 }),
@@ -2663,9 +2706,6 @@ requires f < 1024, oidx < 2048 terminates? {
         168 -> do_deref_field_read(st, f, dst, rty, pv, imm),
         169 -> do_deref_field_write(st, f, dst, rty, v0, imm),
         170 -> do_make_record(m, st, f, dst, a0, a1),
-        44 -> do_set(st, f, dst, imm),
-        45 -> do_ffma(st, f, dst, rty, v0, v1, v2),
-        65 -> do_fcmp(st, f, dst, v0, v1, imm),
         99 -> do_fpol(st, f, dst, rty, v0, v1, imm),
         101 -> do_fcvt_or_class(st, f, dst, rty, v0, imm),
         142 -> do_simd_bin(st, f, dst, rty, a0, a1, v0, v1, imm),
@@ -2675,7 +2715,6 @@ requires f < 1024, oidx < 2048 terminates? {
         150 -> do_simd_store(st, f, dst, a1, v1),
         151 -> do_simd_shuffle(st, f, dst, rty, a0, a1, v0, v1, imm),
         152 -> do_simd_lane(st, f, dst, rty, a0, v0, v1, imm),
-        93 -> atomic(st, f, dst, a1, pv, v1, rty, imm),
         122 -> false, // EstablishNativeCodeLayout faults in pure Psi (counts_and_addresses.md)
         123 -> do_set(st, f, dst, PSI_ADDR_STORAGE_NS | ((f + 1) << 16) | (a0 & 65535)),
         138 -> do_select_machine(m, st, f, dst, a0),
@@ -2687,30 +2726,9 @@ requires f < 1024, oidx < 2048 terminates? {
         128 -> true,                                   // ReleaseActivationClaim
         129 -> do_set(st, f, dst, a1),                 // SplitActivationClaim
         130 -> do_set(st, f, dst, a0),                 // MergeActivationClaim
-        3  -> do_add_wrap(st, f, dst, rty, v0, v1),
-        5  -> do_sub_wrap(st, f, dst, rty, v0, v1),
-        24 -> do_add_trap(st, f, dst, rty, v0, v1, imm),
-        25 -> do_sub_trap(st, f, dst, rty, v0, v1, imm),
-        26 -> do_mul_trap(st, f, dst, rty, v0, v1, imm),
-        27 -> do_div_trap(st, f, dst, rty, v0, v1),
-        28 -> do_mod_trap(st, f, dst, rty, v0, v1),
-        69 -> { let addr: u64 = place_addr(st, f, a0); do_set(st, f, dst, addr) },
         115 -> do_slice_len(st, f, dst, a0, imm),
-        56 -> do_slice_read(st, f, dst, rty, a0, v1),
-        63 -> do_slice_write(st, f, dst, rty, v0, v1),
-        11 -> do_set(st, f, dst, match v0 == v1 { true -> 1, _ -> 0 }),
-        12 -> do_cmp_lt(st, f, dst, v0, v1, imm),
-        13 -> do_cmp_le(st, f, dst, v0, v1, imm),
-        14 -> do_set(st, f, dst, mask_carrier(rty, v0 & v1)),
-        15 -> do_set(st, f, dst, mask_carrier(rty, v0 | v1)),
-        16 -> do_set(st, f, dst, mask_carrier(rty, v0 ^ v1)),
-        9  -> do_set(st, f, dst, match v0 == 0 { true -> 1, _ -> 0 }),
-        19 -> do_set(st, f, dst, mask_carrier(rty, ~v0)),
-        20 -> do_set(st, f, dst, mask_carrier(rty, v0)),
-        21 -> do_set(st, f, dst, mask_carrier(rty, v0)),
-        22 -> do_shr(st, f, dst, rty, v0, v1),
-        23 -> do_shl(st, f, dst, rty, v0, v1),
         _  -> false
+    }
     }
     machine atomic(st: @mutable PsiExecState, f: u64, dst: u64, operand: u64, addr: u64,
         replacement: u64, rty: u16, imm: u64) -> bool requires f < 1024 terminates? {
@@ -3025,7 +3043,8 @@ requires f < 1024, oidx < 2048 terminates? {
                 _ -> U128 { hi: hi, lo: lo }
             }
         }
-        machine step_f(lo: u64, hi: u64, sv: u64, n: u64, eb: u64, i: u64) -> U128 terminates? {
+        machine step_f(lo: u64, hi: u64, sv: u64, n: u64, eb: u64, i: u64) -> U128
+        requires i < 16 terminates? {
             let u: U128 = set_lane_128(lo, hi, i, eb, sv);
             fill(u.lo, u.hi, sv, n, eb, i + 1)
         }
@@ -3078,7 +3097,8 @@ requires f < 1024, oidx < 2048 terminates? {
                 _ -> U128 { hi: ohi, lo: olo }
             }
         }
-        machine step_w(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, ety: u16, sub: u64, i: u64) -> U128 terminates? {
+        machine step_w(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, ety: u16, sub: u64, i: u64) -> U128
+        requires i < 16 terminates? {
             let lv: u64 = get_lane_128(llo, lhi, i, eb);
             let rv: u64 = get_lane_128(rlo, rhi, i, eb);
             let ov: u64 = eval_lane_bin(lv, rv, eb, ety, sub);
@@ -3120,7 +3140,8 @@ requires f < 1024, oidx < 2048 terminates? {
                 _ -> U128 { hi: ohi, lo: olo }
             }
         }
-        machine step_u(slo: u64, shi: u64, olo: u64, ohi: u64, n: u64, sub: u64, param: u64, i: u64) -> U128 terminates? {
+        machine step_u(slo: u64, shi: u64, olo: u64, ohi: u64, n: u64, sub: u64, param: u64, i: u64) -> U128
+        requires i < 16 terminates? {
             let v16: u64 = get_lane_128(slo, shi, i, 16);
             let s16: i64 = match (v16 & 32768) != 0 { true -> ((v16 & 65535) as i64) - 65536, _ -> (v16 & 65535) as i64 };
             let sh_amt: u64 = match param < 16 { true -> param, _ -> 0 };
@@ -3164,7 +3185,8 @@ requires f < 1024, oidx < 2048 terminates? {
                 _ -> U128 { hi: ohi, lo: olo }
             }
         }
-        machine step_s(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, packed: u64, i: u64) -> U128 terminates? {
+        machine step_s(llo: u64, lhi: u64, rlo: u64, rhi: u64, olo: u64, ohi: u64, n: u64, eb: u64, packed: u64, i: u64) -> U128
+        requires i < 8 terminates? {
             let sel: u64 = (packed >> (i * 8)) & 255;
             let lv: u64 = match sel < n { true -> get_lane_128(llo, lhi, sel, eb), _ -> get_lane_128(rlo, rhi, sel - n, eb) };
             let u: U128 = set_lane_128(olo, ohi, i, eb, lv);

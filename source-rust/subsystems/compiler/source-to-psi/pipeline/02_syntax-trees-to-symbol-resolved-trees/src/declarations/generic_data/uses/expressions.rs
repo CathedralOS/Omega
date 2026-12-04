@@ -278,6 +278,7 @@ pub(in crate::declarations) fn collect_statement_expression_handles(
                     .assembly_expressions(block.requires)
                     .iter()
                     .chain(syntax.tables.statements.assembly_expressions(block.ensures))
+                    .chain(syntax.tables.statements.assembly_expressions(block.ranking))
                 {
                     collect_expression_handles(syntax, *expression, handles);
                 }

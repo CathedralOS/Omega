@@ -40,6 +40,19 @@ fn goal_violating_endpoint(goal: &Proposition) -> Option<(ValueId, ScalarTerm)> 
 }
 
 impl Prover<'_> {
+    /// A counterexample replays every checked equality a value has, including
+    /// the compound ones an arrival supplies (`arrival_equations`), so a
+    /// nested machine's guard over `b * 20 + a` computes the same index as
+    /// its caller. The search still validates each assignment against the
+    /// original premises before reporting it.
+    fn counterexample_equations(&self) -> &[usize] {
+        if self.arrival_equations.is_empty() {
+            &self.equations
+        } else {
+            &self.arrival_equations
+        }
+    }
+
     pub(super) fn has_scalar_counterexample(&self, goal: &Proposition) -> bool {
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
             (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
@@ -92,8 +105,12 @@ impl Prover<'_> {
     }
 
     /// An input assignment can refute an obligation when every value it observes
-    /// follows from machine parameters and exact operation equations. A missing
-    /// call result, storage read or arrival cannot be supplied by guessing it.
+    /// follows from machine parameters, the storage they lend at invocation
+    /// entry, and exact operation equations. A caller chooses what a borrowed
+    /// record holds on entry as freely as a scalar argument, so a guard over
+    /// `main.b * 20 + main.a` is refuted the same way as one over `b * 20 + a`.
+    /// A call result, a later storage read or an arrival counts only when a
+    /// checked equality fixes it from those inputs; none is guessed.
     pub(crate) fn has_input_counterexample(
         &self,
         goal: &Proposition,
@@ -102,7 +119,9 @@ impl Prover<'_> {
         let mut determined = self.definitions.like(false);
         let is_determined = |rows: &ValueRows<bool>, id| {
             !unreached.contains(&id)
-                && (rows.get(id) == Some(&true) || self.values.is_scalar_input(id))
+                && (rows.get(id) == Some(&true)
+                    || self.values.is_scalar_input(id)
+                    || self.values.is_entry_storage_content(id))
         };
         // Copies into local storage and predicate-free join/policy aliases can
         // occur on either side of the operation that uses them. Iterate to a
@@ -110,7 +129,7 @@ impl Prover<'_> {
         let mut changed = true;
         while changed {
             changed = false;
-            for &index in &self.equations {
+            for &index in self.counterexample_equations() {
                 let fact = &self.facts[index];
                 let Some((left, right)) = fact.proposition().as_equal() else {
                     continue;
@@ -122,11 +141,10 @@ impl Prover<'_> {
                     if unreached.contains(id) || determined.get(*id) == Some(&true) {
                         continue;
                     }
-                    let allowed = fact.axiom.is_some()
-                        || self.values.is_storage_content(*id)
-                        || self.values.is_block_parameter(*id);
-                    if allowed
-                        && term.visit_value_ids(|input| is_determined(&determined, input))
+                    // A checked equality fixes its subject whatever produced
+                    // it, including a call result its callee's guarantee pins
+                    // (`ensures result == a`).
+                    if term.visit_value_ids(|input| is_determined(&determined, input))
                         && let Some(slot) = determined.get_mut(*id)
                     {
                         *slot = true;
@@ -345,12 +363,16 @@ impl Prover<'_> {
                 *slot = true;
             }
         }
-        for &index in &self.equations {
+        for &index in self.counterexample_equations() {
             if let Some((left, right)) = self.facts[index].proposition().as_equal() {
                 for subject in [left, right] {
+                    // What a borrowed record holds at invocation entry is
+                    // an input: the load that reads it is defined from it,
+                    // not the other way round.
                     if let ScalarTerm::Value { id, .. } = subject
                         && (self.values.is_storage_content(*id)
                             || self.values.is_block_parameter(*id))
+                        && !self.values.is_entry_storage_content(*id)
                         && let Some(slot) = is_defined.get_mut(*id)
                     {
                         *slot = true;
@@ -468,7 +490,7 @@ impl Prover<'_> {
         let mut changed = true;
         while changed {
             changed = false;
-            for &index in &self.equations {
+            for &index in self.counterexample_equations() {
                 let Some((left, right)) = self.facts[index].proposition().as_equal() else {
                     continue;
                 };

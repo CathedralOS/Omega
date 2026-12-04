@@ -184,6 +184,11 @@ fn expand(
                 .iter()
                 .map(|&value| syntax_trees.copy_expression_from(source, value))
                 .collect(),
+            ranking: authored
+                .ranking
+                .iter()
+                .map(|&value| syntax_trees.copy_expression_from(source, value))
+                .collect(),
             instructions: if index == 0 {
                 std::mem::take(&mut entry_register_writes)
             } else {
@@ -483,6 +488,7 @@ fn expand(
         && matches!(block.exit, AssemblyExit::Fallthrough)
         && block.requires.is_empty()
         && block.ensures.is_empty()
+        && block.ranking.is_empty()
     {
         if uses_scratch {
             let (_, mut statements) = generated_statements::bind(syntax_trees, scope);
@@ -503,6 +509,9 @@ fn expand(
             ensures: syntax_trees
                 .statements
                 .insert_assembly_expressions(block.ensures),
+            ranking: syntax_trees
+                .statements
+                .insert_assembly_expressions(block.ranking),
             instructions: syntax_trees
                 .statements
                 .insert_assembly_instructions(block.instructions),
@@ -536,6 +545,7 @@ struct PreparedBlock {
     label: Identifier,
     requires: Vec<ExpressionHandle>,
     ensures: Vec<ExpressionHandle>,
+    ranking: Vec<ExpressionHandle>,
     instructions: Vec<StatementHandle>,
     has_no_local_post_state: bool,
     exit: AssemblyExit,

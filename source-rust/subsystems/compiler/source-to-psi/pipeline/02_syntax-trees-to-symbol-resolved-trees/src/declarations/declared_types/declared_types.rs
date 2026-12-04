@@ -643,10 +643,12 @@ impl Expansion<'_, '_> {
                     .assembly_blocks(syntax.statements.assembly(*handle).blocks)
                     .to_vec();
                 for block in blocks {
-                    let requires = syntax
+                    let mut requires = syntax
                         .statements
                         .assembly_expressions(block.requires)
                         .to_vec();
+                    requires
+                        .extend_from_slice(syntax.statements.assembly_expressions(block.ranking));
                     for expression in requires {
                         self.expression_static_operands(syntax, expression, &bound)?;
                     }
