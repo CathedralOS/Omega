@@ -1024,10 +1024,7 @@ impl<'a> Prover<'a> {
                 // image, while a result's local facts can sharpen that image.
                 let image = self
                     .bound_from_arithmetic_image(term, direction)
-                    .or_else(|reason| {
-                        self.bitwise_and_bound(term, integer, direction)
-                            .ok_or(reason)
-                    });
+                    .or_else(|reason| self.bitwise_bound(term, integer, direction).ok_or(reason));
                 let definition = self.bound_on_definition(term, integer, direction);
                 let multiple = (!self.floor_only())
                     .then(|| self.multiple_remainder_bound(term, None, direction))

@@ -1411,6 +1411,73 @@ fn maps_mixed_exact_shift_endpoints_and_rejects_witness_tamper() {
 }
 
 #[test]
+fn wide_bitwise_bounds_replay_embedded_and_landed_literals() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 257).unwrap();
+    let root = value(1, ty);
+    let sibling = value(2, ty);
+    let target = value(3, ty);
+    let context = value_context(ScalarType::Integer(ty), 3);
+    let one = bignum::BigInt::from_u64(1);
+    let wide = one.shl_bits(128);
+    let literal = |value| ScalarTerm::integer_literal(ty, value).unwrap();
+    let root_bound = Proposition::LessOrEqual(root.clone(), literal(wide.clone()));
+    for and in [false, true] {
+        let operation = if and {
+            ScalarTerm::integer_bitwise_and
+        } else {
+            ScalarTerm::integer_bitwise_or
+        };
+        let maximum = if and {
+            wide.clone()
+        } else {
+            wide.shl_bits(1).sub(&one)
+        };
+        let inline = operation(ty, root.clone(), literal(wide.clone())).unwrap();
+        let witness = affine_witness(root.clone(), inline.clone(), Vec::new(), Vec::new());
+        let form = check_integer_affine_witness(&context, &[], &witness).unwrap();
+        assert_eq!(
+            map_integer_affine_bound(&form, &root_bound),
+            Ok(Proposition::LessOrEqual(inline, literal(maximum.clone())))
+        );
+        for landed in [false, true] {
+            let mask = literal(wide.clone());
+            let (mut axioms, operand, landing) = if landed {
+                (
+                    vec![Proposition::Equal(sibling.clone(), mask)],
+                    sibling.clone(),
+                    Some(0),
+                )
+            } else {
+                (Vec::new(), mask, None)
+            };
+            let index = axioms.len();
+            axioms.push(Proposition::Equal(
+                target.clone(),
+                operation(ty, root.clone(), operand).unwrap(),
+            ));
+            let witness = affine_witness(root.clone(), target.clone(), vec![index], vec![landing]);
+            let form = check_integer_affine_witness(&context, &axioms, &witness).unwrap();
+            assert_eq!(
+                map_integer_affine_bound(&form, &root_bound),
+                Ok(Proposition::LessOrEqual(
+                    target.clone(),
+                    literal(maximum.clone())
+                ))
+            );
+            if and {
+                assert_eq!(
+                    integer_affine_truth_bounds(&form),
+                    Ok(vec![
+                        Proposition::LessOrEqual(literal(bignum::BigInt::zero()), target.clone()),
+                        Proposition::LessOrEqual(target.clone(), literal(maximum.clone())),
+                    ])
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn bitwise_and_mask_maps_every_root_endpoint_to_the_mask_image() {
     let integer_type = IntegerType::new(IntegerSign::Signed, 32).expect("i32");
     let root = value(1, integer_type);

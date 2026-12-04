@@ -190,7 +190,7 @@ fn walk_endpoint_steps(
                 if current_is_lower {
                     BigInt::zero()
                 } else {
-                    BigInt::from_i128(*mask)
+                    mask.clone()
                 }
             }
             CheckedIntegerEndpointStep::BitwiseOrLiteralImage(literal) => {
@@ -199,9 +199,7 @@ fn walk_endpoint_steps(
                 } else if mapped.is_negative() {
                     BigInt::from_i64(-1)
                 } else {
-                    let width = mapped
-                        .bit_length()
-                        .max(BigInt::from_i128(*literal).bit_length());
+                    let width = mapped.bit_length().max(literal.bit_length());
                     let one = BigInt::from_i64(1);
                     one.shl_bits(width).sub(&one)
                 }

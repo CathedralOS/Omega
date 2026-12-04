@@ -118,7 +118,8 @@ The checker also replays a same-carrier bitwise AND or OR step whose other opera
 - `x & m` with literal `m >= 0` has image `0..=m` for any `x`, so a `Truth` child suffices.
 - `x | c` with literal `c >= 0` keeps the lower endpoint and sets the upper endpoint to the smallest all-ones mask covering both the root's nonnegative upper endpoint and `c` (`-1` if that endpoint is negative); it requires a real root bound.
 
-Negative literal operands reject, and operands not fixed by a literal or cited landing reject even if an earlier axiom bounds them.
+The witness can cite a result definition or name the bitwise expression as its
+target. A direct expression uses an embedded literal. Negative literal operands reject, and operands not fixed by a literal or cited landing reject even if an earlier axiom bounds them.
 
 Unsigned wrapping remainder also admits the nonzero-divisor remainder step, intersecting the proved dividend upper bound with `divisor - 1`; the unconditional remainder image stays a valid conclusion. A direct exact remainder expression with a literal divisor uses the same endpoint rule without an invented definition. Zero divisors reject, and direct signed remainder also rejects `-1` because type validity alone does not exclude signed minimum.
 
