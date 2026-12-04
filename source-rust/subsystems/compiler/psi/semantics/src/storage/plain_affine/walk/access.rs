@@ -187,6 +187,27 @@ impl<'a> Analysis<'a> {
             }
             return Ok(WindowBacking::Alternatives(targets));
         }
+        // A reference into an argument can keep an exact element address even when
+        // the static descriptor path ends at the array. Parameter indices keep the
+        // same value for this activation, including across loop iterations.
+        if let [crate::descriptor_results::DescriptorCallOrigin::Argument { source, projection }] =
+            family.as_slice()
+            && !projection.is_native_enclosing_storage()
+            && !projection.is_within_region_enclosing_storage()
+            && !projection.is_resident_extent_view()
+            && let Some(mut path) = projection.captured_storage_path()
+            && path.iter().any(|step| step.runtime_index().is_some())
+            && path.iter().all(|step| match step {
+                StructuralPathSegment::Field(_) | StructuralPathSegment::FixedIndex(_) => true,
+                StructuralPathSegment::RuntimeIndex { index, .. } => {
+                    body.parameters.iter().any(|param| param.id == *index)
+                }
+                _ => false,
+            })
+        {
+            path.extend_from_slice(trailing_path);
+            return Ok(WindowBacking::Exact((*source, path)));
+        }
         family
             .into_iter()
             .filter_map(|origin| {
