@@ -1,8 +1,0 @@
-use {omega}/build/filesystem.omg as fs;
-use generated.omg;
-
-machine build(builder: @mutable BuildPlan) blocks? {
-    let value: u8 = |generated|::value();
-    builder.product = BuildProduct::Application { name: "future_input" };
-    _ = blocks? |fs|::write_all("generated.omg", "public machine value() -> u8 { 7 }");
-}

@@ -1,7 +1,0 @@
-use {omega}/build/filesystem.omg as fs;
-// An issued path identifies the file. Writing it requires actual bytes.
-machine build(plan: @mutable BuildPlan) blocks? {
-    let file: BuildPath = Build::output_path(plan, "generated.omg");
-    _ = blocks? |fs|::write_all("generated.omg", @file);
-    plan.product = BuildProduct::Package { name: "custody_ghost" };
-}

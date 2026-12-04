@@ -286,6 +286,7 @@ pub(crate) mod places {
                 | Self::GlobalDescriptorTable { source, .. }
                 | Self::MoveStructuralValue { source }
                 | Self::PackedIntegerUnary { source, .. }
+                | Self::PackedFloatUnary { source, .. }
                 | Self::DecomposeStructuralValue { subject: source }
                 | Self::EstablishAccessReference { source, .. }
                 | Self::EstablishReference { source, .. }
@@ -551,7 +552,8 @@ pub(crate) mod places {
                     push(argument_projection(source).into(), None);
                     push(StructuralStorageUse::Type(*element), None);
                 }
-                Self::PackedIntegerUnary { source, .. } => {
+                Self::PackedIntegerUnary { source, .. }
+                | Self::PackedFloatUnary { source, .. } => {
                     push(argument_projection(source).into(), Some(Read))
                 }
                 Self::PackedIntegerBinary { left, right, .. }
@@ -883,6 +885,7 @@ pub(crate) mod places {
                 | Self::GlobalDescriptorTable { source, .. }
                 | Self::MoveStructuralValue { source }
                 | Self::PackedIntegerUnary { source, .. }
+                | Self::PackedFloatUnary { source, .. }
                 | Self::DecomposeStructuralValue { subject: source }
                 | Self::EstablishAccessReference { source, .. }
                 | Self::EstablishReference { source, .. }

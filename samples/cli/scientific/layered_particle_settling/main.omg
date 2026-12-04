@@ -75,7 +75,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let index: i32 = selected_layer(main.mode, main.particle.depth);
         regime(index, main.particle.density);
         trace(0, index, main.particle, 0.0, 0.0);
-        transition { _ -> iterate(main, main.steps, 1) }
+        let steps: u64 = main.steps;
+        transition { _ -> iterate(main, steps, 1) }
     }
     machine iterate(main: @mutable Main, remaining: u64, step: i32) {
         transition remaining > 0 { true -> integrate(main, remaining, step), false -> done(main) }

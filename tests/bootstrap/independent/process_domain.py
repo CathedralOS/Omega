@@ -4,6 +4,7 @@ import argparse
 import runpy
 from pathlib import Path
 
+from build_dependencies import deployments
 from service_reach import (ROOT, add_invocation_budget, epsilon_request, execute,
                            pack, rooted_application_cases, stamp)
 
@@ -39,7 +40,8 @@ DEPLOYMENTS = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--deployment', choices=DEPLOYMENTS, default='selected')
+    path_cases = {name: (wire, roots, status) for name, wire, roots, status in deployments()}
+    parser.add_argument('--deployment', choices=[*DEPLOYMENTS, *path_cases], default='selected')
     route = parser.add_mutually_exclusive_group()
     route.add_argument('--constructor', type=Path, help='native constructor built from the generated embedding')
     route.add_argument('--evaluator', type=Path, help='run the generated embedding under an Epsilon evaluator')
@@ -48,11 +50,16 @@ def main():
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
     cases = {name: (wire, outcome) for name, wire, outcome in rooted_application_cases()}
-    case, expected_status = DEPLOYMENTS[args.deployment]
-    approved, refusal = cases[case]
+    if args.deployment in path_cases:
+        approved, roots, expected = path_cases[args.deployment]
+    else:
+        case, process_exit = DEPLOYMENTS[args.deployment]
+        approved, refusal = cases[case]
+        expected = process_exit if process_exit is not None else refusal
+        roots = b''
     other = cases['build-entry-without-selection'][0]
     library = pack('bootstrap/omega/compiler/omega_compiler.epsilon.sources', work / 'omega.epsilon')
-    driver = embedding(library, approved)
+    driver = embedding(library, approved, roots)
     (work / 'constructor.epsilon').write_bytes(driver)
     (work / 'deployment.input').write_bytes(approved)
     (work / 'other.input').write_bytes(other)
@@ -67,10 +74,10 @@ def main():
         (work / f'{name}.out').write_bytes(observed)
         if code:
             raise SystemExit(f'{name}: constructor exited {code}')
-        if name == 'other' or expected_status is None:
-            expected = bytes([0, 3, 0, 0, 0]) if name == 'other' else refusal
-            if observed != expected:
-                raise SystemExit(f'{name}: expected {expected.hex()}, got {observed[:32].hex()}')
+        outcome = bytes([0, 3, 0, 0, 0]) if name == 'other' else expected
+        if isinstance(outcome, bytes):
+            if observed != outcome:
+                raise SystemExit(f'{name}: expected {outcome.hex()}, got {observed[:32].hex()}')
             print(f'{name}: refused, no tape', flush=True)
             continue
         if not observed.startswith(bytes(5)) or len(observed) == 5:
@@ -80,8 +87,8 @@ def main():
         seed = work / 'exit'
         stamp(tape, seed)
         observe = runpy.run_path(str(ROOT / 'tests/bootstrap/interpreted/alpha/reference/alpha_ref.py'))['observe']
-        alpha_status = expected_status & 0xffffffff
-        linux_status = expected_status & 0xff
+        alpha_status = outcome & 0xffffffff
+        linux_status = outcome & 0xff
         if observe(observed[5:], b'') != (alpha_status, b'') or execute(seed, timeout=args.seconds) != (linux_status, b''):
             raise SystemExit(f'expected Alpha status {alpha_status:#x} and Linux exit {linux_status}, both with empty output')
         print(f'deployment: Alpha HALT {alpha_status:#x}, Linux exit {linux_status}', flush=True)

@@ -1,1 +1,0 @@
-this value grants only shared access

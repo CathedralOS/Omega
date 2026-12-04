@@ -1821,6 +1821,7 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::AssemblyInstruction -> return self.check_packed_result(source, owner, state_index,
             before, expression, expected, self.value_kinds[expression])
         OmegaExpressionKind::TypeExpression -> unsupported(row.payload1)
+        OmegaExpressionKind::ValueCall{callee} -> callable(self.expression_type(source, owner, state_index, before, callee), row.payload2)
         OmegaExpressionKind::ArrayLiteral -> return self.check_array_literal(source, owner, state_index, before, expression, expected)
         OmegaExpressionKind::StructLiteral -> return self.check_record_literal(source, owner, state_index, before, expression, expected)
         OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0])
@@ -1836,6 +1837,13 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::Match -> match_expr(row)
         _ -> constant()
     }
+    }
+    machine callable(kind: i32, start: i32) {
+        transition (kind == 0) || (kind == 1) ||
+            (omega_unsigned_width(omega_integer_policy_carrier(kind)) > 0) || (omega_signed_width(kind) > 0) {
+            true -> rejected(start)
+            _ -> unsupported(start)
+        }
     }
     machine match_expr(row: OmegaExpressionSyntax) {
         transition row.payload2 >= 0 {

@@ -7,11 +7,12 @@ data ConstructionBuildResult {
     // lookup sees only the prefix; helpers retain their original lexical file.
     first_machine: i32;
     is_application: i32;
-    // Populated from the embedding's two verified roots before Build execution.
-    // Only the registered Product path can activate the selected supplier.
-    location: [u8; 4096];
-    location_length: i32;
-    registered: i32;
+    product_parse_failed: i32;
+    // An executed Build publishes the authored relative paths it registered.
+    // The embedding matches these spans against its independent package roots.
+    registrations: [OmegaRelativeSpan; 256];
+    registration_count: i32;
+    pending_location: OmegaRelativeSpan;
     machine_end: i32;
     calls_active: [i32; 4096];
     selected_targets: [i32; 7];
@@ -326,7 +327,8 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
     entry_unit: i32, requested: OmegaRelativeSpan, application: i32) -> i32 {
     self.construction.active = 0;
     self.build.is_application = application;
-    self.build.registered = 0;
+    self.build.product_parse_failed = 0;
+    self.build.registration_count = 0;
     self.build.console_installed = 0;
     self.build.exit_service_granted = 0;
     self.build.name.end = 0;
@@ -346,9 +348,10 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
         self.parser.sources.unit_count = config + 1;
         transition self.parser.status {
             OmegaParserStatus::Complete -> scope(self.parser.machine_count, self.parser.use_count, self.parser.root_count)
-            _ -> return 0
+            _ -> product_failure()
         }
     }
+    machine product_failure() { self.build.product_parse_failed = 1; return 0; }
     machine scope(machines: i32, imports: i32, roots: i32) {
         self.parser.unit_index = config;
         self.parser.retain_unit_namespace(source, config, self.parser.sources.units[config].path);
@@ -438,8 +441,7 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
         transition application { 1 -> application_root() _ -> return self.build.entry.end == 0 }
     }
     machine application_root() {
-        transition ((self.build.location_length == 0) || (self.build.registered == 1)) &&
-            (self.build.entry.end > 0) {
+        transition self.build.entry.end > 0 {
             true -> entry(self.resolve_declaration(source, self.build.entry.start, self.build.entry.end, OmegaDeclarationKind::Machine))
             _ -> return 0
         }
@@ -515,13 +517,34 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
             _ -> finish(0)
         }
     }
-    // This profile consumes the registration result in a final immutable local.
-    // A later statement using the registration needs ordinary local execution.
+    // Registration values may be named and left unused. A local cannot
+    // shadow a name that this ground interpreter resolves as a Build operation.
     machine registration(offset: i32, row: OmegaLocalDataStatementSyntax) {
-        transition (offset + 1 == body.statement_count) && (self.build.is_application == 1) &&
-            (self.build.location_length > 0) && (self.parser.sources.equal_name(source, row.name, handle) == 0) &&
-            (row.is_mutable == 0) && (row.has_initial_value == 1) && (self.check_path_registration(source, handle, row) == 1) {
-            true -> registration_result(offset)
+        transition (self.parser.sources.equal_name(source, row.name, handle) == 0) &&
+            (self.build_prelude_name(source, row.name) == 0) && (self.build_target(source, row.name) < 0) &&
+            (self.local_build_machine(source, row.name) == -1) &&
+            (self.file_import_named(source, self.parser.sources.unit_at(row.name.start), row.name) == -1) &&
+            (row.is_mutable == 0) && (row.has_initial_value == 1) &&
+            (self.check_path_registration(source, handle, row) == 1) {
+            true -> prior_local(offset, row.name, 0)
+            _ -> finish(0)
+        }
+    }
+    machine prior_local(offset: i32, name: OmegaRelativeSpan, previous: i32) {
+        transition previous < offset {
+            true -> prior_statement(offset, name, previous, self.parser.statements[body.first_statement + previous])
+            _ -> registration_result(offset)
+        }
+    }
+    machine prior_statement(offset: i32, name: OmegaRelativeSpan, previous: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> distinct(offset, name, previous, self.parser.local_data_statements[row.item_index].name)
+            _ -> prior_local(offset, name, previous + 1)
+        }
+    }
+    machine distinct(offset: i32, name: OmegaRelativeSpan, previous: i32, other: OmegaRelativeSpan) {
+        transition self.parser.sources.equal_name(source, name, other) {
+            0 -> prior_local(offset, name, previous + 1)
             _ -> finish(0)
         }
     }
@@ -529,9 +552,13 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
         transition execute { 0 -> next(offset + 1) _ -> register(offset) }
     }
     machine register(offset: i32) {
-        transition self.build.registered == 0 { true -> recorded(offset) _ -> finish(0) }
+        transition self.build.registration_count < 256 { true -> recorded(offset) _ -> finish(0) }
     }
-    machine recorded(offset: i32) { self.build.registered = 1; transition true { true -> next(offset + 1) } }
+    machine recorded(offset: i32) {
+        self.build.registrations[self.build.registration_count] = self.build.pending_location;
+        self.build.registration_count = self.build.registration_count + 1;
+        transition true { true -> next(offset + 1) }
+    }
     machine call(offset: i32, site: OmegaCallStatementSyntax) {
         transition site.owner_type < 0 { true -> named_call(offset, site) _ -> finish(0) }
     }

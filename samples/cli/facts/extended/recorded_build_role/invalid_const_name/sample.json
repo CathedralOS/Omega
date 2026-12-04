@@ -1,6 +1,0 @@
-{
-  "role": "intended-invalid",
-  "rejection_contains": [
-    "no direct product dependency named `my_library` supplies `values.omg`"
-  ]
-}

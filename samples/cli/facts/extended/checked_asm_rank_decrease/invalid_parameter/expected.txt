@@ -1,2 +1,0 @@
-cannot prove the entry requirement of assembly block `done`
-from the incoming register state

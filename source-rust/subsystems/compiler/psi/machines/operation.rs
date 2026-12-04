@@ -103,6 +103,10 @@ pub enum OperationKind {
         left: StructuralArgument,
         right: StructuralArgument,
     },
+    PackedFloatUnary {
+        operation: semantic_vocabulary::PackedFloatUnaryOperation,
+        source: StructuralArgument,
+    },
     PackedFloatBinary {
         operation: semantic_vocabulary::PackedFloatBinaryOperation,
         left: StructuralArgument,

@@ -1,3 +1,0 @@
-this view borrows storage owned by the current invocation
-local storage cannot establish that promise
-::establish

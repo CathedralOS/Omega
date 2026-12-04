@@ -1,4 +1,0 @@
-machine entry() -> i32 {
-    Build::dependency();
-    0
-}

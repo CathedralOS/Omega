@@ -1,6 +1,0 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
-public data Reward { gold: i32 in |numeric_policy|::Wrapping; }
-
-public machine bump(reward: @mutable Reward) {
-    reward.gold = reward.gold + (1i32 as + |numeric_policy|::Wrapping);
-}

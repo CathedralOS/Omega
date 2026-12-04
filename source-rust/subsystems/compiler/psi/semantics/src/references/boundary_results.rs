@@ -23,9 +23,8 @@ pub fn boundary_lifetime_slots(
     path: &[StructuralPathSegment],
 ) -> Result<Vec<crate::descriptor_lifetimes::DescriptorLocation>, &'static str> {
     use crate::descriptor_lifetimes::{descriptor_location, descriptor_path};
-    use StructuralPathSegment::{AllElements, FixedIndex};
 
-    if !path.contains(&AllElements) {
+    if !path.contains(&StructuralPathSegment::AllElements) {
         let slot = descriptor_location(
             types,
             parameter.place,
@@ -43,11 +42,7 @@ pub fn boundary_lifetime_slots(
     for slot in slots {
         let actual = descriptor_path(types, parameter.structural_type, &slot.path)
             .ok_or("provider lifetime family has no exact descriptor path")?;
-        if actual.len() == path.len()
-            && path.iter().zip(&actual).all(|(pattern, segment)| {
-                pattern == segment || matches!((pattern, segment), (AllElements, FixedIndex(_)))
-            })
-        {
+        if family_path_covers(path, &actual) {
             matching.push(slot);
         }
     }
@@ -55,6 +50,70 @@ pub fn boundary_lifetime_slots(
         return Err("provider lifetime family has no matching descriptor");
     }
     Ok(matching)
+}
+
+/// Whether a declared lifetime path names an exact storage path. A family
+/// segment (`AllElements`) names every element of its fixed array.
+fn family_path_covers(pattern: &[StructuralPathSegment], actual: &[StructuralPathSegment]) -> bool {
+    pattern.len() == actual.len()
+        && pattern.iter().zip(actual).all(|(pattern, segment)| {
+            pattern == segment
+                || matches!(
+                    (pattern, segment),
+                    (
+                        StructuralPathSegment::AllElements,
+                        StructuralPathSegment::FixedIndex(_)
+                    )
+                )
+        })
+}
+
+/// The most borrowed leaves a declared result family may enumerate: a family
+/// path names one leaf per array element, so its count is not the declared one.
+const RESULT_FAMILY_LEAF_LIMIT: usize = 4096;
+
+/// The exact borrowed leaves of a boundary result, each covered by exactly one
+/// declared lifetime path. A family path covers each element it names.
+fn declared_result_leaves(
+    types: &[StructuralTypeDeclaration],
+    result: &terminal_psi::BoundaryStructuralResultDeclaration,
+    groups: &[DeclaredResultLifetime],
+    count: usize,
+) -> Result<Vec<Vec<StructuralPathSegment>>, &'static str> {
+    let declared: Vec<_> = groups.iter().flat_map(|group| &group.results).collect();
+    let family = declared
+        .iter()
+        .any(|path| path.contains(&StructuralPathSegment::AllElements));
+    let leaves = crate::borrowed_result_leaves(
+        types.iter(),
+        result.structural_type,
+        result.multiplicity,
+        if family {
+            RESULT_FAMILY_LEAF_LIMIT
+        } else {
+            count
+        },
+    )?;
+    if !family && leaves.len() != count {
+        return Err("boundary lifetime groups do not cover its complete result frontier");
+    }
+    if leaves.iter().any(|leaf| {
+        declared
+            .iter()
+            .filter(|path| family_path_covers(path, &leaf.path))
+            .count()
+            != 1
+    }) {
+        return Err("boundary result leaf has no unique declared lifetime");
+    }
+    if declared.iter().any(|path| {
+        !leaves
+            .iter()
+            .any(|leaf| family_path_covers(path, &leaf.path))
+    }) {
+        return Err("boundary lifetime groups do not cover its complete result frontier");
+    }
+    Ok(leaves.into_iter().map(|leaf| leaf.path).collect())
 }
 
 pub(crate) fn provider_lifetime_debts(
@@ -355,10 +414,18 @@ pub fn boundary_result_slots(
         .ok_or("boundary result has no complete descriptor inventory")?;
     inventory.sort_unstable();
     let mut slots = Vec::with_capacity(inventory.len());
+    let count = groups.iter().map(|group| group.results.len()).sum();
+    let leaves = declared_result_leaves(types, declared, groups, count)?;
     for group in groups {
         let dependencies =
             provider_lifetime_debts(types, &boundary.structural_parameters, &group.inputs)?;
-        for path in &group.results {
+        // A family path stands for each element leaf it covers.
+        for path in leaves.iter().filter(|leaf| {
+            group
+                .results
+                .iter()
+                .any(|path| family_path_covers(path, leaf))
+        }) {
             let descriptor = crate::descriptor_lifetimes::descriptor_location(
                 types,
                 result.place,
@@ -452,24 +519,7 @@ pub fn boundary_result_lifetimes<'boundary>(
             Err("nonstructural boundary result advertises borrowed lifetime leaves")
         };
     };
-    let leaves = crate::borrowed_result_leaves(
-        types.iter(),
-        result.structural_type,
-        result.multiplicity,
-        count,
-    )?;
-    if leaves.len() != count {
-        return Err("boundary lifetime groups do not cover its complete result frontier");
-    }
-    let mut paths: Vec<_> = groups.iter().flat_map(|group| &group.results).collect();
-    paths.sort_unstable();
-    if leaves
-        .iter()
-        .zip(paths)
-        .any(|(leaf, path)| leaf.path != *path)
-    {
-        return Err("boundary result leaf has no unique declared lifetime");
-    }
+    declared_result_leaves(types, result, groups, count)?;
     for input in groups.iter().flat_map(|group| &group.inputs) {
         let (position, access) = match input {
             BoundaryLifetimeDependency::Referent {

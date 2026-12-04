@@ -1,2 +1,0 @@
-public data Envelope<T [copy]> { other: T; }
-public machine read<T [copy]>(envelope: @Envelope<T>) -> T { envelope.other }

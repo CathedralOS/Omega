@@ -102,6 +102,15 @@ pub(crate) fn validate_packed_float(
     };
     let types = module.types.structural_types.iter();
     let result_valid = match &operation.kind {
+        OperationKind::PackedFloatUnary { operation, .. } => {
+            terminal_semantics::packed_float_unary_operand_type(
+                types.clone(),
+                result.structural_type,
+                *operation,
+                PackedFloatRole::Result,
+            )
+            .is_some()
+        }
         OperationKind::PackedFloatBinary { operation, .. } => {
             terminal_semantics::packed_float_binary_operand_type(
                 types.clone(),
@@ -132,6 +141,9 @@ pub(crate) fn validate_packed_float(
     }
     let operands: Vec<(&terminal_psi::StructuralArgument, PackedFloatRole)> = match &operation.kind
     {
+        OperationKind::PackedFloatUnary { source, .. } => {
+            vec![(source, PackedFloatRole::FirstInput)]
+        }
         OperationKind::PackedFloatBinary { left, right, .. } => vec![
             (left, PackedFloatRole::FirstInput),
             (right, PackedFloatRole::SecondInput),
@@ -161,6 +173,15 @@ pub(crate) fn validate_packed_float(
             };
         let input_type = super::super::validate_structural_path(module, root, &operand.path)?;
         let operand_valid = match &operation.kind {
+            OperationKind::PackedFloatUnary { operation, .. } => {
+                terminal_semantics::packed_float_unary_operand_type(
+                    types.clone(),
+                    input_type,
+                    *operation,
+                    role,
+                )
+                .is_some()
+            }
             OperationKind::PackedFloatBinary { operation, .. } => {
                 terminal_semantics::packed_float_binary_operand_type(
                     types.clone(),

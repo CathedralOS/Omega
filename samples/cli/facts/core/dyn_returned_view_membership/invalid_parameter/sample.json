@@ -1,8 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "build.omg",
-  "rejection_contains": [
-    "carries no domain",
-    "[u8]::Utf8"
-  ]
-}

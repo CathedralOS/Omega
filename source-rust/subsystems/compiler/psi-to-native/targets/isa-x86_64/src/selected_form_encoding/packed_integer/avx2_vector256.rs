@@ -241,44 +241,73 @@ fn spec(
         }
         Kind::PackedFmaF32x8Reg => {
             check_alt(physical, alternative, Family::PackedFmaF32x8Reg)?;
-            let &[acc_id, a_id, b_id] = operands else {
+            let &[acc_id, a_id, b_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let destination_ymm = resolve_ymm(physical, acc_id)?;
-            let a_ymm = resolve_ymm(physical, a_id)?;
-            let b_ymm = resolve_ymm(physical, b_id)?;
-            Ok(pure(
+            let acc = resolve_ymm(physical, acc_id)?;
+            let a = resolve_ymm(physical, a_id)?;
+            let b = resolve_ymm(physical, b_id)?;
+            let d = resolve_ymm(physical, dst_id)?;
+            let insns = if d == acc {
                 vec![Insn::Vfmadd231psYmm {
-                    destination_ymm,
-                    a_ymm,
-                    b_ymm,
-                }],
+                    destination_ymm: d,
+                    a_ymm: a,
+                    b_ymm: b,
+                }]
+            } else if d == a {
+                vec![Insn::Vfmadd132psYmm {
+                    destination_ymm: d,
+                    c_ymm: acc,
+                    b_ymm: b,
+                }]
+            } else if d == b {
+                vec![Insn::Vfmadd132psYmm {
+                    destination_ymm: d,
+                    c_ymm: acc,
+                    b_ymm: a,
+                }]
+            } else {
+                vec![
+                    Insn::VmovapsYmmReg {
+                        destination_ymm: d,
+                        source_ymm: acc,
+                    },
+                    Insn::Vfmadd231psYmm {
+                        destination_ymm: d,
+                        a_ymm: a,
+                        b_ymm: b,
+                    },
+                ]
+            };
+            Ok(pure(
+                insns,
                 vec![acc_id, a_id, b_id],
-                vec![acc_id],
+                vec![dst_id],
                 vec![0, 1, 2],
-                vec![0],
+                vec![3],
             ))
         }
         Kind::PackedHsumF32x8ToF32Reg => {
             check_alt(physical, alternative, Family::PackedHsumF32x8ToF32Reg)?;
-            let &[src_id, dst_id, scratch_id] = operands else {
+            let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
             let src = resolve_ymm(physical, src_id)?;
             let dst = resolve_xmm(physical, dst_id)?;
-            let scratch = resolve_xmm(physical, scratch_id)?;
-            if scratch == src || scratch == dst {
-                return Err(Error::EncodedFormMismatch);
-            }
+            let hi = if dst != src {
+                dst
+            } else {
+                u8::from(src == 0)
+            };
             let insns = vec![
                 Insn::Vextractf128Hi {
-                    destination_xmm: scratch,
+                    destination_xmm: hi,
                     source_ymm: src,
                 },
                 Insn::Vaddps {
                     destination_xmm: dst,
                     left_xmm: src,
-                    right_xmm: scratch,
+                    right_xmm: hi,
                 },
                 Insn::Vhaddps {
                     destination_xmm: dst,
@@ -291,13 +320,24 @@ fn spec(
                     right_xmm: dst,
                 },
             ];
-            Ok(pure(
-                insns,
-                vec![src_id],
-                vec![dst_id, scratch_id],
-                vec![0],
-                vec![1, 2],
-            ))
+            let mut clobbers = Vec::with_capacity(2);
+            for name in ["xmm0", "xmm1"] {
+                let view = physical
+                    .model()
+                    .view_named(name)
+                    .ok_or(Error::NonCanonicalPhysicalModel)?;
+                clobbers.extend(view.units.iter().copied());
+            }
+            Ok(Vector256Spec {
+                instructions: insns,
+                reads: vec![src_id],
+                writes: vec![dst_id],
+                ext_reads: vec![0],
+                ext_writes: vec![1],
+                clobbers: register_model::sorted_units(clobbers),
+                memory: MemEff::NoneV1,
+                trap: Trap::NeverV1,
+            })
         }
         _ => Err(Error::EncodedFormMismatch),
     }

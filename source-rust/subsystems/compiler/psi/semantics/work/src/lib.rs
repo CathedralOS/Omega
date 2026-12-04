@@ -38,6 +38,7 @@ impl WorkSchedule {
             | OperationKind::EstablishScalarCase { .. }
             | OperationKind::PackedIntegerUnary { .. }
             | OperationKind::PackedIntegerBinary { .. }
+            | OperationKind::PackedFloatUnary { .. }
             | OperationKind::PackedFloatBinary { .. }
             | OperationKind::PackedFloatTernary { .. }
             | OperationKind::EstablishScalarArray { .. }

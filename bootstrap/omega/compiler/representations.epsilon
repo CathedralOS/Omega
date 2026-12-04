@@ -929,6 +929,9 @@ data OmegaExpressionKind {
     case Membership;
     case Borrow;
     case Projection;
+    // The expression supplies the callable. The argument range and source
+    // span use the same layout as an array literal's operand list.
+    case ValueCall(callee: i32);
     case ArrayLiteral;
     case TypeExpression;
     // An Assembly statement selects this row. Its mnemonic span and ordered
@@ -1337,6 +1340,7 @@ data OmegaCallParseContext {
     case PromotedExpression;
     case RankingView;
     case TransitionTarget;
+    case ValueCall(callee: i32);
     case ArrayLiteral;
 }
 
