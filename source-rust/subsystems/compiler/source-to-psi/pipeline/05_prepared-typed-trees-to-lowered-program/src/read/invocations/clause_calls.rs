@@ -1609,6 +1609,30 @@ impl Program<'_> {
             semantic_vocabulary::Proposition,
         )>,
     > {
+        Ok(match self.value_dispatch_arms(id, scope, machine, true)? {
+            Some(mut arms) if arms.len() == 1 => arms.pop(),
+            _ => None,
+        })
+    }
+
+    /// The arms of a value-returning machine whose body is an exhaustive
+    /// two-arm Boolean transition: each arm's value expression with its
+    /// branch premise. An arm the caller's actual arguments decide against
+    /// is left out. With `closed_only`, an undecided condition has no arms.
+    pub(in crate::read) fn value_dispatch_arms(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
+        closed_only: bool,
+    ) -> Checked<
+        Option<
+            Vec<(
+                crate::source_state::expression::ExpressionHandle,
+                semantic_vocabulary::Proposition,
+            )>,
+        >,
+    > {
         use crate::source_state::expression::ExpressionNode;
         use crate::source_state::statement::{StatementNode, TransitionExit, TransitionTargetNode};
         use semantic_vocabulary::Proposition;
@@ -1721,24 +1745,31 @@ impl Program<'_> {
             return Ok(None);
         }
         let condition = self.clause(id, scope, subject)?;
-        let Some(taken) = proof_admission::closed_guard(&condition, &mut Default::default())
-            .map_err(|_| unsupported("closed value guard exceeded the evaluation budget"))?
-        else {
+        let decided = proof_admission::closed_guard(&condition, &mut Default::default())
+            .map_err(|_| unsupported("closed value guard exceeded the evaluation budget"))?;
+        if closed_only && decided.is_none() {
             return Ok(None);
-        };
-        let arm = if positive == taken { first } else { second };
-        let premise = if taken {
-            condition
-        } else {
-            Proposition::Implication {
-                premise: Box::new(condition),
-                conclusion: Box::new(Proposition::Falsehood),
+        }
+        let mut arms = Vec::with_capacity(2);
+        for (arm, selected) in [(first, positive), (second, negative)] {
+            if decided.is_some_and(|taken| taken != selected) {
+                continue;
             }
-        };
-        let TransitionTargetNode::Value(expr) = typed.statement_table.transition_target(arm.target)
-        else {
-            return Ok(None);
-        };
-        Ok(Some((*expr, premise)))
+            let premise = if selected {
+                condition.clone()
+            } else {
+                Proposition::Implication {
+                    premise: Box::new(condition.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                }
+            };
+            let TransitionTargetNode::Value(expr) =
+                typed.statement_table.transition_target(arm.target)
+            else {
+                return Ok(None);
+            };
+            arms.push((*expr, premise));
+        }
+        Ok(Some(arms))
     }
 }

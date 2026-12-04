@@ -687,6 +687,44 @@ impl Program<'_> {
                     Proposition::Falsehood
                 });
             }
+            // A call of a vouched member is the value its body computes, so
+            // its case is the case each of its arms builds.
+            if let Some((tested, arms)) =
+                self.unfolded_operand_arms(id, scope, binary.left, None)?
+            {
+                let Some(sum) = self.opened(id, Some(tested), Access::Read)? else {
+                    return unserved("case test of something that is not a sum");
+                };
+                if operator == BinaryOperator::Equal {
+                    self.require_intrinsic_tag_equality(id, sum)?;
+                }
+                let position = self.case_position(id, sum, case)?;
+                let case = self.data_type(id, sum.record())?.cases()[position].id;
+                let mut alternatives = Vec::with_capacity(arms.len());
+                for (mut parts, values, root) in arms {
+                    parts.push(match &values[root as usize].operand {
+                        semantic_vocabulary::ClauseOperand::Construction {
+                            case: Some(built),
+                            ..
+                        } => {
+                            if *built == case {
+                                Proposition::Truth
+                            } else {
+                                Proposition::Falsehood
+                            }
+                        }
+                        semantic_vocabulary::ClauseOperand::Input(subject) => {
+                            Proposition::StructuralCaseMembership {
+                                subject: subject.clone(),
+                                case,
+                            }
+                        }
+                        _ => return unserved("case test of a computed value with no case"),
+                    });
+                    alternatives.push(canonical::conjunction(parts, id)?);
+                }
+                return canonical::disjunction(alternatives, id);
+            }
             let Some((root, path, tested)) = self.projected(id, scope, binary.left)? else {
                 return unserved("case test of something that is not a sum");
             };
