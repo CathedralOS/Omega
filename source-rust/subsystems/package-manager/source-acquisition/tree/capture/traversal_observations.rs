@@ -46,3 +46,20 @@ pub(crate) enum SourceTreePolicy {
     LocalPackage, // Mutable local package roots omit paths reserved for resolver/compiler output.
     ExactMaterialized, // Resolver-owned materializations must be hashed exactly as published.
 }
+
+impl SourceTreePolicy {
+    pub(super) fn verify_entry(
+        self,
+        opening: &cap_std::fs::Metadata,
+        closing: &cap_std::fs::Metadata,
+        path: &std::path::Path,
+    ) -> Result<(), crate::SourceResolveError> {
+        // Local directory timestamps and length can change when an excluded
+        // name appears. Enumeration checks the selected names separately.
+        if self == Self::LocalPackage && opening.is_dir() {
+            crate::tree::filesystem::require_same_entry(opening, closing, path)
+        } else {
+            crate::tree::filesystem::require_unchanged_entry(opening, closing, path)
+        }
+    }
+}
