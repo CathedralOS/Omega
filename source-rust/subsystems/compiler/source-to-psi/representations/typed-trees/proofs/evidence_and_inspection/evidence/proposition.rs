@@ -84,12 +84,8 @@ impl PropositionBinderArgument {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NormalizedPropositionFormula {
-    Proposition {
-        label: String,
-    },
-    Boolean {
-        label: String,
-    },
+    Proposition { label: String },
+    Boolean { label: String },
 }
 
 impl crate::source_state::TypedTrees {
@@ -358,9 +354,7 @@ impl crate::source_state::TypedTrees {
             arguments: argument_labels.to_vec(),
         };
         match &declaration.body {
-            PropositionBody::Primitive => {
-                Ok(Some(endpoint()))
-            }
+            PropositionBody::Primitive => Ok(Some(endpoint())),
             PropositionBody::Transparent {
                 proposition: PropositionFormula::BooleanExpression(_),
             } => Ok(None),

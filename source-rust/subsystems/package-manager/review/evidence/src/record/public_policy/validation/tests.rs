@@ -5,12 +5,9 @@ use crate::record::{
     PackagePolicyTraitShape, PackagePolicyTypeParameter, PackagePolicyTypeParameterKind,
     PackageReviewCallableContract, PackageReviewCallableContract as Clause,
     PackageReviewContractBinaryOperator, PackageReviewContractExpression as Expression,
-    PackageReviewContractFact, PackageReviewContractKind,
-    PackageReviewContractOperatorMeaning,
-    PackageReviewDataProperties, PackageReviewNominalIdentity,
-    PackageReviewNominalOwner, 
-    PackageReviewSignatureParameter,
-    PackageReviewTypeIdentity,
+    PackageReviewContractFact, PackageReviewContractKind, PackageReviewContractOperatorMeaning,
+    PackageReviewDataProperties, PackageReviewNominalIdentity, PackageReviewNominalOwner,
+    PackageReviewSignatureParameter, PackageReviewTypeIdentity,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 
@@ -228,9 +225,16 @@ pub(in crate::record::public_policy::validation::tests) fn validate(
 
 #[test]
 fn named_proposition_evidence_is_retired() {
-    let mut clause = requires(PackageReviewContractBinaryOperator::Equal, Expression::Boolean(true), Expression::Boolean(true));
+    let mut clause = requires(
+        PackageReviewContractBinaryOperator::Equal,
+        Expression::Boolean(true),
+        Expression::Boolean(true),
+    );
     clause.binding = Some("proof".to_owned());
-    assert_eq!(validate(vec![clause.clone()]), Err("named proposition evidence is retired"));
+    assert_eq!(
+        validate(vec![clause.clone()]),
+        Err("named proposition evidence is retired")
+    );
     clause.kind = PackageReviewContractKind::Ensures;
     assert_eq!(validate(vec![clause]), Ok(()));
 }

@@ -955,7 +955,10 @@ fn rejects_named_requires_evidence_and_preserves_ensures_selectors() {
     let machine = crate::tests::root_machine(&parsed, "machine");
     let contracts = parsed.items.capability_contracts(machine.contracts);
     assert!(contracts[0].binding.is_none());
-    assert_eq!(contracts[1].binding.as_ref().unwrap().as_str(&parsed), "output_proof");
+    assert_eq!(
+        contracts[1].binding.as_ref().unwrap().as_str(&parsed),
+        "output_proof"
+    );
 }
 
 #[test]

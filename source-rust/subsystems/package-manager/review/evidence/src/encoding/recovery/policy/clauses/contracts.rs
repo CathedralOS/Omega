@@ -11,8 +11,7 @@ use crate::record::{
     PackageReviewPropositionApplication, PackageReviewPropositionBinder,
     PackageReviewPropositionBinderArgument, PackageReviewPropositionBinderArgumentKind,
     PackageReviewPropositionBinderKind, PackageReviewPropositionBinderValue,
-    PackageReviewPropositionParameterApplication,
-    PackageReviewResultCaseIdentity,
+    PackageReviewPropositionParameterApplication, PackageReviewResultCaseIdentity,
 };
 
 pub(in crate::encoding::recovery) fn callable_contract(
@@ -203,8 +202,15 @@ mod codec_tests {
         let mut reader = Reader::new(&[2, 3], PackagePolicyRecoveryLimits::default()).unwrap();
         assert_eq!(binder_argument(&mut reader), Err(Error::RetiredVocabulary));
         // Requires, absent selector, and a present witness lane at position zero.
-        let mut reader = Reader::new(&[0, 0, 1, 0, 0, 0, 0], PackagePolicyRecoveryLimits::default()).unwrap();
-        assert_eq!(callable_contract(&mut reader), Err(Error::RetiredVocabulary));
+        let mut reader = Reader::new(
+            &[0, 0, 1, 0, 0, 0, 0],
+            PackagePolicyRecoveryLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            callable_contract(&mut reader),
+            Err(Error::RetiredVocabulary)
+        );
     }
 
     #[test]

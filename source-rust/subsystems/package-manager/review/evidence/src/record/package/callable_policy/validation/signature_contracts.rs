@@ -18,11 +18,7 @@ pub(in crate::record) fn roster(
     Ok(())
 }
 
-fn contract(
-    value: &PackageReviewCallableContract,
-    scope: &Scope<'_>,
-    nesting: usize,
-) -> Result {
+fn contract(value: &PackageReviewCallableContract, scope: &Scope<'_>, nesting: usize) -> Result {
     if value.kind == PackageReviewContractKind::Requires && value.binding.is_some() {
         return Err("named proposition evidence is retired");
     }
@@ -50,11 +46,7 @@ pub(in crate::record) fn fact(
     scoped_fact(value, scope, nesting)
 }
 
-fn scoped_fact(
-    value: &PackageReviewContractFact,
-    scope: &Scope<'_>,
-    nesting: usize,
-) -> Result {
+fn scoped_fact(value: &PackageReviewContractFact, scope: &Scope<'_>, nesting: usize) -> Result {
     match value {
         PackageReviewContractFact::Expression(value) => expression(value, scope, nesting)?,
         PackageReviewContractFact::Membership {

@@ -31,9 +31,8 @@ pub use propositions::{PackageReviewEvidenceInterface, PackageReviewEvidenceRequ
 pub(crate) use propositions::{
     PackageReviewPropositionApplication, PackageReviewPropositionBinder,
     PackageReviewPropositionBinderArgumentKind, PackageReviewPropositionBinderKind,
-    PackageReviewPropositionBinderValue,
-    PackageReviewPropositionParameterApplication, PackageReviewPropositionShape,
-    PackageReviewPublicPropositionBody,
+    PackageReviewPropositionBinderValue, PackageReviewPropositionParameterApplication,
+    PackageReviewPropositionShape, PackageReviewPublicPropositionBody,
 };
 
 // Stable public constant declaration shapes (`PackageReviewConstShape`).

@@ -359,8 +359,8 @@ pub(super) fn nominal_proposition_endpoint(
     active: &[SymbolHandle],
 ) -> IdentityResult<crate::source_state::proposition::NormalizedPropositionApplicationIdentity> {
     use crate::source_state::proposition::{
-        NormalizedPropositionApplicationIdentity,
-        NormalizedPropositionBinderArgument, PropositionBinderArgumentKind, PropositionBinderKind,
+        NormalizedPropositionApplicationIdentity, NormalizedPropositionBinderArgument,
+        PropositionBinderArgumentKind, PropositionBinderKind,
     };
     if !application.proposition.is_valid() || active.contains(&application.proposition) {
         return Err(RuntimeCallableIdentityError::UnresolvedContractFact);

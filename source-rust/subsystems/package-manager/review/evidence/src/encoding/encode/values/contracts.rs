@@ -118,7 +118,6 @@ pub(crate) fn encode_proposition_application(
                         encoder.tag("integer", 2);
                         encoder.field("value", |encoder| encoder.string(value))?;
                     }
-
                 };
                 Ok(())
             })?;
