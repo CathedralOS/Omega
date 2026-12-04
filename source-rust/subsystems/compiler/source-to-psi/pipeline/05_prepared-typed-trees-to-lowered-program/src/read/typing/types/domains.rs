@@ -131,7 +131,7 @@ impl Program<'_> {
         &self,
         id: MachineId,
         domain: crate::body::DomainInstance,
-        scope: &crate::source_state::SourceTypeScope,
+        scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
     ) -> Checked<crate::body::DomainInstance> {
         let typed = self.typed;
         let Some(application) = typed
