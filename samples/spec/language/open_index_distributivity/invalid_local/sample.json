@@ -2,7 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "Indexed<A * (B + C)>==Indexed<A * B + A * C>",
-    "`multiply` of `IndexSemiring` licenses no law"
+    "cannot prove same-family record indices are equal"
   ]
 }

@@ -6,21 +6,19 @@
 domain<T, const I: u64> T::Indexed<I>;
 
 trait IndexSemiring {
-    machine + add(a: u64, b: u64) -> u64;
-    machine * multiply(a: u64, b: u64) -> u64;
+    machine + add(a: u64, b: u64) -> u64 reaches none;
+    machine * multiply(a: u64, b: u64) -> u64 reaches none;
 }
 
 // Both selected operations are constant three: normalization consumes the laws the
 // conformance proves, not integer arithmetic.
 machine plus_index(a: u64, b: u64) -> u64
-satisfies IndexSemiring::add as Canonical
 ensures result == 3
 {
     transition { _ -> 3 }
 }
 
 machine times_index(a: u64, b: u64) -> u64
-satisfies IndexSemiring::multiply as Canonical
 ensures result == 3
 {
     transition { _ -> 3 }
@@ -29,11 +27,13 @@ ensures result == 3
 Canonical satisfies IndexSemiring
 {
     machine add(a: u64, b: u64) -> u64
-     {
+    ensures result == 3
+    {
         plus_index(a, b)
     }
     machine multiply(a: u64, b: u64) -> u64
-     {
+    ensures result == 3
+    {
         times_index(a, b)
     }
 }
@@ -45,7 +45,7 @@ machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: Index
 ) -> i64 {
     let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>;
     let moved: i64 in Indexed<A * B + A * C> = source;
-    moved as i64
+    moved as -Indexed<A * B + A * C>
 }
 
 machine main() crashes? Trap {

@@ -2119,7 +2119,26 @@ impl Program<'_> {
                     .ok_or_else(|| {
                         unavailable("clause application has no requirement signature")
                     })?;
-                    let envelope = self.static_envelope(id, signature, false)?;
+                    let mut envelope = self.static_envelope(id, signature, false)?;
+                    // A selected member that writes no `reaches` is bounded
+                    // by its requirement's written ceiling, whose row
+                    // `closed_conformance_requirement` already carries.
+                    if realization.is_some()
+                        && matches!(
+                            envelope.service_reach,
+                            crate::callables::static_contracts::SourceServiceCeiling::Open
+                        )
+                        && crate::publication::reach::has_authored_ceiling(typed, id, target)?
+                    {
+                        envelope.service_reach =
+                            crate::callables::static_contracts::SourceServiceCeiling::Closed(
+                                crate::read::services::finite_reach(
+                                    typed,
+                                    id,
+                                    signature.service_reach_row,
+                                )?,
+                            );
+                    }
                     // A machine parameter of a mathematical machine takes
                     // and returns data that has no layout, so no machine
                     // that fits it runs anywhere: it reaches no service and

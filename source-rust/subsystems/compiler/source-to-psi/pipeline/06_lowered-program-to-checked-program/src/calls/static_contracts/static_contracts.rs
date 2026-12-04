@@ -871,6 +871,7 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
         callable_operational_refines(operational(&question.envelope), operations)
             .map_err(|detail| Refusal::at(RefusalReason::Conflict, site, detail))?;
         let header = captured::checking_header(elaboration, question, supplied)?;
+        let header = forwarded_binder_header(elaboration, question, index, header);
         let required = view(&header);
         let context =
             contract_refinement_context(required).map_err(|detail| fault(site, detail))?;
@@ -919,6 +920,127 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
         }
     }
     Ok(())
+}
+
+/// A generic body that forwards its own record binder to a callee's binder
+/// supplies the callee's requirement with the forwarded binder's members.
+/// The callee's requirement row names its own binder's operations, so read it
+/// with that binder renamed to the forwarded one before comparing: a law the
+/// callee requires of its binder is then the same law over the caller's.
+fn forwarded_binder_header<'a>(
+    elaboration: &Elaboration,
+    question: &terminal_check_tables::contracts::StaticConformanceQuestion,
+    index: usize,
+    header: std::borrow::Cow<'a, CallableHeader>,
+) -> std::borrow::Cow<'a, CallableHeader> {
+    let StaticImplementation::Parameter(parameter) = question.implementation else {
+        return header;
+    };
+    // The call that supplies this question names the callee's requirement row.
+    let mut pending = elaboration
+        .static_reach_applications
+        .iter()
+        .flat_map(|call| &call.arguments)
+        .collect::<Vec<_>>();
+    let mut selection = None;
+    while let Some(argument) = pending.pop() {
+        if argument.conformance as usize == index {
+            selection = Some(argument);
+            break;
+        }
+        pending.extend(&argument.arguments);
+    }
+    let Some(argument) = selection else {
+        return header;
+    };
+    let binder = |machine: MachineId| {
+        elaboration
+            .static_schemas
+            .iter()
+            .flat_map(|schema| &schema.bindings)
+            .find(|binding| {
+                binding.members.iter().any(|member| {
+                    member
+                        .instances
+                        .iter()
+                        .any(|instance| instance.machine == machine)
+                })
+            })
+            .map(|binding| binding.parameter)
+    };
+    let (Some(callee), Some(caller)) =
+        (binder(argument.requirement), binder(parameter.requirement))
+    else {
+        return header;
+    };
+    if callee == caller {
+        return header;
+    }
+    let from = (callee.arena_index(), callee.generation());
+    let to = (caller.arena_index(), caller.generation());
+    let mut header = header.into_owned();
+    let proof = &mut header.proof;
+    for proposition in proof
+        .requires
+        .iter_mut()
+        .chain(&mut proof.source_checked_requires)
+        .chain(
+            proof
+                .ensures
+                .iter_mut()
+                .map(|clause| &mut clause.proposition),
+        )
+        .chain(
+            proof
+                .outcome_specific_ensures
+                .iter_mut()
+                .map(|ensure| &mut ensure.proposition),
+        )
+    {
+        rename_binder(proposition, from, to);
+    }
+    std::borrow::Cow::Owned(header)
+}
+
+/// Rename an abstract supplier in every Identity of `proposition`. A clause
+/// names a binder's operations only through Identity applications.
+fn rename_binder(
+    proposition: &mut semantic_vocabulary::Proposition,
+    from: (u32, u32),
+    to: (u32, u32),
+) {
+    use semantic_vocabulary::{ClauseDeclaration, ClauseOperand, Proposition};
+    match proposition {
+        Proposition::DeclarationIdentity(identity) => {
+            for value in &mut identity.values {
+                if let ClauseOperand::Application {
+                    declaration: ClauseDeclaration::Source { supplier, .. },
+                    ..
+                } = &mut value.operand
+                    && *supplier == Some(from)
+                {
+                    *supplier = Some(to);
+                }
+            }
+        }
+        Proposition::IsMere(inner) | Proposition::Boxed(inner) | Proposition::Squash(inner) => {
+            rename_binder(inner, from, to)
+        }
+        Proposition::Universal { body, .. } => rename_binder(body, from, to),
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            for part in parts {
+                rename_binder(part, from, to);
+            }
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            rename_binder(premise, from, to);
+            rename_binder(conclusion, from, to);
+        }
+        _ => {}
+    }
 }
 
 /// Form the final catalog once, after the complete compilation discharged
