@@ -1168,6 +1168,17 @@ fn a_sibling_requirement_can_compare_its_closed_qualified_results() {
         }
     };
     lower(source).expect("compare u8 in Saturating using its concrete domain application");
+    let unrelated_membership = r#"
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        domain u8::Small requires self < 16u8;
+        machine small(byte: u8 in |numeric_policy|::Saturating) -> bool
+            reaches none requires byte in Small { true }
+        trait Reader {
+            machine stable(byte: u8 in |numeric_policy|::Saturating) requires small(byte);
+        }
+        machine entry() {}
+    "#;
+    lower(unrelated_membership).expect_err("Saturating cannot discharge a different membership");
     let effectful = lower(&source.replace(" reaches none", ""))
         .expect_err("a sibling without a pure reach declaration has no unconditional denotation");
     assert!(

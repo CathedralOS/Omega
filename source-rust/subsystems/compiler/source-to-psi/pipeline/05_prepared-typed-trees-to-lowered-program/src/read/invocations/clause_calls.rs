@@ -193,11 +193,15 @@ impl Program<'_> {
         owner: SymbolHandle,
         position: usize,
     ) -> Checked<Qualification> {
-        if let Some(unfolding) = self
-            .unfolding_calls
-            .last_mut()
-            .filter(|frame| frame.machine == owner)
-        {
+        if let Some(unfolding) = self.unfolding_calls.last_mut().filter(|frame| {
+            // Contracts name their machine, while its body names its entry state.
+            frame.machine == owner
+                || self
+                    .typed
+                    .machine_by_symbol(frame.machine)
+                    .and_then(|machine| self.typed.machine_states(machine).first())
+                    .is_some_and(|entry| entry.symbol == owner)
+        }) {
             let used = unfolding.used.get_mut(position).ok_or_else(|| {
                 refuse_at(
                     id,
