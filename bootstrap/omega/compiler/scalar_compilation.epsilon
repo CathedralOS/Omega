@@ -3380,12 +3380,12 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::CaseLiteral -> return self.emit_record_literal(expression)
         OmegaCheckedValueKind::Call -> call(self.parser.call_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::BooleanBinary -> return self.emit_boolean_binary(expression,
-            self.parser.binary_expressions[self.value_payloads[expression]], 0)
+            self.parser.binary_expressions[self.value_payloads[expression]], 0, OmegaBooleanDestination::Value)
         OmegaCheckedValueKind::ProcessTerminal -> return self.emit_process_terminal(self.value_payloads[expression])
         OmegaCheckedValueKind::NullarySumComparison -> return self.emit_nullary_sum_comparison(expression,
             self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::SignedComparison -> return self.emit_boolean_binary(expression,
-            self.parser.binary_expressions[self.value_payloads[expression]], 1)
+            self.parser.binary_expressions[self.value_payloads[expression]], 1, OmegaBooleanDestination::Value)
         OmegaCheckedValueKind::LogicalNot -> logical_not()
         OmegaCheckedValueKind::UnsignedComplement -> complement()
         OmegaCheckedValueKind::RepresentationCast -> return self.emit_value(self.value_payloads[expression])
@@ -3517,112 +3517,6 @@ machine OmegaScalarCompiler::emit_nullary_sum_comparison(
             OmegaBinaryOperatorKind::Equal -> return self.emit_comparison_result(16, 0, 2, 1)
             OmegaBinaryOperatorKind::NotEqual -> return self.emit_comparison_result(16, 0, 2, 0)
             _ -> return self.tape.fail_internal(expression)
-        }
-    }
-}
-
-machine OmegaScalarCompiler::emit_boolean_binary(
-    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax, signed_order: i32
-) -> i32 {
-    transition row.operator {
-        OmegaBinaryOperatorKind::And -> return self.emit_short_circuit(row, 13)
-        OmegaBinaryOperatorKind::Or -> return self.emit_short_circuit(row, 14)
-        _ -> comparison_operands()
-    }
-    machine comparison_operands() {
-        // An expression owns one scratch word, disjoint from parameters,
-        // locals and staged arguments. No ordinary call cycle is admitted,
-        // so a nested right operand cannot re-enter this expression's owner.
-        transition self.emit_word_operands(expression, row) {
-            1 -> ordering()
-            _ -> return 0
-        }
-    }
-    machine ordering() {
-        transition signed_order {
-            1 -> comparison()
-            _ -> unsigned_bias()
-        }
-    }
-    machine unsigned_bias() {
-        transition (self.tape.emit_imm(3, 0, -2147483648) == 1) &&
-            (self.tape.emit_rr(3, 0, 3) == 1) &&
-            (self.tape.emit_rr(3, 2, 3) == 1) {
-            true -> comparison()
-            _ -> return 0
-        }
-    }
-    machine comparison() {
-        // r0 and r2 carry unsigned operands biased by 2^63. Alpha's signed
-        // comparison now preserves their order across the entire u64 range;
-        // equality is unchanged by this bijection.
-        transition row.operator {
-            OmegaBinaryOperatorKind::Equal ->
-                return self.emit_comparison_result(16, 0, 2, 1)
-            OmegaBinaryOperatorKind::NotEqual ->
-                return self.emit_comparison_result(16, 0, 2, 0)
-            OmegaBinaryOperatorKind::Less ->
-                return self.emit_comparison_result(15, 0, 2, 1)
-            OmegaBinaryOperatorKind::LessEqual ->
-                return self.emit_comparison_result(15, 2, 0, 0)
-            OmegaBinaryOperatorKind::Greater ->
-                return self.emit_comparison_result(15, 2, 0, 1)
-            OmegaBinaryOperatorKind::GreaterEqual ->
-                return self.emit_comparison_result(15, 0, 2, 0)
-            _ -> return self.tape.fail_internal(expression)
-        }
-    }
-}
-
-// The early branch leaves the already canonical Boolean left value in r0.
-// Otherwise the right operand executes once and supplies the whole result.
-machine OmegaScalarCompiler::emit_short_circuit(
-    @mutable self, row: OmegaBinaryExpressionSyntax, opcode: i32
-) -> i32 {
-    self.emission_resource = 14;
-    let end: i32 = self.tape.new_label();
-    transition end >= 0 {
-        true -> emit(end)
-        _ -> return 0
-    }
-    machine emit(end: i32) {
-        self.emission_resource = 12;
-        transition (self.emit_value(row.left) == 1) &&
-            (self.tape.emit_rx_label(opcode, 0, end) == 1) &&
-            (self.emit_value(row.right) == 1) &&
-            (self.tape.define_label(end) == 1) {
-            true -> return 1
-            _ -> return 0
-        }
-    }
-}
-
-machine OmegaScalarCompiler::emit_comparison_result(
-    @mutable self, opcode: i32, left: i32, right: i32, taken_value: i32
-) -> i32 {
-    self.emission_resource = 14;
-    let taken: i32 = self.tape.new_label();
-    transition taken >= 0 {
-        true -> end_label(taken)
-        _ -> return 0
-    }
-    machine end_label(taken: i32) {
-        let end: i32 = self.tape.new_label();
-        transition end >= 0 {
-            true -> emit(taken, end)
-            _ -> return 0
-        }
-    }
-    machine emit(taken: i32, end: i32) {
-        self.emission_resource = 12;
-        transition (self.tape.emit_rrx_label(opcode, left, right, taken) == 1) &&
-            (self.tape.emit_imm(0, 1 - taken_value, 0) == 1) &&
-            (self.tape.emit_jump_label(12, end) == 1) &&
-            (self.tape.define_label(taken) == 1) &&
-            (self.tape.emit_imm(0, taken_value, 0) == 1) &&
-            (self.tape.define_label(end) == 1) {
-            true -> return 1
-            _ -> return 0
         }
     }
 }
@@ -3824,8 +3718,7 @@ machine OmegaScalarCompiler::emit_predicate_transition(
     }
     machine value(cursor: i32, row_index: i32, expression: i32, next: i32) {
         self.emission_resource = 12;
-        transition (self.emit_value(expression) == 1) &&
-            (self.tape.emit_rx_label(13, 0, next) == 1) &&
+        transition (self.emit_condition(expression, 0, next) == 1) &&
             (self.emit_transition_target(row_index) == 1) &&
             (self.tape.define_label(next) == 1) {
             true -> arm(self.next_transition_offset(state_index, cursor))
@@ -3847,6 +3740,36 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
         _ -> subject_value(subject)
     }
     machine subject_value(subject: i32) {
+        transition self.cell_types[49152 + subject] == 1 {
+            true -> boolean_subject(subject, self.next_transition_offset(state_index, first))
+            _ -> capture(subject)
+        }
+    }
+    machine boolean_subject(subject: i32, second: i32) {
+        transition (second < last) && (self.next_transition_offset(state_index, second) == last) {
+            true -> boolean_arms(subject, self.parser.machine_states[self.local_state_row(state_index)].first_statement, second)
+            _ -> capture(subject)
+        }
+    }
+    machine boolean_arms(subject: i32, start: i32, second: i32) {
+        let first_row: i32 = self.parser.statements[start + first].item_index;
+        transition self.parser.transition_statements[first_row].guard.kind {
+            OmegaTransitionGuardKind::Boolean -> boolean_branch(subject, first_row, self.parser.statements[start + second].item_index)
+            _ -> capture(subject)
+        }
+    }
+    machine boolean_branch(subject: i32, first_row: i32, second_row: i32) {
+        self.emission_resource = 14;
+        let next: i32 = self.tape.new_label();
+        transition next >= 0 { true -> direct_targets(subject, first_row, second_row, next) _ -> return 0 }
+    }
+    machine direct_targets(subject: i32, first_row: i32, second_row: i32, next: i32) {
+        self.emission_resource = 12;
+        return (self.emit_condition(subject, 1 - self.parser.transition_statements[first_row].guard.boolean, next) == 1) &&
+            (self.emit_transition_target(first_row) == 1) && (self.tape.define_label(next) == 1) &&
+            (self.emit_transition_target(second_row) == 1);
+    }
+    machine capture(subject: i32) {
         transition (self.emit_value(subject) == 1) && (self.emit_value_store(49152 + subject) == 1) {
             true -> arm(first, subject)
             _ -> return 0
@@ -9116,7 +9039,7 @@ machine OmegaScalarCompiler::emit_match_expr(@mutable self, expression: i32) -> 
 
 machine OmegaScalarCompiler::emit_match_miss(@mutable self, subject: i32, pattern: i32, next: i32) -> i32 {
     transition subject < 0 {
-        true -> return (self.emit_value(pattern) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1)
+        true -> return self.emit_condition(pattern, 0, next)
         _ -> compare()
     }
     machine compare() {
