@@ -14772,6 +14772,22 @@ machine OmegaLexScan::has_array_type_separator(@mutable self, source: @[u8], aft
 machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32) -> OmegaParserScanResult {
     transition true { true -> scan(first) }
     machine scan(cursor: i32) {
+        transition (cursor >= 0) && (cursor < source.len) {
+            true -> trivia_or_token(cursor)
+            _ -> read(cursor)
+        }
+    }
+    machine trivia_or_token(cursor: i32) {
+        transition omega_is_whitespace(source[cursor]) {
+            1 -> whitespace(cursor, omega_whitespace_end(source, cursor + 1))
+            _ -> read(cursor)
+        }
+    }
+    machine whitespace(cursor: i32, after: i32) {
+        // At EOF retain the scanner's ordinary trailing-trivia observation.
+        transition after == source.len { true -> read(cursor) _ -> read(after) }
+    }
+    machine read(cursor: i32) {
         self.scan_preflighted_stage(source, cursor);
         transition self.accepted {
             1 -> scanned(cursor)
