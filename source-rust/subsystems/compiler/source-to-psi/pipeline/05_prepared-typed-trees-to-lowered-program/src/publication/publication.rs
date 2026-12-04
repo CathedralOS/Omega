@@ -25,6 +25,8 @@ pub(crate) struct PreparedProgram<'source> {
     pub prepared_applications: Vec<(MachineId, crate::declare::PreparedApplication)>,
     pub forwarded_calls: arena::IdTable<MachineId, Vec<terminal_psi::ClosedForwardedCall>>,
     pub callback_witnesses: Vec<crate::CallbackWitness>,
+    pub selected_boundary_providers:
+        std::collections::BTreeMap<(u32, u32), Option<symbols::SymbolHandle>>,
     pub installed_interrupt_sites: Vec<(MachineId, semantic_vocabulary::OperationId, usize)>,
     pub pending_publication: Option<PendingSourcePublication<'source>>,
 }

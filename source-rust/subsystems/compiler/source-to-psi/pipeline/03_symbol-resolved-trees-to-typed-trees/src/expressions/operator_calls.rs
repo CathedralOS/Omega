@@ -8,6 +8,7 @@ use crate::declaration_selection::AuthoredDeclarationSelectionTarget as Target;
 use crate::source_state::TypedTrees;
 use crate::source_state::expression::{ExpressionNode, TableCallExpression};
 use crate::source_state::operator::{BoundTraitOperatorMeaning, ClosedOperatorApplicationArgument};
+use crate::source_state::static_applications::{StaticMachineBinding, StaticMachineBindingValue};
 use crate::source_state::types::TypeReferenceHandle;
 use diagnostics::{Diagnostic, TypingRefusalKind};
 
@@ -809,7 +810,6 @@ pub(crate) fn prepare_site(
     let (selected, form) = selected;
     let target = selected.target;
     let label = selected.label.clone();
-    let result_type = selected.result_type;
     let selections = program
         .expression_table
         .authored_selection_occurrences(handle)
@@ -873,7 +873,7 @@ pub(crate) fn prepare_site(
         .expression_table
         .insert_expression_handles(operands[..form.count].iter().copied());
     let (machine_arguments, application, result_type) =
-        retain_application(program, &selected, caller, &label, result_type, span)?;
+        retain_application(program, &selected, caller, &label, span)?;
     let receiver = if let Some(binder) = selected.receiver {
         let name = crate::source_state::name::Identifier::generated(program.symbols.name(binder));
         let receiver = program.expression_table.insert_name_path(
@@ -928,7 +928,6 @@ fn retain_application(
     selected: &SelectedOperator,
     caller: symbols::SymbolHandle,
     label: &crate::source_state::name::Identifier,
-    result_type: Option<crate::source_state::types::TypeReferenceHandle>,
     span: source_text::SourceSpan,
 ) -> Result<
     (
@@ -939,65 +938,20 @@ fn retain_application(
     Diagnostic,
 > {
     use crate::source_state::expression::StaticMachineArgument;
-    use crate::source_state::static_applications::{
-        StaticMachineBinding, StaticMachineBindingValue,
-    };
     if selected.arguments.is_empty() && selected.receiver.is_none() {
         return Ok((Vec::new(), Default::default(), None));
     }
-    let failure = |reason| {
-        Diagnostic::error(reason)
-            .with_refusal_kind(TypingRefusalKind::OperatorApplicationInvalid)
-            .with_source_span(span)
-    };
     let mut arguments = Vec::with_capacity(selected.arguments.len());
     let mut bindings = Vec::with_capacity(selected.arguments.len());
     let mut substitutions = Vec::with_capacity(selected.arguments.len());
     for argument in &selected.arguments {
-        let (parameter, reference, binding) = match argument {
-            ClosedOperatorApplicationArgument::Type {
-                binder_symbol,
-                type_reference,
-            } => (
-                *binder_symbol,
-                *type_reference,
-                StaticMachineBindingValue::Type(*type_reference),
-            ),
-            ClosedOperatorApplicationArgument::Const {
-                binder_symbol,
-                value,
-                ..
-            } => {
-                value
-                    .decode_encoding()
-                    .ok_or_else(|| failure("operator application lost its canonical constant"))?;
-                let value = application_identity::const_value::CanonicalConstValue::new(
-                    value.type_name.clone(),
-                    value.encoding.clone(),
-                    "",
-                );
-                let reference = program.type_reference_table.insert(
-                    crate::source_state::types::TypeReferenceNode::Named {
-                        symbol: symbols::SymbolHandle::invalid(),
-                        name: crate::source_state::name::Identifier::generated(value.atom()),
-                    },
-                );
-                (
-                    *binder_symbol,
-                    reference,
-                    StaticMachineBindingValue::Const(reference),
-                )
-            }
-        };
+        let (binding, reference) = operator_binding(program, argument, span)?;
         arguments.push(StaticMachineArgument {
             type_reference: reference,
             ..Default::default()
         });
-        bindings.push(StaticMachineBinding {
-            parameter,
-            value: binding,
-        });
-        substitutions.push((parameter, reference));
+        substitutions.push((binding.parameter, reference));
+        bindings.push(binding);
     }
     let application = program.expression_table.retain_static_machine_application(
         selected.target,
@@ -1013,18 +967,7 @@ fn retain_application(
     if selected.receiver.is_some() {
         return Ok((arguments, application, None));
     }
-    let result_type = result_type
-        .filter(|reference| reference.is_valid())
-        .map(|reference| {
-            program
-                .apply_callable_type(reference, &substitutions, &[], selected.target)
-                .map_err(|reason| {
-                    Diagnostic::error(format!("operator result application: {reason}"))
-                        .with_refusal_kind(TypingRefusalKind::OperatorApplicationInvalid)
-                        .with_source_span(span)
-                })
-        })
-        .transpose()?;
+    let result_type = selected.applied_result(program, &substitutions, span)?;
     program
         .expression_table
         .static_machine_application_mut(application)
@@ -1033,4 +976,105 @@ fn retain_application(
         .expression_table
         .set_static_machine_application_bindings(application, &bindings);
     Ok((arguments, application, result_type))
+}
+
+fn operator_binding(
+    program: &mut TypedTrees,
+    argument: &ClosedOperatorApplicationArgument,
+    span: source_text::SourceSpan,
+) -> Result<(StaticMachineBinding, TypeReferenceHandle), Diagnostic> {
+    let failure = |reason| {
+        Diagnostic::error(reason)
+            .with_refusal_kind(TypingRefusalKind::OperatorApplicationInvalid)
+            .with_source_span(span)
+    };
+    let (parameter, reference, value) = match argument {
+        ClosedOperatorApplicationArgument::Type {
+            binder_symbol,
+            type_reference,
+        } => (
+            *binder_symbol,
+            *type_reference,
+            StaticMachineBindingValue::Type(*type_reference),
+        ),
+        ClosedOperatorApplicationArgument::Const {
+            binder_symbol,
+            declared_carrier,
+            value,
+        } => {
+            let decoded = value
+                .decode_encoding()
+                .ok_or_else(|| failure("operator application lost its canonical constant"))?;
+            // A closed operand is a value in its declared carrier. Publishing a
+            // named type here would require a declaration for the literal itself.
+            let literal = program
+                .materialize_canonical_const_value(*declared_carrier, &decoded)
+                .ok_or_else(|| {
+                    failure("operator constant does not inhabit its declared carrier")
+                })?;
+            let literal = program.expression_table.insert(literal);
+            let reference = program
+                .type_reference_table
+                .insert(crate::source_state::types::TypeReferenceNode::ConstExpression(literal));
+            (
+                *binder_symbol,
+                reference,
+                StaticMachineBindingValue::Const(reference),
+            )
+        }
+    };
+    Ok((StaticMachineBinding { parameter, value }, reference))
+}
+
+impl SelectedOperator {
+    fn applied_result(
+        &self,
+        program: &mut TypedTrees,
+        substitutions: &[(symbols::SymbolHandle, TypeReferenceHandle)],
+        span: source_text::SourceSpan,
+    ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
+        self.result_type
+            .filter(|reference| reference.is_valid())
+            .map(|reference| {
+                program
+                    .apply_callable_type(reference, substitutions, &[], self.target)
+                    .map_err(|reason| {
+                        Diagnostic::error(format!("operator result application: {reason}"))
+                            .with_refusal_kind(TypingRefusalKind::OperatorApplicationInvalid)
+                            .with_source_span(span)
+                    })
+            })
+            .transpose()
+    }
+}
+
+/// Infer an outer call's argument from the selected bracket operator before
+/// the ordinary operator pass rewrites that occurrence to a call.
+pub(crate) fn indexed_argument_type(
+    program: &mut TypedTrees,
+    caller: symbols::SymbolHandle,
+    argument: crate::source_state::expression::ExpressionHandle,
+) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
+    let mut types = crate::types::typing_queries::DeclaredExpressionTypes::default();
+    let Some((selected, _)) = selection_in_scope(program, &mut types, None, caller, argument)?
+    else {
+        return Ok(types.get(program, caller, argument));
+    };
+    if selected.arguments.is_empty() {
+        return Ok(selected.result_type.filter(|ty| ty.is_valid()));
+    }
+    // A trait-bound operator's own specialization supplies its result.
+    if selected.receiver.is_some() {
+        return Ok(None);
+    }
+    let span = program.expression_table.source_span(argument);
+    let substitutions = selected
+        .arguments
+        .iter()
+        .map(|arg| {
+            operator_binding(program, arg, span)
+                .map(|(binding, reference)| (binding.parameter, reference))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    selected.applied_result(program, &substitutions, span)
 }

@@ -93,7 +93,10 @@ impl PredicateBudget {
                         | semantic_vocabulary::ClauseOperand::MathematicalApplication {
                             arguments,
                             ..
-                        } => self.count(arguments.len())?,
+                        }
+                        | semantic_vocabulary::ClauseOperand::Construction { arguments, .. } => {
+                            self.count(arguments.len())?
+                        }
                         semantic_vocabulary::ClauseOperand::ProjectedInput(subject) => {
                             self.count(subject.path.len())?;
                             for index in subject.indices() {

@@ -1,8 +1,0 @@
-use {omega}/build/dependency.omg;
-
-machine build(builder: @mutable BuildPlan) {
-    let mutable shared_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
-    |dependency|::with_alias(@mutable shared_dependency, "shared");
-    _ = Build::dependency(builder, shared_dependency);
-    builder.product = BuildProduct::InterpretedBuild { entry: "stage.omg" };
-}

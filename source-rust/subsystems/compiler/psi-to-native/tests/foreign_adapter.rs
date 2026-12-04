@@ -40,7 +40,7 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
         .ancestors()
         .nth(4)
         .unwrap()
-        .join("samples/cli/facts/extended/foreign_retained_shared_borrow/fixture");
+        .join("samples/spec/build/foreign_retained_shared_borrow/fixture");
     let compiler = std::env::var_os("CC").unwrap_or_else(|| {
         if cfg!(windows) {
             "clang".into()

@@ -1096,6 +1096,7 @@ pub(super) fn lower_program_with_parallel<'source>(
         prepared_applications: Vec::new(),
         forwarded_calls,
         callback_witnesses: Vec::new(),
+        selected_boundary_providers: Default::default(),
         installed_interrupt_sites,
         pending_publication: None,
         program: Elaboration {

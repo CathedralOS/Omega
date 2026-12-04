@@ -1,5 +1,5 @@
 //! A reference held in a record field, used through that record. Read from
-//! source, as a Build program: `samples/cli/facts/extended/build_activation_borrow`
+//! source, as a Build program: `samples/spec/build/build_activation_borrow`
 //! keeps the `Build` it was lent in a `Configuration` and reads, writes and
 //! lends it on through `configuration.builder`.
 //!
@@ -646,7 +646,7 @@ machine consume(holder: Holder) {
 
 /// A record that holds a reference is passed straight on as an owned
 /// argument, `consume(wrap(named))`, and the machine that takes it lends it
-/// to a helper (`samples/cli/facts/extended/build_activation_borrow/parameter`:
+/// to a helper (`samples/spec/build/build_activation_borrow/parameter`:
 /// `configure_parameter(wrap(builder))`). lifetimes.md, "Carried-loan
 /// transport": "Moving a borrow-carrying value transfers its exact contained
 /// loan paths and access." The entry traps unless the helper's store landed

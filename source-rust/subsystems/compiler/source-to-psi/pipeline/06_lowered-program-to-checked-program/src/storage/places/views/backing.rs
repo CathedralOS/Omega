@@ -16,6 +16,9 @@ struct CapturedRegion {
     // Keep the complete formation address, rather than only its flattened
     // path. Different capture events are not the same selected reference.
     origin: Option<DescriptorCallOrigin>,
+    /// Retained subslice window projection from a view payload or narrowed
+    /// view loan, used to prove non-overlapping windows on the same base.
+    window_projection: Option<terminal_semantics::borrowed_storage::Projection>,
     /// A later execution of this capture can select a different cell.
     index_can_change_on_reentry: bool,
 }
@@ -108,6 +111,82 @@ impl Backing {
         ))
     }
 
+    /// Two captured windows from the same base storage whose half-open ranges
+    /// can be proved disjoint (`left.end <= right.start || right.end <= left.start`),
+    /// along with the captured positions of the two windows.
+    #[allow(clippy::type_complexity)]
+    pub(in crate::storage::places) fn competing_windows(
+        &self,
+        other: &Self,
+    ) -> Option<(
+        (ValueId, ValueId),
+        (ValueId, ValueId),
+        [Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>; 2],
+    )> {
+        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+            return None;
+        };
+        if a.native_storage
+            || b.native_storage
+            || a.index_can_change_on_reentry
+            || b.index_can_change_on_reentry
+            || a.place.root != b.place.root
+            || self.native_operand.is_some()
+            || other.native_operand.is_some()
+            || a.place.segments.contains(&Segment::Referent)
+            || b.place.segments.contains(&Segment::Referent)
+        {
+            return None;
+        }
+        fn projection_of(
+            region: &CapturedRegion,
+        ) -> Option<&terminal_semantics::borrowed_storage::Projection> {
+            region.window_projection.as_ref().or(match &region.origin {
+                Some(DescriptorCallOrigin::Argument { projection, .. }) => Some(projection),
+                _ => None,
+            })
+        }
+        let left = projection_of(a)?;
+        let right = projection_of(b)?;
+        let (left_range, right_range) = left.competing_windows(right)?;
+        Some((
+            left_range,
+            right_range,
+            [left.captured_at, right.captured_at],
+        ))
+    }
+
+    pub(in crate::storage::places) fn with_window_projection(
+        mut self,
+        projection: terminal_semantics::borrowed_storage::Projection,
+    ) -> Self {
+        for region in &mut self.regions {
+            region.window_projection = Some(projection.clone());
+        }
+        self
+    }
+
+    pub(in crate::storage::places) fn narrow_window(
+        &mut self,
+        start: ValueId,
+        end: ValueId,
+        position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+    ) {
+        for region in &mut self.regions {
+            let base = region
+                .window_projection
+                .take()
+                .or_else(|| match &region.origin {
+                    Some(DescriptorCallOrigin::Argument { projection, .. }) => {
+                        Some(projection.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| terminal_semantics::borrowed_storage::Projection::new(&[]));
+            region.window_projection = Some(base.with_window(start, end, position));
+        }
+    }
+
     pub(in crate::storage::places) fn has_runtime_index(&self) -> bool {
         self.regions.iter().any(|region| {
             region
@@ -146,6 +225,7 @@ impl Backing {
                 place_is_exact: true,
                 native_storage: false,
                 origin: None,
+                window_projection: None,
                 index_can_change_on_reentry: false,
             }],
             native_operand: None,
@@ -1341,6 +1421,7 @@ impl<'a> Storage<'a> {
                 place_is_exact: exact,
                 native_storage: true,
                 origin: Some(origin),
+                window_projection: None,
                 index_can_change_on_reentry: true,
             });
         }
@@ -1578,6 +1659,7 @@ impl<'a> Storage<'a> {
                 place_is_exact,
                 native_storage: false,
                 origin: Some(origin),
+                window_projection: None,
                 index_can_change_on_reentry,
             });
         }
@@ -1618,6 +1700,7 @@ mod address_comparison_tests {
                 place_is_exact: false,
                 native_storage: false,
                 origin: Some(capture.clone()),
+                window_projection: None,
                 index_can_change_on_reentry: true,
             }],
             None,
@@ -1652,6 +1735,7 @@ mod address_comparison_tests {
                         place_is_exact: true,
                         native_storage: false,
                         origin: None,
+                        window_projection: None,
                         index_can_change_on_reentry: false,
                     })
                     .collect(),
@@ -1709,6 +1793,7 @@ mod address_comparison_tests {
             place_is_exact: true,
             native_storage: false,
             origin: None,
+            window_projection: None,
             index_can_change_on_reentry: false,
         };
         let family = |regions: Vec<CapturedRegion>| {

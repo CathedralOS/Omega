@@ -794,6 +794,37 @@ pub(crate) fn resolve_element_view(
     ))
 }
 
+/// An activation claim is a linear owned descriptor of its exclusive bytes
+/// (resources/activation_storage.md, "Custody"). Its bytes are lent from the
+/// local home that holds the claim, which stays in place while they are lent.
+pub(super) fn activation_claim_backing(
+    structural_types: &StructuralTypeLookup<'_>,
+    homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+    place: PlaceId,
+) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
+    let home = homes.get(&place)?;
+    let declaration = structural_types.get(home.structural_type())?;
+    if home.place() != place
+        || home.access() != StructuralAccess::Owned
+        || !declaration.owns_linear_claim
+        || declaration.shape
+            != StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            })
+    {
+        return None;
+    }
+    let TargetStructuralHomeOrigin::OperationResult { operation, .. } = &home.origin else {
+        return None;
+    };
+    Some((
+        home.structural_type(),
+        TargetStructuralArgumentSource::StructuralHome {
+            psi_operation: *operation,
+        },
+    ))
+}
+
 fn live_aggregate_backing(
     homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
     place: PlaceId,

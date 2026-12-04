@@ -761,7 +761,7 @@ machine entry() -> u64 {{
 fn increasing_to_keeps_the_extent_of_a_mutated_buffer_field() {
     let program = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../samples/cli/probes/recursive_buffer_fill/main.omg"
+        "/../../../../../../samples/spec/language/recursive_buffer_fill/main.omg"
     ));
     let program = format!("{program}\nmachine entry() crashes? Trap {{ main(); }}");
     let results =

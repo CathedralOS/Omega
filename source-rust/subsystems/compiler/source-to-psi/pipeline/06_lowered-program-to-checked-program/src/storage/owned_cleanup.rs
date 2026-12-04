@@ -528,18 +528,70 @@ pub(crate) fn writes(
                         None,
                     )
                     .ok_or_else(|| fail("cleanup reference write has no exact source path"))?;
-                    let backing = analysis
-                        .location_at(caller.id, point, owner, &captured)
-                        .ok_or_else(|| {
-                            fail("cleanup reference write has no actual owner-prestate backing")
-                        })?;
-                    writes.push(Write {
-                        edge,
-                        action_ordinal,
-                        captured,
-                        backing,
-                        content: Content::Overwritten,
-                    });
+                    if let Some(backing) = analysis.location_at(caller.id, point, owner, &captured)
+                    {
+                        writes.push(Write {
+                            edge,
+                            action_ordinal,
+                            captured,
+                            backing,
+                            content: Content::Overwritten,
+                        });
+                    } else {
+                        let family = analysis
+                            .captured_storage_family_at(caller.id, point, owner, &captured)
+                            .map_err(fail)?;
+                        if family.is_empty() {
+                            return Err(fail(
+                                "cleanup reference write has no actual owner-prestate backing",
+                            ));
+                        }
+                        for origin in family {
+                            let terminal_semantics::descriptor_results::DescriptorCallOrigin::Argument {
+                                source,
+                                projection,
+                            } = origin
+                            else {
+                                return Err(fail(
+                                    "cleanup reference write has no actual owner-prestate backing",
+                                ));
+                            };
+                            let source_type =
+                                caller.structural_place_type(source).ok_or_else(|| {
+                                    fail("cleanup reference write backing place has no type")
+                                })?;
+                            let segments = match projection
+                                .validate_captured_storage_address(|_| true)
+                            {
+                                Ok(Some(path)) => path,
+                                Ok(None) => projection
+                                    .enclosing_storage()
+                                    .map(|owner| owner.path.clone())
+                                    .unwrap_or_default(),
+                                Err(_) if projection.stripped_reference_origin_path().is_some() => {
+                                    Vec::new()
+                                }
+                                Err(detail) => return Err(fail(detail)),
+                            };
+                            let backing = descriptor_location(
+                                &module.types.structural_types,
+                                source,
+                                source_type,
+                                &segments,
+                                None,
+                            )
+                            .ok_or_else(|| {
+                                fail("cleanup reference write has no actual owner-prestate backing")
+                            })?;
+                            writes.push(Write {
+                                edge,
+                                action_ordinal,
+                                captured: captured.clone(),
+                                backing,
+                                content: Content::Overwritten,
+                            });
+                        }
+                    }
                 }
             }
         }

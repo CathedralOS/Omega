@@ -1,4 +1,0 @@
-use {kit}/main.omg as ;
-machine entry() -> i32 {
-    0
-}

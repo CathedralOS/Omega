@@ -1746,3 +1746,174 @@ machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) 
         }
     }
 }
+
+
+#[test]
+fn packed_f32x8_vec256_promotion_loop_and_chain_pass_every_validator() {
+    let a: [f32; 8] = [1.0, -2.5, 3.25, 4.0, -0.5, 6.0, 7.5, -8.0];
+    let b: [f32; 8] = [0.25, 0.5, -1.0, 2.0, 1.5, -0.75, 0.5, 1.25];
+    let gain: f32 = 1.5;
+    let bias: f32 = 0.25;
+
+    // Chain: splat(gain) -> mul(a, g) -> sub(m, splat(bias)) -> fma(s, b, g) -> hsum
+    let exp_chain: f32 = {
+        let mut out = [0.0f32; 8];
+        for i in 0..8 {
+            let m = a[i] * gain;
+            let s = m - bias;
+            out[i] = b[i].mul_add(gain, s);
+        }
+        let s = [
+            out[0] + out[4],
+            out[1] + out[5],
+            out[2] + out[6],
+            out[3] + out[7],
+        ];
+        (s[0] + s[1]) + (s[2] + s[3])
+    };
+
+    // 16-iteration dual-accumulator fma_f32x8 loop.
+    let exp_loop: f32 = {
+        let mut acc0 = [0.0f32; 8];
+        let mut acc1 = [0.0f32; 8];
+        let mut cur = a;
+        let step = [0.125f32; 8];
+        for _ in 0..16 {
+            for i in 0..8 {
+                acc0[i] = cur[i].mul_add(b[i], acc0[i]);
+                acc1[i] = b[i].mul_add(step[i], acc1[i]);
+                cur[i] = cur[i] + step[i];
+            }
+        }
+        let mut combined = [0.0f32; 8];
+        for i in 0..8 {
+            combined[i] = acc0[i] - acc1[i];
+        }
+        let s = [
+            combined[0] + combined[4],
+            combined[1] + combined[5],
+            combined[2] + combined[6],
+            combined[3] + combined[7],
+        ];
+        (s[0] + s[1]) + (s[2] + s[3])
+    };
+
+    let fmt_f32_slice = |xs: &[f32]| -> String {
+        let body = xs
+            .iter()
+            .map(|v| format!("{v:?}f32"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("[{body}]")
+    };
+
+    let source = format!(
+        r#"
+public machine main() crashes? Trap terminates? {{
+    let a: [f32; 8] = {a_lit};
+    let b: [f32; 8] = {b_lit};
+    let gain_in: [f32; 1] = [{gain:?}f32];
+    let bias_in: [f32; 1] = [{bias:?}f32];
+    let zero_in: [f32; 1] = [0.0f32];
+    let step_in: [f32; 1] = [0.125f32];
+
+    let mutable g: [f32; 8];
+    let mutable bi: [f32; 8];
+    let mutable m: [f32; 8];
+    let mutable s: [f32; 8];
+    let mutable f: [f32; 8];
+    let mutable chain_hsum: [f32; 1];
+
+    asm {{ splat_f32x8 g, gain_in }}
+    asm {{ splat_f32x8 bi, bias_in }}
+    asm {{ mul_f32x8 m, a, g }}
+    asm {{ sub_f32x8 s, m, bi }}
+    asm {{ fma_f32x8 f, s, b, g }}
+    asm {{ hsum_f32x8 chain_hsum, f }}
+
+    let mutable z: [f32; 8];
+    let mutable step: [f32; 8];
+    asm {{ splat_f32x8 z, zero_in }}
+    asm {{ splat_f32x8 step, step_in }}
+
+    let combined: [f32; 8] = dual_fma_loop(z, z, a, b, step);
+    let mutable loop_hsum: [f32; 1];
+    asm {{ hsum_f32x8 loop_hsum, combined }}
+
+    let ok_chain: bool = chain_hsum[0] == {exp_chain:?}f32;
+    let ok_loop: bool = loop_hsum[0] == {exp_loop:?}f32;
+    transition ok_chain && ok_loop {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+
+machine dual_fma_loop(
+    acc0_init: [f32; 8],
+    acc1_init: [f32; 8],
+    cur_init: [f32; 8],
+    b: [f32; 8],
+    step: [f32; 8]
+) -> [f32; 8] terminates? {{
+    transition {{ _ -> iter(0u64, acc0_init, acc1_init, cur_init, b, step) }}
+    machine iter(
+        k: u64,
+        acc0: [f32; 8],
+        acc1: [f32; 8],
+        cur: [f32; 8],
+        b_in: [f32; 8],
+        step_in: [f32; 8]
+    ) -> [f32; 8]
+    requires k <= 16u64
+    terminates?
+    {{
+        transition k < 16u64 {{
+            true -> body(k, acc0, acc1, cur, b_in, step_in),
+            false -> finish(acc0, acc1)
+        }}
+        machine body(
+            k: u64,
+            acc0: [f32; 8],
+            acc1: [f32; 8],
+            cur: [f32; 8],
+            b_in: [f32; 8],
+            step_in: [f32; 8]
+        ) -> [f32; 8]
+        requires k < 16u64
+        terminates?
+        {{
+            let mutable next0: [f32; 8];
+            let mutable next1: [f32; 8];
+            let mutable next_cur: [f32; 8];
+            asm {{ fma_f32x8 next0, acc0, cur, b_in }}
+            asm {{ fma_f32x8 next1, acc1, b_in, step_in }}
+            asm {{ add_f32x8 next_cur, cur, step_in }}
+            transition {{ _ -> iter(k + 1u64, next0, next1, next_cur, b_in, step_in) }}
+        }}
+        machine finish(acc0: [f32; 8], acc1: [f32; 8]) -> [f32; 8] {{
+            let mutable out: [f32; 8];
+            asm {{ sub_f32x8 out, acc0, acc1 }}
+            out
+        }}
+    }}
+}}
+"#,
+        a_lit = fmt_f32_slice(&a),
+        b_lit = fmt_f32_slice(&b),
+        gain = gain,
+        bias = bias,
+        exp_chain = exp_chain,
+        exp_loop = exp_loop,
+    );
+
+    assert_silent_return_under_each_selection(&source);
+
+    let scratch = selected_project_source(&source, &["SelectedPackedVectorPromotion"]);
+    let (output, report) = observations::run(&scratch, &["--every-validator"], &["build.omg"]);
+    assert!(
+        output.status.success(),
+        "--every-validator build failed: {report}"
+    );
+}

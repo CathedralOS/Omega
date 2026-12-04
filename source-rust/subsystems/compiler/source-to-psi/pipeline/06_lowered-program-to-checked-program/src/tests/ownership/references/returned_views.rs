@@ -1,7 +1,7 @@
 //! A view a boundary returned, handed on by the machine that called it.
 //! Read from source, as the Build prelude's `RequiredOutput::path` is: a
 //! one-line machine around `BuildFilesystemOperations::required_path`
-//! (`samples/cli/facts/extended/required_output_path`).
+//! (`samples/spec/language/required_output_path`).
 //!
 //! A boundary requirement has no body and may return provider-owned bytes
 //! outside every input object (foreign_storage.md, "Provider-owned views and
@@ -753,10 +753,59 @@ fn mutable_provider_record_store_requires_its_own_live_permission() {
     let exclusive_input = verdict(&exclusive_input);
     assert!(shared_access.starts_with("rejected:"), "{shared_access}");
     assert_ne!(retained_access, "accepted");
+    // The result reborrows the writable input, which stays frozen while the
+    // result lives (wiki/spec/terminal-psi/loans.md, "Reborrow lineage and
+    // access").
+    assert_eq!(exclusive_input, "accepted");
+}
+
+/// A mutable provider result tied to a mutable input may be that input's
+/// storage, so a write through the result can change what the caller reads
+/// from the input after the result's last use.
+const WRITABLE_INPUT_REBORROW: &str = r#"
+data Cell { value: u64; }
+boundary trait Memory {
+    machine fill<'source>(cell: @'source mutable Cell) -> @'source mutable Cell reaches none;
+}
+machine need(value: u64) requires value == 5 { }
+machine entry(cell: @mutable Cell) reaches Memory invokes Memory {
+    cell.value = 5;
+    let selected: @mutable Cell = Memory::fill(cell);
+    selected.value = 0;
+    need(cell.value);
+}
+"#;
+
+#[test]
+fn a_write_through_a_reborrowed_provider_result_reaches_its_input() {
+    // The call forgets the input's earlier value, so the stale 5 proves nothing.
+    assert_ne!(verdict(WRITABLE_INPUT_REBORROW), "accepted");
+    // A guarantee about the input after the call could outlive the write, so
+    // that boundary still needs the result's exact payload region.
+    let promised = WRITABLE_INPUT_REBORROW
+        .replace(
+            "-> @'source mutable Cell reaches none;",
+            "-> @'source mutable Cell reaches none ensures cell.value == 5;",
+        )
+        .replace("    cell.value = 5;\n", "");
     assert!(
-        exclusive_input.contains("a writable provider borrow needs its exact payload region"),
-        "{exclusive_input}"
+        verdict(&promised).contains("a writable provider borrow needs its exact payload region"),
+        "{}",
+        verdict(&promised)
     );
+    // The input stays frozen while the result lives.
+    let overlapping = WRITABLE_INPUT_REBORROW.replace(
+        "    selected.value = 0;\n    need(cell.value);\n",
+        "    cell.value = 1;\n    selected.value = 0;\n",
+    );
+    assert!(
+        verdict(&overlapping).starts_with("rejected:"),
+        "{}",
+        verdict(&overlapping)
+    );
+    // Without the stale read, the write through the result checks.
+    let plain = WRITABLE_INPUT_REBORROW.replace("    need(cell.value);\n", "");
+    assert_eq!(verdict(&plain), "accepted");
 }
 
 #[test]

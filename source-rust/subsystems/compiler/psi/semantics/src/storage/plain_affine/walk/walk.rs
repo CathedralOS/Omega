@@ -758,12 +758,17 @@ pub(super) fn walk(
             .clone()
             .ok_or(Error::malformed("block has no incoming frontier"))?;
         analysis.unavailable_roots = vec![None; analysis.roots.len()];
+        // Do not enforce `bound_output` (the supplied cleanup action bound)
+        // during `FindJoins`: before all predecessors have met at a join, an
+        // unconverged frontier can temporarily keep a place live that is
+        // vacated in the converged join. `CheckJoins` enforces `bound_output`
+        // once every join frontier has settled.
         for arrival in analysis.walk(
             machine,
             block_id,
             state,
             &live,
-            bound_output,
+            false,
             FrontierPass::FindJoins,
         )? {
             let Some(target) = arrival.target else {

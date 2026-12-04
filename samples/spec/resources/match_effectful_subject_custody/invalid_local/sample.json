@@ -1,0 +1,7 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "unestablished storage: owned storage is used after its value was transferred or consumed in machine `exercise`"
+  ]
+}

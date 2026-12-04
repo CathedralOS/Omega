@@ -1,7 +1,7 @@
 use super::*;
 
 const AUTHORED: &str = include_str!(
-    "../../../../../../samples/cli/facts/extended/fixed_layout_storage/local/main.omg"
+    "../../../../../../samples/spec/layouts/fixed_layout_storage/local/main.omg"
 );
 
 fn with_reflection(source: &str) -> Result<TypedTrees, String> {
@@ -815,4 +815,71 @@ fn overlapping_integer_fields_require_an_explicit_shared_group() {
         let reason = evaluate_reading(&source).unwrap_err();
         assert!(reason.contains("overlap"), "{reason}");
     }
+}
+
+#[test]
+fn an_installed_plan_does_not_make_its_record_wait_on_its_own_layout() {
+    // `main` writes `LayoutStorage<Pair, PairLayout>` and runs on Linux;
+    // `plain` only reads a `Pair` and runs on Windows. Once the Linux plan is
+    // installed on `Pair`, the plan is a result, not a storage type `Pair`
+    // writes: the Windows scope, which selects `Pair` but not `main`, must not
+    // demand that layout with `Pair` waiting on itself.
+    let source = format!("{AUTHORED}\npublic machine plain(pair: Pair) -> u64 {{ pair.hi }}\n");
+    let mut source = with_reflection(&source).unwrap();
+    let scope = |target: &str, entry: &str| FixedLayoutTargetScope {
+        checks_subject: false,
+        target: target.into(),
+        facts: Some(layout_plans::LayoutTargetFacts {
+            profile: target.into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        }),
+        entry_declarations: vec![query_machine(&source, entry)],
+        provider_declarations: Vec::new(),
+    };
+    let scopes = [
+        scope("linux_x86_64", "main"),
+        scope("windows_x86_64", "plain"),
+    ];
+    let mut accounting = SourceCompletionAccounting::default();
+    evaluate(&mut source, &scopes, &mut accounting)
+        .unwrap_or_else(|diagnostics| panic!("{}", diagnostics::join_messages(&diagnostics)));
+    let [plan] = source.plan_laid_layouts.as_slice() else {
+        panic!("one exact layout for Pair");
+    };
+    let targets = plan
+        .target_layouts(&source)
+        .iter()
+        .map(|layout| layout.target_facts.profile.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(targets, ["linux_x86_64"]);
+    // Specialization reads the evaluated program again and finds nothing
+    // missing: Windows never writes the storage.
+    let specialized = crate::compile_time_invocations::evaluate_specialized_layouts(
+        &source,
+        &crate::compile_time_invocations::ValueDemand {
+            compilation: lowered_source_publication::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            constant_providers: Default::default(),
+            layout_scopes: &scopes,
+            authority: None,
+            source_consent: None,
+        },
+        &[],
+        &mut accounting,
+    )
+    .unwrap_or_else(|diagnostics| panic!("{}", diagnostics::join_messages(&diagnostics)));
+    assert!(specialized.is_none());
 }

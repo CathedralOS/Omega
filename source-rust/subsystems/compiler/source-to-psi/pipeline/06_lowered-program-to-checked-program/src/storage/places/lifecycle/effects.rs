@@ -290,6 +290,12 @@ impl<'a> Storage<'a> {
                 self.argument(destination, concerns)?,
             ));
         }
+        if let OperationKind::ReleaseActivationClaim { source, .. } = &operation.kind {
+            // Releasing a claim returns its bytes to activation storage.
+            // Retained loans of those bytes must end first
+            // (resources/activation_storage.md, "Custody").
+            changes.push(StorageEffect::Payload(self.argument(source, concerns)?));
+        }
         for argument in operation
             .kind
             .constructor_arguments()

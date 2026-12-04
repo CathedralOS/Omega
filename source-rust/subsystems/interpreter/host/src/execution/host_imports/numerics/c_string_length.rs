@@ -1,19 +1,25 @@
-// Interpret exact C `strlen` bindings (`CStringLengthImport`) over the captured
-// storage of their one borrowed byte argument. The length is the number of
-// bytes before the first NUL; a string whose captured bytes hold no NUL, or
-// whose prefix crosses uninitialized or unmodeled bytes, is refused rather
-// than read past its storage.
+// Interpret exact C `strlen` bindings (`CStringLengthImport`). The length is the
+// number of bytes before the first NUL. A byte-array argument is measured over
+// its own captured bytes. A loan of one byte is a pointer into its enclosing
+// allocation, so C reads the bytes after it: that form asks the interpreter for
+// the original allocation and measures along the loaned byte's sibling indices.
+// A string with no NUL inside its storage, or whose prefix crosses bytes the
+// interpreter cannot read, is refused rather than read past its storage.
 
 use super::super::TerminalRuntimeError;
 use super::super::borrowed_storage::{CapturedStorage, StorageTransfer};
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+use semantic_vocabulary::{
+    CanonicalStructuralPathSegment, IntegerSign, IntegerType, IntegerValue, ScalarType,
+};
+use std::rc::Rc;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
     TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
     TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+    TerminalImportSignature, TerminalInvocationScalar, TerminalOriginalScalarBackings,
+    TerminalOriginalStorageRequest, TerminalProgram, TerminalScalarBacking, TerminalScalarValue,
 };
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
@@ -24,6 +30,9 @@ pub(in crate::execution::host_imports) struct CStringLengthImport {
     signature: TerminalImportSignature,
     input_layout: Option<NativeBorrowedStorageLayout>,
     result_type: IntegerType,
+    /// Length measured over a byte loan's original allocation, consumed by
+    /// the call that prepared it.
+    original_length: Option<u128>,
 }
 
 impl CStringLengthImport {
@@ -101,6 +110,7 @@ impl CStringLengthImport {
             signature,
             input_layout,
             result_type,
+            original_length: None,
         }))
     }
 }
@@ -116,9 +126,42 @@ impl TerminalEffectHandler for CStringLengthImport {
         _arguments: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
-            original: false,
+            original: self.input_layout.is_none(),
             arguments: &[0],
         }
+    }
+
+    fn prepare_original_storage(
+        &mut self,
+        _: semantic_vocabulary::BoundaryMachineId,
+        requests: &[TerminalOriginalStorageRequest],
+    ) -> Result<TerminalOriginalScalarBackings, TerminalEffectRejection> {
+        let [request] = requests else {
+            return Err(TerminalEffectRejection::new(
+                "strlen original storage needs exactly its one byte loan",
+            ));
+        };
+        let [loaned] = request.values() else {
+            return Err(TerminalEffectRejection::new(
+                "strlen original storage lends more than one byte",
+            ));
+        };
+        if self.input_layout.is_some()
+            || request.argument_index() != 0
+            || self.original_length.is_some()
+        {
+            return Err(TerminalEffectRejection::new(
+                "strlen original storage differs from its admitted byte loan",
+            ));
+        }
+        self.original_length = Some(terminated_length(
+            loaned.path(),
+            std::iter::once(loaned).chain(request.allocation_contents()),
+        )?);
+        // `strlen` only reads, so the loaned byte keeps its value in a host cell.
+        let backing: Rc<dyn TerminalScalarBacking> =
+            Rc::new(TerminalInvocationScalar::new(loaned.value())?);
+        Ok(vec![vec![backing]])
     }
 
     handle_effect_requires_dispatch!("strlen needs captured storage and typed completion");
@@ -140,6 +183,12 @@ impl TerminalEffectHandler for CStringLengthImport {
         {
             return Err(invalid());
         }
+        if self.input_layout.is_none() {
+            let length = self.original_length.take().ok_or_else(|| {
+                TerminalEffectRejection::new("strlen byte loan has no original allocation")
+            })?;
+            return Ok(self.length_result(length));
+        }
         let captured = CapturedStorage::capture(
             0,
             buffers,
@@ -150,11 +199,68 @@ impl TerminalEffectHandler for CStringLengthImport {
         )?;
         // The prefix includes its NUL terminator, which `strlen` does not count.
         let length = captured.terminated_prefix()?.len() - 1;
-        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
-            scalar_type: self.result_type,
-            value: IntegerValue::Unsigned(length as u128),
-        }))
+        Ok(self.length_result(length as u128))
     }
+}
+
+impl CStringLengthImport {
+    fn length_result(&self, length: u128) -> TerminalEffectResult {
+        TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+            scalar_type: self.result_type,
+            value: IntegerValue::Unsigned(length),
+        })
+    }
+}
+
+/// Count the bytes from `start` along its array's following indices until a
+/// NUL. Every byte read must be an unsigned 8-bit value present in `cells`;
+/// reaching the end of the array first means the string has no terminator.
+fn terminated_length<'cell>(
+    start: &[CanonicalStructuralPathSegment],
+    cells: impl Iterator<Item = &'cell terminal_interpreter::TerminalOriginalScalarValue>,
+) -> Result<u128, TerminalEffectRejection> {
+    let Some((CanonicalStructuralPathSegment::FixedIndex(first), array)) = start.split_last()
+    else {
+        return Err(TerminalEffectRejection::new(
+            "strlen byte loan is not an element of a byte array",
+        ));
+    };
+    let mut bytes: Vec<(u64, TerminalScalarValue)> = cells
+        .filter_map(|cell| match cell.path().split_last() {
+            Some((CanonicalStructuralPathSegment::FixedIndex(index), prefix))
+                if prefix == array && index >= first =>
+            {
+                Some((*index, cell.value()))
+            }
+            _ => None,
+        })
+        .collect();
+    bytes.sort_by_key(|(index, _)| *index);
+    for (offset, (index, value)) in bytes.into_iter().enumerate() {
+        let TerminalScalarValue::Integer {
+            scalar_type,
+            value: IntegerValue::Unsigned(byte),
+        } = value
+        else {
+            return Err(TerminalEffectRejection::new(
+                "strlen text crosses a byte the interpreter cannot read",
+            ));
+        };
+        if index != first + offset as u64
+            || scalar_type.bits() != Some(8)
+            || scalar_type.sign() != IntegerSign::Unsigned
+        {
+            return Err(TerminalEffectRejection::new(
+                "strlen text crosses a byte the interpreter cannot read",
+            ));
+        }
+        if byte == 0 {
+            return Ok(offset as u128);
+        }
+    }
+    Err(TerminalEffectRejection::new(
+        "native text input has no NUL terminator inside its allocation",
+    ))
 }
 
 fn matches_locator(binding: &NormalizedForeignCallBinding) -> Result<bool, TerminalRuntimeError> {
