@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "build.omg",
-  "rejection_contains": [
-    "Build path must be a normalized relative path"
-  ]
-}

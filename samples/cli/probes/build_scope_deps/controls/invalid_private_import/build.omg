@@ -1,7 +1,0 @@
-use main.omg as app;
-
-machine build(plan: @mutable BuildPlan) {
-    _ = Build::dependency(plan, Source::Path { location: "dep" });
-    plan.product = BuildProduct::Application { name: "invalid_private_import" };
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
-}

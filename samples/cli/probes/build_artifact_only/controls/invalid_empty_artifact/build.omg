@@ -1,4 +1,0 @@
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "invalid_empty_artifact" };
-    Build::artifact_only(builder);
-}

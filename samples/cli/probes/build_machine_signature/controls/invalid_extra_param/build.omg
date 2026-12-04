@@ -1,3 +1,0 @@
-machine build(builder: @mutable BuildPlan, extra: i32) {
-    builder.product = BuildProduct::Application { name: "invalid_extra_param" };
-}

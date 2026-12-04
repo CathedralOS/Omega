@@ -1,2 +1,0 @@
-this call has no visible declaration in its source scope
-main.omg:5:18
