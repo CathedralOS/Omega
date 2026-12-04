@@ -4626,3 +4626,198 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
         "VECTOR128-only function must not receive VZeroUpper"
     );
 }
+
+#[test]
+fn scalar_float_promotion_rebinds_gpr_result_origin_to_float_to_bits() {
+    use selected_instructions::{IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation};
+    use semantic_vocabulary::IeeeFloatFormat;
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let float_bin_key = keys.ieee_float_arithmetic.unwrap();
+    let float_un_key = keys.ieee_float_unary.unwrap();
+    let add_key = keys.add_i64;
+    let store_key = keys.store.unwrap();
+    let ret_key = keys.return_unit;
+    let float_bin_row = env.constraint(float_bin_key).unwrap();
+    let float_un_row = env.constraint(float_un_key).unwrap();
+    let add_row = env.constraint(add_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let gpr_class = float_bin_row.operands[0].class;
+
+    let f32_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+    let a = VirtualRegisterId(0);
+    let b = VirtualRegisterId(1);
+    let dst_ptr = VirtualRegisterId(2);
+    let sum = VirtualRegisterId(3);
+    let root = VirtualRegisterId(4);
+    let mixed = VirtualRegisterId(5);
+
+    let vregs = vec![
+        VirtualRegister {
+            id: a,
+            scalar_type: f32_ty,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: 0,
+                source_value: ValueId::new(1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: b,
+            scalar_type: f32_ty,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: 1,
+                source_value: ValueId::new(2).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dst_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: 2,
+                source_value: ValueId::new(3).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: sum,
+            scalar_type: f32_ty,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(4).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: root,
+            scalar_type: f32_ty,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ValueId::new(5).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: mixed,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(2),
+                source_value: ValueId::new(6).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              constraint: register_model::RegisterConstraintKey,
+              row: &RegisterInstructionConstraint,
+              ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint,
+        operands: ops
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| op_from(row, i, v))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let add_form = IeeeFloatArithmeticForm {
+        format: IeeeFloatFormat::Binary32,
+        operation: IeeeFloatArithmeticOperation::Add,
+    };
+    let sqrt_form = IeeeFloatArithmeticForm {
+        format: IeeeFloatFormat::Binary32,
+        operation: IeeeFloatArithmeticOperation::SquareRoot,
+    };
+
+    let insts = vec![
+        mk(
+            0,
+            SelectedInstructionKind::NearestIeeeFloatArithmetic { form: add_form },
+            float_bin_key,
+            float_bin_row,
+            &[a, b, sum],
+        ),
+        mk(
+            1,
+            SelectedInstructionKind::NearestIeeeFloatArithmetic { form: sqrt_form },
+            float_un_key,
+            float_un_row,
+            &[sum, root],
+        ),
+        // Consume both `sum` and `root` in GPR so their `Float32ToBits` definitions remain live.
+        mk(
+            2,
+            SelectedInstructionKind::WrappingAddI64,
+            add_key,
+            add_row,
+            &[sum, root, mixed],
+        ),
+        mk(
+            3,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[dst_ptr, mixed],
+        ),
+    ];
+
+    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(4), ret_key);
+    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+    for target_vreg in [sum, root] {
+        let def_inst = func.blocks[0]
+            .instructions
+            .iter()
+            .find(|inst| {
+                inst.operands.iter().any(|op| {
+                    op.virtual_register == target_vreg
+                        && op.access == RegisterOperandAccess::Def
+                })
+            })
+            .expect("live GPR float result must have a defining instruction");
+        assert_eq!(
+            def_inst.kind,
+            SelectedInstructionKind::Float32ToBits,
+            "promoted GPR float result must be defined by Float32ToBits"
+        );
+        let vreg = func
+            .virtual_register(target_vreg)
+            .expect("live GPR float result must remain in virtual_registers");
+        assert!(
+            matches!(
+                vreg.origin,
+                VirtualRegisterOrigin::InstructionResult { instruction, .. }
+                    if instruction == def_inst.id
+            ),
+            "expected vreg {target_vreg:?} origin to be rebound to {:?}, got {:?}",
+            def_inst.id,
+            vreg.origin
+        );
+    }
+}
