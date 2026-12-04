@@ -1,14 +1,7 @@
-// Expected rejection: 150 does not satisfy AtMost<100>.
-domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
-machine do_swap(slot: @Atomic<u32 in AtMost<100>>, next: u32 in AtMost<100>) -> u32 {
-    let prior: u32 in AtMost<100> = slot.swap(next, NoOrdering);
-    prior as -AtMost<100>
-}
-machine main() crashes? Trap {
-    let cell: Atomic<u32 in AtMost<100>>;
-    cell.store(10 as +AtMost<100>, NoOrdering);
-    let prior: u32 = do_swap(@cell, 150 as +AtMost<100>);
-    transition prior == 10 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+domain bool::FalseOnly requires self == false;
+data Cells { flag: Atomic<bool in FalseOnly>; }
+
+machine main() {
+    let cells: Cells;
+    cells.flag.store(true as +FalseOnly, NoOrdering);
 }
