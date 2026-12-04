@@ -1,7 +1,8 @@
 use super::*;
 
-const AUTHORED: &str =
-    include_str!("../../../../../../samples/spec/layouts/fixed_layout_storage/local/main.omg");
+const AUTHORED: &str = include_str!(
+    "../../../../../../samples/spec/layouts/fixed_layout_storage/local/main.omg"
+);
 
 fn with_reflection(source: &str) -> Result<TypedTrees, String> {
     let library = crate::test_support::fixture_repository::root().join("source/library");

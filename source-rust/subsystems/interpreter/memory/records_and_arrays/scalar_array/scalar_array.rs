@@ -537,8 +537,7 @@ impl TerminalExecution<'_> {
             root,
             &source.path,
         )?;
-        let Some(semantic_vocabulary::ScalarType::Integer(integer)) = valid_type(source_type)
-        else {
+        let Some(semantic_vocabulary::ScalarType::Integer(integer)) = valid_type(source_type) else {
             return Err(malformed());
         };
         let snapshot = self.scalar_array_snapshot(source, source_type)?;
@@ -887,7 +886,8 @@ impl TerminalExecution<'_> {
                         while k + 8 <= count {
                             for j in 0..4 {
                                 for i in 0..8 {
-                                    acc[j][i] = va[k + i].mul_add(vb[m0 + j + k + i], acc[j][i]);
+                                    acc[j][i] =
+                                        va[k + i].mul_add(vb[m0 + j + k + i], acc[j][i]);
                                 }
                             }
                             k += 8;
