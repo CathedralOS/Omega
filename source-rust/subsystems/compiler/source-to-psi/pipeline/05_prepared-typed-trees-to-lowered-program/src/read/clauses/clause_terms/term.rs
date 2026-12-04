@@ -1565,9 +1565,14 @@ impl Program<'_> {
             return Ok(term);
         }
         let bodyless = match table.expression(expression) {
-            ExpressionNode::Call(call) if !call.receiver.is_valid() => typed
-                .bodyless_machine_signature(call.target_symbol)
-                .map_err(unavailable)?,
+            // A call the template left open is selected when it is unfolded.
+            ExpressionNode::Call(call)
+                if !call.receiver.is_valid() && call.target_symbol.is_valid() =>
+            {
+                typed
+                    .bodyless_machine_signature(call.target_symbol)
+                    .map_err(unavailable)?
+            }
             _ => None,
         };
         // A row of the implementation being read, named by its requirement,
@@ -2914,6 +2919,17 @@ impl Program<'_> {
             table.expression_handles(call.arguments),
             call,
         )?;
+        if !call.target_symbol.is_valid()
+            && let Some(occurrence) = call.authored_call_selection
+        {
+            // The template left this call open; this alternative's read
+            // selected it, and the template's occurrence names that choice.
+            let owner = typed
+                .unique_machine_by_entry_state_symbol(scope.owner)
+                .map_or(scope.owner, |(declaration, _)| declaration.symbol);
+            self.completed_operators
+                .record_call(owner, expression, occurrence, unfolded.machine);
+        }
         let retain_inputs = matches!(usage, ClauseUse::Proposition);
         self.within_clause_call(id, source, unfolded, retain_inputs, |program, callee, body, expected, actual_places| {
             let value = match usage {

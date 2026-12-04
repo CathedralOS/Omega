@@ -26,6 +26,11 @@ impl<'t> Program<'t> {
                 row.request
                     != crate::source_state::deferred_refusals::DeferredRequest::LayoutPolicyStorage
             })
+            .filter(|row| {
+                !(self.alternative.is_some()
+                    && row.request
+                        == crate::source_state::deferred_refusals::DeferredRequest::UnresolvedCallTarget)
+            })
             .min_by_key(|row| !row.request.is_violation());
         let Some(row) = row else {
             return Ok(());
