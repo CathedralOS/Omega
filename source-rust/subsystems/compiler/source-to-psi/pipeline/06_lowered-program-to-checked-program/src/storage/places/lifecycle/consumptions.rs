@@ -764,7 +764,12 @@ impl<'a> Storage<'a> {
     ) -> Checked<bool> {
         use terminal_psi::{StructuralAccess, StructuralTypeShape, TargetMachineCallable};
 
-        if window.origin == WindowOrigin::RawStorage || !touch.releases || touch.cleanup.is_some() {
+        if matches!(
+            window.origin,
+            WindowOrigin::RawStorage | WindowOrigin::DeferredRecast
+        ) || !touch.releases
+            || touch.cleanup.is_some()
+        {
             return Ok(false);
         }
         let Construct::Operation(op_id) = touch.at else {
@@ -877,6 +882,21 @@ impl<'a> Storage<'a> {
             return Ok(false);
         }
         let watched = &window.backing;
+        // A deferred exclusive recast covers initialized storage. Its
+        // representation check proves each field admits the source bits.
+        // Reading a scalar strictly inside that view can establish the
+        // aggregate predicate, provided the read borrows no predicate from it.
+        if window.origin == WindowOrigin::DeferredRecast
+            && matches!(touch.how, Touching::Leaf)
+            && backings.relied.is_empty()
+            && !backings.used.is_empty()
+            && backings
+                .used
+                .iter()
+                .all(|used| watched.strictly_contains(used))
+        {
+            return Ok(false);
+        }
         if self.call_preserves_open_window(touch, backings, window)?
             || self.weakening_cast_preserves_open_window(touch, backings, window)?
         {

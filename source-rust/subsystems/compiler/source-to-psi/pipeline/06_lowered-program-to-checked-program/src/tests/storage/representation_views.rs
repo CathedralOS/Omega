@@ -34,6 +34,33 @@ fn refused(body: &str, detail: &str) {
 }
 
 #[test]
+fn a_deferred_recast_can_test_its_field_before_passing_the_whole_value() {
+    let source = r#"
+data Packet [copy] requires self.count >= 42u32 { count: u32; }
+machine consume(packet: @Packet) -> u32 { packet.count }
+machine read_count(word: @mutable [u32; 1]) -> u32 {
+    let view: @mutable Packet = @mutable word as @mutable Packet;
+    transition view.count >= 42u32 {
+        true -> consume(view),
+        false -> 0u32
+    }
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    for unchecked in [
+        source.replace("view.count >= 42u32", "true"),
+        source.replace("consume(view)", "{ view.count = 41u32; consume(view) }"),
+    ] {
+        let verdict = crate::tests::entryless::judged(&unchecked, false);
+        assert!(
+            matches!(&verdict, RouteVerdict::Rejected { unestablished, .. }
+                if unestablished.iter().any(|failure| failure.detail.contains("unestablished recast target"))),
+            "passing an unchecked or overwritten count must fail: {verdict:?}"
+        );
+    }
+}
+
+#[test]
 fn scalar_reference_recasts_keep_their_backing_and_presented_fields() {
     let source = r#"
 data Envelope [copy] { before: u64; bits: u64; after: u64; }
