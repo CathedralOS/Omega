@@ -1427,3 +1427,21 @@ fn predicate_result_overloads_are_distinct_stable_across_operators_and_reject_al
         "{error:?}"
     );
 }
+
+/// A constructor of lifetime-bearing data does not name its type without
+/// its lifetime tuple, so the generic payload around it takes its argument
+/// from the destination instead of a bare `Decoded`.
+#[test]
+fn a_lifetime_bearing_payload_does_not_infer_a_bare_type_argument() {
+    checked(&[(
+        "main.omg",
+        r#"
+            data Wrap<T> { value: T; }
+            data Decoded<'backing> { value: @'backing u64; }
+            machine decode<'backing>(backing: @'backing u64) -> Wrap<Decoded<'backing>> {
+                Wrap { value: Decoded { value: backing } }
+            }
+        "#,
+    )])
+    .unwrap();
+}
