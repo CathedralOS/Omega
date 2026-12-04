@@ -137,7 +137,8 @@ pub(crate) fn parameter_homes(
                 | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. } => {
                     mark(*source)
                 }
-                LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. } => {
+                LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. }
+                | LegalizedScalarInstructionKind::PackedFloatUnary { source, .. } => {
                     mark(source.place)
                 }
                 LegalizedScalarInstructionKind::PackedIntegerBinary { left, right, .. }

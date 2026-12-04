@@ -526,3 +526,58 @@ machine build_entry() {}
     let wrong = source.replace("    first\n", "    second\n");
     assert!(verdict(&wrong).contains("another lifetime of the machine than its result names"));
 }
+
+#[test]
+fn choosing_a_nested_shared_borrow_keeps_both_lenders_until_the_last_read() {
+    let source = r#"
+data Inner<'s> { word: @'s u16; }
+data Outer<'s> { inner: @'s Inner<'s>; }
+machine choose<'s>(first: bool, left: @'s Outer<'s>, right: @'s Outer<'s>) -> @'s Outer<'s> {
+    transition first { true -> left, false -> right }
+}
+machine read(outer: @Outer) -> u16 {
+    let word: @u16 = outer.inner.word;
+    $word
+}
+machine exercise(flag: bool, expected: u16) crashes? Trap {
+    let a: u16 = 3;
+    let b: u16 = 9;
+    let first: Inner = Inner { word: @a };
+    let second: Inner = Inner { word: @b };
+    let mutable left: Outer = Outer { inner: @first };
+    let mutable right: Outer = Outer { inner: @second };
+    let selected: @Outer = choose(flag, @left, @right);
+    let observed: u16 = read(selected);
+    transition observed == expected { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+machine entry() crashes? Trap {
+    exercise(true, 3u16);
+    exercise(false, 9u16);
+}
+"#;
+    let complete = Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+        terminal_interpreter::TerminalExecutionResult::Unit,
+    ));
+    assert_eq!(run(source), complete);
+    // A call with a known guard can select its one lender before the next read.
+    let known = source
+        .replace("choose(flag,", "choose(false,")
+        .replace("exercise(true, 3u16);", "exercise(true, 9u16);");
+    assert_eq!(run(&known), complete);
+    let write_other = known.replace(
+        "let observed: u16",
+        "left.inner = @second; let observed: u16",
+    );
+    assert_eq!(run(&write_other), complete);
+    for owner in ["left", "right"] {
+        let write = format!("{owner}.inner = @first;");
+        let read = "let observed: u16 = read(selected);";
+        let before = source.replace(read, &format!("{write} {read}"));
+        let error = run(&before).expect_err("both potential lenders must stay borrowed");
+        assert!(error.contains("ChangeWhileBorrowed"), "{error}");
+        let after = source.replace(read, &format!("{read} {write}"));
+        assert_eq!(run(&after), complete);
+    }
+}

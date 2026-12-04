@@ -293,6 +293,8 @@ fn argument_source(argument: &Expression) -> SourceOrigin {
     }
 }
 
+#[path = "primitives/activation_claims.rs"]
+mod activation_claims;
 #[path = "primitives/collections.rs"]
 mod collections;
 #[path = "primitives/native_borrows.rs"]

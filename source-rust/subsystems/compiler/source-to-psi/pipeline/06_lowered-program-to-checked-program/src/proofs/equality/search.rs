@@ -587,10 +587,17 @@ pub(super) fn settled(
     index_expansion_terms: usize,
     rules: &[Equality],
     mut at: Rewriting,
-    steps: &mut usize,
+    (steps, ceiling): (&mut usize, usize),
     conversion: &mut Budget,
 ) -> Result<Rewriting, SearchError> {
     loop {
+        // Each rewrite copies the whole term into its proof, so the step
+        // count alone does not bound the memory a growing term takes. Rules
+        // that keep growing the term do not bring the two sides to one
+        // normal form, so this completion has no proof to offer.
+        if arena.len() > ceiling {
+            return Err(SearchError::NoProof);
+        }
         // As after any rewrite, the kernel converts the computed form.
         at.term = normal(arena, context, definitions, at.term, conversion)?;
         let (_, arrange) = rearrange(
@@ -611,6 +618,13 @@ pub(super) fn settled(
         at.step(arena, &slots, rule)?;
     }
 }
+
+/// The most terms one completion may add to the arena. Rules that keep
+/// growing the terms they rewrite would otherwise fill memory long before
+/// they spend their steps (the Real quotient's `equal_classes_converge`
+/// took more than 10 GB); the completions that prove the core library's
+/// laws add far fewer.
+pub(super) const COMPLETION_TERMS: usize = 1 << 22;
 
 /// A proof of the goal by rewriting both of its sides to one normal form, or
 /// `None` when their normal forms differ.
@@ -638,6 +652,7 @@ pub(super) fn completed(
 ) -> Result<Option<TermHandle>, SearchError> {
     let mut waiting: std::collections::VecDeque<Equality> = stated.iter().copied().collect();
     let mut rules: Vec<Equality> = Vec::new();
+    let ceiling = arena.len().saturating_add(COMPLETION_TERMS);
     let settle = |arena: &mut TermArena,
                   rules: &[Equality],
                   at,
@@ -652,7 +667,7 @@ pub(super) fn completed(
             index_expansion_terms,
             rules,
             at,
-            steps,
+            (steps, ceiling),
             conversion,
         )
     };

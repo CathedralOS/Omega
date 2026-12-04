@@ -985,6 +985,9 @@ impl<'t> Program<'t> {
         if let Some(formed) = self.collection_primitive(id, slots, &invocation, source)? {
             return Ok(CallBinding::Generic(formed));
         }
+        if let Some(formed) = self.activation_claim(id, slots, &invocation, source)? {
+            return Ok(CallBinding::Generic(formed));
+        }
         self.requirement_callbacks(id, invocation.target, invocation.application)?;
         if let Some(application) = self.theorem_application(id, slots, call, invocation, source)? {
             return Ok(CallBinding::Generic(application));

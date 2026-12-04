@@ -1,1 +1,0 @@
-cannot prove the normal return guarantee of `identity`

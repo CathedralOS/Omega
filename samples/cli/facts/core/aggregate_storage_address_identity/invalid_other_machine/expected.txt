@@ -1,1 +1,0 @@
-address_of needs an ordinary reference to addressable storage

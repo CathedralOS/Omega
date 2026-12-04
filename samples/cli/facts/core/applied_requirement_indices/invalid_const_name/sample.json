@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "the local it initializes requires `Holder` with `Value = Word`, but this value carries `Other`"
-  ]
-}

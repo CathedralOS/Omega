@@ -1,0 +1,9 @@
+// Expected exit: 0
+// Fact: A positive static width u<13> forms a valid fixed-width integer carrier.
+machine keep<const N: u64>(x: u<N>) -> u<N> requires N > 0 { x }
+machine main() crashes? Trap {
+    let v: u<13> = keep::<13>(17u13);
+    transition v == 17u13 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

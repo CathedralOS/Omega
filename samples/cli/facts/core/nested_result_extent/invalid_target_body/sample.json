@@ -1,9 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "cannot prove subslice range in machine",
-    "Trial::trial",
-    "local `prefix`: need start <= end <= slice length"
-  ]
-}

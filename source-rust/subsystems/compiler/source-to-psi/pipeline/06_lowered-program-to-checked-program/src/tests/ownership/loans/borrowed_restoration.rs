@@ -1195,6 +1195,47 @@ fn an_exclusive_local_can_open_and_repair_its_captured_parameter_window() {
     rejected(&program(""), NOT_RESTORED);
 }
 
+/// The parameter, not the alias, owes the hole. The alias may end before the
+/// owner spelling repairs it, but the parameter still cannot return it empty
+/// or read it while it is vacant.
+#[test]
+fn an_owner_spelling_repairs_a_hole_left_through_an_ended_alias() {
+    let program = |restore: &str| {
+        format!(
+            "machine swap(holder: @mutable Holder, next: Inner) -> Inner {{\n    \
+             let local: @mutable Inner = @mutable holder.inner;\n    \
+             let taken: Inner = move $local;\n    {restore}\n    taken\n}}\n"
+        )
+    };
+    accepted(&program("holder.inner = next;"));
+    rejected(&program(""), NOT_RESTORED);
+    rejected(
+        &program("let peek: u32 = holder.inner.value;\n    holder.inner = next;"),
+        USED_VACANT,
+    );
+    rejected(&program("holder.tag = 3;"), NOT_RESTORED);
+}
+
+/// A linear value moved out through an alias brings its claim into this
+/// activation; the store through either spelling hands it back to the caller.
+#[test]
+fn a_linear_claim_moves_and_returns_through_an_exclusive_alias() {
+    let program = |second: &str| {
+        format!(
+            "data Token [linear] {{ value: u32; }}\n\
+             data Pocket {{ token: Token; tag: u32; }}\n\
+             machine swap(pocket: @mutable Pocket, next: Token) -> Token {{\n    \
+             let local: @mutable Token = @mutable pocket.token;\n    \
+             let taken: Token = move $local;\n    \
+             $local = next;\n    \
+             let again: Token = move $local;\n    \
+             {second}\n    again\n}}\n"
+        )
+    };
+    accepted(&program("pocket.token = taken;"));
+    accepted(&program("$local = taken;"));
+}
+
 #[test]
 fn a_retained_exclusive_window_executes_the_original_caller_storage() {
     execute_restoration(RETAINED_ROOT_RESTORATION);

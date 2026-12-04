@@ -1010,6 +1010,14 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes == [2]
         }
         (
+            SelectedInstructionKind::PackedLoad256 { .. },
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
+            },
+            None,
+        )
+        | (
             SelectedInstructionKind::PackedLoad128 { .. },
             MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
@@ -1038,6 +1046,14 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes == [1]
         }
         (
+            SelectedInstructionKind::PackedStore256 { .. },
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
+            },
+            None,
+        )
+        | (
             SelectedInstructionKind::PackedStore128 { .. },
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,

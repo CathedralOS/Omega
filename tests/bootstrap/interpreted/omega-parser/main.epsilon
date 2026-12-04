@@ -12,6 +12,9 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.check_unit_ownership();
+    self.check_implementation_parameters("public BuildLayout<T,const Width:u64> satisfies |layout|::FixedLayout<T> { public machine plan(value:T)->T {value} } Private<'a> satisfies Device {} Plain satisfies Device {}");
+    self.parser.parse_view("public Duplicate<T,T> satisfies Device {}");
+    self.check_syntax_refused(19, 20);
     self.check_instruction_effects();
     self.parser.parse_view("machine enter(x: Extent in Extent::Granted) {}");
     self.check_complete();
@@ -3164,4 +3167,34 @@ machine Main::check_ranking_arguments(@mutable self, source: @[u8]) {
     let argument: i32 = self.parser.call_arguments[rank.first_view_argument + 1];
     self.check_integer_pattern_span(source, argument, "7u64");
     self.check_span_bounds(source, rank.start, rank.end, "terminates by n -> View::Bound(f(n), 7u64)");
+}
+
+machine Main::check_implementation_parameters(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.implementation_count == 3;
+    let first: OmegaImplementationSyntax = self.parser.implementations[0];
+    let second: OmegaImplementationSyntax = self.parser.implementations[1];
+    let plain: OmegaImplementationSyntax = self.parser.implementations[2];
+    assert first.is_public == 1 && first.static_parameter_count == 2;
+    assert second.is_public == 0 && second.static_parameter_count == 1;
+    assert plain.static_parameter_count == 0;
+    assert second.first_static_parameter == first.first_static_parameter + 2;
+    let type_binder: OmegaStaticParameterSyntax = self.parser.static_parameters[first.first_static_parameter];
+    let width: OmegaStaticParameterSyntax = self.parser.static_parameters[first.first_static_parameter + 1];
+    self.check_span(source, type_binder.name, "T");
+    self.check_span(source, width.name, "Width");
+    assert width.type_reference >= 0;
+    assert self.parser.static_parameters[second.first_static_parameter].type_reference == -1;
+    assert first.member_count == 1 && self.parser.machine_count == 0;
+    let binding: OmegaImplementationBinding = self.parser.implementation_bindings[first.first_member];
+    transition binding.realization {
+        OmegaMemberRealization::Inline{member} -> check_public(self.parser.owned_machines[member])
+        _ -> fail()
+    }
+    machine check_public(member: OmegaMachineSyntax) {
+        assert member.is_public == 1;
+        self.check_span(source, self.parser.members[member.first_path_member], "plan");
+    }
+    machine fail() { assert false; }
 }

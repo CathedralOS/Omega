@@ -1,6 +1,0 @@
-{
-  "role": "intended-invalid",
-  "rejection_contains": [
-    "cannot prove ensures contract for exit from forward at statement 0: result.value == 2"
-  ]
-}

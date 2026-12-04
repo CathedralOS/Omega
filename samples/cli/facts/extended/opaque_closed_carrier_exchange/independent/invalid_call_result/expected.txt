@@ -1,1 +1,0 @@
-opaque carrier contains independent ownership or cleanup

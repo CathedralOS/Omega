@@ -520,7 +520,10 @@ impl<'t> Program<'t> {
             position += 1;
         }
         self.join_block_slots(&mut slots, &mut slot_names);
-        if !completed && signature.result.is_none() {
+        // Only runtime bodies lower recursion to loops. A mathematical
+        // body's final self-call is a citation of its own law, which the
+        // law reader reads as a statement.
+        if !completed && signature.result.is_none() && !self.mathematical {
             complete_with_final_unit_call(&mut body);
         }
         if let Some(names) = self.machine_names_mut(id) {
@@ -874,6 +877,10 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::NativeBorrow { operand, .. }
+        | ExpressionKind::EstablishActivationClaim {
+            committed: operand, ..
+        }
+        | ExpressionKind::ReleaseActivationClaim { claim: operand }
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. } => {

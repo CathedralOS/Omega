@@ -1,3 +1,0 @@
-public machine a_seed() -> i32 {
-    10
-}

@@ -28,18 +28,37 @@ fn parameter_form(text: &str) -> crate::lowering::Elaboration {
         .expect("the generic body must retain its declared storage carrier")
 }
 
+// An unbounded `T` is affine (ownership.md, multiplicity table): its generic
+// body may discard a value of it. A `[linear]` argument still carries its
+// obligation into the closed program, which must account for it.
 #[test]
-fn an_unused_owned_parameter_keeps_its_possible_linear_debt() {
+fn an_unused_owned_parameter_is_discarded_only_where_its_argument_allows() {
     let source = crate::tests::boundary_calls::typed("machine entry<T>(value: T) {}");
     let form =
         crate::lowering::elaborate_generic(&source, crate::tests::boundary_calls::entry(&source));
     let verdict = judge(form).unwrap();
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let closed = |argument: &str| {
+        crate::tests::build_purpose::judge_build(&format!(
+            r#"
+            data Ticket [linear] {{ number: u64; }}
+            data Stub {{ number: u64; }}
+            machine discard<T>(value: T) {{}}
+            machine build_entry() {{ discard::<{argument}>({argument} {{ number: 7u64 }}); }}
+        "#
+        ))
+    };
+    let affine = closed("Stub");
     assert!(
-        matches!(verdict, RouteVerdict::FallBack(ref refusal)
-        if refusal.reason == RefusalReason::Unsupported
-        && matches!(refusal.site.in_machine().unwrap().1, Construct::Edge(_))
-        && refusal.detail.contains("normal edge cannot implicitly dispose storage without an authorized disposition")),
-        "the normal return must account for the whole unknown value: {verdict:?}"
+        matches!(affine, Ok(RouteVerdict::Accepted(_))),
+        "{affine:?}"
+    );
+    let linear = closed("Ticket");
+    assert!(
+        matches!(linear, Ok(RouteVerdict::Rejected { ref violations, .. })
+            if violations.iter().any(|violation| violation.statement.contains("a linear value is still held"))),
+        "a linear argument must not be dropped by an unbounded binder: {linear:?}"
     );
 }
 
@@ -198,6 +217,53 @@ fn unknown_contents_keep_their_exact_declared_binder() {
         refusal.detail,
         "symbolic storage changed its exact source binder"
     );
+}
+
+/// generics.md, "Static type equality": "Unspecialized bodies check every
+/// admitted alternative; one caller never rescues an invalid generic body."
+/// With no type equation on `T`, a concrete value where the template
+/// requires `T` (or `@T`) is wrong for every instantiation, so the generic
+/// check form rejects it instead of calling the comparison unsupported. Each
+/// rejected body differs from the accepted one in the one value it supplies.
+#[test]
+fn a_concrete_value_is_rejected_where_the_template_requires_its_parameter() {
+    let detail = |text: &str| {
+        let source = crate::tests::boundary_calls::typed(text);
+        match crate::lowering::elaborate_generic(
+            &source,
+            crate::tests::boundary_calls::entry(&source),
+        ) {
+            Err(refusal) => Some((refusal.reason, refusal.detail)),
+            Ok(form) => match judge(Ok(form)).unwrap() {
+                RouteVerdict::FallBack(refusal) => Some((refusal.reason, refusal.detail)),
+                _ => None,
+            },
+        }
+    };
+    assert_eq!(detail("machine entry<T>(value: T) -> T { value }"), None);
+    assert_eq!(
+        detail(
+            "machine entry<T>(value: @T, label: u64) { take::<T>(value); }
+             machine take<T>(item: @T) {}"
+        ),
+        None
+    );
+    for (text, wanted) in [
+        (
+            "machine entry<T>(value: T) -> T { true }",
+            "this value has type `bool` but the machine's result requires the type parameter `T`",
+        ),
+        (
+            "machine entry<T>(value: @T, label: u64) { take::<T>(@label); }
+             machine take<T>(item: @T) {}",
+            "this value has type `u64` but the parameter it is passed for requires the type \
+             parameter `T`",
+        ),
+    ] {
+        let (reason, detail) = detail(text).expect(text);
+        assert_eq!(reason, RefusalReason::Violation, "{text}: {detail}");
+        assert!(detail.contains(wanted), "{text}: {detail}");
+    }
 }
 
 #[test]
@@ -1267,7 +1333,7 @@ fn a_forwarded_open_record_uses_the_callers_actual_type() {
 }
 
 #[test]
-fn an_open_record_cannot_silently_discard_its_unknown_field() {
+fn an_open_record_discards_its_affine_unknown_field() {
     let source = crate::tests::boundary_calls::typed(
         r#"
         data Envelope<T> { value: T; }
@@ -1277,11 +1343,7 @@ fn an_open_record_cannot_silently_discard_its_unknown_field() {
     let form =
         crate::lowering::elaborate_generic(&source, crate::tests::boundary_calls::entry(&source));
     let verdict = judge(form).unwrap();
-    assert!(
-        matches!(verdict, RouteVerdict::FallBack(ref refusal)
-        if refusal.detail.contains("normal edge cannot implicitly dispose storage without an authorized disposition")),
-        "the field's possible linear debt must survive: {verdict:?}"
-    );
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 }
 
 #[test]
@@ -2024,7 +2086,7 @@ fn a_generic_empty_case_has_no_live_payload_contents() {
 }
 
 #[test]
-fn an_empty_result_case_does_not_retire_an_unknown_argument() {
+fn an_empty_result_case_discards_an_affine_unknown_argument() {
     let source = crate::tests::boundary_calls::typed(
         r#"
         data Outcome<T> { case Missing; case Present(item: T); }
@@ -2034,11 +2096,7 @@ fn an_empty_result_case_does_not_retire_an_unknown_argument() {
     let form =
         crate::lowering::elaborate_generic(&source, crate::tests::boundary_calls::entry(&source));
     let verdict = judge(form).unwrap();
-    assert!(
-        matches!(verdict, RouteVerdict::FallBack(ref refusal)
-        if refusal.detail.contains("normal edge cannot implicitly dispose storage without an authorized disposition")),
-        "{verdict:?}"
-    );
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 }
 
 #[test]

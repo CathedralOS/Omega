@@ -196,6 +196,56 @@ impl<'a> Lowering<'a> {
             ExpressionKind::RegisterAccess { .. } | ExpressionKind::DescriptorControl(_) => {
                 Err(self.internal("a scalar hardware control operation is used as storage"))
             }
+            ExpressionKind::ReleaseActivationClaim { .. } => {
+                Err(self.internal("an activation release has no result"))
+            }
+            ExpressionKind::EstablishActivationClaim {
+                bound,
+                committed,
+                backing,
+            } => {
+                let committed = continuing!(self.scalar(committed));
+                // The attempt's declared outcomes are the operation's ABI:
+                // `Established(claim)` first, then the empty `Rejected`.
+                let (established_case, rejected_case) = match &self.record_type(record)?.shape {
+                    StorageShape::Sum(cases) => match cases.as_slice() {
+                        [established, rejected]
+                            if established.fields.len() == 1 && rejected.fields.is_empty() =>
+                        {
+                            (established.id, rejected.id)
+                        }
+                        _ => {
+                            return Err(self
+                                .internal("an activation attempt lost its two declared outcomes"));
+                        }
+                    },
+                    _ => return Err(self.internal("an activation attempt is not a sum")),
+                };
+                let operation = self.operation_identity(expression.source);
+                let (root, place) = self.produce(
+                    operation,
+                    value_type,
+                    OperationKind::EstablishActivationClaim {
+                        bound: *bound,
+                        committed,
+                        backing_type: *backing,
+                        established_case,
+                        rejected_case,
+                    },
+                )?;
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
             ExpressionKind::Block { statements, value } => {
                 for statement in statements {
                     continuing!(self.statement(statement));
@@ -831,6 +881,15 @@ impl<'a> Lowering<'a> {
                             operation: *primitive,
                             left,
                             right,
+                        }
+                    }
+                    crate::body::PackedIntegerOperation::FloatUnary(primitive) => {
+                        let [source] = arguments.try_into().map_err(|_| {
+                            self.internal("packed float unary operation requires one array")
+                        })?;
+                        OperationKind::PackedFloatUnary {
+                            operation: *primitive,
+                            source,
                         }
                     }
                     crate::body::PackedIntegerOperation::FloatTernary(primitive) => {

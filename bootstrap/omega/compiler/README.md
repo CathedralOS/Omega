@@ -180,14 +180,15 @@ deployment and checks the full status alongside the Linux seed observation.
 [Standalone test](../../../tests/bootstrap/independent/process_domain.py)
 
 A standalone deployment can also supply the distinct package roots of a
-verified immutable Git snapshot. The covered application registers one Product
-dependency by importing `{omega}/build/dependency.omg` and calling
+verified immutable Git snapshot. The application registers direct Product dependencies by importing `{omega}/build/dependency.omg` and calling
 `Build::dependency(builder, |dependency|::from_source(Source::Path { location: "…" }))`.
-The canonical location is relative to the application's root. Its target must
-own the supplied dependency package, default alias and source bytes. The
-dependency's own Build selects a `BuildProduct::Package` and can select its provider. The
-remaining package supplies the trusted core default. Build-only dependencies,
-additional graph edges and overlapping package selections require further
+Each executed registration must match a distinct captured package by its
+canonical path relative to the application. The capture supplies the default
+alias and source bytes. Every registered package runs its own Build, selects
+a `BuildProduct::Package`, and may select providers for its targets. Conflicting
+selections for the same service and target refuse the deployment. A captured
+core package supplies its empty default Build. Registrations made by a
+dependency, bundled registrations and per-edge service grants need further
 coverage. To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
 with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
@@ -204,10 +205,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,852,437 bytes with SHA-256
-`894ee4ee0220b80beaece02bac36ef5dbddf55e573dfc025f434819de261ef41`.
+The manifest materializes 1,856,903 bytes with SHA-256
+`3ec35c9cffe3aff4693d0ff79906aec10bfbfad61b0ad124ca22329ec00ec282`.
 The manifest itself is 12,130 bytes, SHA-256
-`c0ccdcfd4fc1d8dc4153b677328b47ca98e6359bd3643771d7712a7ee00eec9c`;
+`6898192d1768bbe9652bad0a208a8db3ee02474c3927a8d92269fded68bac36e`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1236,7 +1237,7 @@ The parser rejects the retired subject binder and brace body. The compiler
 reports incomplete at the domain keyword until it checks the carrier and its
 proof obligations.
 
-Domains, ordinary traits, free machines and nested states use the same ordered
+Domains, ordinary traits, conformances, free machines and nested states use the same ordered
 parameter list. A bare type binder such as `T` and a typed `const` binder
 have distinct kinds and share duplicate-name checking. Each type binder retains
 its own optional `[copy]` or `[linear]` requirement, independently of the
@@ -1247,6 +1248,10 @@ declarations own separate parameter ranges and may reuse a name. A duplicate
 within a list and the retired `Policy satisfies CallingPolicy` binder are syntax
 errors. Executable construction reports incomplete at a machine's first
 static binder until it can check and instantiate its arguments.
+A conformance such as `CAbiPolicy<T> satisfies |layout|::FixedLayout<T>`
+owns its parameter range. A `public machine` inside its body belongs to that
+conformance. Selecting a service provider requires a concrete implementation.
+An unapplied family is refused even when its target service has no parameters.
 [Typed static parameters](../../../wiki/spec/language/generics.md#typed-static-parameters)
 
 Free and nested machines use the same parser for a ranking subject and its

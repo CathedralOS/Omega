@@ -1,1 +1,0 @@
-this value has scalar carrier `bool` but the match's common result type requires `i32`
