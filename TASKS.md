@@ -50,6 +50,14 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Enforce `T`'s domain on zero-initialization, `store`, `swap`, `compare_exchange`, and RMW `fetch_*` (requiring proof that the post-state stays in `T`'s domain for every prior `old: T`), and return `T` with its domain on `load` and prior-value results.
   - Reject `data requires` scalar predicates written directly against atomic cell fields as ill-typed, and rewrite the 38 `atomic_bounded_fetch` and `atomic_bounded_resident` samples onto `Atomic<u32 in AtMost<100>>`.
 
+- **ELIDED-LOCAL-VIEW-REBINDING.** Implement the ratified [carried-loan transport](wiki/spec/language/lifetimes.md#carried-loan-transport) rule allowing a `mutable` local with an elided view lifetime to take the common intersection of all input lifetimes assigned to it.
+  - Update Stage 05 `read/storage/regions/regions.rs` so an elided-lifetime `mutable` local accepts views from different input lifetimes for reads, calls, and reborrows inside the body, while still rejecting returns or stores under any lifetime `'a` not carried by every reaching assignment (and keeping explicitly annotated `mutable cursor: @'a [u8]` pinned to `'a`).
+  - Verify positive and negative twins in `shared_byte_view_rebinding` (migrated onto a `mutable` local under `MUTABLE-LOCAL-SYNTAX-AND-PARAM-RETIREMENT`).
+
+- **MUTABLE-LOCAL-SYNTAX-AND-PARAM-RETIREMENT.** Implement the ratified [owned local mutability](wiki/spec/language/ownership.md#owned-local-mutability) and [contract inputs](wiki/spec/language/state_contracts.md#contract-inputs-and-working-values) changes replacing `let mutable name: T` with `mutable name: T` and retiring `mutable` on parameter declarations.
+  - Update the parser and frontend to accept `mutable name: T` for writable runtime locals, retire `let mutable name: T`, and reject `mutable` on parameter declarations (`machine f(mutable x: T)`).
+  - Migrate `source/` (including the 8 `mutable` parameters in [c_layout.omg](source/library/core/c_layout.omg) and `let mutable` locals), `samples/` (including `shared_byte_view_rebinding`), remaining spec examples, and tests.
+
 ## Rust compiler release closure
 
 - **WINDOWS-ARM64-TARGET.** The owner ruled on 2026-11-23 that `windows_arm64` (Windows on AArch64, PE/COFF) is the fifth hosted target. Make the compiler produce working Windows ARM64 programs by generalizing the existing AArch64 ([target-aarch64](source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64)) and Windows PE ([image-pe](source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-pe)) mechanisms, not by copying them. Follow [calling plans](wiki/spec/build/calling_plans.md), [entry roots](wiki/spec/build/entry_roots.md), [provider selection](wiki/spec/build/provider_selection.md#build-owned-target-selection) and [foreign bindings](wiki/spec/build/foreign_bindings.md).
