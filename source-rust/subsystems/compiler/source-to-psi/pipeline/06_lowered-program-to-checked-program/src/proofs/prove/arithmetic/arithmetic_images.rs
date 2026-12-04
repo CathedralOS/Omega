@@ -288,7 +288,19 @@ impl<'a> Prover<'a> {
             IntegerMathTerm::Subtract(first, second) => (Arithmetic::Subtract, first, second),
             IntegerMathTerm::Multiply(first, second) => (Arithmetic::Multiply, first, second),
             IntegerMathTerm::ShiftLeft { value, count } => {
-                return Ok((self.shift_left_image(value, count, direction), None));
+                let leaf = |term: &IntegerMathTerm| match term {
+                    IntegerMathTerm::MathValue { source_type, value } => Ok((
+                        *source_type,
+                        ScalarTerm::value(*value, ScalarType::Integer(*source_type)),
+                    )),
+                    _ => Err("shift operand is not a value"),
+                };
+                let (value_type, value) = leaf(value)?;
+                let (count_type, count) = leaf(count)?;
+                let shift =
+                    ScalarTerm::exact_integer_shift_left(value_type, count_type, value, count)
+                        .map_err(|_| "shift term")?;
+                return Ok((self.shift_image(&shift, direction), None));
             }
             IntegerMathTerm::MathValue { source_type, value } => {
                 let interval = self.value_image(*source_type, *value, term, direction);

@@ -940,6 +940,50 @@ mod direct {
 }
 
 #[test]
+fn direct_shift_bound_uses_arithmetic_right_shift_for_signed_endpoints() {
+    let ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let root = value(1, ty);
+    let count = value(2, ty);
+    let target =
+        ScalarTerm::exact_integer_shift_right(ty, ty, root.clone(), count.clone()).unwrap();
+    let context = PropositionContext::from_value_types([
+        (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
+        (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
+    ])
+    .unwrap();
+    let checked = check_integer_affine_witness(
+        &context,
+        &[],
+        &IntegerAffineWitness {
+            root: root.clone(),
+            target: target.clone(),
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        },
+    )
+    .unwrap();
+    let lower_count = Proposition::LessOrEqual(literal(ty, 1), count.clone());
+    let upper_count = Proposition::LessOrEqual(count, literal(ty, 3));
+    for (endpoint, image, lower) in [(-9, -5, true), (-9, -2, false), (9, 1, true), (9, 4, false)] {
+        let (endpoint, image) = (literal(ty, endpoint), literal(ty, image));
+        let (premise, expected) = if lower {
+            (
+                Proposition::LessOrEqual(endpoint, root.clone()),
+                Proposition::LessOrEqual(image, target.clone()),
+            )
+        } else {
+            (
+                Proposition::LessOrEqual(root.clone(), endpoint),
+                Proposition::LessOrEqual(target.clone(), image),
+            )
+        };
+        let premises =
+            Proposition::Conjunction(vec![premise, lower_count.clone(), upper_count.clone()]);
+        assert_eq!(map_integer_affine_bound(&checked, &premises), Ok(expected));
+    }
+}
+
+#[test]
 
 fn unsigned_remainder_intersects_dividend_bounds_and_accepts_legacy_images() {
     let integer_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
