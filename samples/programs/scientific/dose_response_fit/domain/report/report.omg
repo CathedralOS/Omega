@@ -85,7 +85,7 @@ crashes? Trap
         |console|::Console::write("slope_upper="); number(fit.upper[3]);
         |console|::Console::write("half_dose_lower="); number(|mathematics|::exponential(fit.lower[2]));
         |console|::Console::write("half_dose_upper="); number(|mathematics|::exponential(fit.upper[2]));
-        transition { _ -> endpoints(observations, fit, 0) }
+        transition { _ -> endpoints(observations, fit, 0 as + |numeric_policy|::Wrapping) }
     }
     machine endpoints(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
         transition position >= 0 && position < 8 {
@@ -105,12 +105,13 @@ crashes? Trap
         }
     }
     machine sample(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
+        let row_index: i32 = position as - |numeric_policy|::Wrapping;
         |console|::Console::write("prediction_"); |console|::Console::write_byte((position / 10 + 48) as - |numeric_policy|::Wrapping);
         |console|::Console::write_byte((position % 10 + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
-        number(fit.reconstruction[position as - |numeric_policy|::Wrapping]);
+        number(fit.reconstruction[row_index]);
         |console|::Console::write("residual_"); |console|::Console::write_byte((position / 10 + 48) as - |numeric_policy|::Wrapping);
         |console|::Console::write_byte((position % 10 + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
-        number(fit.residual[position]);
+        number(fit.residual[row_index]);
         transition { _ -> samples(observations, fit, position + 1) }
     }
     machine done() { |console|::Console::write_line("status=ok"); }

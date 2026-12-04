@@ -1,36 +1,41 @@
-// Positive bounded inputs only. Binary range reduction and atanh series.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+// Binary range reduction and atanh series for the positive likelihood arguments.
+use {omega}/language/core/float_operations.omg;
 public machine logarithm(value: f64) -> f64 {
-    transition { _ -> reduce(value, 0.0) }
-    machine reduce(value: f64, offset: f64) -> f64 {
-        transition value > 2.0 {
- true -> reduce(value / 2.0, offset + 0.6931471805599453),
- false -> small(value, offset) }
+    transition {
+        value < 0.0 -> |float_operations|::F64::square_root(value),
+        value == 0.0 -> (0.0 - 1.0 / (value * value)),
+        _ -> reduce(value, 0.0, 1075)
     }
-    machine small(value: f64, offset: f64) -> f64 {
-        transition value < 1.0 {
- true -> reduce(value * 2.0, offset - 0.6931471805599453),
- false -> series((value - 1.0) / (value + 1.0), offset) }
+    // A positive finite binary64 needs at most 1074 doublings or 1023 halvings.
+    machine reduce(value: f64, offset: f64, remaining: u64) -> f64 terminates by remaining {
+        transition {
+            remaining == 0 -> value,
+            value > 2.0 -> reduce(value / 2.0, offset + 0.6931471805599453, remaining - 1),
+            value < 1.0 -> reduce(value * 2.0, offset - 0.6931471805599453, remaining - 1),
+            _ -> series((value - 1.0) / (value + 1.0), offset)
+        }
     }
     machine series(z: f64, offset: f64) -> f64 {
-        transition { _ -> term(z, z * z, z, 1.0, 0.0, offset, 0 as + |numeric_policy|::Wrapping) }
+        transition { _ -> term(z, z * z, z, 1.0, 0.0, offset, 24) }
     }
-    machine term(z: f64, square: f64, power: f64, divisor: f64, sum: f64, offset: f64, count: i32 in |numeric_policy|::Wrapping) -> f64 {
+    machine term(z: f64, square: f64, power: f64, divisor: f64, sum: f64, offset: f64, remaining: u64) -> f64 terminates by remaining {
         let next: f64 = sum + power / divisor;
-        transition count < 24 {
- true -> term(z, square, power * square, divisor + 2.0, next, offset, count + 1),
- false -> (offset + 2.0 * next) }
+        transition remaining > 0 {
+            true -> term(z, square, power * square, divisor + 2.0, next, offset, remaining - 1),
+            false -> (offset + 2.0 * next)
+        }
     }
 }
 public machine exponential(value: f64) -> f64 {
     let reduced: f64 = value / 128.0;
-    transition { _ -> term(reduced, 1.0, 1.0, 1.0, 0 as + |numeric_policy|::Wrapping) }
-    machine term(value: f64, sum: f64, power: f64, divisor: f64, count: i32 in |numeric_policy|::Wrapping) -> f64 {
+    transition { _ -> term(reduced, 1.0, 1.0, 1.0, 31) }
+    machine term(value: f64, sum: f64, power: f64, divisor: f64, remaining: u64) -> f64 terminates by remaining {
         let next: f64 = power * value / divisor;
         let total: f64 = sum + next;
-        transition count < 31 {
- true -> term(value, total, next, divisor + 1.0, count + 1),
- false -> square(total) }
+        transition remaining > 0 {
+            true -> term(value, total, next, divisor + 1.0, remaining - 1),
+            false -> square(total)
+        }
     }
     machine square(value: f64) -> f64 {
         let a: f64 = value * value; let b: f64 = a * a; let c: f64 = b * b;
@@ -59,12 +64,14 @@ public machine log_one_plus(value: f64) -> f64 {
     transition value < 1.0 { true -> series(value / (2.0 + value)),
         false -> logarithm(1.0 + value) }
     machine series(z: f64) -> f64 {
-        transition { _ -> term(z * z, z, 1.0, 0.0, 0 as + |numeric_policy|::Wrapping) }
+        transition { _ -> term(z * z, z, 1.0, 0.0, 24) }
     }
-    machine term(square: f64, power: f64, divisor: f64, sum: f64, count: i32 in |numeric_policy|::Wrapping) -> f64 {
+    machine term(square: f64, power: f64, divisor: f64, sum: f64, remaining: u64) -> f64 terminates by remaining {
         let next: f64 = sum + power / divisor;
-        transition count < 24 { true -> term(square, power * square, divisor + 2.0, next, count + 1),
-            false -> (2.0 * next) }
+        transition remaining > 0 {
+            true -> term(square, power * square, divisor + 2.0, next, remaining - 1),
+            false -> (2.0 * next)
+        }
     }
 }
 
@@ -72,10 +79,16 @@ public machine log_one_plus(value: f64) -> f64 {
 // The next asymptotic term there is <7e-17. Shifting preserves log Gamma.
 // This avoids a loop proportional to count size in each NB likelihood row.
 public machine log_gamma(value: f64) -> f64 {
-    transition { _ -> shift(value, 0.0) }
-    machine shift(value: f64, correction: f64) -> f64 {
-        transition value < 12.0 { true -> shift(value + 1.0, correction - logarithm(value)),
-            false -> stirling(value, correction) }
+    transition {
+        value <= 0.0 -> |float_operations|::F64::square_root(0.0 - 1.0),
+        _ -> shift(value, 0.0, 12)
+    }
+    machine shift(value: f64, correction: f64, remaining: u64) -> f64 terminates by remaining {
+        transition {
+            remaining == 0 -> stirling(value, correction),
+            value < 12.0 -> shift(value + 1.0, correction - logarithm(value), remaining - 1),
+            _ -> stirling(value, correction)
+        }
     }
     machine stirling(value: f64, correction: f64) -> f64 {
         let inverse: f64 = 1.0 / value;

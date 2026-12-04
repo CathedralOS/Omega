@@ -80,7 +80,7 @@ public machine normalize(study: @mutable Study) -> bool {
  false -> store(study, index, gene, size, value, position) }
     }
     machine shift(study: @mutable Study, index: i32 in |numeric_policy|::Wrapping, gene: i32 in |numeric_policy|::Wrapping, size: i32 in |numeric_policy|::Wrapping, value: f64, position: i32 in |numeric_policy|::Wrapping, previous: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 6 && size >= 0 && size < 8 && position > 0 && position < 8 && previous >= 0 && previous < 8 {
-        study.ratios[position as - |numeric_policy|::Wrapping] = study.ratios[previous];
+        study.ratios[position as - |numeric_policy|::Wrapping] = study.ratios[previous as - |numeric_policy|::Wrapping];
         transition { _ -> insert(study, index, gene, size, value, previous) }
     }
     machine store(study: @mutable Study, index: i32 in |numeric_policy|::Wrapping, gene: i32 in |numeric_policy|::Wrapping, size: i32 in |numeric_policy|::Wrapping, value: f64, position: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 6 && size >= 0 && size < 8 {
@@ -100,7 +100,7 @@ public machine normalize(study: @mutable Study) -> bool {
  false -> false }
     }
     machine finish(study: @mutable Study, index: i32 in |numeric_policy|::Wrapping, size: i32 in |numeric_policy|::Wrapping, lower: i32 in |numeric_policy|::Wrapping, upper: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 6 && lower >= 0 && lower < 8 && upper >= 0 && upper < 8 {
-        study.factors[index as - |numeric_policy|::Wrapping] = |math|::exponential((study.ratios[lower] + study.ratios[upper]) / 2.0);
+        study.factors[index as - |numeric_policy|::Wrapping] = |math|::exponential((study.ratios[lower as - |numeric_policy|::Wrapping] + study.ratios[upper as - |numeric_policy|::Wrapping]) / 2.0);
         study.eligible = size;
         transition { _ -> sample(study, index + 1) }
     }
