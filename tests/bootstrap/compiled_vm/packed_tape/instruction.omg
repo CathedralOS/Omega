@@ -34,25 +34,18 @@ requires start <= 3u64 {
     let low: u64 = row.bytes[start] as u64;
     let middle: u64 = row.bytes[start + 1u64] as u64;
     let high: u64 = row.bytes[start + 2u64] as u64;
-    let page: u64 = row.bytes[start + 3u64] as u64;
-    let target: u64 = low | (middle << 8u64) | (high << 16u64) | (page << 24u64);
+    let page: u8 = row.bytes[start + 3u64];
+    let target: u64 = low | (middle << 8u64) | (high << 16u64) | ((page as u64) << 24u64);
     let upper_zero: bool = row.bytes[start + 4u64] == 0 && row.bytes[start + 5u64] == 0 && row.bytes[start + 6u64] == 0 && row.bytes[start + 7u64] == 0;
-    transition upper_zero && target >= 0x28000000u64 && target <= end {
-        true -> rebase(row, start, page),
+    // The base has 0x28 in this byte and zeros below it. Only this byte
+    // changes when rebasing a valid address. The low bytes remain intact.
+    transition upper_zero && page >= 40 && target <= end {
+        true -> store(row, start, page),
         _ -> false
     }
-    machine rebase(row: @mutable Instruction, start: u64, page: u64) -> bool
-    requires start <= 3u64 {
-        // The base is 0x28 followed by three zero bytes. Subtracting it
-        // leaves the low three bytes and the zero upper word untouched.
-        transition page >= 40u64 && page <= 255u64 {
-            true -> store(row, start, page),
-            _ -> false
-        }
-    }
-    machine store(row: @mutable Instruction, start: u64, page: u64) -> bool
-    requires start <= 3u64, page >= 40u64 && page <= 255u64 {
-        row.bytes[start + 3u64] = (page - 40u64) as u8;
+    machine store(row: @mutable Instruction, start: u64, page: u8) -> bool
+    requires start <= 3u64, page >= 40 {
+        row.bytes[start + 3u64] = page - 40;
         true
     }
 }
