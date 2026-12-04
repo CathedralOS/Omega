@@ -262,8 +262,10 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../../../source/library/core/nat.omg"
     ));
+    // The rankings are the file's first declarations; cut before `Nat`
+    // itself, whose proofs this helper does not need.
     let prefix = nat
-        .split_once("// The core algebraic")
+        .split_once("public data Nat {")
         .expect("ranking declaration prefix")
         .0;
     let mut sources = crate::source_inputs::SourceMap::default();
