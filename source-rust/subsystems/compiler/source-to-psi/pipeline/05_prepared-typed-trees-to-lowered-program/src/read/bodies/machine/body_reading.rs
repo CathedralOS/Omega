@@ -491,6 +491,7 @@ impl<'t> Program<'t> {
                 value_exits(statement, &mut names.exits);
             }
         }
+        branch_on_conjunction_subjects(&mut body, &slot_names);
         self.admitted_bodies.include(machine.symbol);
         Ok(Body {
             assembly_target_requirement: machine.assembly_target_requirement,
@@ -508,6 +509,77 @@ impl Program<'_> {
             slots.push(slot);
             slot_names.push(name);
         }
+    }
+}
+
+/// A two-way Boolean transition whose subject is a conjunction tests the
+/// subject where the transition stands, operand by operand. Stage 02 binds
+/// every transition subject to a temporary first, which joins the operands
+/// into one value before the arms branch on it; the `true` arm was then
+/// reached by an edge no operand's block dominates, so what an operand
+/// evaluated (a call's guarantee, a read's equation) was not known in the
+/// arm it selected. The temporary has no other reader: its second arm takes
+/// every remaining arrival, as `_` or as the complementary `false`.
+fn branch_on_conjunction_subjects(body: &mut Vec<Statement>, slot_names: &[String]) {
+    fn tests(guard: &Expression, slot: usize, expected: bool) -> bool {
+        matches!(
+            &guard.kind,
+            ExpressionKind::Strict {
+                operation: crate::body::Strict::Equal,
+                left,
+                right,
+                ..
+            } if matches!(left.kind, ExpressionKind::Slot(tested) if tested == slot)
+                && matches!(right.kind, ExpressionKind::Boolean(value) if value == expected)
+        )
+    }
+    let mut at = 0;
+    while at + 2 < body.len() {
+        let subject = match (&body[at], &body[at + 1], &body[at + 2]) {
+            (
+                Statement::Bind { slot, value },
+                Statement::Arm {
+                    guard: ArmGuard::When(selected),
+                    ..
+                },
+                Statement::Arm {
+                    guard: remaining, ..
+                },
+            ) => {
+                slot_names
+                    .get(*slot)
+                    .is_some_and(|name| name.starts_with("__transition_subject#"))
+                    && matches!(
+                        value.kind,
+                        ExpressionKind::ShortCircuit {
+                            conjunction: true,
+                            ..
+                        }
+                    )
+                    && tests(selected, *slot, true)
+                    && match remaining {
+                        ArmGuard::Always => true,
+                        ArmGuard::When(guard) | ArmGuard::Final(guard) => {
+                            tests(guard, *slot, false)
+                        }
+                    }
+            }
+            _ => false,
+        };
+        if subject {
+            let Statement::Bind { value, .. } = body.remove(at) else {
+                unreachable!("the matched statement is the subject binding")
+            };
+            let Statement::Arm { guard, .. } = &mut body[at] else {
+                unreachable!("the matched statement is the `true` arm")
+            };
+            *guard = ArmGuard::When(value);
+            let Statement::Arm { guard, .. } = &mut body[at + 1] else {
+                unreachable!("the matched statement is the remaining arm")
+            };
+            *guard = ArmGuard::Always;
+        }
+        at += 1;
     }
 }
 
