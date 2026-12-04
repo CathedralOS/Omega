@@ -9,6 +9,93 @@ impl<'a> Storage<'a> {
             .ok_or_else(|| self.foreign(Construct::Block(id), "a block is not at its position"))
     }
 
+    /// True when two static paths under the same root traverse a
+    /// representation view and land on the exact same byte offset with the
+    /// same logical and stored scalar carrier.
+    fn same_representation_view_scalar_cell(
+        &self,
+        written: &Lineage,
+        selected: &Lineage,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        if written.root != selected.root {
+            return Ok(false);
+        }
+        let has_view = |segments: &[Segment]| {
+            segments
+                .iter()
+                .any(|segment| matches!(segment, Segment::RepresentationView { .. }))
+        };
+        if !has_view(&written.segments) && !has_view(&selected.segments) {
+            return Ok(false);
+        }
+        let mut root_type = self.root_type(written.root, concerns)?;
+        let mut written_segments = written.segments.as_slice();
+        let mut selected_segments = selected.segments.as_slice();
+        while let (Some(Segment::Referent), Some(Segment::Referent)) =
+            (written_segments.first(), selected_segments.first())
+        {
+            let StructuralTypeShape::Reference { referent, .. } =
+                self.declaration(root_type, concerns)?.shape
+            else {
+                return Ok(false);
+            };
+            root_type = referent;
+            written_segments = &written_segments[1..];
+            selected_segments = &selected_segments[1..];
+        }
+        let types = self.module.types.structural_types.iter();
+        let to_structural =
+            |segments: &[Segment]| -> Option<Vec<terminal_psi::StructuralPathSegment>> {
+                let mut path = Vec::with_capacity(segments.len());
+                for segment in segments {
+                    let step = match segment {
+                        Segment::Field(field) => {
+                            let declaration = terminal_semantics::projected_field_declaration(
+                                types.clone(),
+                                root_type,
+                                &path,
+                                *field,
+                            )?;
+                            terminal_psi::StructuralPathSegment::Field(declaration.identity)
+                        }
+                        Segment::FixedIndex(index) => {
+                            terminal_psi::StructuralPathSegment::FixedIndex(*index)
+                        }
+                        Segment::RepresentationView {
+                            structural_type,
+                            stored_scalar,
+                        } => terminal_psi::StructuralPathSegment::RepresentationView {
+                            structural_type: *structural_type,
+                            stored_scalar: *stored_scalar,
+                        },
+                        _ => return None,
+                    };
+                    path.push(step);
+                }
+                Some(path)
+            };
+        let (Some(written_path), Some(selected_path)) = (
+            to_structural(written_segments),
+            to_structural(selected_segments),
+        ) else {
+            return Ok(false);
+        };
+        let (Some(written_proj), Some(selected_proj)) = (
+            terminal_semantics::reference_storage_projection(
+                types.clone(),
+                root_type,
+                &written_path,
+            ),
+            terminal_semantics::reference_storage_projection(types, root_type, &selected_path),
+        ) else {
+            return Ok(false);
+        };
+        Ok(written_proj.byte_offset == selected_proj.byte_offset
+            && written_proj.logical_scalar == selected_proj.logical_scalar
+            && written_proj.stored_scalar == selected_proj.stored_scalar)
+    }
+
     /// What one reaching store supplies to the place asked about.
     pub(in crate::storage::places) fn supplied(
         &self,
@@ -185,7 +272,7 @@ impl<'a> Storage<'a> {
                 if let (Some(written), Some(selected)) =
                     (row.backing.single_place(), watched.single_place())
                     && written.root == selected.root
-                    && matches!(
+                    && (matches!(
                         written.segments.split_last(),
                         Some((
                             Segment::RepresentationView {
@@ -194,7 +281,9 @@ impl<'a> Storage<'a> {
                             },
                             prefix,
                         )) if prefix == selected.segments.as_slice()
-                    )
+                    ) || (matches!(row.stored, Stored::Value(_))
+                        && self
+                            .same_representation_view_scalar_cell(written, selected, concerns)?))
                 {
                     Some(&[][..])
                 } else if let Some(suffix) =

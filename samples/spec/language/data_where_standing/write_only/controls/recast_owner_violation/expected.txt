@@ -1,1 +1,1 @@
-data `Outer`'s default domain is still FALSE
+cannot prove requires clause 1 of a data type in machine `corrupt` state `entry` inside an open default-domain invariant window
