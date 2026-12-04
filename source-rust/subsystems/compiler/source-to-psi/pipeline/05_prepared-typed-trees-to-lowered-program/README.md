@@ -116,6 +116,14 @@ body is not lowered. A body of `let`s, citations and one value is read with
 the machine's contract, through the clause reader, each `let` standing for
 its value; any other body is refused. A clause that calls a machine with a
 `requires` must have that premise among the stating machine's own. A clause
+that calls a boundary requirement, such as `Endpoint::upper()`, reads the
+selected provider's body only when every deployment of the judgment selects
+that same closed realization (`read/supply/clause_selections.rs`); otherwise
+the requirement keeps its interface contract. A clause may call a machine
+with a guarded `crashes?` route: the caller owes the negation of the guard at
+its actual arguments, and a guard the closed arguments make true refuses the
+call. A called body that dispatches on one Boolean subject has a value only
+when the actual arguments decide that subject. A clause
 may pass such a machine a concrete mathematical machine for a machine
 parameter: one with exactly the parameter's formals and result and no
 premise, which is then the definition the signature gives it
