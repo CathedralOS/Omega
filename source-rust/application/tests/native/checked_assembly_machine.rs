@@ -76,6 +76,37 @@ fn inline_moves_can_only_read_registers_initialized_in_the_same_region() {
     }
 }
 
+/// A machine generic over a value is checked once per value it is applied at,
+/// on a copy of its declaration. The copy keeps an assembly block's
+/// instructions and its facts: each application proves `bounded` again on
+/// its own `value`. The twin moves 11, which the copied `ensures` refuses.
+#[test]
+fn a_generic_machine_keeps_its_assembly_block_at_each_application() {
+    const SPECIALIZED: &str = r#"
+proposition bounded(value: i32) = value >= 0 && value <= 10;
+machine specialized<const Instance: u64>() -> i32 {
+    let mutable value: i32 = 7;
+    asm requires bounded(value) ensures bounded(value + 0) { mov value, 9 }
+    value
+}
+machine main() crashes? Trap {
+    let first: i32 = specialized::<1>();
+    let second: i32 = specialized::<2>();
+    transition first == 9 && second == 9 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let (status, report) = check_x86_source(SPECIALIZED);
+    assert!(status.status.success(), "{report}");
+    let (status, report) = check_x86_source(&SPECIALIZED.replace("mov value, 9", "mov value, 11"));
+    assert!(!status.status.success(), "{report}");
+    assert!(
+        report.contains("assembly block") && report.contains("machine `specialized`"),
+        "{report}"
+    );
+}
+
 #[test]
 fn the_artifact_retains_the_local_edge_and_its_discharged_precondition() {
     use terminal_psi::AssemblyExitConstraint::{Adjacent, ScalarReturn};

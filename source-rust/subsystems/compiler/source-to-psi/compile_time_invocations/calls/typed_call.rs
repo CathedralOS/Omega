@@ -260,6 +260,7 @@ pub(super) fn prepare_into(
             original.machine_arguments = supplied.clone().into_boxed_slice();
         }
     }
+    let first_type = probe.type_reference_table.type_reference_count();
     let (input_types, result_type) = probe.instantiate_invocation_signature(
         &parameters
             .iter()
@@ -270,12 +271,15 @@ pub(super) fn prepare_into(
         declaration,
         &mut body.machine,
     )?;
+    typed_trees::data_applications::prepare_from(probe, first_type)?;
     // The caller returns the request's instantiated result. An applied
-    // generic data result is read through its application row.
+    // generic data result is read through its application row even when
+    // signature instantiation reused an existing handle.
     if probe.data_application_definition(result_type).is_none() {
         typed_trees::data_applications::prepare(probe, result_type)?;
     }
     body.state.return_type = result_type;
+    let materialize_types = probe.type_reference_table.type_reference_count();
     let actuals = arguments::materialize(
         probe,
         &mut body.state,
@@ -285,6 +289,7 @@ pub(super) fn prepare_into(
         layout_schema,
         shared_schema,
     )?;
+    typed_trees::data_applications::prepare_from(probe, materialize_types)?;
     if materialized && !call.machine_arguments.is_empty() {
         call.machine_arguments = supplied.into_boxed_slice();
     }

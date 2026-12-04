@@ -212,6 +212,9 @@ machine OmegaScalarCompiler::call_has_static_target(@mutable self, call: OmegaCa
         _ -> receiver(self.parser.expressions[call.receiver])
     }
     machine receiver(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> path_receiver(row) _ -> return 0 }
+    }
+    machine path_receiver(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> return call.name_member_count == row.payload1 + 1
             _ -> return 0
@@ -227,6 +230,9 @@ machine OmegaScalarCompiler::resolve_call_machine(
         _ -> receiver(self.parser.expressions[call.receiver])
     }
     machine receiver(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> path_receiver(row) _ -> return -1 }
+    }
+    machine path_receiver(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> named(row)
             _ -> return -1

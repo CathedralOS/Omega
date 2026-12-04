@@ -329,16 +329,22 @@ fn aggregate_declaration<'a>(
 }
 
 /// The type a constant's record literal is applied at: the storage
-/// application when the carrier is one, so the literal constructs that
-/// representation rather than the bare semantic record.
+/// application or generic data application when the carrier is one, so
+/// the literal constructs that applied type rather than the bare template.
 fn literal_application(
     program: &TypedTrees,
     carrier: TypeReferenceHandle,
 ) -> Option<TypeReferenceHandle> {
     let underlying = program.unwrapped_type_reference(carrier)?;
-    program
-        .layout_storage_arguments(underlying)
-        .map(|_| underlying)
+    if program.layout_storage_arguments(underlying).is_some()
+        || matches!(
+            program.type_reference_node(underlying),
+            TypeReferenceNode::Generic { .. }
+        )
+    {
+        return Some(underlying);
+    }
+    None
 }
 
 fn named_case<'a>(

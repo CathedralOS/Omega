@@ -298,6 +298,7 @@ impl Program<'_> {
         let mut source = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let mut wildcard = None;
         let mut full_cases = Vec::new();
+        let owner = self.machine_symbol(id)?;
         let is_reflected = self
             .symbols
             .get(id)
@@ -326,6 +327,11 @@ impl Program<'_> {
                 }
                 let subject = self.expression(id, slots, subject, None)?;
                 let source = SourceOrigin::of(transition.source_span);
+                self.completed_operators.record_transition(
+                    owner,
+                    statement,
+                    crate::publication::selection_questions::TransitionRead::GuardAndTarget,
+                );
                 return Ok((
                     Statement::Dispatch {
                         subject,
@@ -382,22 +388,30 @@ impl Program<'_> {
                     {
                         return Err(unserved("case arm guard and pattern condition differ"));
                     }
-                    // Generated visitation candidates name callbacks for precisely
-                    // the cases that can occur. Use the same record and contracts
-                    // as the dispatch lowerer before discovering the target.
-                    if is_reflected {
-                        let coverage = reflected_coverage.get_or_insert_with(|| {
-                            terminal_semantics::inhabitation::Inhabitation::prepare(
-                                &crate::body::inhabitation::SourceContracts(&self.records),
-                            )
+                    // Skip arms whose case is proved empty by the subject's
+                    // default domain (or reflected coverage) before reading
+                    // their target; lowering emits `EliminateEmpty` for stage 06.
+                    let excluded = self.case_exclusion(id, read.result, case.case)?
+                        == crate::read::dispatch::CaseExclusion::DefaultDomain
+                        || (is_reflected && {
+                            let coverage = reflected_coverage.get_or_insert_with(|| {
+                                terminal_semantics::inhabitation::Inhabitation::prepare(
+                                    &crate::body::inhabitation::SourceContracts(&self.records),
+                                )
+                            });
+                            coverage.as_ref().is_ok_and(|coverage| {
+                                coverage.case_status(record.record(), case.case)
+                                    == terminal_semantics::inhabitation::Status::ProvedEmpty
+                            })
                         });
-                        if coverage.as_ref().is_ok_and(|coverage| {
-                            coverage.case_status(record.record(), case.case)
-                                == terminal_semantics::inhabitation::Status::ProvedEmpty
-                        }) {
-                            taken += 1;
-                            continue;
-                        }
+                    if excluded {
+                        self.completed_operators.record_transition(
+                            owner,
+                            statement,
+                            crate::publication::selection_questions::TransitionRead::Guard,
+                        );
+                        taken += 1;
+                        continue;
                     }
                     Some(case)
                 }
@@ -441,6 +455,11 @@ impl Program<'_> {
                 TransitionExit::Ordinary => self.target(id, slots, statement, result)?,
                 TransitionExit::Crash(_) => return Err(unserved("crash in a case arm")),
             };
+            self.completed_operators.record_transition(
+                owner,
+                statement,
+                crate::publication::selection_questions::TransitionRead::GuardAndTarget,
+            );
             taken += 1;
             let arm_source = SourceOrigin::of(transition.source_span);
             if let Some(earlier) =

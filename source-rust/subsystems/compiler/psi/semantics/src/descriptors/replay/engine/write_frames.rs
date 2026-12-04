@@ -670,6 +670,76 @@ impl<'a> Replay<'a> {
         Ok(())
     }
 
+    /// Prepare `identity`'s internal transitive write frame on demand, first
+    /// preparing any direct callees in the same module so case-payload write
+    /// paths stay precise across helper chains. A recursive cycle sees the
+    /// conservative `None` sentinel installed before descending.
+    pub(crate) fn prepare_precise_write_frame(
+        &mut self,
+        identity: MachineId,
+    ) -> Result<(), &'static str> {
+        let Some(machine) = self.machine(identity) else {
+            return Ok(());
+        };
+        if self.summary(identity, 0).is_none() {
+            return Ok(());
+        }
+        if self
+            .summaries
+            .get(&identity)
+            .and_then(Option::as_ref)
+            .is_some_and(|summary| summary.storage_frame.writes.is_some())
+        {
+            return Ok(());
+        }
+        let mut callees = Vec::new();
+        for calls in machine.calls.values().flatten() {
+            for call in calls {
+                let callee = match &call.target {
+                    DescriptorInvocationTarget::Machine(callee) => Some(*callee),
+                    DescriptorInvocationTarget::Public {
+                        effects_machine: Some(callee),
+                        ..
+                    }
+                    | DescriptorInvocationTarget::Provider {
+                        write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                        ..
+                    } => Some(*callee),
+                    _ => None,
+                };
+                if let Some(callee) = callee
+                    && callee != identity
+                    && self.machine(callee).is_some()
+                {
+                    callees.push(callee);
+                }
+            }
+        }
+        callees.sort_unstable();
+        callees.dedup();
+        let summary = self
+            .summaries
+            .get_mut(&identity)
+            .and_then(Option::as_mut)
+            .map(Arc::make_mut)
+            .ok_or("write frame has no prepared body summary")?;
+        // A recursive dependency sees an unknown frame. It cannot turn
+        // incomplete inference into an empty set of writes.
+        summary.storage_frame.writes = Some(Arc::new(None));
+        for callee in callees {
+            self.prepare_precise_write_frame(callee)?;
+        }
+        let writes = self.infer_write_frame(identity)?;
+        self.summaries
+            .get_mut(&identity)
+            .and_then(Option::as_mut)
+            .map(Arc::make_mut)
+            .ok_or("write frame body summary disappeared")?
+            .storage_frame
+            .writes = Some(Arc::new(writes));
+        Ok(())
+    }
+
     pub(crate) fn prepare_access_frame(&mut self, identity: MachineId) -> Result<(), &'static str> {
         if self.machine(identity).is_none() {
             return Err("access frame has no owning machine");

@@ -4909,7 +4909,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_call(index: i32, state_index: i32, statement: i32) {
         let call: OmegaCallStatementSyntax = self.parser.call_statements[
             self.parser.statements[statement].item_index];
-        transition (call.receiver_member_count + 1 == call.name_member_count) &&
+        transition (call.owner_type < 0) && (call.receiver_member_count + 1 == call.name_member_count) &&
             (call.receiver_starts_at_self == 0) &&
             (call.machine_argument_count == 0) {
             true -> call_target(index, state_index, statement, call)

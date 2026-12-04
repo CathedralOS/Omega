@@ -157,11 +157,28 @@ impl Program<'_> {
             )
             else {
                 // Distinct normalized types are unequal once both sides are
-                // closed. Open binders could still receive the same type.
+                // closed. Open binders could still receive the same type,
+                // except where a static type partition's remainder already
+                // excludes the closed side.
                 let closed = |source: &SourceTypeApplication| {
                     crate::source_state::domain::index_argument_is_closed(typed, source.reference)
                 };
-                return Ok((closed(&left) && closed(&right)).then_some(Proposition::Falsehood));
+                if closed(&left) && closed(&right) {
+                    return Ok(Some(Proposition::Falsehood));
+                }
+                return Ok(self
+                    .closed_type_equation(
+                        crate::read::carriers::Scope::Own,
+                        left.reference,
+                        right.reference,
+                    )
+                    .map(|known| {
+                        if known {
+                            Proposition::Truth
+                        } else {
+                            Proposition::Falsehood
+                        }
+                    }));
             };
             let (Some(left_data), Some(right_data)) = (
                 self.typed.data_application_definition(left.reference),
