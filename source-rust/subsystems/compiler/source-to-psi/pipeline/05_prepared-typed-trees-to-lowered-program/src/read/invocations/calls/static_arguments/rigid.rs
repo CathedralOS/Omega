@@ -215,6 +215,21 @@ impl<'t> Program<'t> {
             ));
         }
         self.direct_selection(id, target, selection, binding)?;
+        // A body may spell the member through its closed application, which
+        // `record_requirement_signature` has matched to the same member at the
+        // same trait arguments. Read the member's prepared signature so this
+        // call and a caller forwarding the binder name one requirement
+        // instance; otherwise the reach summary would carry a requirement the
+        // forwarded argument never binds.
+        let record_member = record
+            .as_ref()
+            .map(|(receiver, position, _)| {
+                self.record_parameter(*receiver)
+                    .and_then(|binding| binding.signatures.get(*position))
+                    .cloned()
+                    .ok_or_else(|| unserved("const record call lost its prepared member signature"))
+            })
+            .transpose()?;
         let own_parameters = self.typed.state_signature_type_parameters(requirement);
         let has_unbound_type_parameters = own_parameters.iter().any(|parameter| {
             parameter.kind == crate::source_state::data::TypeParameterKind::Type
@@ -237,11 +252,29 @@ impl<'t> Program<'t> {
                 source,
             )?
         } else {
-            let binders = self.requirement_binders(id, requirement)?;
+            // A const record call reads its member's prepared signature
+            // (below), so the call's values bind that signature's own `const`
+            // binders. A body may spell the call through a closed application
+            // such as `Implementation::value::<7>`, whose instance has already
+            // substituted `Units`; the values then come from the application
+            // against the member it applies.
+            let member_binders = match record_member.as_ref() {
+                Some(member) if member.symbol != requirement.symbol => {
+                    self.requirement_binders(id, member)?
+                }
+                _ => Vec::new(),
+            };
+            let (binders, declaration) = match record_member.as_ref() {
+                Some(member) if !member_binders.is_empty() => (member_binders, member.symbol),
+                _ => (
+                    self.requirement_binders(id, requirement)?,
+                    requirement.symbol,
+                ),
+            };
             let value_arguments = self.static_value_arguments(
                 id,
                 &binders,
-                requirement.symbol,
+                declaration,
                 application,
                 authored_arguments,
                 false,
@@ -253,19 +286,10 @@ impl<'t> Program<'t> {
             }
         };
         let evidence_free = evidence.is_none();
-        let callee = if let Some((receiver, position, _)) = record.as_ref() {
-            // A body may spell the member through its closed application,
-            // which `record_requirement_signature` has matched to the same
-            // member at the same trait arguments. Read the member's prepared
-            // signature so this call and a caller forwarding the binder name
-            // one requirement instance; otherwise the reach summary would
-            // carry a requirement the forwarded argument never binds.
-            let member = self
-                .record_parameter(*receiver)
-                .and_then(|binding| binding.signatures.get(*position))
-                .cloned()
-                .ok_or_else(|| unserved("const record call lost its prepared member signature"))?;
-            self.record_requirement(*receiver, *position, &member, &value_arguments)?
+        let callee = if let (Some((receiver, position, _)), Some(member)) =
+            (record.as_ref(), record_member.as_ref())
+        {
+            self.record_requirement(*receiver, *position, member, &value_arguments)?
         } else if let Some((supplier, required)) = evidence {
             // The law's type parameters and its sibling comparison belong to
             // this application of this evidence binder.
