@@ -659,6 +659,10 @@ impl<'b> Walk<'b> {
             | ExpressionKind::Cast(operand)
             | ExpressionKind::Requalify(operand)
             | ExpressionKind::NativeBorrow { operand, .. }
+            | ExpressionKind::EstablishActivationClaim {
+                committed: operand, ..
+            }
+            | ExpressionKind::ReleaseActivationClaim { claim: operand }
             | ExpressionKind::Referent(operand)
             | ExpressionKind::Establish { operand, .. }
             | ExpressionKind::RequireValueIndices { operand, .. } => {

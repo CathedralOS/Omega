@@ -1,7 +1,8 @@
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/byte_observation/byte_observation.omg;
+use {omega}/language/core/foundation.omg as proof;
 // Expected exit: 70
-// A borrowed invocation keeps a record-equality crash ceiling, including
+// A borrowed invocation keeps a record-identity crash ceiling, including
 // all eight elements of each domain-qualified fixed array.
 
 domain [u8; 8]::Utf8
@@ -12,7 +13,7 @@ data Main { left: Message; right: Message; }
 
 machine inspect(main: @Main)
 crashes? Abort
-    main.left == main.right
+    |proof|::Identity::<Message>(main.left, main.right)
 {}
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit

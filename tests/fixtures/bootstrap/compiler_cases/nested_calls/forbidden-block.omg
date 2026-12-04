@@ -1,1 +1,1 @@
-machine main() -> u8 blocks false { block helper() machine helper() -> u8 blocks { 42 } }
+machine main() -> u8 blocks false { blocks? helper() machine helper() -> u8 blocks { 42 } }

@@ -3,7 +3,7 @@ use {omega}/language/core/linear_algebra/linear_algebra.omg;
 
 // Ordinary geometry and disjoint/self axpy. Frozen oracle: dot=11,
 // norm=5, axpy=(7,10), self axpy=(21,30). Empty dot/norm are zero.
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     let input: [f64; 2] = [3.0, 4.0];
     let mutable output: [f64; 2] = [1.0, 2.0];
     let mutable dot: f64 = -99.0;
@@ -28,5 +28,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

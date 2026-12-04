@@ -84,3 +84,8 @@
 (data EpsilonDeltaLocalAccess
   (EpsilonDeltaDirectValue Bytes)
   (EpsilonDeltaStoredPlace EpsilonDeltaPlaceCompilation))
+
+; Balanced fragments used while emitting a byte string.
+(data EpsilonStringPieces
+  (NoEpsilonStringPieces)
+  (EpsilonStringGroup Int Bytes EpsilonStringPieces))

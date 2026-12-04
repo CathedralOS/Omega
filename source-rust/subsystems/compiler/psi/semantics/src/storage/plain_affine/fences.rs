@@ -22,10 +22,12 @@
 //! process exit abandons the window under its own contract.
 
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
+use semantic_vocabulary::{ScalarType, StructuralTypeId};
 use std::sync::OnceLock;
 use terminal_psi::{
-    BoundaryMachineDeclaration, ExternalReach, OperationKind, TerminalAffineCleanupAction,
-    TerminalMachine, TerminalModule, Terminator,
+    BoundaryMachineDeclaration, ExternalReach, OperationKind, StructuralFieldType,
+    StructuralTypeDeclaration, StructuralTypeShape, TerminalAffineCleanupAction, TerminalMachine,
+    TerminalModule, Terminator,
 };
 
 /// Why a call may not run while an owned value is moved out of borrowed
@@ -167,7 +169,7 @@ impl<'m> CallFences<'m> {
             let Some(machine) = module.machines.get(slot) else {
                 return false;
             };
-            let current = machine_summary(&module.machines, slot, machine, &tables.boundaries);
+            let current = machine_summary(module, slot, machine, &tables.boundaries);
             let prev = &tables.summaries[slot];
             current.local_fence == prev.local_fence && current.callees == prev.callees
         });
@@ -186,7 +188,7 @@ impl<'m> CallFences<'m> {
     fn tables(&self) -> &Tables {
         self.tables.get_or_init(|| {
             let boundaries = boundary_fences(self.module);
-            let (machines, summaries) = machine_fences(&self.module.machines, &boundaries);
+            let (machines, summaries) = machine_fences(self.module, &boundaries);
             Tables {
                 machines,
                 boundaries,
@@ -274,6 +276,95 @@ fn requirement(
     None
 }
 
+/// A machine without a body in this module, such as a checked callee that a
+/// conformance witness keeps only as a summary, is judged like a boundary
+/// requirement: by the ceilings its contract declares, which bound everything
+/// its body may run. An omitted ceiling is open. A declared `invokes` ceiling
+/// does not list callable parameters the body may call, so a callable reachable
+/// from any parameter counts as a callback.
+fn bodyless(module: &TerminalModule, machine: &TerminalMachine) -> Option<CallFence> {
+    let contract = &machine.contract;
+    let types = &module.types.structural_types;
+    if contract
+        .declared_synchronous_entries
+        .as_ref()
+        .is_none_or(|entries| !entries.is_empty())
+        || !contract.published_synchronous_entries.is_empty()
+        || contract
+            .parameters
+            .iter()
+            .chain(&contract.erased_scalar_formals)
+            .any(|formal| matches!(formal.scalar_type, ScalarType::Callable(_)))
+        || contract
+            .structural_parameters
+            .iter()
+            .any(|formal| may_hold_callable(types, formal.structural_type))
+    {
+        return Some(CallFence::Callback);
+    }
+    if contract
+        .declared_service_reach
+        .as_ref()
+        .is_none_or(|reach| !reach.is_empty())
+        || !contract.published_service_ceiling.is_empty()
+    {
+        return Some(CallFence::ServiceReach);
+    }
+    if contract.declared_suspension != Some(false) || contract.published_may_suspend {
+        return Some(CallFence::Suspension);
+    }
+    None
+}
+
+/// Whether a value of `root` may hold a callable. Contents the declaration
+/// does not show (opaque values and type parameters) may.
+fn may_hold_callable(types: &[StructuralTypeDeclaration], root: StructuralTypeId) -> bool {
+    let mut visited = Vec::new();
+    let mut pending = vec![root];
+    while let Some(current) = pending.pop() {
+        if visited.contains(&current) {
+            continue;
+        }
+        visited.push(current);
+        let Some(declaration) = terminal_psi::find_structural_type(types, current) else {
+            return true;
+        };
+        let fields = match &declaration.shape {
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::TypeParameter => return true,
+            StructuralTypeShape::PrimitiveScalar(scalar) => {
+                if matches!(scalar, ScalarType::Callable(_)) {
+                    return true;
+                }
+                continue;
+            }
+            StructuralTypeShape::Reference {
+                referent: child, ..
+            }
+            | StructuralTypeShape::ElementView { element: child, .. }
+            | StructuralTypeShape::FixedArray { element: child, .. } => {
+                pending.push(*child);
+                continue;
+            }
+            StructuralTypeShape::ByteSequence(_) | StructuralTypeShape::AtomicCell(_) => continue,
+            shape => shape.fields_with_case(),
+        };
+        for (_, field) in fields {
+            match &field.field_type {
+                StructuralFieldType::Scalar(ScalarType::Callable(_))
+                | StructuralFieldType::Erased {
+                    scalar: Some(ScalarType::Callable(_)),
+                    ..
+                } => return true,
+                StructuralFieldType::Structural(child) => pending.push(*child),
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
 fn slot(machines: &[TerminalMachine], machine: MachineId) -> Option<usize> {
     usize::try_from(machine.get())
         .ok()
@@ -282,14 +373,17 @@ fn slot(machines: &[TerminalMachine], machine: MachineId) -> Option<usize> {
 }
 
 fn machine_summary(
-    machines: &[TerminalMachine],
+    module: &TerminalModule,
     caller: usize,
     machine: &TerminalMachine,
     boundaries: &[(BoundaryMachineId, Option<CallFence>)],
 ) -> MachineSummary {
+    let machines = &module.machines;
     let contract = &machine.contract;
-    let mut fence = if machine.blocks.is_empty() || slot(machines, machine.id) != Some(caller) {
+    let mut fence = if slot(machines, machine.id) != Some(caller) {
         Some(CallFence::UnknownAccess)
+    } else if machine.blocks.is_empty() {
+        bodyless(module, machine)
     } else if contract
         .declared_synchronous_entries
         .as_ref()
@@ -355,16 +449,17 @@ fn machine_summary(
 /// too. A fence spreads from each fenced machine to its callers over one
 /// sorted edge list; each caller keeps the first fence that reaches it.
 fn machine_fences(
-    machines: &[TerminalMachine],
+    module: &TerminalModule,
     boundaries: &[(BoundaryMachineId, Option<CallFence>)],
 ) -> (Vec<Option<CallFence>>, Vec<MachineSummary>) {
+    let machines = &module.machines;
     let mut fences = vec![None; machines.len()];
     let mut summaries = Vec::with_capacity(machines.len());
     // (callee slot, caller slot)
     let mut calls = Vec::new();
     let mut pending = Vec::new();
     for (caller, machine) in machines.iter().enumerate() {
-        let summary = machine_summary(machines, caller, machine, boundaries);
+        let summary = machine_summary(module, caller, machine, boundaries);
         for &callee in &summary.callees {
             calls.push((callee, caller));
         }

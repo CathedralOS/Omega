@@ -475,6 +475,18 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
         Ok(ScalarTerm::byte_sequence_predicate(predicate, root, path))
     }
 
+    /// An identity operand names a formal's value at a path; the actual's
+    /// storage supplied that value, so the restated operand reads the same
+    /// path beneath the argument's storage (`main.left` over a formal lent
+    /// `@pair.main` becomes `pair.main.left`).
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        let (root, path) = self.read_path(subject.root, &subject.path)?;
+        Ok(semantic_vocabulary::ProjectedClauseInput { root, path })
+    }
+
     fn extent(
         &mut self,
         root: semantic_vocabulary::PlaceId,
@@ -679,6 +691,50 @@ mod tests {
                 zero
             ))
             .unwrap()
+        );
+    }
+
+    /// A crash ceiling `Identity(main.left, main.right)` over a formal lent
+    /// `@pair.main` restates both operands beneath the actual's storage
+    /// (`pair.main.left`), and refuses a formal whose actual has no path.
+    #[test]
+    fn an_identity_operand_reads_beneath_the_actual_storage() {
+        use semantic_vocabulary::{
+            ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, StructuralCaseSubject,
+            StructuralFieldId, StructuralTypeId,
+        };
+        let field = |id| CanonicalStructuralPathSegment::Field(StructuralFieldId::new(id).unwrap());
+        let identity = |root, prefix: &[CanonicalStructuralPathSegment]| {
+            let operand = |last| {
+                let mut path = prefix.to_vec();
+                path.push(field(last));
+                ClauseValue {
+                    carrier: ClauseCarrier::Structural(StructuralTypeId::new(3).unwrap()),
+                    operand: ClauseOperand::Input(StructuralCaseSubject::new(
+                        PlaceId::new(root).unwrap(),
+                        path,
+                    )),
+                }
+            };
+            Proposition::DeclarationIdentity(ClauseIdentity {
+                values: vec![operand(1), operand(2)],
+                left: 0,
+                right: 1,
+            })
+        };
+        let places = [Some(FormalStorage {
+            same_location_view: false,
+            root: PlaceId::new(5).unwrap(),
+            prefix: vec![ScalarReadProjection::Static(field(4))],
+        })];
+        assert_eq!(
+            substitute_formals(&identity(1, &[]), &[], &places, &mut CallActuals).unwrap(),
+            identity(5, &[field(4)])
+        );
+        assert!(
+            substitute_formals(&identity(1, &[]), &[], &[None], &mut CallActuals)
+                .unwrap_err()
+                .contains("no canonical path")
         );
     }
 

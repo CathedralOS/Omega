@@ -207,6 +207,14 @@ impl Program<'_> {
                 let Some((root, mut path, receiver)) =
                     self.read_projection(id, scope, indexed.collection, location_query)?
                 else {
+                    // A closed array value has no storage place; its element
+                    // is read as a value, as a called record's field is.
+                    if matches!(
+                        self.typed.expression_table.expression(indexed.collection),
+                        ExpressionNode::ArrayLiteral(_)
+                    ) {
+                        return Ok(None);
+                    }
                     return Err(unavailable("index of something that is not storage"));
                 };
                 let Some(array) = self.opened(id, Some(receiver), Access::Read)? else {

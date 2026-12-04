@@ -1,0 +1,2 @@
+const BAD: i64 = 9223372036854775808i64;
+machine main() -> u8 { 42 }

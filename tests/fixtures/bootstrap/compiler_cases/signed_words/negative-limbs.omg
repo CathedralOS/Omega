@@ -1,0 +1,8 @@
+const VALUES: [i64; 4] = [-4294967296i64, -2147483648i64, -4294967297i64, -0i64];
+machine main() -> u8 {
+    let values: [i64; 4] = VALUES;
+    match values[2] < values[0] && values[0] < values[1] && values[1] < values[3]
+        && values[3] == 0i64 && values[0] == -0x100000000i64 {
+        true -> 42, _ -> 7
+    }
+}

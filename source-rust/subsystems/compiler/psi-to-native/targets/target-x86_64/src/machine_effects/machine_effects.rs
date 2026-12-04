@@ -376,6 +376,13 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units("xmm4");
             effects
         }
+        Semantic::VZeroUpper => {
+            let mut effects = plain(vec![], vec![]);
+            effects.implicit_unit_clobbers = crate::register_model::ymm_high_units();
+            effects
+        }
+        Semantic::PackedFmaF32x8Reg => plain(vec![0, 1, 2], vec![0]),
+        Semantic::PackedHsumF32x8ToF32Reg => plain(vec![0], vec![1, 2]),
         Semantic::FloatResultPolicy(form) => {
             crate::form_effects::float_result_policy::effects(form)
         }
@@ -440,6 +447,8 @@ fn encoded_effects(
         | Semantic::BitsToFloat32
         | Semantic::BitsToFloat64
         | Semantic::PackedCopy128Reg
+        | Semantic::PackedCopy256Reg
+        | Semantic::PackedSplatF32x8Reg
         | Semantic::PackedFromGpr64ZeroExtend
         | Semantic::PackedShiftRightArithmeticI16x8Reg
         | Semantic::PackedWidenU8x8ToI16x8Reg
@@ -474,6 +483,9 @@ fn encoded_effects(
         | Semantic::PackedAddU32x4Reg
         | Semantic::PackedBitXorU64x2Reg
         | Semantic::PackedAddF32x4Reg
+        | Semantic::PackedAddF32x8Reg
+        | Semantic::PackedSubF32x8Reg
+        | Semantic::PackedMulF32x8Reg
         | Semantic::PackedCmpEqU8x16Reg
         | Semantic::PackedCmpGtI8x16Reg
         | Semantic::PackedBitAndU8x16Reg
@@ -703,6 +715,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedBitXorU64x2Reg
         | Semantic::PackedClmulXorU64x2Reg
         | Semantic::PackedAddF32x4Reg
+        | Semantic::PackedAddF32x8Reg
+        | Semantic::PackedSubF32x8Reg
+        | Semantic::PackedMulF32x8Reg
         | Semantic::PackedCmpEqU8x16Reg
         | Semantic::PackedCmpGtI8x16Reg
         | Semantic::PackedBitAndU8x16Reg
@@ -745,7 +760,10 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedUdotU8x16ToU32x4Reg => crate::encoder_resolved(41, Some(45)),
         Semantic::PackedMulI32x4Reg => crate::encoder_resolved(5, Some(5)),
         Semantic::PackedTblU8x16Reg => crate::encoder_resolved(30, Some(36)),
-        Semantic::PackedCopy128Reg => crate::encoder_resolved(0, Some(5)),
+        Semantic::PackedCopy128Reg | Semantic::PackedCopy256Reg => crate::encoder_resolved(0, Some(5)),
+        Semantic::VZeroUpper => Size::ExactBytes(3),
+        Semantic::PackedSplatF32x8Reg | Semantic::PackedFmaF32x8Reg => Size::ExactBytes(5),
+        Semantic::PackedHsumF32x8ToF32Reg => crate::encoder_resolved(18, Some(21)),
         Semantic::PackedShuffleI16x8Reg => crate::encoder_resolved(4, Some(10)),
         Semantic::ZeroExtendU8
         | Semantic::ZeroExtendU16

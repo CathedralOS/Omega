@@ -3766,6 +3766,60 @@ fn deep_saturating_contract_equality_chain_proves_on_two_mib_stack() {
     handle.join().unwrap();
 }
 
+#[test]
+fn deep_nested_cast_chain_prewarms_on_two_mib_stack() {
+    // A 120-step chain of `v_{k+1} == IntegerExactCast(WrappingIntegerAdd(v_k, 1))`
+    // nests each dependency inside a compound operand of `IntegerExactCast` and
+    // exercises `landed_expression_bound` (which queries both `Lower` and `Upper`
+    // bounds). `prewarm_deep_bounds` must discover all nested `ValueId`
+    // dependencies in both directions so settling `v_120` never overflows a
+    // 2 MiB thread stack.
+    let handle = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let depth: u32 = 120;
+            let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+            let scalar_type = ScalarType::Integer(ty);
+            let values = IdTable::from_rows((0..=depth).map(|position| {
+                (
+                    ValueId::new(u64::from(position) + 1).unwrap(),
+                    ValueRow {
+                        scalar_type,
+                        origin: ValueOrigin::MachineParameter { position },
+                        rigid: None,
+                    },
+                )
+            }))
+            .unwrap();
+            let context = PropositionContext::from_value_types(
+                values.iter().map(|(id, row)| (id, row.scalar_type)),
+            )
+            .unwrap();
+            let vid = |index: u32| ValueId::new(u64::from(index) + 1).unwrap();
+            let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
+            let lit = |value: u128| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
+            let mut assumptions = Vec::with_capacity(depth as usize + 1);
+            assumptions.push(Proposition::Equal(scalar(0), lit(0)));
+            for step in 0..depth {
+                let sum = ScalarTerm::wrapping_integer_add(ty, scalar(step), lit(1)).unwrap();
+                let cast = ScalarTerm::integer_exact_cast(ty, ty, sum).unwrap();
+                assumptions.push(Proposition::Equal(scalar(step + 1), cast));
+            }
+            let mut activity = ProofSearchActivity::default();
+            let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+            assert_eq!(
+                prover.bound_literal(vid(depth), Direction::Upper),
+                Some(IntegerValue::Unsigned(u128::from(depth)))
+            );
+            assert_eq!(
+                prover.bound_literal(vid(depth), Direction::Lower),
+                Some(IntegerValue::Unsigned(u128::from(depth)))
+            );
+        })
+        .unwrap();
+    handle.join().unwrap();
+}
+
 /// `result == input & mask` or `result == input | mask`, with `input` in
 /// `low..=high` and `mask` fixed either by the literal in the result equation
 /// or by the premise `mask == literal`.

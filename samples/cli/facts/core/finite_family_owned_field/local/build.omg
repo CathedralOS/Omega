@@ -11,5 +11,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::TokenRoots, |app|::TestTokenRoots>(builder, macos_x86_64);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::TokenRoots, |app|::TestTokenRoots>(builder, linux_arm64);
+    Build::select_provider::<|app|::TokenRoots, |app|::TestTokenRoots>(builder, windows_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }
