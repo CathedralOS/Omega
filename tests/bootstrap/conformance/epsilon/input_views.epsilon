@@ -1,0 +1,23 @@
+boundary trait Console {
+  machine exit_process(return_code: i32) -> never;
+  machine write_byte(value: i32);
+  machine read_byte() -> i32;
+  machine write_line(text: @[u8]);
+}
+data Main { console: Console; }
+machine Main::main(@mutable self) {
+let original: @[u8] = self.console.remaining_input;
+let first: i32 = self.console.read_byte();
+let tail: @[u8] = self.console.remaining_input;
+transition original.len { 0 -> empty(first, tail) _ -> report(original, first, tail) }
+machine empty(first: i32, tail: @[u8]) {
+    transition (first == -1) && (tail.len == 0) {
+        true -> self.console.exit_process(42) _ -> self.console.exit_process(9)
+    }
+}
+machine report(original: @[u8], first: i32, tail: @[u8]) {
+    self.console.write_byte(original[0]);
+    self.console.write_byte(first);
+    self.console.write_line(tail);
+    self.console.exit_process(42);
+} }
