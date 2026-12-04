@@ -111,6 +111,27 @@ ensures |proof|::Identity::<Coin>(a, b) {{}}"
     );
 }
 
+/// Rewriting the selected call to a constructor computes its tag even when
+/// the payload is an unknown input. The opposite tag has no such proof.
+#[test]
+fn a_payload_constructor_identity_determines_the_tag_of_a_selected_call() {
+    let source = r#"use {omega}/language/core/foundation.omg as proof;
+data Answer [copy] { case Ok(value: u8); case Err; }
+trait Map { machine apply(byte: u8) -> Answer reaches none; }
+machine establish<const Selected: Map>(byte: u8) reaches none
+requires |proof|::Identity::<Answer>(Selected::apply(byte), Answer::Ok { value: byte })
+ensures Selected::apply(byte) in Answer::Ok
+{}"#;
+    let verdict = judged(source);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let wrong = source.replace("in Answer::Ok", "in Answer::Err");
+    let verdict = judged(&wrong);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "{verdict:?}"
+    );
+}
+
 /// A record literal on one side of an Identity states the record as its
 /// fields rebuilt, so the Identity is the identity of each field with the
 /// literal's operand for it. `rebuilt` holds by reflexivity at each field,
