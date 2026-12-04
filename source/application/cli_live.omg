@@ -3844,7 +3844,7 @@ reaches |process_authority|::StandardOutput
         }
     }
 
-    machine report_scan_stats(pool: @|loader|::ProjectPool, sidx: @|arena|::StreamDeclIndex, st: @|loader|::StreamPassStats)
+    machine report_scan_stats(pool: @|loader|::ProjectPool, sidx: @|arena|::StreamDeclIndex, st: @|loader|::StreamPassStats, verbose: bool)
     reaches |process_authority|::StandardError terminates? {
         |stderr_svc|::ErrorConsole::write("note: scan files_ok=");
         write_err_u64(st.pass2_files);
@@ -3870,6 +3870,75 @@ reaches |process_authority|::StandardOutput
         write_err_u64(sidx.overflow_count);
         |stderr_svc|::ErrorConsole::write_line("]");
         walk_f(pool, st, 0);
+        match verbose {
+            true -> walk_log(pool, st, 0),
+            _ -> {}
+        };
+        machine walk_log(pool: @|loader|::ProjectPool, st: @|loader|::StreamPassStats, li: u64)
+        reaches |process_authority|::StandardError terminates? {
+            transition li < st.fail_log_count && li < 512 {
+                true -> step_log(pool, st, li),
+                _ -> {}
+            }
+        }
+        machine step_log(pool: @|loader|::ProjectPool, st: @|loader|::StreamPassStats, li: u64)
+        requires li < 512
+        reaches |process_authority|::StandardError terminates? {
+            let fi: u64 = st.fail_log_fidx[li] as u64;
+            let fst: u8 = st.fail_log_stage[li];
+            let ek: u8 = st.fail_log_err[li];
+            let nlen: u64 = st.fail_log_name_len[li] as u64;
+            |stderr_svc|::ErrorConsole::write("fail_log: ");
+            match fi < |loader|::MAX_LOADED_FILES {
+                true -> write_log_fpath(pool, fi),
+                _ -> |stderr_svc|::ErrorConsole::write("?")
+            };
+            |stderr_svc|::ErrorConsole::write("::");
+            let nbase: u64 = li * 32;
+            match nlen > 0 && nlen <= 32 && nbase <= 16352 {
+                true -> |stderr_svc|::ErrorConsole::write(@st.fail_log_name_buf[nbase .. nbase + nlen]),
+                _ -> |stderr_svc|::ErrorConsole::write("?")
+            };
+            |stderr_svc|::ErrorConsole::write(" stage=");
+            match fst {
+                1 -> |stderr_svc|::ErrorConsole::write("io"),
+                2 -> |stderr_svc|::ErrorConsole::write("index"),
+                3 -> |stderr_svc|::ErrorConsole::write("lower"),
+                4 -> |stderr_svc|::ErrorConsole::write("check"),
+                5 -> |stderr_svc|::ErrorConsole::write("emit"),
+                _ -> |stderr_svc|::ErrorConsole::write("unknown")
+            };
+            |stderr_svc|::ErrorConsole::write(" err=");
+            write_err_u64(ek as u64);
+            |stderr_svc|::ErrorConsole::write(" pos=");
+            write_err_u64(st.fail_log_pos[li]);
+            let irp: u64 = st.fail_log_ir[li];
+            match irp != 0 {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write(" ic=");
+                    write_err_u64(irp & 65535);
+                    |stderr_svc|::ErrorConsole::write(" vc=");
+                    write_err_u64((irp >> 16) & 65535);
+                    |stderr_svc|::ErrorConsole::write(" pc=");
+                    write_err_u64((irp >> 32) & 65535);
+                    |stderr_svc|::ErrorConsole::write(" bc=");
+                    write_err_u64((irp >> 48) & 65535);
+                },
+                _ -> {}
+            };
+            |stderr_svc|::ErrorConsole::write_line("");
+            transition { _ -> walk_log(pool, st, li + 1) }
+        }
+        machine write_log_fpath(pool: @|loader|::ProjectPool, fi: u64)
+        requires fi < |loader|::MAX_LOADED_FILES
+        reaches |process_authority|::StandardError terminates? {
+            let ps: u64 = pool.file_path_start[fi];
+            let pl: u64 = pool.file_path_len[fi];
+            match ps <= |loader|::POOL_CAP && pl <= |loader|::POOL_CAP - ps {
+                true -> |stderr_svc|::ErrorConsole::write(@pool.buf[ps .. ps + pl]),
+                _ -> |stderr_svc|::ErrorConsole::write("?")
+            };
+        }
         machine walk_f(pool: @|loader|::ProjectPool, st: @|loader|::StreamPassStats, fi: u64)
         reaches |process_authority|::StandardError terminates? {
             transition fi < pool.file_count && fi < |loader|::MAX_LOADED_FILES {
@@ -3984,7 +4053,7 @@ reaches |process_authority|::StandardOutput
                 @mutable link, @mutable dummy_b[..], @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
             );
             match is_scan {
-                true -> report_scan_stats(pool, sidx, @st),
+                true -> report_scan_stats(pool, sidx, @st, plan.verbose),
                 _ -> report_stream_pass_stats(pool, sidx, @st, is_build)
             };
             match ok { true -> 0, _ -> 1 }
@@ -5422,6 +5491,7 @@ reaches |process_exit|::ProcessExit
             plan.cmd = SCMD_LOCAL_SCAN;
             plan.input_start = av.arg_start[1];
             plan.input_len = av.arg_len[1];
+            plan.verbose = av.argc >= 3;
         },
         _ -> {}
     };
