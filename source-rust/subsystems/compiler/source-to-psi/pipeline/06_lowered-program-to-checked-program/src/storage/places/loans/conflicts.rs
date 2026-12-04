@@ -254,6 +254,22 @@ impl<'a> super::super::Storage<'a> {
         {
             return Ok(None);
         }
+        // A use through the holder of a stored view's payload loan touches
+        // that payload, not the captured element whose field holds the view.
+        if matches!(touch, Touch::Read | Touch::Change)
+            && !place.segments.contains(&DescriptorPathSegment::Referent)
+            && post_loans.holding_at(at).iter().any(|&idx| {
+                let payload = &formed[idx];
+                payload.lifetime.as_ref().is_some_and(|life| {
+                    life.authorized.get(&at).is_some_and(|names| {
+                        names.contains(&DescriptorLocation::whole(place.root))
+                    })
+                }) && (touch == Touch::Read || payload.access.is_exclusive())
+                    && self.borrows_stored_view_through(payload, loan)
+            })
+        {
+            return Ok(None);
+        }
         let conflict = match touch {
             // A scalar address argument carries no reference loan. Any proven
             // overlapping live loan conflicts with this write through it.
@@ -600,6 +616,23 @@ impl<'a> super::super::Storage<'a> {
                 root: place.root,
                 segments: place.segments[..crossing].to_vec(),
             });
+            // A view stored in a field of a captured element, such as
+            // `records` of the captured `partitions[selected]`, is reached
+            // through that element. The loan the captured element carries
+            // lends the storage holding the descriptor, so it authorizes
+            // indexing through it.
+            if crossing != 0
+                && self.incoming(place.root).is_some()
+                && matches!(
+                    self.root_kind(place.root, Construct::Machine)?,
+                    StructuralPlaceKind::BlockParameter { .. }
+                )
+            {
+                candidates_places.push(super::super::Lineage {
+                    root: place.root,
+                    segments: Vec::new(),
+                });
+            }
         } else {
             let is_view_descriptor = matches!(
                 self.shape(place, Construct::Machine)?,

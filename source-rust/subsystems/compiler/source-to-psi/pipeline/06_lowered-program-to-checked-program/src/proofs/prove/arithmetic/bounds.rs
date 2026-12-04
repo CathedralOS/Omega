@@ -918,6 +918,56 @@ impl<'a> Prover<'a> {
                         proof: transported,
                     });
                 }
+                // A contract may bound the observation by another term
+                // instead of a literal: `xs[s].count < xs[s].records.length`
+                // or `xs[s].count < limit`. The other endpoint's own bound,
+                // or its carrier range when it is not a value, then bounds
+                // the observation and so `v`.
+                for fact_index in 0..self.facts.len() {
+                    if fact_index == index {
+                        continue;
+                    }
+                    let other = match (self.facts[fact_index].proposition(), direction) {
+                        (
+                            Proposition::LessOrEqual(near, far) | Proposition::LessThan(near, far),
+                            Direction::Upper,
+                        ) if near == expression && far.integer_value().is_none() => far.clone(),
+                        (
+                            Proposition::LessOrEqual(near, far) | Proposition::LessThan(near, far),
+                            Direction::Lower,
+                        ) if far == expression && near.integer_value().is_none() => near.clone(),
+                        _ => continue,
+                    };
+                    let other_bound = match &other {
+                        ScalarTerm::Value { id, .. } => self.bound(*id, direction),
+                        _ => self.carrier(&other, integer, direction),
+                    };
+                    let Some(other_bound) = other_bound else {
+                        continue;
+                    };
+                    let relation = self.facts[fact_index].proof(&self.facts);
+                    let Some(bound) = Self::through_bound(relation, other_bound, direction) else {
+                        continue;
+                    };
+                    let eq_proof = self.facts[index].proof(&self.facts);
+                    let transported = match direction {
+                        Direction::Upper => weaken(eq_proof).and_then(|step| chain(step, bound.proof)),
+                        Direction::Lower => flip(eq_proof)
+                            .and_then(weaken)
+                            .and_then(|step| chain(bound.proof, step)),
+                    };
+                    let Ok(proof) = transported else {
+                        continue;
+                    };
+                    let candidate = Bound {
+                        literal: bound.literal,
+                        proof,
+                    };
+                    best = Some(match best.take() {
+                        Some(previous) => direction.tighter(integer, previous, candidate),
+                        None => candidate,
+                    });
+                }
                 best
             }
             // Result equations: the output's bound from its operands' bounds.

@@ -752,6 +752,8 @@ impl<'a> super::Storage<'a> {
                     ) {
                         if self.borrows_stored_input_through(references, loan, earlier)
                             || self.borrows_stored_input_through(references, earlier, loan)
+                            || self.borrows_stored_view_through(loan, earlier)
+                            || self.borrows_stored_view_through(earlier, loan)
                         {
                             continue;
                         }

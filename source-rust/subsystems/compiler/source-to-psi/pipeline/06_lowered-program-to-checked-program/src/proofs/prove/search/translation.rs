@@ -217,6 +217,16 @@ impl<'a> Prover<'a> {
             return None;
         };
         let bound = self.bound(*id, direction)?;
+        Self::through_bound(relation, bound, direction)
+    }
+
+    /// Bound `subject` through `relation` and `bound`, a bound already
+    /// proved for the relation's other endpoint.
+    pub(in crate::proofs::prove) fn through_bound(
+        relation: ProofNode,
+        bound: Bound,
+        direction: Direction,
+    ) -> Option<Bound> {
         let proof = match direction {
             Direction::Upper => chain(relation, bound.proof).ok()?,
             Direction::Lower => chain(bound.proof, relation).ok()?,
