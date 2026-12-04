@@ -928,11 +928,7 @@ fn verify_sample_in_mode(
             "check",
         )?;
         if !out.status.success() {
-            return Err(format!(
-                "check-fail: {}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            return Err(format!("check-fail: {}", captured_text(&out)));
         }
         return Ok("checked".to_owned());
     }
@@ -958,11 +954,7 @@ fn verify_sample_in_mode(
             "compile",
         )?;
         if !out.status.success() {
-            return Err(format!(
-                "no-native-build: {}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            return Err(format!("no-native-build: {}", captured_text(&out)));
         }
         return Ok("no-oracle".to_owned());
     }
@@ -1486,6 +1478,15 @@ impl<'a> NestedSchedule<'a> {
     }
 }
 
+/// A failed command's stdout then stderr, trimmed. Compiler diagnostics start
+/// with a blank line, and a one-line report of a failure must show the
+/// diagnostic itself rather than an empty first line.
+fn captured_text(out: &std::process::Output) -> String {
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    text.trim().to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1579,6 +1580,23 @@ mod tests {
             }
         }
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A compiler diagnostic starts with a blank line; the one-line failure
+    /// report must begin with the diagnostic itself.
+    #[cfg(unix)]
+    #[test]
+    fn captured_failure_text_starts_with_the_diagnostic() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = std::process::Output {
+            status: std::process::ExitStatus::from_raw(256),
+            stdout: Vec::new(),
+            stderr: b"\n  error: native function table needs provenance\n".to_vec(),
+        };
+        assert_eq!(
+            captured_text(&out),
+            "error: native function table needs provenance"
+        );
     }
 
     #[test]
