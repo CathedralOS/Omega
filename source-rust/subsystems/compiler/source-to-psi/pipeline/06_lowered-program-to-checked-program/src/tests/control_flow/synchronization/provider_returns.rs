@@ -136,15 +136,13 @@ fn an_owned_provider_result_leaves_a_fresh_private_signal_under_the_callers_cont
 
 #[test]
 fn acyclic_atomic_helper_with_provider_read_does_not_fail_progress_check() {
-    // Regression for `samples/cli/facts/extended/atomic_bounded_fetch/target_body`:
-    // an acyclic CFG with non-topological block IDs (from short-circuit `&&` and
-    // `transition`) after an atomic RMW helper and selected provider read must
-    // not be misclassified as an unproved spin loop.
-    let target_body = include_str!(
-        "../../../../../../../../../../samples/cli/facts/extended/atomic_bounded_fetch/target_body/main.omg"
-    )
-    .replace("machine x86_entry()", "machine build_entry()");
-    assert_eq!(selected(&target_body), None);
+    // The short-circuit conditions and transition give this acyclic program
+    // non-topological block IDs after the atomic fetch and selected provider read.
+    let target_body = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/synchronization/pass/acyclic_atomic_provider/main.omg"
+    ));
+    assert_eq!(selected(target_body), None);
 
     // Plain AtomicU32 without a resident domain behaves identically.
     let plain = "data Cell { value: AtomicU32; }
