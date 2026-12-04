@@ -1,0 +1,115 @@
+"""Exercise the hosted deployment verifier against a private immutable Git tree."""
+
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from construct import encode
+from deployment_origins import verify
+
+
+def main(reader):
+    main_source = b'// source larger than 64 KiB\n' + b'// comment\n' * 7000 + b'machine main() {}\n'
+    build = b'machine build(builder: @mutable BuildPlan) {}\n'
+    lib = b'public machine f() -> u32 { 42u32 }\n'
+
+    def request(paths=('main.omg', 'lib.omg'), units=None, builds=None):
+        products = units if units is not None else [(0, main_source), (1, lib)]
+        sources = builds if builds is not None else [(0, 'build.omg', build), (1, 'build.omg', build)]
+        return encode([('app', 0), ('dep', 0)], [(0, 1, 'dep')], products, 0, b'main',
+                      paths=paths, build_sources=sources, build_entries=[(0, 0), (1, 1)])[0]
+
+    wire = request()
+    assert len(wire) > 65536
+    with tempfile.TemporaryDirectory() as temporary:
+        repo = Path(temporary)
+
+        def git(*args, data=None):
+            return subprocess.check_output(['git', '-C', str(repo), *args], input=data)
+
+        git('init', '-q')
+        git('config', 'user.name', 'Deployment test')
+        git('config', 'user.email', 'deployment-test@example.invalid')
+        for name, content in [('app/main.omg', main_source), ('dep/lib.omg', lib),
+                              ('app/build.omg', build), ('dep/build.omg', build), ('dep/README', b'notes')]:
+            file = repo / name
+            file.parent.mkdir(exist_ok=True)
+            file.write_bytes(content)
+        git('add', '.')
+        git('update-index', '--chmod=+x', 'dep/lib.omg')
+        git('commit', '-qm', 'snapshot')
+        commit = git('rev-parse', 'HEAD').decode().strip()
+        (repo / 'app/main.omg').write_bytes(b'dirty working tree')
+        assert verify(repo, commit, ['app', 'dep'], wire, reader=reader) == b'app\0dep\0'
+
+        def reject(data=wire, roots=('app', 'dep'), revision=commit):
+            try:
+                verify(repo, revision, roots, data, reader=reader)
+            except ValueError:
+                return
+            raise AssertionError(f'accepted invalid deployment, roots={roots}, revision={revision}')
+
+        reject(request(units=[(0, main_source + b'x'), (1, lib)]))
+        reject(request(builds=[(0, 'build.omg', build + b'x'), (1, 'build.omg', build)]))
+        damaged = repo / 'request.bin'
+        damaged.write_bytes(wire[:-1])
+        roots_out, embedding_out = repo / 'roots.bin', repo / 'embedding.epsilon'
+        refused = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'deployment_origins.py'),
+                                  str(repo), commit, str(damaged), str(roots_out), 'app', 'dep',
+                                  '--reader', str(reader), '--embedding', str(embedding_out)], capture_output=True)
+        assert refused.returncode == 1 and not refused.stdout and not roots_out.exists() and not embedding_out.exists()
+        reject(request(paths=('build.omg', 'lib.omg')))
+        reject(request(paths=('../f.omg', 'lib.omg')))
+        for roots in [('dep', 'app'), ('app',), ('app', 'app'), ('app', 'app/child'), ('../app', 'dep')]:
+            reject(roots=roots)
+        reject(revision='HEAD')
+        reject(revision=git('rev-parse', 'HEAD:app/main.omg').decode().strip())
+        (repo / 'dep/extra.omg').write_bytes(b'public machine extra() {}')
+        git('add', 'dep/extra.omg')
+        git('commit', '-qm', 'extra source')
+        reject(revision=git('rev-parse', 'HEAD').decode().strip())
+        git('rm', '-q', 'dep/extra.omg')
+        blob = git('hash-object', '-w', '--stdin', data=b'somewhere').decode().strip()
+        git('update-index', '--add', '--cacheinfo', f'120000,{blob},dep/link')
+        git('commit', '-qm', 'symlink')
+        reject(revision=git('rev-parse', 'HEAD').decode().strip())
+
+    # The last Product row and the last Build row both survive publication.
+    names = [f'unit{i}.omg' for i in range(512)]
+    builds = [(0, 'build.omg', b'')] + [(0, f'helper{i}.omg', b'') for i in range(511)]
+    full = encode([('app', 0)], [], [(0, b'')] * 512, 0, b'main', paths=names,
+                  build_sources=builds, build_entries=[(0, 0)])[0]
+    observation = subprocess.run([reader], input=full, capture_output=True, check=True)
+    owners, size = struct.unpack_from('<II', observation.stdout)
+    assert owners == 1 and observation.stderr == b''
+    arena = full[len(full) - size:]
+    sources = list(struct.iter_unpack('<5I', observation.stdout[8:]))
+    assert [arena[lo:hi].decode() for _, _, _, lo, hi in sources] == names + [name for _, name, _ in builds]
+
+    # A host must never see plausible source spans from a refused frame.
+    bad_packets = [wire[:39], wire[:-1], wire + b'x']
+    def replacing(offset, value):
+        damaged = bytearray(wire)
+        struct.pack_into('<I', damaged, offset, value)
+        bad_packets.append(damaged)
+
+    for offset, value in [(0, 1), (4, 1), (8, 0), (8, 65), (12, 257),
+                          (16, 0), (16, 513), (32, 0xffffffff), (36, 0), (36, 513)]:
+        replacing(offset, value)
+    unit_table = 40 + 2 * 12 + 16
+    build_table = unit_table + 2 * 20 + 2 * 8
+    size, = struct.unpack_from('<I', wire, 32)
+    for start in (unit_table, build_table):
+        for offset, value in [(0, 2), (4, size), (8, size + 1), (12, size), (16, size + 1)]:
+            replacing(start + offset, value)
+    for packet in bad_packets:
+        result = subprocess.run([reader], input=packet, capture_output=True)
+        assert result.returncode == 1 and result.stdout == b'' and result.stderr, result
+    print(f'immutable Git bytes and inventories checked; {len(bad_packets)} malformed frames refused without source spans')
+
+
+if __name__ == '__main__':
+    main(Path(sys.argv[1]).resolve())
