@@ -109,8 +109,7 @@ impl Record {
                     Ok(Slot::Scalar(embed(ScalarTerm::integer_field_path(
                         *root, path, integer,
                     ))?))
-                } else if let terminal_psi::StructuralFieldType::Structural(ty) = field.field_type
-                {
+                } else if let terminal_psi::StructuralFieldType::Structural(ty) = field.field_type {
                     Ok(Slot::Record(Record {
                         ty,
                         fields: Fields::Stored(*root, path),
@@ -676,11 +675,15 @@ fn opens_parameter(
         return Err("partition disposal names a missing block");
     };
     let whole = |subject: &StructuralArgument| {
-        subject.place == place && subject.path.is_empty() && subject.access == StructuralAccess::Owned
+        subject.place == place
+            && subject.path.is_empty()
+            && subject.access == StructuralAccess::Owned
     };
-    if entry.operations.iter().any(
-        |op| matches!(&op.kind, Op::DecomposeStructuralValue { subject } if whole(subject)),
-    ) {
+    if entry
+        .operations
+        .iter()
+        .any(|op| matches!(&op.kind, Op::DecomposeStructuralValue { subject } if whole(subject)))
+    {
         return Ok(true);
     }
     if !entry.operations.is_empty() {

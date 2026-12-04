@@ -580,12 +580,7 @@ mod tests {
         };
         assert!(!issuance_only.has_operation_rules());
         assert_eq!(
-            require_decomposition_laws(
-                &make_module(Some(issuance_only)),
-                &machine,
-                &subject,
-                true
-            ),
+            require_decomposition_laws(&make_module(Some(issuance_only)), &machine, &subject, true),
             Ok(true)
         );
 
@@ -600,12 +595,7 @@ mod tests {
         };
         assert!(with_readers.has_operation_rules());
         assert_eq!(
-            require_decomposition_laws(
-                &make_module(Some(with_readers)),
-                &machine,
-                &subject,
-                true
-            ),
+            require_decomposition_laws(&make_module(Some(with_readers)), &machine, &subject, true),
             Err("qualified decomposition has a domain without a conserved content projection")
         );
     }
