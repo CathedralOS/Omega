@@ -754,6 +754,22 @@ machine main() {{
 }
 
 #[test]
+fn a_branch_bound_on_an_addend_limits_the_other_operand() {
+    let positive = include_str!("../fixtures/required_floor/pass/branch_addend_bound/main.omg");
+    let negative = include_str!("../fixtures/required_floor/fail/branch_addend_bound/main.omg");
+    assert_eq!(positive.replace("needed == 2", "needed == 1"), negative);
+    Program::of(positive).judged_floor_only().accepted();
+    let rejection = Program::of(negative).judged_floor_only().rejected();
+    assert!(
+        rejection
+            .unproved_details
+            .iter()
+            .any(|detail| detail.contains("st.index <= 6")),
+        "{rejection:?}"
+    );
+}
+
+#[test]
 fn a_wide_or_mask_preserves_the_result_bound() {
     let one = bignum::BigInt::from_u64(1);
     let mask = one.shl_bits(129).sub(&one);

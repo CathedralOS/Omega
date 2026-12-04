@@ -4,7 +4,107 @@ use super::super::*;
 use proof_admission::ClosedIntegerEvaluator;
 use semantic_vocabulary::IntegerMathLiteral;
 
+/// Find the offset left after isolating one occurrence of the subject in
+/// exact addition and subtraction. The remaining terms keep their own bounds.
+fn offset_from(term: &IntegerMathTerm, subject: &IntegerMathTerm) -> Option<IntegerMathTerm> {
+    if term == subject {
+        return Some(IntegerMathTerm::literal(IntegerValue::Unsigned(0)));
+    }
+    match term {
+        IntegerMathTerm::Add(left, right) => {
+            for (base, offset) in [(left, right), (right, left)] {
+                if base.as_ref() == subject {
+                    return Some(offset.as_ref().clone());
+                }
+                if let Some(inner) = offset_from(base, subject) {
+                    return Some(IntegerMathTerm::Add(Box::new(inner), offset.clone()));
+                }
+            }
+            None
+        }
+        IntegerMathTerm::Subtract(left, right) => Some(IntegerMathTerm::Subtract(
+            Box::new(offset_from(left, subject)?),
+            right.clone(),
+        )),
+        IntegerMathTerm::Embed(scalar)
+            if matches!(
+                scalar.as_ref(),
+                ScalarTerm::ExactIntegerAdd { .. } | ScalarTerm::ExactIntegerSubtract { .. }
+            ) =>
+        {
+            let reflexive =
+                Proposition::LessOrEqual(scalar.as_ref().clone(), scalar.as_ref().clone());
+            let Proposition::IntegerMathLessOrEqual(expanded, _) =
+                lift_exact_integer_order(&reflexive)?
+            else {
+                return None;
+            };
+            (&expanded != term)
+                .then(|| offset_from(&expanded, subject))
+                .flatten()
+        }
+        _ => None,
+    }
+}
+
 impl Prover<'_> {
+    /// A sum's bound and an addend's range bound the remaining operand. Cancel
+    /// the addend in mathematical integers before returning to the carrier.
+    pub(in crate::proofs::prove) fn project_arithmetic_bound(
+        &mut self,
+        subject: &ScalarTerm,
+        order: &Proposition,
+        direction: Direction,
+        proof: impl FnOnce(&mut Self) -> Option<ProofNode>,
+    ) -> Option<Bound> {
+        let subject_math = IntegerMathTerm::embed(subject.clone())?;
+        let (_, left, right) = ordering::premise_order::math_order(order)?;
+        let open = match direction {
+            Direction::Upper => left,
+            Direction::Lower => right,
+        };
+        if open == &subject_math {
+            return None;
+        }
+        let offset = offset_from(open, &subject_math)?;
+        let relation = self.mathematical_order_image(proof(self)?, open, direction)?;
+        let (left, right) = ends(&relation)?;
+        let limit = match direction {
+            Direction::Upper => right,
+            Direction::Lower => left,
+        };
+        let limit_image = self
+            .mathematical_difference_image(limit, &offset, direction)
+            .ok()?;
+        let (low, high) = ends(&limit_image)?;
+        let shifted = match direction {
+            Direction::Upper => low,
+            Direction::Lower => high,
+        };
+        let projected = match direction {
+            Direction::Upper => {
+                Proposition::IntegerMathLessOrEqual(subject_math.clone(), shifted.clone())
+            }
+            Direction::Lower => {
+                Proposition::IntegerMathLessOrEqual(shifted.clone(), subject_math.clone())
+            }
+        };
+        let cancel = IntegerMathTerm::Subtract(
+            Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(0))),
+            Box::new(offset),
+        );
+        let projected = self.translate_mathematical_order(relation, cancel, &projected)?;
+        let image = match direction {
+            Direction::Upper => chain_math(projected, limit_image)?,
+            Direction::Lower => chain_math(limit_image, projected)?,
+        };
+        let unchanged = self.reflexive(Proposition::IntegerMathEqual(
+            subject_math.clone(),
+            subject_math,
+        ))?;
+        self.carrier_bound_from_image(subject, image, unchanged, direction)
+    }
+
     /// An offset with a checked sign orders a base and its translated endpoint.
     /// The kernel checks the sign and the translation on mathematical integers.
     pub(in crate::proofs::prove) fn mathematical_offset_order(

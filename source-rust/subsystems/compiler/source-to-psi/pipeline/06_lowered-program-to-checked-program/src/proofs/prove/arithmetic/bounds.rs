@@ -861,7 +861,14 @@ impl<'a> Prover<'a> {
                         let lower = self.arithmetic_image(left, direction).ok()?;
                         chain_math(lower, self.facts[index].proof(&self.facts))?
                     }
-                    _ => return None,
+                    _ => {
+                        return self.project_arithmetic_bound(
+                            subject,
+                            &proposition,
+                            direction,
+                            |prover| Some(prover.facts[index].proof(&prover.facts)),
+                        );
+                    }
                 };
                 let chained = self.mathematical_order_image(chained, &embedded, direction)?;
                 let unchanged = primitive(
@@ -1224,6 +1231,20 @@ impl<'a> Prover<'a> {
                 } else {
                     le_proof
                 };
+                if offset.is_none()
+                    && let Some(order) =
+                        proof_admission::lift_fixed_integer_relation(&le_proof.conclusion)
+                    && let Some(bound) =
+                        self.project_arithmetic_bound(subject, &order, direction, |prover| {
+                            Some(proof_admission::restate_integer_relation(
+                                order.clone(),
+                                le_proof.clone(),
+                                prover.assumptions.len(),
+                            ))
+                        })
+                {
+                    return Some(bound);
+                }
                 self.monotone_open_bound(open_side, le_proof, subject, integer, m_val, direction)
             })
             .reduce(|best, next| direction.tighter(integer, best, next))
