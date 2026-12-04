@@ -1,0 +1,8 @@
+before-write	exit	42
+through-local	exit	42
+wrong-field	refuse	2
+write-invalidates	refuse	2
+call-invalidates	refuse	2
+other-arm	refuse	2
+fallback	exit	42
+stable-argument	exit	42

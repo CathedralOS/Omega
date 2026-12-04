@@ -90,8 +90,19 @@ machine OmegaScalarCompiler::check_guarded_transition(
         transition default_truth >= 0 { true -> candidate(row, row.subject, default_truth) _ -> plain() }
     }
     machine candidate(row: OmegaTransitionStatementSyntax, condition: i32, truth: i32) {
-        transition (condition >= 0) && (self.pure_value(condition) == 1) &&
-            ((self.pure_transition_target(row) == 1) || (self.stable_predicate(state_index, condition) == 1)) {
+        transition (condition >= 0) && (self.pure_value(condition) == 1) {
+            true -> target(row, condition, truth)
+            _ -> plain()
+        }
+    }
+    machine target(row: OmegaTransitionStatementSyntax, condition: i32, truth: i32) {
+        transition row.target_kind {
+            OmegaTransitionTargetKind::Block{first, end} -> guarded(condition, truth, self.value_guard)
+            _ -> operands(row, condition, truth)
+        }
+    }
+    machine operands(row: OmegaTransitionStatementSyntax, condition: i32, truth: i32) {
+        transition (self.pure_transition_target(row) == 1) || (self.stable_predicate(state_index, condition) == 1) {
             true -> guarded(condition, truth, self.value_guard)
             _ -> plain()
         }
