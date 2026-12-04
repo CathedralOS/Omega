@@ -314,41 +314,49 @@
     ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
     ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
 
-; Base snapshot and place are captured before the index. The shared primitive
-; rereads a live array from the post-index store, and checks view/array bounds.
+; The base always runs first. Literal and held-binding indices cannot change
+; its storage. An arbitrary index expression may have mutated the array.
+(def epsilon_delta_index_selection ((baseCoordinate Int) (index Bytes)
+  (store Bytes) (output Bytes) (baseIsCurrent Bytes)) Bytes
+  (epsilon_emit_call "epsilon_evaluator_index_read"
+    (epsilon_emit_spaced (epsilon_emit_generated "value" baseCoordinate)
+      (epsilon_emit_spaced (epsilon_emit_generated "place" baseCoordinate)
+        (epsilon_emit_spaced index (epsilon_emit_spaced store (epsilon_emit_spaced output baseIsCurrent)))))))
+
+(def epsilon_delta_stored_index_operand ((context EpsilonDeltaContext)
+  (baseCoordinate Int) (index EpsilonExpression) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (let operand EpsilonDeltaScalarOperand (epsilon_delta_scalar_operand context index)
+    (match (epsilon_delta_stored_operand context index operand store output)
+      ((EpsilonDeltaCompiled text)
+        (match operand
+          (EpsilonDeltaScalarLiteral (EpsilonDeltaCompiled
+            (epsilon_delta_index_selection baseCoordinate text store output "1")))
+          ((EpsilonDeltaScalarBinding value)
+            (let coordinate Int (epsilon_expression_start index)
+              (EpsilonDeltaCompiled (epsilon_emit_stored_binding_scalar value coordinate store output
+                (epsilon_delta_index_selection baseCoordinate (epsilon_emit_generated "scalar" coordinate)
+                  store output "1")))))
+          (EpsilonDeltaScalarExpression
+            (let coordinate Int (epsilon_expression_start index)
+              (EpsilonDeltaCompiled (epsilon_emit_stored_scalar_then coordinate text
+                (epsilon_delta_index_selection baseCoordinate (epsilon_emit_generated "scalar" coordinate)
+                  (epsilon_emit_generated "store" coordinate) (epsilon_emit_generated "output" coordinate) "0")))))))
+      ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+      ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+      ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))
+
 (def epsilon_delta_stored_index ((context EpsilonDeltaContext)
   (base EpsilonExpression) (index EpsilonExpression) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
-  (let baseCoordinate Int (epsilon_expression_start base)
+  (let coordinate Int (epsilon_expression_start base)
     (match (epsilon_delta_stored_expression context base store output)
       ((EpsilonDeltaCompiled baseText)
-        (if (epsilon_delta_is_total_scalar index 0)
-          (match (epsilon_delta_total_scalar context index)
-            ((EpsilonDeltaCompiled indexValue)
-              (let selected Bytes (epsilon_emit_call "epsilon_evaluator_index_value"
-                (epsilon_emit_spaced (epsilon_emit_generated "value" baseCoordinate)
-                  (epsilon_emit_spaced (epsilon_emit_generated "place" baseCoordinate)
-                    (epsilon_emit_spaced indexValue
-                      (epsilon_emit_spaced (epsilon_emit_generated "store" baseCoordinate)
-                        (epsilon_emit_generated "output" baseCoordinate))))))
-                (EpsilonDeltaCompiled (epsilon_emit_stored_value_then baseCoordinate baseText selected))))
-            ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-            ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-            ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
-          (let indexCoordinate Int (epsilon_expression_start index)
-            (match (epsilon_delta_stored_expression context index
-              (epsilon_emit_generated "store" baseCoordinate) (epsilon_emit_generated "output" baseCoordinate))
-              ((EpsilonDeltaCompiled indexText)
-                (let selected Bytes (epsilon_emit_call "epsilon_evaluator_index_value"
-                  (epsilon_emit_spaced (epsilon_emit_generated "value" baseCoordinate)
-                    (epsilon_emit_spaced (epsilon_emit_generated "place" baseCoordinate)
-                      (epsilon_emit_spaced (epsilon_emit_generated "scalar" indexCoordinate)
-                        (epsilon_emit_spaced (epsilon_emit_generated "store" indexCoordinate)
-                          (epsilon_emit_generated "output" indexCoordinate))))))
-                  (EpsilonDeltaCompiled (epsilon_emit_stored_value_then baseCoordinate baseText
-                    (epsilon_emit_stored_scalar_then indexCoordinate indexText selected)))))
-              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
+        (match (epsilon_delta_stored_index_operand context coordinate index
+          (epsilon_emit_generated "store" coordinate) (epsilon_emit_generated "output" coordinate))
+          ((EpsilonDeltaCompiled selection)
+            (EpsilonDeltaCompiled (epsilon_emit_stored_value_then coordinate baseText selection)))
+          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
       ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
       ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
       ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))

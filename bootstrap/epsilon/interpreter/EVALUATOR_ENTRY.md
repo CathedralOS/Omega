@@ -21,10 +21,10 @@ slice, canonical observation format, and an unmistakable refusal frame.
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
-| packed Epsilon evaluator closure | 622,547 | `ea40be3725182119158e0a8ecd72ff72dcba5aa42be2488cd6cb0503b7f55639` |
-| canonical entry `interpreter.delta` | 6,359 | `0e4af9526a664766689283e7f3beaa1b720e5c760a0c328eaa5aeeed25ad096f` |
+| packed Epsilon evaluator closure | 623,170 | `f1887b2ad93b84840a04d8a583b6912afa90e4be7b441d8e064f7c51dad85bd6` |
+| canonical entry `interpreter.delta` | 6,359 | `1b818c68b0d8263c77a6c94c94c06a5bb29dec585a0898136df5a695c9b138a3` |
 | Delta support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
-| canonical evaluator receipt | 709,282 | `f32f34b45b3feae12683bcbb54e2160eb1d22c07c70e159d0226468b9e65664d` |
+| canonical evaluator receipt | 709,634 | `aefed69eae101315103938b9bcf323ccab2f43c2ade6615313a7827770cbc8ce` |
 
 The entry embeds the SHA-256 hash of the packed library. To build the Delta
 input, concatenate the packed library and
@@ -43,7 +43,7 @@ tests wire-request refusals. Because the receipt begins with
 The entry takes one Gamma request whose sealed input is an EREQ envelope:
 
 ```text
-0..4    little-endian u32 receipt length = 709,282
+0..4    little-endian u32 receipt length = 709,634
 4..     exact canonical receipt bytes
 ...     sealed input = the EREQ v1 envelope:
 

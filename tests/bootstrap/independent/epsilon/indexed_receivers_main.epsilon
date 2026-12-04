@@ -132,6 +132,12 @@ machine Main::main(@mutable self) {
         let observed: i32 = self.grid[1][self.update_grid()].inner.total;
         assert snapshot[1][0].inner.total == 0;
         assert observed == 35;
+
+        let row: i32 = 1;
+        let column: i32 = 0;
+        assert self.grid[row][column].inner.add(7) == 42;
+        assert self.grid[1][0].inner.total == 42;
+        assert snapshot[row][column].inner.total == 0;
         self.console.exit_process(42);
     }
 
