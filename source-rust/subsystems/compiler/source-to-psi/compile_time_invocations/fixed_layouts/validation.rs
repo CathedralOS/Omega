@@ -4,11 +4,11 @@
 use crate::compile_time_invocations::BuildTimeValue as Value;
 use crate::source_state::data::DataDefinition;
 use crate::source_state::types::PrimitiveType;
-use crate::source_state::{PlanLaidSchemaField, TypedTrees};
+use crate::source_state::{FixedStoragePlan, PlanLaidSchemaField, TypedTrees};
 use layout_plans::{LayoutFieldEntryReport, LayoutPlanReport};
 use semantic_vocabulary::AuthoredFieldStorage;
 
-fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
+pub(super) fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
     let Value::Struct { fields, .. } = value else {
         return Err(format!("layout result `{name}` requires a record"));
     };
@@ -32,19 +32,19 @@ pub(super) fn count(value: &Value, name: &str) -> Result<u64, String> {
     Ok(*value as u64)
 }
 
-pub(super) fn record_plan(
-    typed: &TypedTrees,
-    data: &DataDefinition,
-    schema: &[PlanLaidSchemaField],
-    result: &Value,
-    little_endian: bool,
-) -> Result<LayoutPlanReport, String> {
+pub(super) struct ReturnedPlan<'a> {
+    pub entries: &'a [Value],
+    pub size: u64,
+    pub align: u64,
+}
+
+pub(super) fn returned_plan(result: &Value) -> Result<ReturnedPlan<'_>, String> {
     let entry_count = count(field(result, "entry_count")?, "entry_count")?;
     let Value::Array(cells) = field(result, "entries")? else {
         return Err("layout entries are not an array".into());
     };
     if cells.len() != 64 {
-        return Err("layout result does not retain its complete 64-entry carrier".into());
+        return Err("layout result is missing its full 64-entry array".into());
     }
     if entry_count > 64 {
         return Err(format!(
@@ -62,29 +62,61 @@ pub(super) fn record_plan(
     if !align.is_power_of_two() || !size.is_multiple_of(align) {
         return Err("layout size and alignment do not describe aligned fixed storage".into());
     }
+    Ok(ReturnedPlan {
+        entries: &cells[..entry_count as usize],
+        size,
+        align,
+    })
+}
+
+pub(super) fn record_plan(
+    typed: &TypedTrees,
+    data: &DataDefinition,
+    schema: &[PlanLaidSchemaField],
+    plan: ReturnedPlan<'_>,
+    little_endian: bool,
+) -> Result<FixedStoragePlan, String> {
+    let ReturnedPlan {
+        entries: cells,
+        size,
+        align,
+    } = plan;
+    let entry_count = cells.len();
     let mut by_field = vec![Vec::new(); schema.len()];
-    for cell in cells.iter().take(entry_count as usize) {
+    let mut groups = vec![None; schema.len()];
+    for cell in cells {
         let key = count(field(cell, "key")?, "field key")?;
         let index = schema
             .iter()
             .position(|row| row.key == key)
             .ok_or_else(|| format!("layout refers to unknown field key {key}"))?;
-        by_field[index].push(super::placements::field_plan(field(
-            cell,
-            "representation",
-        )?)?);
+        let representation = field(cell, "representation")?;
+        if let Value::Case { variant, payload } = representation
+            && variant.rsplit("::").next() == Some("Overlay")
+        {
+            let [(name, value)] = payload.as_slice() else {
+                return Err("overlay membership needs its group".into());
+            };
+            if name != "group" || groups[index].replace(count(value, "group")?).is_some() {
+                return Err(format!(
+                    "invalid or repeated overlay group for field key {key}"
+                ));
+            }
+        } else {
+            by_field[index].push(super::placements::field_plan(representation)?);
+        }
     }
     let mut report = LayoutPlanReport {
         schema_report_fingerprint:
             crate::source_state::identity::normalized_schema_report_fingerprint(typed, data),
-        entries: Vec::with_capacity(entry_count as usize),
+        entries: Vec::with_capacity(entry_count),
         offsets: None,
         size: Some(size),
         align,
     };
     let mut offsets = Vec::with_capacity(schema.len());
-    let mut spans = Vec::with_capacity(entry_count as usize);
-    for (source, mut entries) in schema.iter().zip(by_field) {
+    let mut spans = Vec::with_capacity(entry_count);
+    for ((source, mut entries), group) in schema.iter().zip(by_field).zip(&groups) {
         let declared = typed
             .data_members(data)
             .iter()
@@ -143,48 +175,34 @@ pub(super) fn record_plan(
             _ => return Err("layout field does not have a public fixed placement".into()),
         }
         spans.extend(
-            occupied_bits(&storage, source.byte_size, little_endian)?
+            storage
+                .occupied_bits(source.byte_size, little_endian)?
                 .into_iter()
-                .map(|(start, end)| (start, end, key)),
+                .map(|(start, end)| layout_plans::overlay::FieldBits {
+                    start,
+                    end,
+                    field: key,
+                    group: *group,
+                }),
         );
     }
-    spans.sort_unstable();
-    for pair in spans.windows(2) {
-        if pair[1].0 < pair[0].1 {
-            return Err(format!(
-                "layout placements of field keys {} and {} overlap",
-                pair[0].2, pair[1].2
-            ));
-        }
+    if let Some((first, second)) = layout_plans::overlay::conflicting_fields(&mut spans) {
+        return Err(format!(
+            "layout placements of field keys {first} and {second} overlap"
+        ));
     }
     report.offsets = (offsets.len() == schema.len()).then_some(offsets);
-    Ok(report)
-}
-
-/// Public fields and private slots may occupy disjoint bits of the same byte.
-pub(super) fn occupied_bits(
-    storage: &AuthoredFieldStorage,
-    byte_size: u64,
-    little_endian: bool,
-) -> Result<Vec<(u128, u128)>, &'static str> {
-    if let AuthoredFieldStorage::Fragmented(recipe) = storage {
-        let mut occupied = Vec::new();
-        for fragment in recipe.fragments() {
-            occupied.extend(
-                fragment
-                    .destination_intervals(little_endian)
-                    .ok_or("fragment extends past its transfer container")?,
-            );
-        }
-        return Ok(occupied);
+    let members: Vec<_> = schema
+        .iter()
+        .zip(groups)
+        .filter_map(|(field, group)| Some((field.key, group?)))
+        .collect();
+    if members.is_empty() {
+        Ok(FixedStoragePlan::Record(report))
+    } else {
+        Ok(FixedStoragePlan::Overlay {
+            record: report,
+            members,
+        })
     }
-    let start = u128::from(
-        storage
-            .byte_offset()
-            .ok_or("contiguous field has no byte offset")?,
-    ) * 8;
-    Ok((byte_size != 0)
-        .then_some((start, start + u128::from(byte_size) * 8))
-        .into_iter()
-        .collect())
 }

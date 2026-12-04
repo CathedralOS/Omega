@@ -34,6 +34,7 @@ pub struct MachineSpecialization {
     pub states: HandleSpan<CapturedMachineState>,
     pub conformance_arguments: Vec<symbols::SymbolHandle>,
     pub conformance_applications: Vec<ClosedConformanceApplication>,
+    pub operand_region_formals: Vec<crate::source_state::type_identity::LifetimeParameterIdentity>,
 }
 
 #[derive(Debug, Clone, Default, record_storage::Record)]
@@ -58,10 +59,9 @@ pub struct ClosedConformanceApplication {
 
 impl ClosedConformanceApplication {
     pub(crate) fn seal_encoding(&mut self, encoding: String) {
-        use sha2::{Digest, Sha256};
         let mut fingerprint = wire::fnv1a::Fnv1a::new();
         fingerprint.string_framed(&encoding);
-        let mut digest = Sha256::new();
+        let mut digest = blake3::Hasher::new();
         digest.update(b"OMEGA-TYPED-CONFORMANCE-APPLICATION\0");
         digest.update(encoding.as_bytes());
         self.report_fingerprint = fingerprint.finish();
@@ -164,10 +164,43 @@ pub struct CapturedMachineApplication {
     pub declarations: Vec<CapturedMachineDeclaration>,
     pub supplying_application:
         crate::source_state::static_applications::StaticMachineApplicationHandle,
+    /// The exact lexical call when the map was supplied by an expression.
+    pub supplying_call: crate::source_state::expression::ExpressionHandle,
     pub conformance_application: ClosedConformanceApplication,
+    /// A demanded member with its own static parameters
+    /// (`forward<const Count: u64>`) closed at one call's own arguments.
+    pub closed_members: Vec<CapturedMemberClosure>,
+}
+
+/// The machine stage 04 generated from a captured member copy for the own
+/// static arguments of one named call (`Selected::<3u64>::forward::<17u64>`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
+pub struct CapturedMemberClosure {
+    /// The named call's authored application, which keeps its own arguments.
+    pub application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    /// The application that closed the copy; it binds the copy's own
+    /// parameters to the call's arguments.
+    pub closing: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    /// The copied member the arguments close.
+    pub instance: symbols::SymbolHandle,
+    /// The generated machine for those arguments.
+    pub closed: symbols::SymbolHandle,
 }
 
 impl CapturedMachineApplication {
+    /// The closed copy for a named call's own static arguments, if stage 04
+    /// generated one for this member.
+    pub fn closed_member(
+        &self,
+        application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+        instance: symbols::SymbolHandle,
+    ) -> Option<symbols::SymbolHandle> {
+        self.closed_members
+            .iter()
+            .find(|closure| closure.application == application && closure.instance == instance)
+            .map(|closure| closure.closed)
+    }
+
     pub fn binding_application(
         &self,
     ) -> crate::source_state::static_applications::StaticMachineApplicationHandle {

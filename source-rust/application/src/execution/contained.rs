@@ -55,6 +55,7 @@ pub(super) fn standalone_filesystem(
     Ok(TerminalFilesystemDelegation::Mapped(directories))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn execute(
     contained: &psi_authorization::ContainedTerminalArtifact,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
@@ -63,6 +64,8 @@ pub(super) fn execute(
     input: Option<Box<dyn std::io::Read + Send>>,
     psi_work_budget: u64,
     filesystem: TerminalFilesystemDelegation,
+    program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
+    guest_arguments: Vec<String>,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let refused =
         |_| TerminalRuntimeError::InvalidProvision("contained run limits are not admissible");
@@ -108,6 +111,8 @@ pub(super) fn execute(
         clock: Some(TerminalClockEnvironment::HostWithin {
             remaining_wait_nanoseconds: CONTAINED_LIVE_WAIT_NANOSECONDS,
         }),
+        program_launch,
+        guest_arguments,
         containment: Some(TerminalRuntimeContainment {
             artifact: contained,
             account: &account,

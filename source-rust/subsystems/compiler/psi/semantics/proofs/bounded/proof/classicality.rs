@@ -50,6 +50,7 @@ impl AcceptedProofRule {
             | Self::IntegerAffineBound
             | Self::IntegerRemainderWithinDividend
             | Self::IntegerQuotientAtMostDividend
+            | Self::IntegerBitwiseLiteralWithinPrefix
             | Self::IntegerMultipleRemainder
             | Self::IntegerExactAddDefinitionBound
             | Self::IntegerExactSubtractDefinitionBound
@@ -71,6 +72,7 @@ impl AcceptedProofRule {
             self,
             Self::IntegerRemainderWithinDividend
                 | Self::IntegerQuotientAtMostDividend
+                | Self::IntegerBitwiseLiteralWithinPrefix
                 | Self::IntegerMultipleRemainder
                 | Self::IntegerPowerOfTwoOrder
                 | Self::IeeeFloatOrderChain
@@ -87,6 +89,7 @@ impl AcceptedProofRule {
                 | Self::IntegerAffineBound
                 | Self::IntegerRemainderWithinDividend
                 | Self::IntegerQuotientAtMostDividend
+                | Self::IntegerBitwiseLiteralWithinPrefix
                 | Self::IntegerMultipleRemainder
                 | Self::IntegerExactAddDefinitionBound
                 | Self::IntegerExactSubtractDefinitionBound

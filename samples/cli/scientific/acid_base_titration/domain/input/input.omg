@@ -10,12 +10,12 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Reader { consumed: i32; }
 public data Number [copy] { valid: bool; ended: bool; value: f64; }
 
-machine character(reader: @mutable Reader) -> i32 reaches |process_authority|::StandardInput {
+machine character(reader: @mutable Reader) -> i32 reaches |process_authority|::StandardInput terminates? blocks? {
     transition reader.consumed >= 0 && reader.consumed < 4096 {
         true -> blocks? read(reader),
         _ -> -2
     }
-    machine read(reader: @mutable Reader) -> i32 requires reader.consumed >= 0 && reader.consumed < 4096 blocks? {
+    machine read(reader: @mutable Reader) -> i32 requires reader.consumed >= 0 && reader.consumed < 4096 blocks? terminates? {
         let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition byte { |console|::ByteRead::Error -> -2, |console|::ByteRead::Eof -> -1, |console|::ByteRead::Byte { value } -> counted(reader, value) }
     }
@@ -29,13 +29,13 @@ public machine read_number(reader: @mutable Reader) -> Number reaches |process_a
 invokes |console|::Console
 blocks?
 crashes? Trap
-{
+terminates? {
     transition { _ -> blocks? start(reader) }
-    machine start(reader: @mutable Reader) -> Number blocks? {
+    machine start(reader: @mutable Reader) -> Number blocks? terminates? {
         let byte: i32 = blocks? character(reader);
         transition whitespace(byte) { true -> blocks? start(reader), _ -> blocks? first(reader, byte) }
     }
-    machine first(reader: @mutable Reader, byte: i32) -> Number blocks? {
+    machine first(reader: @mutable Reader, byte: i32) -> Number blocks? terminates? {
         transition byte {
             -1 -> Number { valid: false, ended: true, value: 0.0 },
             45 -> blocks? signed(reader, -1.0),
@@ -43,80 +43,80 @@ crashes? Trap
             _ -> blocks? digit(reader, byte, 1.0, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false, 0 as + |numeric_policy|::Wrapping)
         }
     }
-    machine signed(reader: @mutable Reader, sign: f64) -> Number blocks? {
+    machine signed(reader: @mutable Reader, sign: f64) -> Number blocks? terminates? {
         let byte: i32 = blocks? character(reader);
         transition { _ -> blocks? digit(reader, byte, sign, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false, 0 as + |numeric_policy|::Wrapping) }
     }
     machine digit(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
+                digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? terminates? {
         transition byte >= 48 && byte <= 57 && digits < 18 {
             true -> blocks? append(reader, byte, sign, accumulated, digits, point, fractional),
             _ -> blocks? punctuation(reader, byte, sign, accumulated, digits, point, fractional)
         }
     }
     machine append(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                 digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
+                 digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? terminates? {
         let next: i64 in |numeric_policy|::Wrapping = accumulated * 10 + ((byte - 48) as i64 + |numeric_policy|::Wrapping);
         transition point { true -> blocks? following(reader, sign, next, digits + 1, true, fractional + 1),
                            _ -> blocks? following(reader, sign, next, digits + 1, false, fractional) }
     }
     machine following(reader: @mutable Reader, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                    digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
+                    digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? terminates? {
         let byte: i32 = blocks? character(reader);
         transition { _ -> blocks? digit(reader, byte, sign, accumulated, digits, point, fractional) }
     }
     machine punctuation(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                      digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
+                      digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? terminates? {
         transition byte == 46 && !point {
             true -> blocks? following(reader, sign, accumulated, digits, true, fractional),
             _ -> blocks? exponent(reader, byte, sign, accumulated, digits, fractional)
         }
     }
     machine exponent(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                   digits: i32 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
+                   digits: i32 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? terminates? {
         transition digits > 0 && (byte == 101 || byte == 69) {
             true -> blocks? exponent_first(reader, sign, accumulated, fractional),
             _ -> finish(byte, sign, accumulated, digits, fractional)
         }
     }
-    machine exponent_first(reader: @mutable Reader, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
+    machine exponent_first(reader: @mutable Reader, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? terminates? {
         let byte: i32 = blocks? character(reader);
         transition byte { 45 -> blocks? exponent_sign(reader, sign, accumulated, fractional, true),
                           43 -> blocks? exponent_sign(reader, sign, accumulated, fractional, false),
                           _ -> blocks? exponent_digit(reader, byte, sign, accumulated, fractional, false, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine exponent_sign(reader: @mutable Reader, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                        fractional: i32 in |numeric_policy|::Wrapping, negative: bool) -> Number blocks? {
+                        fractional: i32 in |numeric_policy|::Wrapping, negative: bool) -> Number blocks? terminates? {
         let byte: i32 = blocks? character(reader);
         transition { _ -> blocks? exponent_digit(reader, byte, sign, accumulated, fractional, negative, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine exponent_digit(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                         fractional: i32 in |numeric_policy|::Wrapping, negative: bool, exponent: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
+                         fractional: i32 in |numeric_policy|::Wrapping, negative: bool, exponent: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping) -> Number blocks? terminates? {
         transition byte >= 48 && byte <= 57 && digits < 2 {
             true -> blocks? exponent_append(reader, byte, sign, accumulated, fractional, negative, exponent, digits),
             _ -> exponent_end(byte, sign, accumulated, fractional, negative, exponent, digits)
         }
     }
     machine exponent_append(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                          fractional: i32 in |numeric_policy|::Wrapping, negative: bool, exponent: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
+                          fractional: i32 in |numeric_policy|::Wrapping, negative: bool, exponent: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping) -> Number blocks? terminates? {
         let observed: i32 = blocks? character(reader);
         transition { _ -> blocks? exponent_digit(reader, observed, sign, accumulated, fractional, negative,
                      exponent * 10 + (byte as i32 + |numeric_policy|::Wrapping) - 48, digits + 1) }
     }
     machine exponent_end(byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                       fractional: i32 in |numeric_policy|::Wrapping, negative: bool, exponent: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping) -> Number {
+                       fractional: i32 in |numeric_policy|::Wrapping, negative: bool, exponent: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping) -> Number terminates? {
         transition digits > 0 && exponent <= 30 && (whitespace(byte) || byte == -1) {
             true -> exponent_value(sign, accumulated, fractional, negative, exponent),
             _ -> Number { valid: false, ended: false, value: 0.0 }
         }
     }
     machine exponent_value(sign: f64, accumulated: i64 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping,
-                         negative: bool, exponent: i32 in |numeric_policy|::Wrapping) -> Number {
+                         negative: bool, exponent: i32 in |numeric_policy|::Wrapping) -> Number terminates? {
         transition negative { true -> normalize(sign, accumulated, 0 - exponent - fractional),
                               _ -> normalize(sign, accumulated, exponent - fractional) }
     }
     machine finish(byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                 digits: i32 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping) -> Number {
+                 digits: i32 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping) -> Number terminates? {
         transition digits > 0 && (whitespace(byte) || byte == -1) {
             true -> normalize(sign, accumulated, 0 - fractional),
             _ -> Number { valid: false, ended: false, value: 0.0 }
@@ -125,7 +125,7 @@ crashes? Trap
     // Canonicalize decimal integer coefficient and combined exponent first.
     // Equivalent spellings of domain endpoints then use exactly the same
     // conversion. Eighteen digits fit i64; bounded powers cannot be nonfinite.
-    machine normalize(sign: f64, coefficient: i64 in |numeric_policy|::Wrapping, exponent: i32 in |numeric_policy|::Wrapping) -> Number {
+    machine normalize(sign: f64, coefficient: i64 in |numeric_policy|::Wrapping, exponent: i32 in |numeric_policy|::Wrapping) -> Number terminates? {
         transition coefficient > 0 && coefficient % 10 == 0 {
             true -> normalize(sign, coefficient / 10, exponent + 1),
             _ -> convert(sign, coefficient, exponent)
@@ -150,26 +150,26 @@ public machine read_input(reader: @mutable Reader, input: @mutable Input) -> boo
 invokes |console|::Console
 blocks?
 crashes? Trap
-{
+terminates? {
     input.count = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? scan(reader, input) }
-    machine scan(reader: @mutable Reader, input: @mutable Input) -> bool blocks? {
+    machine scan(reader: @mutable Reader, input: @mutable Input) -> bool blocks? terminates? crashes? Trap {
         let item: Number = blocks? read_number(reader);
         transition item.ended { true -> validate(input), _ -> blocks? capacity(reader, input, item) }
     }
-    machine capacity(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool blocks? {
+    machine capacity(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool blocks? terminates? crashes? Trap {
         transition item.valid && input.count >= 0 && input.count < 22 {
             true -> blocks? store(reader, input, item),
             _ -> false
         }
     }
-    machine store(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool blocks? {
+    machine store(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool blocks? terminates? crashes? Trap {
         input.values[input.count as - |numeric_policy|::Wrapping] = item.value;
         input.count = input.count + 1;
         transition { _ -> blocks? scan(reader, input) }
     }
 }
-machine validate(input: @Input) -> bool {
+machine validate(input: @Input) -> bool terminates? {
     transition input.count >= 7 && input.count <= 22
         && input.values[0] >= 0.000001 && input.values[0] <= 1000.0
         && input.values[1] >= 0.000001 && input.values[1] <= 1.0
@@ -180,13 +180,13 @@ machine validate(input: @Input) -> bool {
         true -> volumes(input, 6 as + |numeric_policy|::Wrapping),
         _ -> false
     }
-    machine volumes(input: @Input, position: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine volumes(input: @Input, position: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition position >= 6 && position < 22 && position < input.count {
             true -> volume(input, position),
             _ -> true
         }
     }
-    machine volume(input: @Input, position: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine volume(input: @Input, position: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition input.values[position as - |numeric_policy|::Wrapping] >= 0.0 && input.values[position as - |numeric_policy|::Wrapping] <= 1000.0 {
             true -> volumes(input, position + 1),
             _ -> false

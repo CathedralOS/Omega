@@ -30,7 +30,7 @@ impl ProgramEntryPhysicalContractPlan {
             return Err("program-entry physical contract has no target-fixed requirement".into());
         };
         let target_package = target_package_source_digest.package();
-        if target_slot != target_slot.owner.program_entry_slot()
+        if !target_slot.owner.recognizes_entry_slot(target_slot)
             || physical_requirement.is_empty()
             || target_slot.physical_contract_package != Some(target_package)
         {

@@ -252,6 +252,66 @@ pub(super) fn connective<Error: From<&'static str>>(
     } else {
         (Proposition::Truth, Proposition::Falsehood)
     };
+    if bindings.requires_complete_terms() && bindings.connective_supplies_premises() {
+        let mut formed: Vec<Option<Proposition>> = vec![None; parts.len()];
+        let mut pending: Vec<usize> = (0..parts.len()).collect();
+        let mut decided = false;
+        let mut total_pushed = 0usize;
+        while !pending.is_empty() {
+            let mut next_pending = Vec::new();
+            let mut progress = false;
+            let mut first_error = None;
+            for idx in pending {
+                match substitute_clause_with_computation_names(
+                    &parts[idx],
+                    bindings,
+                    computation_names,
+                ) {
+                    Ok(part) if part == deciding => {
+                        progress = true;
+                        decided = true;
+                    }
+                    Ok(part) if part == unit => {
+                        progress = true;
+                    }
+                    Ok(part) => {
+                        progress = true;
+                        if conjunction {
+                            total_pushed += bindings.push_implication_premise(&part);
+                        } else {
+                            let negated = negate_short_circuit_disjunct(&part);
+                            total_pushed += bindings.push_implication_premise(&negated);
+                        }
+                        formed[idx] = Some(part);
+                    }
+                    Err(unbound) => {
+                        first_error = first_error.or(Some(unbound));
+                        next_pending.push(idx);
+                    }
+                }
+            }
+            if next_pending.is_empty() {
+                break;
+            }
+            if !progress {
+                bindings.pop_implication_premise(total_pushed);
+                return Err(first_error.expect("non-empty pending implies error"));
+            }
+            pending = next_pending;
+        }
+        bindings.pop_implication_premise(total_pushed);
+        if decided {
+            return Ok(deciding);
+        }
+        let mut kept: Vec<Proposition> = formed.into_iter().flatten().collect();
+        return Ok(match kept.len() {
+            0 => unit,
+            1 => kept.remove(0),
+            _ if conjunction => Proposition::Conjunction(kept),
+            _ if let Some(equal) = equal_observations(&kept) => equal,
+            _ => Proposition::Disjunction(kept),
+        });
+    }
     let mut kept = Vec::with_capacity(parts.len());
     let mut unstated = None;
     let mut decided = false;
@@ -281,6 +341,29 @@ pub(super) fn connective<Error: From<&'static str>>(
         _ if let Some(equal) = equal_observations(&kept) => equal,
         _ => Proposition::Disjunction(kept),
     })
+}
+
+fn negate_short_circuit_disjunct(proposition: &Proposition) -> Proposition {
+    match proposition {
+        Proposition::LessThan(left, right) => Proposition::LessOrEqual(right.clone(), left.clone()),
+        Proposition::LessOrEqual(left, right) => Proposition::LessThan(right.clone(), left.clone()),
+        Proposition::IntegerMathLessThan(left, right) => {
+            Proposition::IntegerMathLessOrEqual(right.clone(), left.clone())
+        }
+        Proposition::IntegerMathLessOrEqual(left, right) => {
+            Proposition::IntegerMathLessThan(right.clone(), left.clone())
+        }
+        Proposition::Equal(left, ScalarTerm::Boolean(value)) => {
+            Proposition::Equal(left.clone(), ScalarTerm::Boolean(!value))
+        }
+        Proposition::Equal(ScalarTerm::Boolean(value), right) => {
+            Proposition::Equal(ScalarTerm::Boolean(!value), right.clone())
+        }
+        other => Proposition::Implication {
+            premise: Box::new(other.clone()),
+            conclusion: Box::new(Proposition::Falsehood),
+        },
+    }
 }
 
 fn align_parameter_width(declared: &mut semantic_vocabulary::IntegerType, resolved: ScalarType) {

@@ -3,10 +3,10 @@
 // an EMPTY named implementation (which receives a synthesized structural
 // `equals` row), and overriding synthesis with an authored body.
 //
-//   * `PointEquality satisfies Equatable<Point> { }` — the empty
+//   * `PointEquality satisfies |equality|::Equatable<Point> { }` — the empty
 //     implementation synthesizes field-by-field equality, so `==`/`!=`
 //     on Point is legal and `PointEquality::equals` selects the same row.
-//   * `OverrideEquality satisfies Equatable<Token> { machine equals ... }` —
+//   * `OverrideEquality satisfies |equality|::Equatable<Token> { machine equals ... }` —
 //     the authored member overrides synthesis, so `==` on Token calls
 //     the body (which always returns false, even for identical tokens).
 //
@@ -15,18 +15,19 @@
 // tokens compare false through the override. Compile-checked only: no
 // standard-library dependency, no ProcessExit provider.
 
+use {omega}/language/core/equality.omg;
 data Point {
     x: i32;
     y: i32;
 }
 
-PointEquality satisfies Equatable<Point> { }
+PointEquality satisfies |equality|::Equatable<Point> { }
 
 data Token {
     value: i32;
 }
 
-OverrideEquality satisfies Equatable<Token> {
+OverrideEquality satisfies |equality|::Equatable<Token> {
     machine equals(left: @Token, right: @Token) -> bool {
         false
     }

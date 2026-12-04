@@ -119,7 +119,7 @@ fn an_unrelated_declaration_sharing_a_spelling_does_not_make_a_name_known() {
     assert!(
         other_carrier
             .message
-            .contains("domain `Nowhere` does not qualify carrier `i32`"),
+            .contains("domain `Nowhere` does not apply to type `i32`"),
         "a domain of another carrier is found, not an unknown name: {other_carrier:?}"
     );
     let invokes =
@@ -155,6 +155,39 @@ fn a_case_pattern_that_misses_or_repeats_a_payload_field_is_rejected() {
         &program("x as _, x as _, y as _"),
         "names each payload field once",
     );
+}
+
+/// loans.md, "Reborrow lineage and access": a shared ("Read") parent rejects a
+/// mutable child, and "Attenuation never alters the parent's original access".
+/// A shared reference a call returns is an error with a verdict where a match
+/// arm, a local or a record field declares mutable access. The failing twins
+/// remove only `mutable` from `keep`'s result.
+#[test]
+fn a_shared_reference_cannot_supply_a_mutable_destination() {
+    let rule = "this value grants only shared access";
+    let program = |kept: &str, body: &str| {
+        format!(
+            "data Cell {{ value: u64; }}\n\
+             data Carrier<'a> {{ cell: @'a mutable Cell; }}\n\
+             machine keep<'a>(cell: @'a mutable Cell) -> @'a {kept}Cell {{ cell }}\n\
+             machine choose<'a>(cell: @'a mutable Cell, first: bool) -> @'a mutable Cell {{\n\
+                 match first {{ true -> keep(cell), false -> cell }}\n\
+             }}\n\
+             machine caller() -> u64 {{\n\
+                 let mutable cell: Cell = Cell {{ value: 1 }};\n\
+                 {body}\n\
+             }}\n"
+        )
+    };
+    for body in [
+        // The arm of `choose` that calls `keep`.
+        "let held: @mutable Cell = choose(@mutable cell, true); held.value",
+        "let held: @mutable Cell = keep(@mutable cell); held.value",
+        "let carrier: Carrier = Carrier { cell: keep(@mutable cell) }; carrier.cell.value",
+    ] {
+        accepted(&program("mutable ", body));
+        rejected(&program("", body), rule);
+    }
 }
 
 /// ownership.md, "Borrows and aliases": `@T` grants "Shared observation
@@ -369,4 +402,103 @@ fn a_case_called_like_a_machine_is_rejected() {
         &program("Level::Set(7)"),
         "this call names a case of a sum, and a case is not a machine",
     );
+}
+
+/// data_and_literals.md: "data does not own machine declarations", and
+/// codecs.md: codecs are "ordinary checked library-machine requirements",
+/// not members the compiler synthesizes on a data declaration. The twin
+/// calls the same machine through its declaring scope.
+#[test]
+fn a_machine_called_through_a_data_declaration_is_rejected() {
+    let program = |call: &str| {
+        format!(
+            "data Frame {{ #0 code: u32; }}
+machine encode(frame: @Frame, out: @mutable u32) {{              $out = frame.code; }}
+machine pick() {{
+    let frame: Frame = Frame {{ code: 7 }};
+                 let mutable out: u32 = 0;
+    {call}(@frame, @mutable out);
+}}
+"
+        )
+    };
+    accepted(&program("encode"));
+    rejected(
+        &program("Frame::encode"),
+        "this call is qualified by a data declaration, and data does not own machine declarations",
+    );
+}
+
+/// patterns.md, "Coverage and domain tests": "Finite case coverage includes
+/// ... pure case-union domains". A final case-union domain arm covers the
+/// cases the earlier arms leave; the twin's domain leaves one uncovered.
+#[test]
+fn a_final_case_union_domain_arm_closes_a_case_dispatch() {
+    let program = |union: &str| {
+        format!(
+            "data Command {{ case None; case Quit; case Move(dx: i32); case Say(volume: i32); }}\n\
+             domain Command::Interactive requires self in {union};\n\
+             machine route(command: Command) -> u32 {{\n    transition command {{\n        \
+             Command::None -> 0u32,\n        Command::Quit -> 1u32,\n        \
+             Command::Interactive -> 2u32\n    }}\n}}\n"
+        )
+    };
+    accepted(&program("Command::Move | Command::Say"));
+    let uncovered = program("Command::Move");
+    let refusal = std::panic::catch_unwind(|| violations(&uncovered))
+        .expect_err("typing refuses the uncovered case before lowering");
+    let message = refusal
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .unwrap_or_default();
+    assert!(
+        message.contains("does not cover `Command::Say`"),
+        "{message}"
+    );
+}
+
+/// state_contracts.md, "Unreachable branches": an arm after an unconditional
+/// arm can never run, and that is "an advisory diagnostic, not an inherent
+/// language error". Its crash obligation demands no fresh proof.
+#[test]
+fn an_arm_after_an_unconditional_arm_is_accepted_as_unreachable() {
+    accepted(
+        "machine issue(value: u64) -> u64 { value }\n\
+         machine forbidden() -> u64 crashes? Trap { crash Trap; }\n\
+         machine choose(value: u64) -> u64 crashes? Trap {\n    transition {\n        \
+         _ -> issue(value),\n        _ -> forbidden()\n    }\n}\n",
+    );
+}
+
+/// state_contracts.md: a guard that holds is known in the arm it selects. A
+/// conjunction's right operand runs only after its left one held, so what
+/// that operand read and what its callee guarantees are facts of the `true`
+/// arm, whether the other arm is `_` or `false`. The twin's disjunction
+/// reaches the same arm without evaluating the operand.
+#[test]
+fn a_conjunction_guards_right_operand_is_known_in_the_arm_it_selects() {
+    let program = |connective: &str, other: &str| {
+        format!(
+            "public data Gate {{ open: bool; level: u64; }}\n\
+             machine below(value: u64) -> bool ensures result == (value < 3) {{ value < 3 }}\n\
+             machine need(gate: @Gate) -> u64 requires gate.level < 3 {{ gate.level }}\n\
+             public machine choose(gate: @Gate) -> u64 {{\n    \
+             transition gate.open {connective} below(gate.level) {{\n        \
+             true -> need(gate),\n        {other} -> 0\n    }}\n}}\n"
+        )
+    };
+    accepted(&program("&&", "_"));
+    accepted(&program("&&", "false"));
+    for other in ["_", "false"] {
+        let unguarded = program("||", other);
+        match crate::tests::entryless::judged(&unguarded, false) {
+            RouteVerdict::Rejected { unproved, .. } => assert!(
+                unproved.iter().any(|failure| failure
+                    .statement
+                    .contains("cannot prove requires contract for call need from choose")),
+                "{unproved:?}"
+            ),
+            _ => panic!("a disjunction does not establish its right operand: {unguarded}"),
+        }
+    }
 }

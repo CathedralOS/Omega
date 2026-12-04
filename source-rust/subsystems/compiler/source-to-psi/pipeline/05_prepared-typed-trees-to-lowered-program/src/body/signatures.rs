@@ -10,8 +10,8 @@ use semantic_vocabulary::{
 };
 use terminal_psi::CrashRouteBucket;
 
-/// A private omitted may-ceiling is inferred. Public interfaces and
-/// requirements publish false when omitted; a written false stays explicit.
+/// Private machines infer omitted `may` ceilings. Public interfaces default omitted
+/// ceilings to false; an explicit false stays explicit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OperationalCeilings {
     pub suspension: Option<bool>,
@@ -30,7 +30,7 @@ impl OperationalCeilings {
     }
 }
 
-/// An authored membership promise, separate from the subject's declared type.
+/// Written domain-membership promise, separate from the subject's declared type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeMembership {
     pub subject: RuntimeMembershipSubject,
@@ -48,8 +48,7 @@ pub enum RuntimeMembershipSubject {
     },
 }
 
-/// The guard predicates of `routes`, every cause together. An unconditional
-/// route has none.
+/// Yields all guard predicates across `routes` (unconditional routes have none).
 pub(crate) fn route_predicates(routes: &[CrashRouteBucket]) -> impl Iterator<Item = &Proposition> {
     routes
         .iter()
@@ -60,72 +59,53 @@ pub(crate) fn route_predicates(routes: &[CrashRouteBucket]) -> impl Iterator<Ite
         })
 }
 
-/// A machine's published signature as lowering and its callers need it.
+/// Published machine signature used by lowering and callers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Signature {
     /// Independent suspension and worker-blocking bounds.
     pub operational: OperationalCeilings,
-    /// Formal types in position order. Lowering mints the scalar formals
-    /// first: the `k`-th scalar formal, counting from zero and skipping
-    /// record formals, is the machine's value `k + 1`, so clause propositions
-    /// name scalar formals by those identities. A record formal is a root
-    /// place and has no value identity.
+    /// Formal types in parameter order. Lowering numbers scalar formals first: the `k`-th
+    /// scalar formal (0-based, skipping records) gets value ID `k + 1` for clause references.
+    /// Record formals are root places and have no value ID.
     pub parameters: Vec<ValueType>,
-    /// The positions in `parameters` of the `[erased]` formals, strictly
-    /// increasing. `wiki/spec/proofs/contracts.md`, "Explicit erased
-    /// bindings": "The binding remains in checking and semantic identity but
-    /// contributes no runtime field, address, read, or cleanup." An erased
-    /// formal is scalar here, travels in neither runtime lane, and is a
-    /// value only so that clauses can name it: `formal_values` gives it the
-    /// identity after the result pseudo-value. A call supplies a term for
-    /// it and evaluates nothing.
+    /// Strictly increasing indices of `[erased]` formals in `parameters`.
+    /// Per `wiki/spec/proofs/contracts.md`, erased formals exist only for checking and
+    /// clauses, contributing no runtime storage, reads, or cleanup. `formal_values` assigns
+    /// their IDs after the result pseudo-value; calls pass a term without evaluating it.
     pub erased: Vec<usize>,
-    /// The formals passed by reference, `@T` or `@mutable T`, in strictly
-    /// increasing position order. `parameters` holds each one's referent
-    /// type. A borrowed formal is a place, never a value, whatever its
-    /// referent: the root of a structural parameter whose declared access
-    /// is the reference's, holding the caller's storage for the activation
-    /// (`wiki/spec/language/ownership.md`, "Borrows and aliases": "Borrowed
-    /// arguments continue to denote the original storage, not a caller-side
-    /// snapshot chosen because the referent is small.").
+    /// Strictly increasing `@T` / `@mutable T` formals; `parameters` holds each referent type.
+    /// Borrowed formals are always structural places referring to the caller's original
+    /// storage, never copied snapshots (`wiki/spec/language/ownership.md`).
     pub borrowed: Vec<Borrowed>,
-    /// `None` is a Unit machine. A scalar result's pseudo-value is the value
-    /// right after the scalar formals, which is how `ensures` clauses name
-    /// `result`. A record result is the machine's result place.
+    /// Return type (`None` for Unit). Scalar results get the value ID right after scalar
+    /// formals (used by `ensures` for `result`); record results use the result place.
     pub result: Option<ValueType>,
-    /// Provenance a caller must supply for these exact inputs. Their declared types stay unchanged.
+    /// Domain facts callers must supply for these inputs without altering their declared types.
     pub membership_requires: Vec<RuntimeMembership>,
-    /// Facts promised about the normal result, independent of its declared type.
+    /// Domain facts promised about the normal result, separate from its declared type.
     pub membership_ensures: Vec<RuntimeMembership>,
-    /// Normal-return equations whose source domain instances still need their
-    /// module's structural projection identities.
+    /// Normal-return equations whose source domains still need module projection IDs.
     pub content_ensures: Vec<ContentEquation>,
-    /// Entry `requires` clauses over the formals, in Terminal Psi's canonical
-    /// order (`MachineContract::requires` must strictly increase). A clause's
-    /// position here is its position in every `CallRequirement`. A term
-    /// that projects a record formal (`p.first`) is a field term whose root
-    /// is that formal's place: the `k`-th record formal, counting from zero
-    /// and skipping scalar formals, is the machine's place `k + 1`. It
-    /// speaks of what the place holds at entry.
+    /// Entry `requires` clauses in Terminal Psi canonical order (matching `CallRequirement`).
+    /// Record formal projections (e.g. `p.first`) name the `k`-th record formal as place
+    /// `k + 1` and refer to its entry contents.
     pub requires: Vec<Proposition>,
-    /// Normal-return guarantees over the formals and the result pseudo-value,
-    /// in authored order.
+    /// Normal-return `ensures` clauses over formals and `result`, in source order.
     pub ensures: Vec<Proposition>,
     pub crashes: CrashCeiling,
-    /// What the header says about service reach.
+    /// Declared or inferred service-reach ceiling.
     pub reaches: Ceiling,
-    /// What the header says about synchronous entry (`invokes`).
+    /// Declared or inferred synchronous-invocation (`invokes`) ceiling.
     pub invokes: Ceiling,
     pub termination: Termination,
-    /// The body's private decreasing measure. A conforming public signature
-    /// cannot replace this witness or publish it as a caller guarantee.
+    /// Private decreasing measure for the body; public signatures cannot override or expose it.
     pub ranking: Option<Ranking>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ranking {
     pub measures: Vec<Expression>,
-    /// IncreasingTo compares each fixed bound at both ends of a recursive transfer.
+    /// `IncreasingTo` compares each fixed bound at both ends of a recursive call.
     pub fixed_bounds: Vec<Expression>,
     pub range: Option<Box<RankRange>>,
 }
@@ -147,9 +127,8 @@ pub struct RankRange {
     pub upper_inclusive: bool,
 }
 
-/// Borrow the one signature representation across the two actual declaration
-/// namespaces. A boundary signature remains a contract; looking it up neither
-/// creates a machine body nor selects a provider.
+/// Read-only view across machine and boundary signatures. Looking up a boundary
+/// signature does not create a body or select a provider.
 #[derive(Clone, Copy)]
 pub(crate) struct Signatures<'a> {
     pub theorems: &'a [terminal_psi::TheoremParameter],
@@ -163,9 +142,8 @@ pub(crate) struct Signatures<'a> {
 }
 
 impl<'a> Signatures<'a> {
-    /// Filter authored crash routes on a closed callback specialization: a
-    /// cause that depends on a static callback binder is omitted when the
-    /// specialized body reaches no route for that cause.
+    /// Filters crash routes on a specialized callback: drops a binder-dependent cause
+    /// when the specialized body cannot reach it.
     pub fn relax_crash_routes(
         self,
         machine: MachineId,
@@ -228,7 +206,7 @@ impl<'a> Signatures<'a> {
         }
     }
 
-    /// The declared completion of a boundary requirement.
+    /// Returns the declared completion kind of a boundary requirement.
     pub fn completion(
         self,
         boundary: BoundaryMachineId,
@@ -268,53 +246,42 @@ impl<'a> Signatures<'a> {
     }
 }
 
-/// A slice reference can borrow array backing; a reference to a stored value
-/// borrows that value itself, even when it happens to contain a descriptor.
+/// Distinguishes slice references (borrowing array backing) from value references
+/// (borrowing a stored value, even if it contains a descriptor).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BorrowedReferent {
     Value,
     Slice,
 }
 
-/// One formal passed by reference.
+/// Metadata for one formal passed by reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Borrowed {
-    /// The formal's position in `Signature::parameters`.
+    /// Index of this formal in `Signature::parameters`.
     pub position: usize,
-    /// `Shared` for `@T`, `Mutable` for `@mutable T`. `@write T` is refused by
-    /// the reader.
+    /// `Shared` (`@T`) or `Mutable` (`@mutable T`); the reader refuses `@write T`.
     pub access: language_core::ReferenceAccess,
-    /// The authored referent, before slice references become descriptor types.
+    /// Written referent kind before slice references become descriptor types.
     pub referent: BorrowedReferent,
-    /// The outer loan region, kept apart from any regions inside the
-    /// referent. Returning a reference must preserve this actual input.
+    /// Outer loan region, kept separate from regions inside the referent.
     pub regions: Regions,
-    /// For a scalar referent, the text identity of its type as the typed
-    /// trees render it: Terminal Psi declares the primitive type of the
-    /// formal's place with an interned text identity, as it does a scalar
-    /// home's (`Statement::Declare`). `None` for a record referent, whose
-    /// `RecordType` holds its own.
+    /// Rendered type name for scalar referents (Terminal Psi interns primitive place
+    /// types like `Statement::Declare`); `None` for records, which use `RecordType`.
     pub home: Option<String>,
 }
 
-/// What the machine's header says about ending.
-/// `wiki/spec/language/termination.md`: "Bare `terminates` authors the
-/// promise", and `terminates by subject` supplies "a witness [that]
-/// discharges that promise rather than redefining it".
+/// Termination declaration from the machine header (`wiki/spec/language/termination.md`):
+/// bare `terminates` promises termination; `terminates by` supplies a proof measure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Termination {
-    /// No clause. termination.md: "A private acyclic body needs no
-    /// annotation and derives a local `Terminates` summary", and "A
-    /// productive terminal-transfer cycle without a termination promise may
-    /// run forever and owes no rank".
+    /// No clause: private acyclic bodies derive `Terminates`; productive cycles need no rank.
     Silent,
-    /// The header promises termination and names no ranking.
+    /// Header promises termination without naming a ranking measure.
     Promised,
 }
 
 impl Signature {
-    /// What a machine's reserved row holds until its signature is read
-    /// (`read::machine::reserve_row`): no formals, no result, no contract.
+    /// Placeholder row before reading a signature (`read::machine::reserve_row`).
     pub(crate) fn unread() -> Self {
         Self {
             operational: Default::default(),
@@ -339,8 +306,7 @@ impl Signature {
         !self.membership_ensures.is_empty() || !self.content_ensures.is_empty()
     }
 
-    /// An interface cannot infer a ceiling from a body it does not own.
-    /// The selected declaration must supply the published routes explicitly.
+    /// Returns explicitly declared crash routes, or `None` when inferred.
     pub fn declared_crash_routes(&self) -> Option<&[CrashRouteBucket]> {
         match &self.crashes {
             CrashCeiling::DeclaredNone => Some(&[]),
@@ -349,10 +315,8 @@ impl Signature {
         }
     }
 
-    /// The clauses that observe the formals' storage: each `requires`, each
-    /// `ensures` and each declared crash guard. A crash guard over a formal's
-    /// storage reads that storage at entry and at each call, exactly as a
-    /// `requires` does.
+    /// Yields clauses that read formal storage: `requires`, `ensures`, and declared
+    /// crash guards (which read formal storage at entry and call sites like `requires`).
     pub(crate) fn observing_clauses(&self) -> impl Iterator<Item = &Proposition> {
         self.requires
             .iter()
@@ -384,7 +348,7 @@ impl Signature {
             .nth(runtime)
     }
 
-    /// The reference the formal at `position` is passed by, if it is one.
+    /// Returns borrow metadata if the formal at `position` is passed by reference.
     pub fn borrowed(&self, position: usize) -> Option<&Borrowed> {
         self.borrowed
             .binary_search_by_key(&position, |borrowed| borrowed.position)
@@ -392,18 +356,14 @@ impl Signature {
             .and_then(|found| self.borrowed.get(found))
     }
 
-    /// Whether the formal at `position` is a structural place: a record
-    /// formal, or any borrowed formal. The `k`-th of them, counting from
-    /// zero in position order, is the machine's place `k + 1`, which is how
-    /// a clause names it.
+    /// Returns true if the formal at `position` is a structural place (record or borrowed).
+    /// The `k`-th such formal (0-based) gets place ID `k + 1` in clauses.
     pub fn is_place(&self, position: usize) -> bool {
         self.borrowed(position).is_some()
             || matches!(self.parameters.get(position), Some(ValueType::Record(..)))
     }
 
-    /// A structural result follows every structural input. It has no entry
-    /// contents; clause naming uses this coordinate to keep result reads
-    /// separate from the input observations it records.
+    /// Returns the structural result place ID, numbered after all structural inputs.
     pub fn structural_result_place(&self) -> Option<PlaceId> {
         if !matches!(self.result, Some(ValueType::Record(..))) {
             return None;
@@ -414,8 +374,7 @@ impl Signature {
         PlaceId::new(u64::try_from(inputs).ok()?.checked_add(1)?)
     }
 
-    /// The value identity of each formal, by position; `None` for a record
-    /// formal, which is a place. See `formal_values`.
+    /// Returns each formal's value ID (`None` for places). See `formal_values`.
     pub fn formal_values(&self) -> Vec<Option<ValueId>> {
         formal_values(
             self.parameters
@@ -433,14 +392,11 @@ impl Signature {
     }
 }
 
-/// The one numbering of a machine's formal values, shared by the reader
-/// (which states clauses over them) and lowering (which mints them). The
-/// `k`-th relevant value formal (scalar or of a rigid type) is value
-/// `k + 1`; a value result's pseudo-value follows them; the erased scalar formals follow that, in
-/// position order. Terminal Psi keeps the same split: runtime formals in
-/// `TerminalMachine::parameters`, erased ones in
-/// `MachineContract::erased_scalar_formals`. A borrowed formal (the third
-/// flag) is a place whatever its referent, so it has no value identity.
+/// Shared numbering for formal value IDs used by the reader and lowering: the `k`-th
+/// runtime value formal (scalar or rigid) gets `k + 1`, followed by a scalar result
+/// pseudo-value, then erased scalar formals in position order. Matches Terminal Psi's
+/// split between `TerminalMachine::parameters` and `MachineContract::erased_scalar_formals`.
+/// Borrowed formals (third flag) are always places and receive `None`.
 pub fn formal_values(
     formals: impl Iterator<Item = (ValueType, bool, bool)> + Clone,
     result: Option<ValueType>,
@@ -453,8 +409,7 @@ pub fn formal_values(
     )
 }
 
-/// Declaration shapes permit numbering inputs before their dependent carrier
-/// widths are read. Full signature preparation must agree with this roster.
+/// Shape summary used to number inputs before reading dependent types; must match full signatures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FormalValueShape {
     pub declared: bool,
@@ -472,15 +427,13 @@ pub(crate) fn formal_value_ids(
     )
 }
 
-/// The two ceiling axes a header may bound.
+/// Effect ceiling axes a machine header can bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
-    /// `reaches`: the boundary services a machine's calls may reach.
+    /// `reaches`: boundary services a machine's calls may reach.
     Reach,
-    /// `invokes`: the callbacks and inbound entries control may arrive at
-    /// before the machine returns. effects.md, "Direct synchronous
-    /// invocation": a bodyless requirement that omits the clause has "No
-    /// synchronous entry", so its row is `Authored` and empty, never open.
+    /// `invokes`: synchronous callbacks/entries reachable before return. Bodyless
+    /// requirements omitting this clause default to empty `Authored`, never open (`effects.md`).
     Entries,
 }
 

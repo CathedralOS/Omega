@@ -7,7 +7,9 @@ requires self.value >= 73u64;
 
 domain u64::AtLeast73 requires self >= 73u64;
 data Selected [copy] { value: u64 in AtLeast73; }
-machine consume(cell: @Cell) -> u64 {
+machine consume(cell: @Cell) -> u64
+requires true
+{
     let selected: u64 = match cell {
         Cell::Ready -> cell.value,
         _ -> 73u64

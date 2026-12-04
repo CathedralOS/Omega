@@ -65,6 +65,19 @@
       (bytes_concat (epsilon_emit_case (epsilon_emit_call "EpsilonContinueValue" fields) continuation)
         "((EpsilonStopValue ep_terminal) ep_terminal)\n"))))
 
+; Read the integer in an immutable binding once. Invalid storage shapes
+; keep the same internal diagnostic as a scalar read through the store.
+(def epsilon_emit_stored_binding_scalar ((value Bytes) (coordinate Int)
+  (store Bytes) (output Bytes) (continuation Bytes)) Bytes
+  (let failure Bytes (epsilon_emit_stored_internal coordinate)
+    (epsilon_emit_match value
+      (bytes_concat
+        (epsilon_emit_case (epsilon_emit_call "EpsilonRuntimeInteger" (epsilon_emit_generated "scalar" coordinate))
+          (epsilon_emit_stored_alias_effects coordinate store output continuation))
+        (bytes_concat (epsilon_emit_case "(EpsilonRuntimeAggregate ep_bad_type ep_bad_fields)" failure)
+          (bytes_concat (epsilon_emit_case "(EpsilonRuntimeSumValue ep_bad_case ep_bad_payloads)" failure)
+            (epsilon_emit_case "(EpsilonRuntimeViewValue ep_bad_view)" failure)))))))
+
 (def epsilon_emit_stored_scalar_then ((coordinate Int) (expression Bytes) (continuation Bytes)) Bytes
   (let fields Bytes (epsilon_emit_spaced (epsilon_emit_generated "scalar" coordinate)
     (epsilon_emit_stored_effect_names coordinate))

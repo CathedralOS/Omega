@@ -1,0 +1,3 @@
+machine consume(x:@mutable [u8], y:@[u8])->u8 {42}
+machine relay(x:@mutable [u8])->u8 {consume(x,x)}
+machine main()->u8 {let mutable a:[u8;2];relay(@mutable a[..])}

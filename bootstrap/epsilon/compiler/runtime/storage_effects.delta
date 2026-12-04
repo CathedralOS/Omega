@@ -77,6 +77,14 @@
   (epsilon_runtime_project_place place
     (EpsilonRuntimeField ownerStart ownerEnd fieldStart fieldEnd fieldType) fieldType))
 
+(def epsilon_compiled_place_path ((place EpsilonRuntimePlace) (suffix EpsilonRuntimePath)
+  (leafType EpsilonType)) EpsilonRuntimePlace
+  (match place
+    ((EpsilonRuntimePlaceAt home prefix baseType)
+      (EpsilonRuntimePlaceAt home
+        (epsilon_runtime_reverse_path (epsilon_runtime_reverse_path prefix NoEpsilonRuntimePath) suffix)
+        leafType))))
+
 (def epsilon_compiled_write_place ((target EpsilonRuntimePlace)
   (value EpsilonRuntimeValue) (store EpsilonRuntimeStore) (output Bytes)
   (offset Int)) EpsilonEvaluatorOutcome

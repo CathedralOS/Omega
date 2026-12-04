@@ -1,0 +1,6 @@
+data Cell [copy] {value:u8;} data Pair [copy] {field:Cell;}
+    machine run(prev:@Cell,again:bool)->u8 terminates? {
+        let local:Pair;transition again {true->handoff(@local),_->prev.value}
+        machine handoff(held:@Pair)->u8 terminates? {transition {_->run(@held.field,false)}}
+    }
+    machine main()->u8 terminates? {let initial:Cell;run(@initial,true)}

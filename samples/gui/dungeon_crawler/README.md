@@ -74,7 +74,9 @@ combat, persistent defeat, the key and locked passage, victory, and selected
 framebuffer pixels. Both engines print
 `PASS: dungeon campaign, collision, combat, pixels` and exit 0 on Windows
 x86-64. The Windows desktop check also opened the 1024×768 window,
-sampled its pixels, and closed it. On Linux x86-64 the native window was also
+sampled its pixels, and closed it. On 2026-12-03 a focused Windows 11
+desktop window received a held `D` key through `SendInput`; the player sprite
+moved east in the captured client area, and Escape quit with exit 0. On Linux x86-64 the native window was also
 verified under Xvfb, and the campaign passed natively on Linux x86-64 and macOS
 ARM64. [Windows verification](https://github.com/CathedralOS/Omega/pull/6499) · [Linux and macOS verification](https://github.com/CathedralOS/Omega/pull/6545)
 

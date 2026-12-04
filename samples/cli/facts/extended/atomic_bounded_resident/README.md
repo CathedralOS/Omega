@@ -70,3 +70,16 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Resident domain
+
+The owner ruled that a standing bound on an atomic cell belongs on its
+resident type, never on a `data requires` predicate over the cell
+([atomic operations](../../../../../wiki/spec/language/concurrency.md#atomic-operations)).
+`Cell` holds `Atomic<u32 in AtMost<100>>` for a declared
+`domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound`. A store
+takes a `u32 in AtMost<100>`, so its operand is cast with `+AtMost<100>`, and a
+load returns one, which `-AtMost<100>` removes while keeping `observed <= 100`
+for the subtraction. Each twin stores 101 through the helper, and its `value as +AtMost<100>` cannot establish the resident domain.
+The earlier form, `data Cell requires value <= 100 { value: AtomicU32; }`,
+now rejects: a predicate cannot read an atomic cell as a scalar.

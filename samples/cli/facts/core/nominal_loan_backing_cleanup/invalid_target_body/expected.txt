@@ -1,1 +1,2 @@
-cannot prove requires contract for call drop_room from CheckedScope::scope: @mutable room.count == 10
+cannot prove requires contract for call drop_room from CheckedScope::scope:
+room.count

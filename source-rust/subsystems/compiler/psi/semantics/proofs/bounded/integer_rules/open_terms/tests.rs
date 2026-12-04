@@ -163,3 +163,24 @@ fn embedded_exact_arithmetic_expands_but_wrapping_keeps_its_denotation() {
         Ok(Some(BigInt::zero()))
     );
 }
+
+#[test]
+fn normal_forms_agree_exactly_when_the_difference_is_zero() {
+    let form = |term: &IntegerMathTerm| super::integer_math_normal_form(term).expect("small term");
+    let cancelled = subtract(add(atom(1), atom(2)), atom(2));
+    let shifted = add(atom(1), integer(1));
+    for (left, right) in [
+        (cancelled.clone(), atom(1)),
+        (cancelled, shifted.clone()),
+        (shifted, add(integer(1), atom(1))),
+        (multiply(atom(1), atom(2)), multiply(atom(2), atom(1))),
+        (add(integer(2), integer(3)), integer(5)),
+        (atom(1), atom(2)),
+    ] {
+        assert_eq!(
+            form(&left) == form(&right),
+            constant_difference_ordering(&left, &right) == Ok(Some(Ordering::Equal)),
+            "{left:?} and {right:?}"
+        );
+    }
+}

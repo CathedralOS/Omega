@@ -80,17 +80,33 @@ impl LinuxFilesystemWrite {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
     ) -> Option<Self> {
-        let darwin = context.private().is_some()
+        let darwin_private = context.private().is_some()
             && binding.foreign_import_locator().is_some_and(|locator| {
                 matches!(
                     runtime_abi::descriptor_import(locator),
                     Some((runtime_abi::DescriptorAbi::DarwinLibSystem, _))
                 )
             });
-        if darwin {
+        if darwin_private {
             if let Some(private) = context.private() {
                 private.borrow_mut().select_darwin();
             }
+            return Some(Self {
+                context: context.clone(),
+                authority: authority(context, program, declaration),
+                darwin: true,
+            });
+        }
+        #[cfg(target_os = "macos")]
+        if context.darwin_mapped().is_some()
+            && binding.foreign_import_locator().is_some_and(|locator| {
+                Some(locator.target()) == TargetProfile::host_if_supported()
+                    && matches!(
+                        runtime_abi::descriptor_import(locator),
+                        Some((runtime_abi::DescriptorAbi::DarwinLibSystem, _))
+                    )
+            })
+        {
             return Some(Self {
                 context: context.clone(),
                 authority: authority(context, program, declaration),
@@ -137,6 +153,22 @@ impl LinuxFilesystemWrite {
             }
             return Ok(i128::from(status));
         }
+        #[cfg(target_os = "macos")]
+        if self.darwin
+            && let Some(darwin) = self.context.darwin_mapped()
+        {
+            return match darwin.borrow().write(descriptor, bytes) {
+                Ok(count) => Ok(count as i128),
+                Err(error) => {
+                    if let Some(errno) = self.context.darwin_errno() {
+                        errno.set(native_provider_runtime::DarwinFilesystem::errno_code(
+                            &error,
+                        ));
+                    }
+                    Ok(-1)
+                }
+            };
+        }
         self.context
             .linux
             .borrow()
@@ -148,9 +180,17 @@ impl LinuxFilesystemWrite {
     /// Whether `descriptor` still names a modeled standard stream; once the
     /// program closes one, its number belongs to the host descriptor table.
     pub(in super::super) fn models_standard(&self, descriptor: i128) -> bool {
-        i32::try_from(descriptor).is_ok_and(|descriptor| match self.context.private() {
-            Some(private) => private.borrow().models_standard(descriptor),
-            None => self.context.linux.borrow().models_standard(descriptor),
+        i32::try_from(descriptor).is_ok_and(|descriptor| {
+            if let Some(private) = self.context.private() {
+                return private.borrow().models_standard(descriptor);
+            }
+            #[cfg(target_os = "macos")]
+            if self.darwin
+                && let Some(darwin) = self.context.darwin_mapped()
+            {
+                return darwin.borrow().models_standard(descriptor);
+            }
+            self.context.linux.borrow().models_standard(descriptor)
         })
     }
 
@@ -174,6 +214,22 @@ impl LinuxFilesystemWrite {
                 return Ok(-1);
             }
             return Ok(i128::from(status));
+        }
+        #[cfg(target_os = "macos")]
+        if self.darwin
+            && let Some(darwin) = self.context.darwin_mapped()
+        {
+            return match darwin.borrow().read(descriptor, bytes) {
+                Ok(count) => Ok(count as i128),
+                Err(error) => {
+                    if let Some(errno) = self.context.darwin_errno() {
+                        errno.set(native_provider_runtime::DarwinFilesystem::errno_code(
+                            &error,
+                        ));
+                    }
+                    Ok(-1)
+                }
+            };
         }
         self.context
             .linux

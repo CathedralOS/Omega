@@ -85,6 +85,15 @@ pub trait ClauseBindings {
         Err(Self::Error::from("no whole-value input correspondence"))
     }
     /// The caller's input and exact field path that supplied an identity operand.
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        let subject = subject
+            .static_subject()
+            .ok_or_else(|| Self::Error::from("no indexed input correspondence"))?;
+        self.identity_input(&subject).map(Into::into)
+    }
     fn identity_input(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
@@ -241,6 +250,14 @@ pub trait ClauseBindings {
 
     /// Remove premises added by a matching `push_implication_premise`.
     fn pop_implication_premise(&mut self, _count: usize) {}
+
+    /// True when already-formed operands of a conjunction (or negated operands
+    /// of a disjunction) may supply premises to form sibling operands.
+    /// Mathematical predicate definitions keep this false so a body cannot
+    /// assume its own conjuncts to justify partial terms.
+    fn connective_supplies_premises(&self) -> bool {
+        false
+    }
 }
 
 /// Substitute actual scalar and structural subjects from a callback result
@@ -249,11 +266,11 @@ pub trait ClauseBindings {
 pub fn substitute_callback_ensures(
     clauses: &[Proposition],
     scalars: &[ScalarTerm],
-    places: &[semantic_vocabulary::StructuralCaseSubject],
+    places: &[semantic_vocabulary::ProjectedClauseInput],
 ) -> Result<Vec<Proposition>, &'static str> {
     struct CallbackRelationBindings<'a> {
         scalars: &'a [ScalarTerm],
-        places: &'a [semantic_vocabulary::StructuralCaseSubject],
+        places: &'a [semantic_vocabulary::ProjectedClauseInput],
     }
     impl ClauseBindings for CallbackRelationBindings<'_> {
         type Error = &'static str;
@@ -262,10 +279,10 @@ pub fn substitute_callback_ensures(
                 .places
                 .get(root.get().saturating_sub(1) as usize)
                 .ok_or("callback result relation structural subject out of range")?;
-            if !subject.path().is_empty() {
+            if !subject.path.is_empty() {
                 return Err("callback result relation nested structural subject");
             }
-            Ok(subject.root())
+            Ok(subject.root)
         }
         fn identity_input(
             &mut self,
@@ -275,6 +292,9 @@ pub fn substitute_callback_ensures(
                 .places
                 .get(subject.root().get().saturating_sub(1) as usize)
                 .ok_or("callback result relation structural subject out of range")?;
+            let actual = actual
+                .static_subject()
+                .ok_or("callback result relation needs a statically selected structural subject")?;
             let mut path = actual.path().to_vec();
             path.extend_from_slice(subject.path());
             Ok(semantic_vocabulary::StructuralCaseSubject::new(
@@ -303,34 +323,47 @@ pub fn substitute_callback_ensures(
             path: &[CanonicalStructuralPathSegment],
             scalar_type: ScalarType,
         ) -> Result<ScalarTerm, Self::Error> {
-            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
-                root,
-                path.to_vec(),
-            ))?;
-            let root = actual.root();
-            let path = actual.path().to_vec();
-            Ok(match scalar_type {
-                ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
-                    version,
-                    root,
-                    path,
-                    scalar_type,
-                },
-                ScalarType::Boolean => ScalarTerm::BooleanField {
-                    version,
-                    root,
-                    path,
-                },
-                ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
-                    version,
-                    root,
-                    path,
-                    format,
-                },
-                ScalarType::Callable(_) => {
-                    return Err("callback relation cannot observe a callable field");
-                }
-            })
+            let supplied = self
+                .places
+                .get(root.get().saturating_sub(1) as usize)
+                .ok_or("callback result relation structural subject out of range")?;
+            if let Some(fixed) = supplied.static_subject() {
+                let root = fixed.root();
+                let path = [fixed.path(), path].concat();
+                return Ok(match scalar_type {
+                    ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
+                        version,
+                        root,
+                        path,
+                        scalar_type,
+                    },
+                    ScalarType::Boolean => ScalarTerm::BooleanField {
+                        version,
+                        root,
+                        path,
+                    },
+                    ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
+                        version,
+                        root,
+                        path,
+                        format,
+                    },
+                    ScalarType::Callable(_) => {
+                        return Err("callback relation cannot observe a callable field");
+                    }
+                });
+            }
+            if version != ContentPlaceVersion::Current
+                || matches!(scalar_type, ScalarType::Callable(_))
+            {
+                return Err("indexed callback field requires a current scalar observation");
+            }
+            let path = path
+                .iter()
+                .copied()
+                .map(ScalarReadProjection::from)
+                .collect::<Vec<_>>();
+            self.structural_read(root, &path, scalar_type)
         }
         fn structural_read(
             &mut self,
@@ -338,22 +371,14 @@ pub fn substitute_callback_ensures(
             path: &[ScalarReadProjection],
             ty: ScalarType,
         ) -> Result<ScalarTerm, Self::Error> {
-            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
-                root,
-                Vec::new(),
-            ))?;
-            let mut combined: Vec<ScalarReadProjection> = actual
-                .path()
-                .iter()
-                .copied()
-                .map(|step| match step {
-                    CanonicalStructuralPathSegment::Referent => ScalarReadProjection::Referent,
-                    other => ScalarReadProjection::Static(other),
-                })
-                .collect();
+            let actual = self
+                .places
+                .get(root.get().saturating_sub(1) as usize)
+                .ok_or("callback result relation structural subject out of range")?;
+            let mut combined = actual.path.clone();
             combined.extend_from_slice(path);
             Ok(ScalarTerm::StructuralRead {
-                root: actual.root(),
+                root: actual.root,
                 path: combined,
                 scalar_type: ty,
             })
@@ -478,7 +503,18 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
                     // The input that supplied the whole value supplied each
                     // of its fields, at the same path.
                     semantic_vocabulary::ClauseOperand::Input(subject) => {
-                        *subject = bindings.identity_input(subject)?;
+                        value.operand = bindings
+                            .projected_identity(&subject.clone().into())?
+                            .operand();
+                    }
+                    semantic_vocabulary::ClauseOperand::ProjectedInput(subject) => {
+                        let mut mapped = subject.clone();
+                        for step in &mut mapped.path {
+                            if let ScalarReadProjection::Index(index) = step {
+                                **index = bound_term(index, bindings, computation_names)?;
+                            }
+                        }
+                        value.operand = bindings.projected_identity(&mapped)?.operand();
                     }
                     semantic_vocabulary::ClauseOperand::Scalar(term) => {
                         *term = bound_term(term, bindings, computation_names)?

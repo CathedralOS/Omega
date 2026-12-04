@@ -49,9 +49,9 @@ machine check(expected_full: u64, expected_empty: u64) reaches Scheduler Selecte
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }
-machine x86_entry() reaches Scheduler SelectedCycle crashes? Trap {
+machine x86_entry() reaches Scheduler SelectedCycle suspends? crashes? Trap {
     suspends? check(15000150017, 17);
 }
-machine arm_entry() reaches Scheduler SelectedCycle crashes? Trap {
+machine arm_entry() reaches Scheduler SelectedCycle suspends? crashes? Trap {
     suspends? check(15000150029, 29);
 }

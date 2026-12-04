@@ -1,0 +1,6 @@
+machine bounded(x:u64)->u8 requires x<=0 {42}
+    machine check(a:u8,b:u8)->u8 {
+        let result:u64=(a as u64)*0;
+        bounded(result)
+    }
+    machine main()->u8 {check(255,255)}

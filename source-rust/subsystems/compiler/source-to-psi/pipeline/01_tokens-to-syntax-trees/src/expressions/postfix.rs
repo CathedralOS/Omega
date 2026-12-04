@@ -188,7 +188,7 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
     if input.at_contextual("in") {
         if !form.is_recast() {
             return Err(input.error_here(
-                "the value cast `as T in D` is retired. Add a domain with `as +D`, or use `as T +D` when changing carrier",
+                "cast syntax `as T in D` has been removed; use `as +D` to add a domain, or `as T +D` to also change the base type",
             ));
         }
         let after_in = input.take_contextual("in")?;
@@ -262,7 +262,7 @@ fn parse_cast_entries<'tokens, 'source>(
         let sign = kind.sign();
         if after_carrier && kind != CastEntryKind::Add {
             return Err(input.error_here(format!(
-                    "a carrier cast `as T` may only add domains; `{sign}` entries belong to a domain-only cast written first, as in `value as -D as T +D`. For arithmetic on the cast result, parenthesise the cast: `(value as T) {sign} ...`",
+                    "type cast `as T` can only add domains; put `{sign}` in a domain cast first (`value as -D as T +D`), or parenthesize arithmetic: `(value as T) {sign} ...`",
                 )));
         }
         let entry_start = input;
@@ -274,7 +274,7 @@ fn parse_cast_entries<'tokens, 'source>(
         };
         if !after_sign.at_path_head() {
             return Err(after_sign.error_here(format!(
-                    "`{sign}` after a cast begins a domain entry such as `{sign}Km` and must be followed by a domain path; for arithmetic on the cast result, parenthesise the cast: `(value as T) {sign} ...`",
+                    "`{sign}` after a cast starts a domain entry like `{sign}Km` and expects a domain path; parenthesize the cast for arithmetic: `(value as T) {sign} ...`",
                 )));
         }
         let (domain_name, rest) = crate::types::references::parse_static_name(after_sign)?;

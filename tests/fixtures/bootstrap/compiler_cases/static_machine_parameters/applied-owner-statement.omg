@@ -1,0 +1,1 @@
+machine note(){} machine main()->u8{Missing::<u8>::note();42}

@@ -164,7 +164,8 @@ pub(crate) mod entry {
                 }
                 StructuralTypeShape::Record { .. }
                 | StructuralTypeShape::Sum { .. }
-                | StructuralTypeShape::Mixed { .. } => {}
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. } => {}
             }
             for field in declaration
                 .shape

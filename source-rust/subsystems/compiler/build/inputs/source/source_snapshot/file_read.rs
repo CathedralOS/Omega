@@ -9,7 +9,6 @@
 // concurrent file substitution or in-place mutation before any bytes or digests are
 // published.
 
-use sha2::{Digest, Sha256};
 use std::fs::{File, Metadata};
 use std::io::Read;
 use std::path::Path;
@@ -34,8 +33,10 @@ pub(super) fn hash_canonical_source_file(
     path: &Path,
     initial_metadata: &Metadata,
 ) -> Result<[u8; 32], String> {
-    let mut digest = Sha256::new();
-    read_canonical_file_chunks(path, initial_metadata, |chunk| digest.update(chunk))?;
+    let mut digest = blake3::Hasher::new();
+    read_canonical_file_chunks(path, initial_metadata, |chunk| {
+        digest.update(chunk);
+    })?;
     Ok(digest.finalize().into())
 }
 
@@ -83,7 +84,7 @@ pub(super) fn read_canonical_file_chunks(
     }
     if observed != initial_metadata.len() {
         return Err(format!(
-            "canonical Source file {} changed length while captured",
+            "source file {} changed size while being read",
             path.display()
         ));
     }
@@ -151,7 +152,7 @@ fn require_unchanged_file(
         Ok(())
     } else {
         Err(format!(
-            "canonical Source file {} changed identity or content while captured",
+            "source file {} changed while being read",
             path.display()
         ))
     }

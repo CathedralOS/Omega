@@ -21,64 +21,62 @@ use crate::byte_predicates::ByteSequencePredicate;
 use crate::static_interrupts::StaticInterruptOperation;
 use std::path::Path;
 
-/// The compiler-supplied operation a catalog row identifies.
+/// Compiler-supplied operation identified by a catalog row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SealedIntrinsic {
     /// Core's structural equality synthesis protocol; not an executable primitive.
     EqualityProtocol,
-    /// One of core's two equality evidence traits, `EqualImpliesIdentity` and
-    /// `IdentityImpliesEqual`. Each inherits `Equatable` and makes its
-    /// `equals` admissible in a proof clause
+    /// Core equality evidence traits (`EqualImpliesIdentity`, `IdentityImpliesEqual`)
+    /// inheriting `Equatable` so `equals` can appear in proof clauses
     /// (wiki/spec/proofs/contracts.md, "Equality bridges and comparison facts").
     EqualityEvidence,
-    /// A bodyless machine supplied by a closed portable compiler catalog.
+    /// Bodyless machine implemented by the compiler's portable primitive catalog.
     CompilerPrimitive(CompilerPrimitive),
-    /// A public `Float`, `F32`, `F64` or integer-from-float conversion
-    /// operation in core `float_operations.omg`.
+    /// Public `Float`, `F32`, `F64`, or float-to-integer conversion in `float_operations.omg`.
     FloatOperationRequirement,
-    /// Core `layout.omg`'s opaque `LayoutTarget` data.
+    /// Opaque `LayoutTarget` data in `layout.omg`.
     LayoutTargetData,
-    /// Core `layout.omg`'s opaque `LayoutStorage` data.
+    /// Opaque `LayoutStorage` data in `layout.omg`.
     LayoutStorageData,
-    /// Core `layout.omg`'s `layout_target_facts` snapshot query.
+    /// `layout_target_facts` snapshot query in `layout.omg`.
     LayoutTargetFacts,
-    /// A control transfer that the execution owner, not a selected foreign provider, serves.
+    /// Control transfer handled by the execution engine rather than a foreign provider.
     OwnedActivation(ActivationOperation),
-    /// Return the backing of a checked empty core Run.
+    /// Releases the backing of an empty core `Run`.
     EmptyRunRelease,
-    /// Core's ordinary identity body also records an exact private-slot placement.
+    /// Core identity body that also records a private-slot placement.
     PrivateLayoutPlacement,
-    /// Core `layout.omg`'s free placed `read` or `write` primitive.
+    /// Free placed `read`/`write`/`take`/`swap` primitive in `layout.omg`.
     PlacedPrimitive(PlacedPrimitiveOperation),
-    /// A sealed placement-lifecycle operation over an `Access` or `Run` profile.
+    /// Sealed placement-lifecycle operation on an `Access` or `Run` profile.
     PlacementLifecycle {
         operation: PlacementOperation,
         content: PlacementContent,
     },
-    /// One of the four static-interrupt operations in core `static_interrupt.omg`.
+    /// One of the four static-interrupt operations in `static_interrupt.omg`.
     StaticInterrupt(StaticInterruptOperation),
-    /// Core `provider.omg`'s owned runtime provider carrier `Provider<R>`.
+    /// Owned runtime provider wrapper `Provider<R>` in `provider.omg`.
     OwnedProviderData,
-    /// `TaskRuntime::start` in core `task.omg`.
+    /// `TaskRuntime::start` in `task.omg`.
     TaskRuntimeStart,
-    /// `TaskRuntime::try_start` in core `task.omg`.
+    /// `TaskRuntime::try_start` in `task.omg`.
     TaskRuntimeTryStart,
-    /// Core `layout.omg`'s existing restricted scalar accessor template.
+    /// Restricted scalar accessor template in `layout.omg`.
     PlacedAccessorTemplate,
-    /// The source requirement a compiler-owned hosted primitive must satisfy.
+    /// Source trait requirement satisfied by a compiler-owned hosted primitive.
     HostedRequirement(HostedOperation),
-    /// An exact compiler-owned primitive, separate from ordinary provider bodies.
+    /// Compiler-owned hosted primitive, separate from ordinary provider bodies.
     HostedPrimitive(HostedOperation),
-    /// A UEFI fixed-image requirement in bundled core source.
+    /// UEFI fixed-image requirement in bundled core source.
     FixedImageRequirement(FixedImageOperation),
-    /// The bundled `uefi_x86_64` realization of a fixed-image requirement.
+    /// Bundled `uefi_x86_64` implementation of a fixed-image requirement.
     FixedImageRealization(FixedImageOperation),
-    /// A compiler-owned UEFI x86-64 OS handoff terminal edge in bundled core source.
+    /// Compiler-owned UEFI x86-64 OS handoff terminal edge in bundled core source.
     UefiHandoffTermination(UefiHandoffOperation),
 }
 
 impl SealedIntrinsic {
-    /// These operations publish a closed copy of their authored bodyless header.
+    /// Returns true if specialization publishes a closed copy of the bodyless header.
     pub fn specializes_bodyless_header(self) -> bool {
         matches!(
             self,
@@ -92,13 +90,13 @@ impl SealedIntrinsic {
     }
 }
 
-/// Catalog identity only; the complete machine declaration owns its signature
-/// and contract, and each execution consumer still checks the supplied operation.
+/// Catalog ID only; the machine declaration owns its signature and contract,
+/// and each consumer still validates the supplied operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CompilerPrimitive {
     PackedInteger(PackedIntegerPrimitive),
     AtomicFence,
-    /// An exact pure observation of one borrowed byte sequence.
+    /// Pure observation of one borrowed byte sequence.
     ByteObservation(ByteSequencePredicate),
     FloatProjection,
     FloatSemantics,
@@ -108,7 +106,7 @@ pub enum CompilerPrimitive {
     NativeBorrow(NativeBorrow),
 }
 
-/// Formation of an ordinary typed reference at an explicit native trust boundary.
+/// Creates a typed reference at an explicit native trust boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NativeBorrow {
     SharedAt,
@@ -203,10 +201,13 @@ pub enum PackedIntegerPrimitive {
     UnpackHighDoublewordsU32x4,
     UnpackLowQuadwordsU32x4,
     UnpackHighQuadwordsU32x4,
+    Dot1F32x8,
+    Dot1F32x64,
+    Dot4F32x1024x2048,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 68] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -272,6 +273,9 @@ impl PackedIntegerPrimitive {
         Self::UnpackHighDoublewordsU32x4,
         Self::UnpackLowQuadwordsU32x4,
         Self::UnpackHighQuadwordsU32x4,
+        Self::Dot1F32x8,
+        Self::Dot1F32x64,
+        Self::Dot4F32x1024x2048,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -346,6 +350,9 @@ impl PackedIntegerPrimitive {
             Self::UnpackHighDoublewordsU32x4 => "vpunpckhdq_u32x4",
             Self::UnpackLowQuadwordsU32x4 => "vpunpcklqdq_u32x4",
             Self::UnpackHighQuadwordsU32x4 => "vpunpckhqdq_u32x4",
+            Self::Dot1F32x8 => "vdot1_f32x8",
+            Self::Dot1F32x64 => "vdot1_f32x64",
+            Self::Dot4F32x1024x2048 => "vdot4_f32_1024_2048",
         }
     }
 
@@ -397,8 +404,9 @@ impl PackedIntegerPrimitive {
             | Self::UnpackLowDoublewordsU32x4
             | Self::UnpackHighDoublewordsU32x4
             | Self::UnpackLowQuadwordsU32x4
-            | Self::UnpackHighQuadwordsU32x4 => 2,
-            Self::FmaF32x4 => 3,
+            | Self::UnpackHighQuadwordsU32x4
+            | Self::Dot1F32x8 => 2,
+            Self::FmaF32x4 | Self::Dot1F32x64 | Self::Dot4F32x1024x2048 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -437,8 +445,7 @@ impl PackedIntegerPrimitive {
         }
     }
 
-    /// The fixed lane selection an interleave realizes. Lanes 0 to 7 name the
-    /// left input and 8 to 15 the right input.
+    /// Fixed lane selection for an interleave (0..7 = left input, 8..15 = right).
     pub const fn interleaved_lanes(self) -> Option<[u8; 8]> {
         Some(match self {
             Self::UnpackLowWords => [0, 8, 1, 9, 2, 10, 3, 11],
@@ -452,7 +459,7 @@ impl PackedIntegerPrimitive {
     }
 }
 
-/// The operation supplied by one exact generic core collection declaration.
+/// Generic core collection operation supplied by the compiler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CollectionPrimitive {
     Read,
@@ -469,14 +476,14 @@ pub enum CollectionPrimitive {
     WriteArray,
 }
 
-/// Repartition the cells already owned by a live run.
+/// Splits or merges cells already owned by a live `Run`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RunPartitionOperation {
     Split,
     Merge,
 }
 
-/// The free placed scalar primitives in core `layout.omg`.
+/// Free placed scalar primitives in `layout.omg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlacedPrimitiveOperation {
     Read,
@@ -485,7 +492,7 @@ pub enum PlacedPrimitiveOperation {
     Swap,
 }
 
-/// What a placement-lifecycle operation does to its profile's content.
+/// Lifecycle action on an `Access` or `Run` placement profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlacementOperation {
     Initialize,
@@ -494,14 +501,14 @@ pub enum PlacementOperation {
     Relocate,
 }
 
-/// Whether the profile holds one resident (`Access`) or a run (`Run`).
+/// Whether the profile holds a single resident (`Access`) or a run (`Run`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlacementContent {
     Resident,
     Run,
 }
 
-/// The hosted operations the compiler realizes for every hosted target.
+/// Hosted operations implemented by the compiler for every hosted target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HostedOperation {
     /// system `Console::write_byte`.
@@ -512,7 +519,7 @@ pub enum HostedOperation {
     ProcessExit,
 }
 
-/// The fixed-image operations the compiler realizes for `uefi_x86_64`.
+/// Fixed-image operations implemented by the compiler for `uefi_x86_64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FixedImageOperation {
     /// core `ProgramStorageEntry::enter`.
@@ -522,21 +529,21 @@ pub enum FixedImageOperation {
 }
 
 impl FixedImageOperation {
-    /// The target with the physical fixed-image entry and residency contract.
+    /// Target that provides the fixed-image entry and residency contract.
     pub const TARGET: &'static str = "uefi_x86_64";
 }
 
-/// The compiler-owned terminal edges of a UEFI x86-64 OS handoff invocation.
+/// Compiler-owned terminal edges of a UEFI x86-64 OS handoff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UefiHandoffOperation {
-    /// Nonreturning transfer into the loaded OS entry after Boot Services exit.
+    /// Nonreturning jump to the loaded OS entry after Boot Services exit.
     Transfer,
-    /// Physical return to UEFI firmware with an `EFI_STATUS` code.
+    /// Return to UEFI firmware with an `EFI_STATUS` code.
     FirmwareReturn,
 }
 
 impl UefiHandoffOperation {
-    /// The target with the physical UEFI OS handoff termination contract.
+    /// Target that provides the UEFI OS handoff termination contract.
     pub const TARGET: &'static str = "uefi_x86_64";
 }
 
@@ -1261,6 +1268,30 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
+        "assembly_packed_integer.omg",
+        "vdot1_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::Dot1F32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vdot1_f32x64",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::Dot1F32x64,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vdot4_f32_1024_2048",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::Dot4F32x1024x2048,
+        )),
+    ),
+    row(
         "byte_observation/byte_observation.omg",
         "valid_utf8",
         BundledFile::CoreByteObservation,
@@ -1710,7 +1741,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
 ];
 
-/// Coordinates of a declaration known to the shared catalog.
+/// Location of a declaration known to the catalog.
 pub struct BundledDeclaration {
     pub file: &'static Path,
     pub declaration: &'static str,
@@ -1720,8 +1751,8 @@ pub struct BundledDeclaration {
 pub struct SealedIntrinsicCatalog;
 
 impl SealedIntrinsicCatalog {
-    /// Retrieve the unique exact member that supplies this catalog operation.
-    /// Families of member names never establish an exact canonical declaration.
+    /// Returns the single exact declaration for `intrinsic`, or `None` for
+    /// member-family entries.
     pub fn exact_declaration(intrinsic: SealedIntrinsic) -> Option<BundledDeclaration> {
         let mut matches = ROWS.iter().filter(|row| row.intrinsic == intrinsic);
         let (Some(row), None) = (matches.next(), matches.next()) else {
@@ -1737,8 +1768,7 @@ impl SealedIntrinsicCatalog {
         })
     }
 
-    /// Returns the operation the site's declaration is sealed to, or `None`
-    /// when no row matches every part of the site.
+    /// Returns the sealed intrinsic matching `file`, `declaration`, and `matches_source`.
     pub fn match_declaration(
         file: &Path,
         declaration: &str,
@@ -1753,8 +1783,7 @@ impl SealedIntrinsicCatalog {
             .map(|row| row.intrinsic)
     }
 
-    /// Returns the operation for a file already authenticated against its
-    /// exact bundled core path and bytes at source admission.
+    /// Returns the intrinsic for an already verified bundled core file and declaration.
     pub fn classify_bundled(file: BundledFile, declaration: &str) -> Option<SealedIntrinsic> {
         ROWS.iter()
             .find(|row| row.source == file && row.declaration.matches(declaration))

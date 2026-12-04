@@ -252,7 +252,7 @@ fn visit(
                 }
             }
         }
-        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+        terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
             // A common-field cleanup does not observe the case. Retain
             // the payload namespace only when the receiving scope asks
             // for it; a requested payload still needs actual membership.

@@ -47,7 +47,9 @@ impl<'a> Inputs<'a> {
             return Err("indirect call operand has no callable contract type");
         };
         if value.rigid.is_some() || self.contract != Some(contract) {
-            return Err("indirect call changes the operand's retained callable contract");
+            return Err(
+                "internal compiler error: indirect call changed the operand's recorded callable signature",
+            );
         }
         module
             .execution
@@ -373,8 +375,23 @@ pub(crate) fn tail_call<'a>(
                                     module, caller, callee, arguments, row,
                                 )
                         });
+                // A const-generic extent names its owning machine's own
+                // parameter, so the head and the callee spell `[T; Count]`
+                // with different identities. The jump's scalar actuals
+                // supply the substitution between them.
+                let extent_matches = actual.structural_type != formal.structural_type
+                    && terminal_semantics::calls::const_array_argument_matches(
+                        module,
+                        caller,
+                        callee,
+                        arguments,
+                        actual.structural_type,
+                        formal.structural_type,
+                    );
                 actual.position != formal.position
-                    || (actual.structural_type != formal.structural_type && !nominal_matches)
+                    || (actual.structural_type != formal.structural_type
+                        && !nominal_matches
+                        && !extent_matches)
                     || actual.multiplicity != formal.multiplicity
                     || actual.access != formal.access
                     || actual.qualifications != formal.qualifications
@@ -464,7 +481,7 @@ impl<'a> MachineCalls<'a> {
         };
         if lowered.windows(2).any(|p| p[0].0 == p[1].0) {
             return Err(foreign(
-                "one invocation site has multiple lowered call targets",
+                "internal compiler error: call site has multiple call targets",
             ));
         }
         if lowered.iter().map(|r| r.0).ne(rows.iter().map(|r| r.0)) {
@@ -683,7 +700,7 @@ pub(crate) fn invocation<'a>(
         .ok_or_else(|| refuse("invocation row restates no lowered call"))?;
     if candidates.next().is_some() {
         return Err(refuse(
-            "one invocation site has multiple lowered call targets",
+            "internal compiler error: call site has multiple call targets",
         ));
     }
     invocation_with_inputs(module, caller, tables, id, row, inputs)
@@ -702,7 +719,7 @@ pub(crate) fn invocation_with_inputs<'a>(
         |detail| crate::refusal(RefusalReason::ForeignIdentity, caller.id, concerns, detail);
     if row.callee != inputs.callee || row.required_contract != inputs.required_contract {
         return Err(refuse(
-            "invocation row and lowered call name different targets",
+            "internal compiler error: call site and call instruction name different targets",
         ));
     }
     let contract = match inputs.callee {
@@ -736,9 +753,11 @@ pub(crate) fn invocation_with_inputs<'a>(
                     "boundary call carries a selected implementation contract",
                 ));
             }
-            let boundary = module
-                .boundary_machine(boundary)
-                .ok_or_else(|| refuse("boundary invocation names no published declaration"))?;
+            let boundary = module.boundary_machine(boundary).ok_or_else(|| {
+                refuse(
+                    "internal compiler error: boundary call does not name an exported declaration",
+                )
+            })?;
             if (boundary.declaration.is_none()
                 && !crate::is_generated_accessor_boundary(module, boundary.id))
                 || boundary.role != terminal_psi::BoundaryDeclarationRole::Callable
@@ -775,14 +794,18 @@ pub(crate) fn invocation_with_inputs<'a>(
             // Blocking retains the ordinary stack and loan window. The exact
             // published envelope is still required; suspension needs a separate
             // continuation/carry producer, checked with all call forms below.
-            let envelope = crate::boundary_envelope_or_generated(module, boundary.id)
-                .ok_or_else(|| refuse("boundary has no complete operational envelope"))?;
+            let envelope =
+                crate::boundary_envelope_or_generated(module, boundary.id).ok_or_else(|| {
+                    refuse(
+                        "internal compiler error: boundary is missing a complete effect signature",
+                    )
+                })?;
             if boundary.declaration.as_ref().is_some_and(|declaration| {
                 declaration.source.published_may_suspend != envelope.suspends
                     || declaration.source.published_may_block != envelope.blocks
             }) {
                 return Err(refuse(
-                    "published operational contract differs from its declared or inferred envelope",
+                    "internal compiler error: exported operational contract differs from its declared or inferred signature",
                 ));
             }
             // A formal's own domains are its type, judged with every call's
@@ -869,14 +892,14 @@ pub(crate) fn invocation_with_inputs<'a>(
                     terminal_psi::BoundaryMachineResult::Unit => ResultFormal::Unit,
                     terminal_psi::BoundaryMachineResult::Scalar(_) => {
                         let result = boundary.scalar_contract_result().ok_or_else(|| {
-                            refuse("boundary scalar result has no contract coordinate")
+                            refuse("internal compiler error: boundary scalar result is missing its contract ID")
                         })?;
                         ResultFormal::Scalar(result.id)
                     }
                     terminal_psi::BoundaryMachineResult::Structural(_) => {
                         let (place, ty) =
                             boundary.structural_contract_result().ok_or_else(|| {
-                                refuse("boundary structural result has no contract coordinate")
+                                refuse("internal compiler error: boundary composite result is missing its contract ID")
                             })?;
                         ResultFormal::Structural(place, ty)
                     }

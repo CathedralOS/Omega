@@ -1,22 +1,48 @@
 # Concurrency and atomic observation
 
-Concurrency activates [ordinary machines](machines.md) through an admitted
-[task runtime](../build/task_runtime.md). It does not create an async machine
-species or transform results into futures. Ownership prevents ordinary shared
-mutation; a shared reference crosses activations only under a sanctioned
-concurrent-access contract and preservation of [the loan and its backing](../resources/suspension.md).
-Copyability, exclusive transfer, and shared mutation are separate permissions.
+Concurrency runs [ordinary machines](machines.md) on an admitted
+[task runtime](../build/task_runtime.md). It introduces no async machine kind
+and does not wrap results in futures. Ownership prevents ordinary shared
+mutation; a shared reference crosses activations only under an approved
+concurrent-access contract that preserves
+[the loan and its backing](../resources/suspension.md). Copyability, exclusive
+transfer, and shared mutation are independent permissions.
 
 Pools, supervisors, bounded mailboxes, and multiplexed case-bearing events are
-ordinary library data and policy. There is no language `select` or privileged
+ordinary library data and policy. Omega has no built-in `select` or privileged
 task-group construct. Physical storage, provider custody, and task-claim
-ownership remain independently accountable.
+ownership are tracked independently.
 
 ## Atomic operations
 
-Atomics are dedicated core types, not implicitly atomic ordinary integers.
-Generic code uses one sealed core requirement per primitive operation, shared
-by ordinary atomics and admitted accessors:
+Atomics are dedicated core storage cells, not ordinary integers made implicitly
+atomic. `Atomic<T>` parameterizes an atomic cell by its resident value type `T`,
+which must have an admitted hardware atomic scalar carrier (`bool`, `i8`, `i16`,
+`i32`, `i64`, `u8`, `u16`, `u32`, or `u64`), optionally qualified by a domain
+(`T in D`, such as `Atomic<u32 in AtMost<100>>`). `AtomicBool`,
+`AtomicI8`–`AtomicI64`, and `AtomicU8`–`AtomicU64` are unqualified shorthands
+for `Atomic<bool>`, `Atomic<i8>`–`Atomic<i64>`, and `Atomic<u8>`–`Atomic<u64>`.
+Non-hardware integer widths (such as `u23` or `u69`), aggregates, and other
+non-atomic types reject: arithmetic capability never creates hardware support,
+and Omega never widens a carrier or inserts hidden software locks.
+
+Standing invariants over an atomic cell's resident value belong on `T`'s domain,
+never on an enclosing `data` declaration's `requires` clause:
+
+- Zero-initialization and construction must prove the initial value satisfies
+  `T`'s domain.
+- `load` returns `T` (preserving its domain); `store`, `swap`, and
+  `compare_exchange` take `T` and return displaced or prior values in `T`.
+- Read-modify-write `fetch_*` operations are permitted on `Atomic<T>` only when
+  the operation proves the resulting value stays in `T`'s domain for every
+  possible prior value in `T` (for example, `fetch_and(mask)` preserves
+  `AtMost<100>`, while an unbounded `fetch_add` on `AtMost<100>` rejects in
+  favor of a checked `compare_exchange` loop).
+- Borrowing an atomic field yields `@Atomic<T>`, preserving `T`'s domain so no
+  callee can bypass the standing bound through an unconstrained `@AtomicU32`.
+
+Generic code uses one sealed core requirement per primitive operation, shared by
+ordinary atomics and admitted accessors:
 
 | Requirement | Result |
 | --- | --- |
@@ -27,51 +53,52 @@ by ordinary atomics and admitted accessors:
 | `AtomicTryExchange<T, Key>` / `AtomicTryExchangeOnce<T, Key>` | Non-observing decisive / single-attempt outcome. |
 | `AtomicFetchAdd<T>` and individual fetch requirements | Instruction-observed prior value. |
 
-[Access policies](../resources/access.md#atomic-compare-exchange-outcomes)
-owns the exact outcome types, canonical cases, resident-custody rules, and
-operation-specific conformance. The explicit parameter providing access to the
-atomic storage is shared. Fixed representation,
-admitted width/alignment, total decode/encode, and round-trip laws remain
-operation requirements; arithmetic capability cannot manufacture hardware
-support. Exact-forwarding wrappers may derive conformance mechanically; other
-realizations need checked proof or admitted evidence.
+[Access policies](../resources/access.md#atomic-compare-exchange-outcomes) define
+the exact outcome types, canonical cases, resident-custody rules, and
+per-operation conformances. The explicit parameter accessing atomic storage is
+shared. Fixed representation, admitted width and alignment, total decode/encode,
+and round-trip laws are required for every operation; arithmetic capability never
+creates hardware support. Exact-forwarding wrappers may derive conformance
+mechanically; other implementations require checked proof or admitted evidence.
 
-Representation [recasts preserve access authority](../layouts/recasts.md#access-authority-and-concurrent-observation).
-The shared parameter of an atomic store still carries mutation permission;
-casting an ordinary shared reference cannot manufacture it. Conversely, an
-atomic shared view cannot become an ordinary read view without the backing
-exclusion required for non-atomic observation. Genuine exclusive access may
-support representation-compatible recasts while preserving all validity and
-custody obligations. Atomic-to-atomic views retain their operation and
-observation requirements. This rule does not itself establish a mutex's
-payload-custody protocol.
+Representation
+[recasts preserve access authority](../layouts/recasts.md#access-authority-and-concurrent-observation).
+An atomic store's shared parameter still carries mutation permission, and casting
+an ordinary shared reference cannot fabricate it. Conversely, an atomic shared
+view cannot become an ordinary read view without the exclusion required for
+non-atomic reads. True exclusive access permits representation-compatible recasts
+that preserve validity and custody. Atomic-to-atomic views keep their operation
+and observation rules. None of this establishes a mutex's payload-custody
+protocol.
 
-[Domain access policy](domains.md#domain-owned-read-and-write-authority) also
-applies to atomic events: observation requires the applicable read grant,
-mutation the write grant, and a read-modify-write event both. Shared atomic
-access is not an exemption from the domain's writer list; authorized machines may lend the
-exact access to an atomic helper without making that helper a new establishment
-route. Policy and custody survive representation casts. None of these grants
-alone proves that a mutex holds exclusive access to its separate payload.
+[Domain access policy](domains.md#domain-owned-read-and-write-authority) governs
+atomic events too: observation requires the read grant, mutation requires the
+write grant, and read-modify-write requires both. Shared atomic access does not
+exempt code from a domain's writer list; authorized machines may lend that access
+to an atomic helper without making the helper a new establishment route. Policy
+and custody survive representation casts. None of these grants proves that a
+mutex holds exclusive access to a separate payload.
 
-Observing compare-exchange compares stored representation with `encode(expected)`,
-not user equality. Non-observing exchange uses the selected copyable key's
-encoding law. Fetch proofs cover every provider-readable raw representation,
-authorize its exact transition and operand encoding, and connect decoded output
-to the logical operation. External reads/writes do not synthesize fetch/exchange.
+Observing compare-exchange compares stored bits against `encode(expected)`, not
+user equality. Non-observing exchange uses the chosen copyable key's encoding
+law. Fetch proofs must cover every raw representation the provider can read,
+authorize the exact transition and operand encoding, and link the decoded output
+to the logical operation. External reads and writes never synthesize a fetch or
+exchange.
 
-Fetch and swap return the prior observed by the atomic instruction or successful
-retry attempt, never by a separate racing load. Compare-exchange success does
-not duplicate the expected value. Outcome construction/zero initialization proves
-no atomic event; only the checked operation contract does. The zero outcome tag
-is mismatch, not success. If its payload is not zero-valid, the outcome remains
-unusable until established. Pre-execution storage can use an ordinary
-`Empty | Ready(outcome)` wrapper rather than altering the operation's cases.
+Fetch and swap return the prior value observed by the atomic instruction or its
+successful retry, never by a separate racing load. A successful compare-exchange
+does not duplicate the expected value. Constructing or zero-initializing an
+outcome proves no atomic event; only the checked operation contract does. The
+zero outcome tag means mismatch, not success; if its payload is not zero-valid,
+the outcome stays unusable until established. Pre-execution storage can wrap it
+in an ordinary `Empty | Ready(outcome)` sum rather than changing the operation's
+cases.
 
 ## Orderings
 
-Ordering is explicit proof-static operation data, not a runtime policy choice.
-Load/store/swap/fetch have one ordering; compare-exchange has separate success
+Ordering is explicit proof-static operation data, not a runtime choice. Load,
+store, swap, and fetch take one ordering; compare-exchange takes separate success
 and failure orderings.
 
 | Ordering | Required meaning |
@@ -83,331 +110,346 @@ and failure orderings.
 | `GlobalOrder` | Participate in the global order shared by all global-order atomic operations. |
 
 Loads allow `NoOrdering | Receive | GlobalOrder`; stores allow
-`NoOrdering | Publish | GlobalOrder`; RMW success allows all five. Failure is
-read-only: it cannot publish or exceed the success ordering. These legality
-conditions may be proved by concrete case analysis or carried through generic
-`requires`/`ensures`; naming a condition supplies no proof. Conventional
-relaxed/acquire/release/acquire-release/sequentially-consistent terms are useful
-references, not additional source spellings.
+`NoOrdering | Publish | GlobalOrder`; RMW success allows all five. Failure
+ordering is read-only: it cannot publish and cannot exceed the success ordering.
+Code may prove these rules by concrete case analysis or carry them through
+generic `requires`/`ensures`; naming a condition does not prove it. Conventional
+relaxed/acquire/release/acquire-release/sequentially-consistent names are
+reference terms only, not source spellings.
 
-Decisive compare-exchange returns exchanged or mismatch. Its realization may
-retry unsuccessful load-linked/store-conditional attempts, retaining the
-target-relative work attribution. Single-attempt operations additionally return
-`Uncommitted`: comparison matched but the attempt did not commit, without
-asserting another participant caused it. Both failure cases use failure ordering;
-success uses the RMW ordering. A nominal single source operation does not hide
-unbounded target retries from resource analysis.
+Decisive compare-exchange returns exchanged or mismatch. Its implementation may
+retry failed load-linked/store-conditional attempts while keeping target-relative
+work attribution. Single-attempt operations can also return `Uncommitted`,
+meaning comparison matched without committing, without claiming another
+participant interfered. Both failure cases use the failure ordering; success uses
+the RMW ordering. One source operation does not hide unbounded target retries
+from resource analysis.
 
-`Receive` has the strong release-consistency baseline. A target may select a
-weaker processor-consistent acquire only when a protocol proof covers every
-additional execution and preserves its published facts. Unspecialized shared
-code keeps the baseline unless its complete composition is proved.
+`Receive` defaults to the strong release-consistency baseline. A target may pick
+a weaker processor-consistent acquire only when a protocol proof covers every
+added execution and preserves all published facts. Unspecialized shared code
+keeps the baseline unless its complete composition is proved.
 
 ## Fences and participants
 
-`Atomic::fence` accepts a dedicated `FenceOrdering` with
+`Atomic::fence` takes a dedicated `FenceOrdering` of
 `Receive | Publish | ReceivePublish`. It emits a normalized language event even
-when target refinement permits no machine instruction. A fence alone publishes
-no memory; synchronization requires a qualifying atomic observation. In
-particular, publication-fence followed by no-ordering store and a no-ordering
-load followed by receive-fence synchronize only when that load reads from the
-publication store.
+when a target needs no machine instruction. A fence alone publishes no memory;
+synchronization still needs a matching atomic observation.
 
-Retained relation names are `sequenced_before`, `reads_from`,
+A publication—a `Publish`, `ReceivePublish`, or `GlobalOrder` store or
+read-modify-write, or a `Publish` / `ReceivePublish` fence followed by a
+`NoOrdering` store—heads a **publication sequence** on that atomic location. The
+sequence consists of that heading write followed by any maximal contiguous chain
+of successful atomic read-modify-write operations (`fetch_*`, `swap`,
+`compare_exchange`, or `try_exchange`, of any ordering including `NoOrdering`)
+on the same location, where each read-modify-write reads from the immediately
+preceding write in the sequence. A `Receive`, `ReceivePublish`, or
+`GlobalOrder` load or read-modify-write—or a `NoOrdering` load followed by a
+`Receive` / `ReceivePublish` fence—that reads from any write in that publication
+sequence `synchronizes_with` the heading publication (or publication fence),
+establishing `happens_before` for all operations sequenced before it. A separate
+plain `NoOrdering` store by any participant does not extend the publication
+sequence and breaks it: a `Receive` reading from that store does not synchronize
+with the earlier publication.
+
+The memory model keeps the relation names `sequenced_before`, `reads_from`,
 `modification_order`, `synchronizes_with`, `happens_before`, and
-`global_sequential_order`. Scheduler migration may affect realization but cannot
-create source-visible synchronization. Portable atomics range over coherent
+`global_sequential_order`. Scheduler migration may affect realization but never
+creates source-visible synchronization. Portable atomics range over coherent
 atomic memory, not a target-selected semantic scope.
 
 Checked ISA barriers, device/cache/DMA visibility, and asynchronous same-context
-ordering have distinct participants and contracts. [Device protocols](../resources/device_access.md)
-own scoped publication/acquisition and custody release. `Atomic::interruption_fence`
-orders ordinary code and an asynchronous handler on the same execution context,
-not cross-core or device observation; exact installed-root evidence is required
-under [external-root admission](../build/external_roots.md#interruption-ordering).
+ordering involve different participants and contracts.
+[Device protocols](../resources/device_access.md) govern scoped
+publication/acquisition and custody release. `Atomic::interruption_fence` orders
+ordinary code against an asynchronous handler on the same execution context, not
+cross-core or device observation; it requires exact installed-root evidence under
+[external-root admission](../build/external_roots.md#interruption-ordering).
 
-The rules here preserve the required source guarantees; instruction selection
-does not by itself constitute the formal memory model.
+These rules define the required source guarantees; instruction selection alone is
+not the formal memory model.
 
 ## Protocol proofs
 
-Atomic-event analysis concerns legal observations/reorderings. Transition analysis
-concerns concurrently activated machine graphs and exact resources: completion,
-locks, queues, barriers, waits, and external events, related by waits-for, owns,
-releases, and unblocks edges. Neither model replaces ordinary ownership,
-initialization, or conservation.
+Atomic-event analysis checks legal observations and reorderings. Transition
+analysis checks concurrently running machine graphs and their exact resources—
+completion, locks, queues, barriers, waits, and external events—linked by
+waits-for, owns, releases, and unblocks edges. Neither replaces ordinary
+ownership, initialization, or conservation.
 
-Protocol packages may additionally require publication validity, linearizability
-or FIFO order. A legal stale observation is not an error by itself; it must
-satisfy the protocol's applicable properties, including lost-wakeup protection.
+Protocol packages may also require publication validity, linearizability, or FIFO
+order. A legal stale observation is not an error on its own, but it must satisfy
+the protocol's properties, including lost-wakeup protection.
 
 ### Default admission obligation
 
 Synchronization checking is mandatory. A closed executable composition or
-installation must establish absence of internal synchronization deadlock under
-its checked protocol contracts and explicitly admitted provider/environment
-premises. An unresolved obligation refuses admission. Diagnostics distinguish
-an established protocol violation from an obligation the checker cannot establish.
-A library may publish symbolic resource relationships and obligations for its
-consumer to discharge without choosing the consumer's runtime or topology.
+installation must prove the absence of internal synchronization deadlock under
+its checked protocol contracts and explicitly admitted provider and environment
+premises. Any unresolved obligation blocks admission. Diagnostics separate a
+proved protocol violation from an obligation the checker could not discharge. A
+library may publish symbolic resource relationships and obligations for its
+consumer to prove without fixing the consumer's runtime or topology.
 
-The guarantee includes partial deadlock: a nonempty group of waiting participants
-whose dependencies close over unavailable protocol resources/actions or
-unsatisfiable protocol conditions, accounting for admitted enabling actions.
-Unrelated runnable work does not make that group safe. A runnable activation's
-missing termination promise alone is not evidence of synchronization deadlock.
-Spins and retries that await another participant's progress count as waits even
-when no `block` or `suspend` occurs.
-Alternative and jointly required enabling actions remain distinct; a cycle in
-a flattened may-depend graph alone is not a demonstrated reachable deadlock.
+This guarantee covers partial deadlock: any nonempty group of waiting
+participants whose dependencies close over unavailable protocol resources,
+unavailable actions, or unsatisfiable protocol conditions, taking admitted
+enabling actions into account. Unrelated runnable work elsewhere does not rescue
+a deadlocked group. Conversely, a runnable activation that lacks a termination
+promise is not evidence of synchronization deadlock. Spins and retries that wait
+on another participant's progress count as waits even without `block` or
+`suspend`. The checker distinguishes alternative enabling actions from jointly
+required ones; a cycle in a flattened may-depend graph does not by itself prove a
+reachable deadlock.
 
-This obligation does not establish starvation or livelock freedom, termination
-of every activation, an external peer's eventual response or a response deadline.
-Scheduler starvation is distinct from a synchronization state with no permitted
-way forward. External waiting must have an exact modeled/admitted boundary:
-an idle server may wait for input, but crossing a package boundary cannot turn
-an internal worker or channel dependency into an external assumption.
+This check does not prove starvation freedom, livelock freedom, termination of
+every activation, an external peer's eventual response, or a response deadline.
+Scheduler starvation is separate from a synchronization state with no permitted
+way forward. External waits must have an exact modeled or admitted boundary: an
+idle server may wait for external input, but crossing a package boundary never
+turns an internal worker or channel dependency into an external assumption.
 
 ### Retained protocol contracts
 
-Checked operations derive and retain synchronization behavior in the ordinary
-semantic representations and published contracts. Forwarding calls and wrappers
-substitute and preserve it. The retained relationships account for:
+Checked operations record their synchronization behavior in ordinary semantic
+representations and published contracts. Forwarding calls and wrappers substitute
+and preserve it. Retained relationships track:
 
 | Relationship | Required information |
 | --- | --- |
-| Resource subjects | Exact or symbolic identities, possible aliases, modes, lifetimes and instance relationships. |
-| Protocol transitions | Acquisition, release, enqueue, park, spin, wake, completion and closure, with their ordering and atomicity. |
-| Retention | Guards, capacity permits, worker slots, execution backing and context exclusions held through a wait. |
-| Enabling behavior | The actions, participants and state transitions that can end a wait, including alternatives and joint requirements. |
-| Outcomes | Success, failure, cancellation, timeout, owner death and execution-domain termination, with custody consequences. |
-| Premises | Exact selected provider, scheduling, placement and external-event assumptions and their provenance. |
+| Resource subjects | Exact or symbolic identities, possible aliases, modes, lifetimes, and instance relationships. |
+| Protocol transitions | Acquisition, release, enqueue, park, spin, wake, completion, and closure, with ordering and atomicity. |
+| Retention | Guards, capacity permits, worker slots, execution backing, and context exclusions held through a wait. |
+| Enabling behavior | Actions, participants, and state transitions that can end a wait, distinguishing alternatives from joint requirements. |
+| Outcomes | Success, failure, cancellation, timeout, owner death, and execution-domain termination, with custody effects. |
+| Premises | Exact selected provider, scheduling, placement, and external-event assumptions and their provenance. |
 
-This is semantic contract information, not a new source keyword or a graph-shaped
-`reaches` row. `blocks`, `suspends` and synchronous `invokes` relationships
-keep their meanings; none substitutes for the protocol relationships. Existing
-ownership, loan and installed-context identities supply their subjects rather
-than a second name-based resource analysis.
+This is semantic contract data, not a new source keyword or a graph-shaped
+`reaches` row. `blocks`, `suspends`, and synchronous `invokes` keep their
+ordinary meanings; none replaces protocol relationships. Existing ownership,
+loan, and installed-context identities supply the subjects instead of a second
+name-based resource analysis.
 
-A checked synchronization implementation establishes its relationship to the
-protocol through checked operations and proof rules. Custom atomic protocols
-have the same obligation. A type or machine's spelling establishes no acquire,
-release or wake semantics. An opaque provider publishes a protocol contract
-whose implementation relationship is checked or admitted at the existing
-foreign/provider boundary. Missing behavior is unknown, never an empty summary;
-an arbitrary caller assertion or a model-file digest establishes no contract.
-The same rule applies to runtime callables whose bodies are unavailable.
-Absent `blocks` or `suspends` declarations do not supply a missing synchronization
-contract or establish that a callable cannot wait through an atomic protocol.
+A checked synchronization implementation links itself to its protocol through
+checked operations and proof rules; custom atomic protocols carry the same
+obligation. A type or machine's name never grants acquire, release, or wake
+semantics. An opaque provider publishes a protocol contract whose implementation
+link is checked or admitted at the foreign/provider boundary. Missing behavior is
+unknown, never an empty summary; neither a caller assertion nor a model-file
+digest creates a contract. The same holds for runtime callables whose bodies are
+unavailable. Omitting `blocks` or `suspends` neither supplies a missing
+synchronization contract nor proves that a callable cannot wait via an atomic
+protocol.
 
-Externally relevant changes to waiting, acquisition, retention, ordering or
-outcomes change the published synchronization contract and undergo ordinary
-compatibility checks. A may-wait summary supplies no eventual-release promise.
-Positive progress uses authored/inherited protocol and
+Externally visible changes to waiting, acquisition, retention, ordering, or
+outcomes alter the published synchronization contract and trigger ordinary
+compatibility checks. A may-wait summary never promises eventual release.
+Positive progress relies on authored or inherited protocol and
 [termination contracts](termination.md#published-guarantees-and-private-witnesses),
-or exact local evidence where those rules permit it. Termination's omission
-rule is unchanged; private witnesses remain private.
+or exact local evidence where those rules allow it. Termination's omission rule
+is unchanged, and private witnesses stay private.
 
-Conditional progress premises cannot discharge themselves across calls or
-package boundaries. "A completes provided B completes" and "B completes provided
-A completes" supply no independent completion, release or wakeup guarantee.
-Mutually dependent premises require a checked joint argument accounting for
-initial state, enabling actions and the progress relied upon. A cyclic protocol
-topology may satisfy that argument, for example through an initial message and
-checked request/reply ordering; a blanket ban on cyclic topology is insufficient.
-Ordinary synchronous-call and termination rules still apply.
+Conditional progress premises cannot bootstrap themselves across calls or package
+boundaries. "A completes provided B completes" paired with "B completes provided
+A completes" proves no completion, release, or wakeup. Mutually dependent
+premises need a checked joint argument covering initial state, enabling actions,
+and every relied-on progress step. A cyclic protocol topology can still satisfy
+that argument—for example, via an initial message and checked request/reply
+ordering—so a blanket ban on cyclic topologies is too coarse. Ordinary
+synchronous-call and termination rules still apply.
 
 ### Locks and protected computation
 
-Infer strict acquisition constraints for potentially waiting nested acquisitions
-over actual resource relationships. Holding A while waiting to acquire B requires
-A before B; the opposite constraint conflicts unless checked protocol evidence
-excludes the dangerous combination. Parameters may alias one nonrecursive lock;
-instances of one type may instead be independent locks. Neither variable names
-nor types establish the distinction. Read/write modes, upgrades, recursive acquisition
-and queued-writer behavior remain part of the protocol.
+The checker infers strict acquisition-order constraints for potentially waiting
+nested acquisitions over actual resource relationships. Holding A while waiting
+for B requires A before B; the reverse constraint conflicts unless checked
+protocol evidence rules out the dangerous combination. Two parameters may alias
+one nonrecursive lock, while two instances of one type may be independent locks;
+neither variable names nor types settle aliasing. Read/write modes, upgrades,
+recursive acquisition, and queued-writer rules are part of the protocol.
 
-While an ordinary exclusion guard is held, unrelated waits reject unless a
-checked protocol establishes their safety. Ordered nested acquisition and
-operations that release the relevant guard before waiting may establish it.
-Callbacks obey the same rule through their published behavior. Protected
-computation establishes local progress to release or to checked protocol/outcome
-transitions that account for continued retention. An unproved computation cannot
-retain an ordinary guard indefinitely. These local obligations do not require
-a surrounding server to terminate, and a may-wait summary alone never supplies
-the eventual-release premise used by another operation.
+While holding an ordinary exclusion guard, code may not perform unrelated waits
+unless a checked protocol proves safety—for example through ordered nested
+acquisition or releasing the guard before waiting. Callbacks obey the same rule
+via their published contracts. Protected computation must prove local progress to
+release or to checked protocol/outcome transitions that account for continued
+retention; an unproved computation cannot hold an ordinary guard indefinitely.
+These local rules do not force an enclosing server to terminate, and a may-wait
+summary alone never supplies the eventual-release premise another operation
+needs.
 
-A non-waiting attempt or bounded sequence that can finish without another
-participant's progress is not a blocking acquisition. A retry loop depending on
-that progress must establish its wait relationship. Dynamic acquisition
-can use a stable order established by construction or checked contracts; an
-address, name or allocation sequence supplies no order without such evidence.
-Checked ordered-acquisition operations and other runtime-enforced protocols may
-establish the same discipline without enumerating every resource instance.
+A non-waiting attempt or bounded sequence that finishes without another
+participant's progress is not a blocking acquisition. A retry loop that depends
+on another participant's progress must establish its wait relationship. Dynamic
+acquisition may follow a stable order proved by construction or checked
+contracts; raw addresses, names, or allocation order do not establish an order
+without evidence. Checked ordered-acquisition operations and other
+runtime-enforced protocols can establish the same discipline without listing
+every resource instance.
 
 ### Execution contexts and reentry
 
-A context must not wait for progress by a context that it prevents from running.
-Check the actual interrupt source, CPU placement, priority, nesting and
-preemption relationships retained at
+No context may wait for progress from a context it blocks from running. The
+checker verifies actual interrupt sources, CPU placement, priorities, nesting,
+and preemption recorded at
 [external-root admission](../build/external_roots.md#admission-and-removal).
-Interrupt exclusion used to justify acquisition begins before acquisition,
-lasts through release, and restores the prior state. One CPU's mask does not
-exclude another CPU or a non-maskable source. Proven non-waiting atomic access,
-partitioned ownership and deferred work may establish safety without masking.
+Interrupt masking used to justify lock acquisition must start before acquisition,
+hold through release, and restore the prior mask. Masking one CPU never excludes
+another CPU or a non-maskable source. Proved non-waiting atomic access,
+partitioned ownership, and deferred work can prove safety without masking.
 
-Synchronous reentry includes a callback acquiring its suspended caller's held
-resource, even when the callback is a different machine. An acyclic provider
-call graph alone is insufficient. Scheduling and execution-backing protocols
-must likewise permit a required releaser or wake action to execute; service
-reach and a declared priority ceiling alone establish no such fact.
+Synchronous reentry includes a callback acquiring a resource held by its
+suspended caller, even when the callback is a different machine; an acyclic
+provider call graph is not enough. Scheduling and execution-backing protocols
+must likewise let every required releaser or waker run; service reach and a
+declared priority ceiling alone do not prove that.
 
 ### Completion and finite capacity
 
-Task completion, queue slots, buffer permits, worker capacity and execution
-leases participate in the same analysis. Reject self-wait, circular completion,
-and a group of parents occupying all workers while waiting for children that
-need those workers. A parent-child shape alone establishes no progress.
-Suspension discharges only the resources its actual protocol releases.
-Checked helping, released execution resources or independently reserved capacity
-may discharge the dependency; a current availability observation without a
-conserved reservation does not.
+Task completion, queue slots, buffer permits, worker capacity, and execution
+leases all participate in synchronization checking. The checker rejects
+self-waits, circular completion, and parents occupying every worker while waiting
+on children that need those workers. A parent-child tree shape alone proves no
+progress. Suspension releases only the resources its protocol actually releases.
+Checked helping, released execution resources, or independently reserved capacity
+can discharge a capacity dependency; observing current availability without a
+conserved reservation cannot.
 
 ### Communication and wakeup
 
-A sender's existence is insufficient. Account for protocol phase, initial
-messages, full buffers, endpoint closure, barrier membership/arrival counts,
-and the actions needed to enable a receive. Two peers that both receive before
-sending differ from a checked request/reply protocol. Standard protocols include
-one-shot completion, structured request/reply, bounded producer/consumer and
-phased barriers with explicit membership.
+A sender's existence does not guarantee delivery. Checking must account for
+protocol phase, initial messages, full buffers, endpoint closure, barrier
+membership and arrival counts, and the actions required to enable a receive. Two
+peers that both receive before sending differ from a checked request/reply
+protocol. Standard protocols include one-shot completion, structured
+request/reply, bounded producer/consumer, and phased barriers with explicit
+membership.
 
-An observational wait predicate terminates, observes identified protected state,
-and permits no mutation, unrelated effects, waiting, suspension or abnormal
-outcome. Predicate purity alone establishes no lost-wakeup protection. Testing
-the condition, registering a waiter, releasing protection and notification must
-form a checked protocol. In particular, a condition wait's atomic release and
-later reacquisition differ from an ordinary wait retaining the same guard.
-Notification to recheck establishes neither the predicate nor completion.
-More expressive predicates may establish the same obligations through checked
-evidence. The first automatic floor below promises no general communication
-proof synthesis and imposes no one-Boolean-field rule.
+An observational wait predicate must terminate, read only identified protected
+state, and perform no mutation, unrelated effects, waiting, suspension, or
+abnormal exit. Purity alone does not prevent lost wakeups: testing the condition,
+registering a waiter, releasing protection, and notifying must form one checked
+protocol. A condition wait's atomic release and reacquisition differ from an
+ordinary wait that keeps the guard held. A notification to recheck proves neither
+the predicate nor completion. Richer predicates can meet the same obligations
+with checked evidence. The first automatic floor below promises no general
+communication proof synthesis and imposes no single-Boolean-field restriction.
 
-Cancellation or timeout is an enabling alternative only when the selected
-protocol provides an actionable transition and the resources to execute it.
-A cancellation request alone, or a timer serviced only by an exhausted executor,
-does not break a dependency. Finite atomic operations remain distinct from
-unbounded retry protocols. Atomic ordering alone establishes no eventual
-observation of a pending publication or eventual wakeup; protocol evidence
-covers the permitted memory observations and any progress premises it uses.
+Cancellation or timeout counts as an enabling alternative only when the chosen
+protocol provides an actionable transition and the resources to run it. A
+cancellation flag alone, or a timer served only by an exhausted executor, breaks
+no dependency. Finite atomic operations are distinct from unbounded retry
+protocols. Atomic ordering alone proves neither eventual observation of a
+published write nor eventual wakeup; protocol evidence must cover both permitted
+memory observations and any progress premises it relies on.
 
 ### Initialization and terminal outcomes
 
-A task, handler or callback becomes externally callable only after its required
+A task, handler, or callback becomes externally callable only after its required
 state and resources are established. Initialization waits, publication, drain,
-teardown and replacement undergo the same dependency checks. Waiting for a
-handler to drain while holding a lock that handler needs is a synchronization
-failure. Global sequential initialization and a fixed task population are not
-universal requirements.
+teardown, and replacement undergo the same dependency checks. Waiting for a
+handler to drain while holding a lock that handler needs fails checking. Neither
+global sequential initialization nor a fixed task population is required.
 
-Automatic cleanup retains its existing obligation to return normally without
-blocking, suspension or abnormal outcomes. Explicit waiting shutdown is ordinary
-checked protocol code. A crash or exit ending an entire owning execution domain
-may abandon internal state under the existing
-[survivor rules](process_exit.md#abandonment-and-survivors); it establishes no
-release. A surviving participant or external resource requires the applicable
-isolation, owner-death, recovery or reset contract. Owner death never silently
-unlocks potentially invalid payload state. A permitted crash/exit route or the
-ability to kill a domain is not proof that deadlock cannot occur before it ends.
+Automatic cleanup keeps its rule that it must return normally without blocking,
+suspending, or failing abnormally. Explicit waiting shutdown is ordinary checked
+protocol code. A crash or exit that terminates an entire owning execution domain
+may abandon internal state under the
+[survivor rules](process_exit.md#abandonment-and-survivors), but proves no
+release. Any surviving participant or external resource needs the applicable
+isolation, owner-death, recovery, or reset contract. Owner death never silently
+unlocks potentially invalid payload state. Having a permitted crash/exit route or
+the power to kill a domain does not prove that deadlock cannot happen first.
 
 ### Composition, evidence and checking cost
 
-Resolve symbolic subjects and obligations against the selected executable or
-installed closure, including actual providers, capacities and context relations.
-Unused eligible providers add no dependency. Replacement and topology changes
-recheck the affected contracts and premises. Dynamic tasks/resources are legal
-when their construction and transfer preserve the discipline; a population bound
-alone proves no deadlock property. Quantified construction proofs and conserved
-reservations may cover dynamic families.
+The checker resolves symbolic subjects and obligations against the selected
+executable or installed closure, including actual providers, capacities, and
+context relations. Unused eligible providers add no dependencies. Replacing a
+provider or changing topology rechecks affected contracts and premises. Dynamic
+tasks and resources are valid when construction and transfer preserve the
+discipline; a population bound alone proves no deadlock freedom. Quantified
+construction proofs and conserved reservations can cover dynamic families.
 
 Implementation properties travel with conformances. Protocol refinement must
-preserve the progress used by consumers, accounting for internal retries and
-stuttering; preserving successful traces while introducing additional stuck
-behavior is insufficient. Reuse follows existing
+preserve the progress consumers rely on, including internal retries and
+stuttering; keeping successful traces while adding new stuck states is invalid.
+Reuse follows
 [producer trust and admission](../terminal-psi/product.md#publication-and-separate-consumption).
-Finite exploration supplies evidence only for its enforced bound, complete
-exploration and sound implementation relationship; small instances and unfinished
-searches are tests, not proofs of a larger composition. Runtime instrumentation
-can expose mismatches but an unobserved failure establishes no theorem.
+Finite exploration proves behavior only within its enforced bound, complete
+search, and sound link to the implementation; small instances and partial
+searches are tests, not proofs for larger compositions. Runtime instrumentation
+can catch mismatches, but observing no failure proves no theorem.
 
 ### First required automatic floor
 
-The first floor fixes a sufficient discipline for exclusive locking. Every
-conforming checker derives and composes the necessary summaries for bodies and
-wrappers in this fragment without a handwritten protocol model or search hint:
+The first automatic floor defines a sufficient discipline for exclusive locking.
+Every conforming checker must derive and compose summaries for bodies and
+wrappers in this fragment without handwritten protocol models or search hints:
 
 | Part | First-floor condition |
 | --- | --- |
 | Locks | Nonrecursive exclusive locks with established resource identities and equal/distinct alias relationships. |
 | Control | Finite sequences and conditionals/joins, using complete synchronization contracts for calls and already-checked iteration summaries. No unrolling or discovery of new loop summaries is required. |
-| Protected computation | Local progress and outcome evidence is already established under the ordinary termination/protocol rules. The synchronization analysis need not invent a termination proof. |
-| Context | The relevant entry/resource relationships and any interrupt or preemption exclusions are established. |
+| Protected computation | Local progress and outcome evidence is already established under ordinary termination and protocol rules; synchronization analysis need not invent a termination proof. |
+| Context | Relevant entry/resource relationships and any interrupt or preemption exclusions are established. |
 
-Substitute actual resource subjects through calls, identify established aliases,
-and remove paths already proved unreachable. For remaining alternatives, join
-the possibly held resources and acquisition constraints by union. Each potentially
-waiting acquisition of B while A may be held contributes A before B; a release
-removes the exact held subject on that outcome. The floor discharges the locking
-obligations when these strict constraints are acyclic, protected progress and
-outcome dispositions hold, and context exclusions cover the actual relationships.
-An acquisition-order cycle fails this sufficient discipline unless additional
-evidence resolves it; it is not by itself a demonstrated reachable deadlock.
+The checker substitutes actual resource subjects through calls, resolves
+established aliases, and discards paths already proved unreachable. Across
+remaining branches, it joins possibly held resources and acquisition constraints
+by union. Each potentially waiting acquisition of B while A may be held adds
+A before B; a release removes that exact subject on that outcome. The floor
+discharges locking obligations when these strict constraints are acyclic,
+protected progress and outcome rules hold, and context exclusions cover the
+actual relationships. An acquisition-order cycle fails this sufficient check
+unless extra evidence resolves it, though the cycle alone does not demonstrate a
+reachable deadlock.
 
-The domain is finite normalized summaries of those forms, of any finite size;
-there is no additional lock-count, path-count or synchronization-search cutoff.
-The bound is on the permitted inference forms, not an implementation-selected
-number of locks or a promise to explore interleavings. Checking has polynomial
-work in the size of those summaries and their resource/control relationships.
-As with [required automatic discharge](../proofs/contracts.md#required-automatic-discharge),
-this floor has no optional search allowance: valid in-fragment compositions
-pass under every proof-work policy, including the default and
-[`--floor-only`](../build/command_line.md#checker-conformance).
-Failure to accept one is a checker defect, not exhausted optional proof search.
-Work is still charged as
+The domain consists of finite normalized summaries of any finite size, with no
+arbitrary lock-count, path-count, or search cutoff. The limit lies on the
+inference forms, not an implementation-chosen lock count or interleaving search.
+Checking runs in polynomial work in the size of those summaries and their
+resource/control graphs. As with
+[required automatic discharge](../proofs/contracts.md#required-automatic-discharge),
+this floor uses no optional search budget: valid in-fragment compositions pass
+under every proof-work policy, including the default and
+[`--floor-only`](../build/command_line.md#checker-conformance). Rejecting one is
+a checker bug, not exhausted search. Checking is still charged as
 [compiler work](../resources/logical_work.md#proof-discovery-and-evidence-checking).
 
-Read/write upgrades, recursive locks, custom retry protocols, unresolved alias
-relationships and richer communication protocols are outside this first floor.
-They may satisfy the same obligations through additional checked evidence or
-legitimate boundary admission. Standard completion/capacity and communication
-automation can extend the same contracts; missing implementation support refuses
-the affected composition before it can receive a deadlock-free verdict.
+Read/write upgrades, recursive locks, custom retry protocols, unresolved aliases,
+and richer communication protocols fall outside this first floor. They satisfy
+the same obligations via additional checked evidence or valid boundary admission.
+Standard completion/capacity and communication automation may extend these
+contracts; missing support rejects the composition rather than granting a
+deadlock-free verdict.
 
-Retain compact per-body transitions and symbolic dependencies through the
-pipeline. The automatic fragment must not require exhaustive interleaving search,
-all-pairs resource tables or enumeration of every instance in a dynamic family.
-Derive summaries once and compose them from published contracts. Additional
-proof search may extend acceptance, but exhausted search supplies no permission
-and must report the unresolved obligation.
+The pipeline keeps compact per-body transitions and symbolic dependencies. The
+automatic fragment must not require exhaustive interleaving search, all-pairs
+resource tables, or enumerating dynamic instances. Derive summaries once and
+compose them from published contracts. Extra proof search may accept more
+programs, but exhausted search grants no permission and reports the unresolved
+obligation.
 
 ### Stronger progress and response guarantees
 
-External arrival rates are never inferred. They require admitted provenance or
-an enforcing rate limiter that derives an admitted-work bound; its rejection or
-backpressure remains part of the service contract.
+The checker never infers external arrival rates; they require admitted provenance
+or an enforcing rate limiter that derives an admitted-work bound, with its
+rejection or backpressure recorded in the service contract.
 
-Starvation freedom and bounded response additionally require the applicable
-scheduler service, critical-section progress/contention, arrival and capacity
-premises. Priority inheritance or ceilings are provider protocols, not a
-universal scheduler or a response theorem by themselves.
+Starvation freedom and bounded response also require the scheduler service,
+critical-section progress and contention, arrival, and capacity premises.
+Priority inheritance and priority ceilings are provider protocols, not a
+universal scheduler or a response theorem on their own.
 
-Quantitative guarantees need fixed topology, conserved creation permits,
-enforced admission bounds or a theorem quantified over the dynamic structure.
-Changes to topology or providers also revalidate the affected memory, progress
-and response guarantees, not only deadlock freedom.
+Quantitative bounds require a fixed topology, conserved creation permits,
+enforced admission bounds, or a theorem quantified over dynamic structure.
+Topology or provider changes revalidate affected memory, progress, and response
+guarantees alongside deadlock freedom.
 
 Multicore response and blocking guarantees select both a scheduler and a
-resource-sharing protocol. A single-core priority-ceiling theorem does not
-establish bounds for cross-core sharing. A deployment must partition resources
-per core, forbid that sharing, or select a proved multiprocessor protocol with
-its own blocking analysis.
+resource-sharing protocol. A single-core priority-ceiling theorem proves no
+cross-core bounds. A deployment must partition resources per core, forbid
+cross-core sharing, or use a proved multiprocessor protocol with its own blocking
+analysis.

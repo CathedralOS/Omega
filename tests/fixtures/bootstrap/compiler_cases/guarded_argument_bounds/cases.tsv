@@ -1,0 +1,13 @@
+guarded-add	exit	42
+guarded-inclusive	exit	42
+reverse-spelling	exit	42
+disjunction	exit	42
+guarded-product	exit	42
+short-circuit	exit	7
+strict-call-bound	exit	42
+reversed-order	refuse	2
+opposite-path	refuse	2
+missing-upper-bound	refuse	2
+different-operand	refuse	2
+written-upper-bound	refuse	2
+inclusive-call-bound	refuse	2

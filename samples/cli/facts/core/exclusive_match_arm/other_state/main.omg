@@ -8,9 +8,13 @@ requires $counter == 0
     true
 }
 
-machine apply(chosen: @mutable i64, other: @mutable i64, visits: @mutable u64) -> i64 {
+machine apply(chosen: @mutable i64, other: @mutable i64, visits: @mutable u64) -> i64
+requires $visits == 0
+{
     transition { _ -> write(chosen, other, visits) }
-    machine write(chosen: @mutable i64, other: @mutable i64, visits: @mutable u64) -> i64 {
+    machine write(chosen: @mutable i64, other: @mutable i64, visits: @mutable u64) -> i64
+    requires $visits == 0
+    {
         let selected: @mutable i64 = match choose(visits) {
             true -> chosen,
             false -> other

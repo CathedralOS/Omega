@@ -74,7 +74,12 @@ pub(super) fn continuation<'m>(
             let declaration = module.boundary_machine(boundary).ok_or_else(unknown)?;
             if declaration.completion != terminal_psi::BoundaryCompletion::NormalReturn
                 || !declaration.crash_routes.is_empty()
-                || !super::opaque_calls::returns_without_new_authority(declaration, op, &invocation)
+                || !super::opaque_calls::returns_without_new_authority(
+                    module,
+                    declaration,
+                    op,
+                    &invocation,
+                )
             {
                 return Err(unknown());
             }
@@ -175,7 +180,7 @@ fn forget_completed_call_inputs(
             let Some(row) = module.boundary_machine(id) else {
                 return false;
             };
-            if !super::opaque_calls::returns_without_new_authority(row, op, &call)
+            if !super::opaque_calls::returns_without_new_authority(module, row, op, &call)
                 || row.completion != terminal_psi::BoundaryCompletion::NormalReturn
             {
                 return false;

@@ -22,7 +22,7 @@
 (def epsilon_delta_enum_local ((context EpsilonDeltaContext)
   (expression EpsilonExpression)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match (epsilon_runtime_find_local_reference expression references)
         (NoEpsilonResolvedLocalReference (EpsilonDeltaInternal (epsilon_expression_start expression)))
         ((OneEpsilonResolvedLocalReference binding)
@@ -52,7 +52,7 @@
 (def epsilon_delta_enum_constructor ((context EpsilonDeltaContext)
   (expression EpsilonExpression)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match (epsilon_runtime_find_callable_reference_normalized expression references)
         (NoEpsilonResolvedCallableReference (EpsilonDeltaInternal (epsilon_expression_start expression)))
         ((OneEpsilonResolvedCallableReference callable)

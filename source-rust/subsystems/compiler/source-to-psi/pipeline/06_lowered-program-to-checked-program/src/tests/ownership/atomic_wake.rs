@@ -223,6 +223,29 @@ fn malformed_ordering(source: &str, detail: &str) {
 }
 
 #[test]
+fn a_shared_atomic_helper_can_write_while_another_shared_loan_is_live() {
+    let source = r#"
+        data Cell { value: AtomicU32; }
+        data Loan<'s> { cell: @'s Cell; }
+        machine set(cell: @Cell) { cell.value.store(11, Publish); }
+        machine build_entry() crashes? Trap {
+            let mutable cell: Cell;
+            let loan: Loan = Loan { cell: @cell };
+            set(@cell);
+            let observed: u32 = loan.cell.value.load(Receive);
+            transition observed == 11 { true -> done(), _ -> wrong() }
+            machine done() {}
+            machine wrong() crashes Trap { crash Trap; }
+        }
+    "#;
+    execute(source);
+    let exclusive = source
+        .replace("set(cell: @Cell)", "set(cell: @mutable Cell)")
+        .replace("set(@cell)", "set(@mutable cell)");
+    refused(&exclusive, "ChangeWhileBorrowed");
+}
+
+#[test]
 fn atomic_access_still_conflicts_with_an_outstanding_exclusive_loan() {
     refused(
         r#"

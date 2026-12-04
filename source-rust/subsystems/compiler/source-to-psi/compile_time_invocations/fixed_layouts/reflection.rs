@@ -1,72 +1,150 @@
 //! A policy sees the actual fields with their target-resolved extents. Schema
 //! construction does not inspect source text or choose a replacement layout.
 
-use crate::source_state::data::{DataDefinition, DataMember};
+use crate::source_state::data::{DataDefinition, DataField, DataMember};
 use crate::source_state::types::{PrimitiveType, TypeReferenceHandle, TypeReferenceNode};
 use crate::source_state::{PlanLaidSchemaField, PlanLaidSchemaFieldKind, TypedTrees};
 use layout_plans::{LayoutTargetFacts, StorageGeometry};
 
-pub(super) fn record_fields(
+#[derive(Default)]
+pub(super) struct LayoutSchema {
+    pub fields: Vec<PlanLaidSchemaField>,
+    pub cases: Vec<LayoutCase>,
+    pub retired: Vec<u64>,
+}
+
+pub(super) struct LayoutCase {
+    pub symbol: symbols::SymbolHandle,
+    pub key: u64,
+    pub identity: Option<u64>,
+    pub ordinal: u32,
+    pub fields: Vec<PlanLaidSchemaField>,
+    pub retired: Vec<u64>,
+}
+
+pub(super) fn layout_schema(
     typed: &TypedTrees,
     data: &DataDefinition,
     target: &LayoutTargetFacts,
-) -> Result<Vec<PlanLaidSchemaField>, String> {
+) -> Result<LayoutSchema, String> {
     if data.quotient.is_some() {
         return Err("layout reflection needs the selected quotient representation".into());
     }
-    let mut fields = Vec::new();
-    for member in typed.data_members(data) {
-        let DataMember::Field(field) = member else {
-            return Err("a fixed record policy cannot omit the semantic type's sum cases".into());
-        };
-        if field.relevance.is_erased() {
-            continue;
-        }
-        let geometry = field_geometry(typed, field.type_reference, target, 0)?;
-        let reference = typed
-            .type_reference_table
-            .unconstrained_type_reference(field.type_reference);
-        let kind = match typed.type_reference_table.type_reference(reference) {
-            TypeReferenceNode::FixedArray { .. } => PlanLaidSchemaFieldKind::Repeated,
-            _ if typed.primitive_type_reference(reference).is_some() => {
-                PlanLaidSchemaFieldKind::Scalar
+    // Keys are invocation-local and shared by all scopes. Stable numbers can
+    // repeat in separate payloads and are never used as lookup keys.
+    let mut last_key = 0u64;
+    let mut next_key = || {
+        last_key = last_key
+            .checked_add(1)
+            .ok_or("layout schema exceeds u64 keys")?;
+        Ok::<_, String>(last_key)
+    };
+    let mut schema = LayoutSchema {
+        retired: retirements(&data.retired_identities)?,
+        ..LayoutSchema::default()
+    };
+    for (position, member) in typed.data_members(data).iter().enumerate() {
+        match member {
+            DataMember::Field(field) if !field.relevance.is_erased() => {
+                schema
+                    .fields
+                    .push(schema_field(typed, field, target, next_key()?, position)?);
             }
-            _ => PlanLaidSchemaFieldKind::Nested,
-        };
-        fields.push(PlanLaidSchemaField {
-            schema_field: field.symbol,
-            // Keys are local opaque coordinates, separate from stable member
-            // identities. The checked result is normalized back to this roster.
-            key: u64::try_from(fields.len())
-                .ok()
-                .and_then(|ordinal| ordinal.checked_add(1))
-                .ok_or("layout field roster exceeds nonzero u64 keys")?,
-            identity: field.identity,
-            byte_size: geometry.byte_size,
-            byte_alignment: geometry.byte_alignment,
-            kind,
-            layout_source: typed.field_layout_source(field.type_reference),
-        });
-    }
-    if fields.iter().any(|field| field.identity.is_some()) {
-        if fields.iter().any(|field| field.identity.is_none()) {
-            return Err("layout schema mixes numbered and unnumbered physical fields".into());
-        }
-        fields.sort_unstable_by_key(|field| field.identity);
-    }
-    for pair in fields.windows(2) {
-        if pair[0].identity.is_some() && pair[0].identity == pair[1].identity {
-            return Err("layout schema repeats a stable member identity".into());
+            DataMember::Variant(variant) => {
+                let key = next_key()?;
+                let mut fields = Vec::new();
+                for (position, field) in typed
+                    .data_payload_fields(variant)
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| !f.relevance.is_erased())
+                {
+                    fields.push(schema_field(typed, field, target, next_key()?, position)?);
+                }
+                let retired = retirements(&variant.retired_payload_identities)?;
+                canonical_order(&mut fields, |f| f.identity, &retired)?;
+                schema.cases.push(LayoutCase {
+                    symbol: variant.symbol,
+                    key,
+                    identity: variant.identity,
+                    ordinal: u32::try_from(schema.cases.len())
+                        .map_err(|_| "layout case position exceeds u32")?,
+                    fields,
+                    retired,
+                });
+            }
+            DataMember::Field(_) => {}
         }
     }
-    if fields.iter().any(|field| {
-        field
-            .identity
-            .is_some_and(|identity| data.retired_identities.contains(&identity))
-    }) {
+    canonical_order(&mut schema.fields, |f| f.identity, &schema.retired)?;
+    canonical_order(&mut schema.cases, |c| c.identity, &schema.retired)?;
+    Ok(schema)
+}
+
+fn retirements(identities: &[u64]) -> Result<Vec<u64>, String> {
+    let mut retired = identities.to_vec();
+    retired.sort_unstable();
+    if retired.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err("layout schema repeats a retired identity".into());
+    }
+    Ok(retired)
+}
+
+fn canonical_order<T>(
+    members: &mut [T],
+    identity: impl Fn(&T) -> Option<u64>,
+    retired: &[u64],
+) -> Result<(), String> {
+    if members.iter().all(|member| identity(member).is_none()) && retired.is_empty() {
+        return Ok(());
+    }
+    if members.iter().any(|member| identity(member).is_none()) {
+        return Err("layout schema mixes numbered and unnumbered physical members".into());
+    }
+    members.sort_unstable_by_key(&identity);
+    if members
+        .windows(2)
+        .any(|pair| identity(&pair[0]) == identity(&pair[1]))
+    {
+        return Err("layout schema repeats a stable member identity".into());
+    }
+    if members
+        .iter()
+        .filter_map(identity)
+        .any(|number| retired.binary_search(&number).is_ok())
+    {
         return Err("layout schema reuses a retired member identity".into());
     }
-    Ok(fields)
+    Ok(())
+}
+
+fn schema_field(
+    typed: &TypedTrees,
+    field: &DataField,
+    target: &LayoutTargetFacts,
+    key: u64,
+    position: usize,
+) -> Result<PlanLaidSchemaField, String> {
+    let geometry = field_geometry(typed, field.type_reference, target, 0)?;
+    let reference = typed
+        .type_reference_table
+        .unconstrained_type_reference(field.type_reference);
+    let kind = match typed.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::FixedArray { .. } => PlanLaidSchemaFieldKind::Repeated,
+        _ if typed.primitive_type_reference(reference).is_some() => PlanLaidSchemaFieldKind::Scalar,
+        _ => PlanLaidSchemaFieldKind::Nested,
+    };
+    Ok(PlanLaidSchemaField {
+        schema_field: field.symbol,
+        declaration_position: u32::try_from(position)
+            .map_err(|_| "layout field position exceeds u32")?,
+        key,
+        identity: field.identity,
+        byte_size: geometry.byte_size,
+        byte_alignment: geometry.byte_alignment,
+        kind,
+        layout_source: typed.field_layout_source(field.type_reference),
+    })
 }
 
 fn field_geometry(
@@ -87,11 +165,11 @@ fn field_geometry(
     if let Some(primitive) = typed.primitive_type_reference(reference) {
         let (byte_size, byte_alignment) = match primitive {
             PrimitiveType::UnboundedInteger(_) => {
-                return Err("an unbounded integer requires an admitted layout".into());
+                return Err("unbounded integer requires an explicit layout".into());
             }
             PrimitiveType::Integer(carrier) => {
                 let integer = semantic_vocabulary::ClosedIntegerType::from_fixed(carrier)
-                    .ok_or("layout field integer has no supported native carrier")?;
+                    .ok_or("layout field integer has no supported native type")?;
                 return layout_planning::field_integer_geometry(integer.bits()).ok_or_else(|| {
                     "layout field integer has no established storage geometry".into()
                 });
@@ -113,21 +191,34 @@ fn field_geometry(
         .type_reference_table
         .unconstrained_type_reference(reference);
     if let Some(plan) = typed.plan_laid_layout_for_type(reference) {
-        let layout = &plan
+        return plan
             .geometry_for_target(typed, Some(&target.profile))
             .ok_or("nested layout is unavailable for this exact target")?
-            .validated_layout;
-        return Ok(StorageGeometry {
-            byte_size: layout
-                .size
-                .ok_or("dynamic nested layout has no fixed field extent")?,
-            byte_alignment: layout.align,
-        });
+            .validated_layout
+            .extent()
+            .ok_or_else(|| "dynamic nested layout has no fixed field extent".into());
     }
     if typed.layout_storage_arguments(reference).is_some() {
         return Err("nested layout policy must finish before its containing schema".into());
     }
     match typed.type_reference_table.type_reference(reference) {
+        // A reference to concrete data stores a target pointer. A scalar loan
+        // may also carry a storage codec; a slice carries length. Neither
+        // obtains the record-reference footprint from its pointee's size.
+        TypeReferenceNode::Reference { referee, .. }
+            if typed
+                .closed_data_field_definition(*referee)
+                .is_some_and(|data| {
+                    data.supply_mode == language_core::DataSupplyMode::CheckedShape
+                        && data.quotient.is_none()
+                        && data.package_parameters.is_empty()
+                }) =>
+        {
+            Ok(StorageGeometry {
+                byte_size: target.pointer_size,
+                byte_alignment: target.pointer_alignment,
+            })
+        }
         TypeReferenceNode::FixedArray { element_type, .. } => {
             let element = field_geometry(typed, *element_type, target, depth + 1)?;
             let length = typed
@@ -196,8 +287,6 @@ fn field_geometry(
             }
             .map_err(|error| format!("nested default field geometry: {error:?}"))
         }
-        // Reference and slice storage must come from the same representation
-        // selection as native emission; target pointer width alone is not one.
         _ => Err("layout field needs an established fixed representation".into()),
     }
 }

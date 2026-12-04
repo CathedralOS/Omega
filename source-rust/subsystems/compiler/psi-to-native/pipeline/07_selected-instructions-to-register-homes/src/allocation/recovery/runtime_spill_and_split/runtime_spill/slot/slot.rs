@@ -103,6 +103,7 @@ struct CandidateAccesses {
     terminal_load_blocks: Vec<usize>,
     store_blocks: Vec<(usize, usize)>,
     load_blocks: Vec<usize>,
+    needs_entry_clean_blocks: Vec<usize>,
     is_entry_insensitive: bool,
 }
 
@@ -127,6 +128,15 @@ impl CandidateAccesses {
             .binary_search(&block_index)
             .is_ok()
     }
+
+    #[inline]
+    fn needs_entry_clean(&self, block_index: usize) -> bool {
+        !self.needs_entry_clean_blocks.is_empty()
+            && self
+                .needs_entry_clean_blocks
+                .binary_search(&block_index)
+                .is_ok()
+    }
 }
 
 struct WindowSummary {
@@ -134,6 +144,7 @@ struct WindowSummary {
     anchored_stores: Vec<Vec<usize>>,
     last_store: Vec<Option<StorePosition>>,
     has_loads: Vec<bool>,
+    needs_entry_new: Vec<bool>,
     store_blocks: Vec<usize>,
     load_blocks: Vec<usize>,
     active_blocks: Vec<usize>,
@@ -147,6 +158,7 @@ impl WindowSummary {
             anchored_stores: vec![Vec::new(); block_count],
             last_store: vec![None; block_count],
             has_loads: vec![false; block_count],
+            needs_entry_new: vec![false; block_count],
             store_blocks: Vec::new(),
             load_blocks: Vec::new(),
             active_blocks: Vec::new(),
@@ -160,6 +172,7 @@ impl WindowSummary {
             self.anchored_stores[b].clear();
             self.last_store[b] = None;
             self.has_loads[b] = false;
+            self.needs_entry_new[b] = false;
         }
         self.store_blocks.clear();
         self.load_blocks.clear();
@@ -168,11 +181,15 @@ impl WindowSummary {
     }
 }
 
+const SCRATCH_ENTRY_MASK: u8 = 0x03;
+const SCRATCH_EXIT_SHIFT: u8 = 2;
+const SCRATCH_EXIT_MASK: u8 = 0x0C;
+const SCRATCH_HAS_EXIT: u8 = 0x10;
+const SCRATCH_QUEUED: u8 = 0x20;
+const SCRATCH_DIRTY: u8 = 0x40;
+
 struct ShareableScratch {
-    exits: Vec<Option<u8>>,
-    entries: Vec<u8>,
-    queued: Vec<bool>,
-    dirty: Vec<bool>,
+    state: Vec<u8>,
     touched: Vec<usize>,
     pending: std::collections::VecDeque<usize>,
 }
@@ -180,10 +197,7 @@ struct ShareableScratch {
 impl ShareableScratch {
     fn new(block_count: usize) -> Self {
         Self {
-            exits: vec![None; block_count],
-            entries: vec![0; block_count],
-            queued: vec![false; block_count],
-            dirty: vec![false; block_count],
+            state: vec![0; block_count],
             touched: Vec::new(),
             pending: std::collections::VecDeque::with_capacity(block_count.min(64)),
         }
@@ -191,19 +205,42 @@ impl ShareableScratch {
 
     #[inline]
     fn mark_touched(&mut self, block: usize) {
-        if !self.dirty[block] {
-            self.dirty[block] = true;
+        if (self.state[block] & SCRATCH_DIRTY) == 0 {
+            self.state[block] |= SCRATCH_DIRTY;
             self.touched.push(block);
+        }
+    }
+
+    #[inline]
+    fn set_exit_and_queue(&mut self, block: usize, exit: u8) {
+        self.mark_touched(block);
+        let s = &mut self.state[block];
+        *s = (*s & !SCRATCH_EXIT_MASK) | ((exit & 0x03) << SCRATCH_EXIT_SHIFT) | SCRATCH_HAS_EXIT;
+        if (*s & SCRATCH_QUEUED) == 0 {
+            *s |= SCRATCH_QUEUED;
+            self.pending.push_back(block);
+        }
+    }
+
+    #[inline]
+    fn entry(&self, block: usize) -> u8 {
+        self.state[block] & SCRATCH_ENTRY_MASK
+    }
+
+    #[inline]
+    fn exit_or_entry(&self, block: usize) -> u8 {
+        let s = self.state[block];
+        if (s & SCRATCH_HAS_EXIT) != 0 {
+            (s & SCRATCH_EXIT_MASK) >> SCRATCH_EXIT_SHIFT
+        } else {
+            s & SCRATCH_ENTRY_MASK
         }
     }
 
     fn reset(&mut self) {
         self.pending.clear();
         for b in self.touched.drain(..) {
-            self.exits[b] = None;
-            self.entries[b] = 0;
-            self.queued[b] = false;
-            self.dirty[b] = false;
+            self.state[b] = 0;
         }
     }
 }
@@ -296,13 +333,19 @@ pub(crate) fn assign(
         row.sort_unstable();
         row.dedup();
     }
-    let mut anchored: Vec<std::collections::BTreeMap<usize, Vec<usize>>> = (0..block_count)
-        .map(|_| std::collections::BTreeMap::new())
-        .collect();
+    let mut anchored: Vec<Vec<(usize, usize)>> = vec![Vec::new(); block_count];
     let mut boundary: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    let mut def_blocks: Vec<usize> = Vec::with_capacity(definitions.len());
     for (definition, storage) in definitions.iter().enumerate() {
         match storage.position {
-            StoragePosition::BlockStart => boundary[storage.block_index].push(definition),
+            StoragePosition::BlockStart => {
+                if boundary[storage.block_index].is_empty()
+                    && anchored[storage.block_index].is_empty()
+                {
+                    def_blocks.push(storage.block_index);
+                }
+                boundary[storage.block_index].push(definition);
+            }
             StoragePosition::AfterInstruction(anchor)
             | StoragePosition::AfterUseDef {
                 instruction: anchor,
@@ -312,12 +355,20 @@ pub(crate) fn assign(
                     .blocks
                     .instruction_index_in_block(storage.block_index, anchor)
                 {
-                    anchored[storage.block_index]
-                        .entry(index)
-                        .or_default()
-                        .push(definition);
+                    if boundary[storage.block_index].is_empty()
+                        && anchored[storage.block_index].is_empty()
+                    {
+                        def_blocks.push(storage.block_index);
+                    }
+                    anchored[storage.block_index].push((index, definition));
                 }
             }
+        }
+    }
+    def_blocks.sort_unstable();
+    for &b in &def_blocks {
+        if anchored[b].len() > 1 {
+            anchored[b].sort_by_key(|&(inst_idx, _)| inst_idx);
         }
     }
     let max_block_id = function
@@ -330,35 +381,30 @@ pub(crate) fn assign(
     for (block_index, block) in function.blocks.iter().enumerate() {
         block_positions[block.id.0 as usize] = block_index as u32;
     }
-    let successors: Vec<Vec<usize>> = function
-        .blocks
-        .iter()
-        .map(|block| {
-            super::control(&block.terminator)
-                .1
-                .into_iter()
-                .flatten()
-                .filter_map(|successor| {
-                    block_positions
-                        .get(successor.block.0 as usize)
-                        .copied()
-                        .filter(|&pos| pos != u32::MAX)
-                        .map(|pos| pos as usize)
-                })
-                .collect()
-        })
-        .collect();
+    let mut successors: Vec<BlockSuccessors> = Vec::with_capacity(block_count);
+    for block in &function.blocks {
+        let mut row = BlockSuccessors::default();
+        for successor in super::control(&block.terminator).1.into_iter().flatten() {
+            if let Some(&pos) = block_positions.get(successor.block.0 as usize)
+                && pos != u32::MAX
+            {
+                row.push(pos);
+            }
+        }
+        successors.push(row);
+    }
     let last_definitions: Vec<_> = (0..block_count)
         .map(|block| {
             anchored[block]
-                .values()
-                .rev()
-                .find_map(|rows| rows.last().copied())
+                .last()
+                .map(|&(_, def)| def)
                 .or_else(|| boundary[block].last().copied())
         })
         .collect();
     let entries =
-        reaching::DefinitionEntries::compute(definitions.len(), &last_definitions, &successors);
+        reaching::DefinitionEntries::compute_with(definitions.len(), &last_definitions, |block| {
+            successors[block].as_slice().iter().map(|&pos| pos as usize)
+        });
     fn union(parent: &mut [usize], left: usize, right: usize) {
         let left = find(parent, left);
         let right = find(parent, right);
@@ -406,20 +452,24 @@ pub(crate) fn assign(
         event_positions.extend(
             sampled
                 .iter()
-                .chain(anchored[block_index].keys())
                 .copied()
+                .chain(anchored[block_index].iter().map(|&(idx, _)| idx))
                 .filter(|index| *index < block.instructions.len()),
         );
         event_positions.sort_unstable();
         event_positions.dedup();
+        let anchored_slice = anchored[block_index].as_slice();
+        let mut anchor_pos = 0usize;
         for &index in &event_positions {
             if sampled.binary_search(&index).is_ok() {
                 window_of_position.push((block_index, index, merge(&mut parent, &state)));
             }
-            if let Some(definitions_here) = anchored[block_index].get(&index) {
-                for &definition in definitions_here {
-                    reaching::replace(&mut state, definition);
-                }
+            while anchor_pos < anchored_slice.len() && anchored_slice[anchor_pos].0 < index {
+                anchor_pos += 1;
+            }
+            while anchor_pos < anchored_slice.len() && anchored_slice[anchor_pos].0 == index {
+                reaching::replace(&mut state, anchored_slice[anchor_pos].1);
+                anchor_pos += 1;
             }
         }
         if positions.end_of_block {
@@ -462,6 +512,7 @@ pub(crate) fn assign(
     let mut end_marks = vec![false; block_count];
     let mut touched_end_blocks: Vec<usize> = Vec::new();
     let mut summary = WindowSummary::new(block_count);
+    let mut summary_blocks: Vec<usize> = Vec::new();
     for (window, window_definitions) in windows.iter().enumerate() {
         for b in touched_load_blocks.drain(..) {
             load_marks[b].clear();
@@ -514,6 +565,10 @@ pub(crate) fn assign(
                 function,
                 &boundary,
                 &anchored,
+                &def_blocks,
+                &touched_load_blocks,
+                &touched_end_blocks,
+                &mut summary_blocks,
                 window_definitions,
                 &load_marks,
                 &end_marks,
@@ -589,17 +644,29 @@ fn find(parent: &mut [usize], member: usize) -> usize {
     root
 }
 
+#[allow(clippy::too_many_arguments)]
 fn summarize_window(
     function: &SelectedFunction,
     boundary: &[Vec<usize>],
-    anchored: &[std::collections::BTreeMap<usize, Vec<usize>>],
+    anchored: &[Vec<(usize, usize)>],
+    def_blocks: &[usize],
+    touched_load_blocks: &[usize],
+    touched_end_blocks: &[usize],
+    summary_blocks: &mut Vec<usize>,
     window_definitions: &std::collections::BTreeSet<usize>,
     load_marks: &[Vec<usize>],
     end_marks: &[bool],
     summary: &mut WindowSummary,
 ) {
     summary.reset();
-    for (block_index, block) in function.blocks.iter().enumerate() {
+    summary_blocks.clear();
+    summary_blocks.extend_from_slice(def_blocks);
+    summary_blocks.extend_from_slice(touched_load_blocks);
+    summary_blocks.extend_from_slice(touched_end_blocks);
+    summary_blocks.sort_unstable();
+    summary_blocks.dedup();
+    for &block_index in summary_blocks.iter() {
+        let block = &function.blocks[block_index];
         let has_boundary = !boundary[block_index].is_empty()
             && boundary[block_index]
                 .iter()
@@ -610,11 +677,11 @@ fn summarize_window(
         }
         summary.boundary_store[block_index] = has_boundary;
         let stores = &mut summary.anchored_stores[block_index];
-        for (&index, definitions) in &anchored[block_index] {
-            if index < block.instructions.len()
-                && definitions
-                    .iter()
-                    .any(|definition| window_definitions.contains(definition))
+        let inst_len = block.instructions.len();
+        for &(index, definition) in &anchored[block_index] {
+            if index < inst_len
+                && window_definitions.contains(&definition)
+                && stores.last() != Some(&index)
             {
                 stores.push(index);
             }
@@ -638,6 +705,7 @@ fn summarize_window(
                         .is_none_or(|&l_idx| s_idx < l_idx)
                 })
             {
+                summary.needs_entry_new[block_index] = true;
                 summary.is_entry_insensitive = false;
             }
         }
@@ -769,33 +837,36 @@ impl RawCandidateSlots {
                 let Some(summary) = function.blocks.block_slot_summary(block_index) else {
                     continue;
                 };
-                if let Some(non_load_slice) =
-                    summary.non_load_register_bits().get(first_owner_word..)
-                {
-                    for (offset, (&non_load_word, &owner_word)) in
-                        non_load_slice.iter().zip(active_owner_bits).enumerate()
-                    {
-                        let mut hit = non_load_word & owner_word;
-                        while hit != 0 {
-                            let bit = hit.trailing_zeros() as usize;
-                            hit &= hit - 1;
-                            let reg_idx = ((first_owner_word + offset) << 6) | bit;
-                            let owner = address_owner[reg_idx];
-                            if owner < MULTI_OWNER {
-                                invalid[owner as usize] = true;
-                            }
+                for &(word_idx, non_load_word) in summary.non_load_register_words() {
+                    let w = word_idx as usize;
+                    if w < first_owner_word {
+                        continue;
+                    }
+                    let Some(&owner_word) = active_owner_bits.get(w - first_owner_word) else {
+                        break;
+                    };
+                    let mut hit = non_load_word & owner_word;
+                    while hit != 0 {
+                        let bit = hit.trailing_zeros() as usize;
+                        hit &= hit - 1;
+                        let reg_idx = (w << 6) | bit;
+                        let owner = address_owner[reg_idx];
+                        if owner < MULTI_OWNER {
+                            invalid[owner as usize] = true;
                         }
                     }
                 }
-                let has_owner_load = summary
-                    .loads_register_bits()
-                    .get(first_owner_word..)
-                    .is_some_and(|load_slice| {
-                        load_slice
-                            .iter()
-                            .zip(active_owner_bits)
-                            .any(|(&load_w, &owner_w)| (load_w & owner_w) != 0)
-                    });
+                let has_owner_load =
+                    summary
+                        .loads_register_words()
+                        .iter()
+                        .any(|&(word_idx, load_w)| {
+                            let w = word_idx as usize;
+                            w >= first_owner_word
+                                && active_owner_bits
+                                    .get(w - first_owner_word)
+                                    .is_some_and(|&owner_w| (load_w & owner_w) != 0)
+                        });
                 if !has_owner_load {
                     continue;
                 }
@@ -853,6 +924,7 @@ impl RawCandidateSlots {
             let mut block_spans = Vec::new();
             let mut store_blocks = Vec::new();
             let mut load_blocks = Vec::new();
+            let mut needs_entry_clean_blocks = Vec::new();
             let mut is_entry_insensitive = true;
 
             let mut i = 0usize;
@@ -860,7 +932,9 @@ impl RawCandidateSlots {
             while i < raw_accesses.len() {
                 let block_index = raw_accesses[i].0;
                 while t_i < terminal_load_blocks.len() && terminal_load_blocks[t_i] < block_index {
-                    load_blocks.push(terminal_load_blocks[t_i]);
+                    let b = terminal_load_blocks[t_i];
+                    load_blocks.push(b);
+                    needs_entry_clean_blocks.push(b);
                     is_entry_insensitive = false;
                     t_i += 1;
                 }
@@ -889,12 +963,15 @@ impl RawCandidateSlots {
                 if term_load || has_existing_load {
                     load_blocks.push(block_index);
                     if !matches!(flat_accesses[start as usize].1, Event::ExistingStore) {
+                        needs_entry_clean_blocks.push(block_index);
                         is_entry_insensitive = false;
                     }
                 }
             }
             while t_i < terminal_load_blocks.len() {
-                load_blocks.push(terminal_load_blocks[t_i]);
+                let b = terminal_load_blocks[t_i];
+                load_blocks.push(b);
+                needs_entry_clean_blocks.push(b);
                 is_entry_insensitive = false;
                 t_i += 1;
             }
@@ -904,6 +981,7 @@ impl RawCandidateSlots {
                 terminal_load_blocks,
                 store_blocks,
                 load_blocks,
+                needs_entry_clean_blocks,
                 is_entry_insensitive,
             });
         }
@@ -911,10 +989,29 @@ impl RawCandidateSlots {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct BlockSuccessors {
+    targets: [u32; 2],
+    len: u8,
+}
+
+impl BlockSuccessors {
+    #[inline]
+    fn push(&mut self, target: u32) {
+        self.targets[self.len as usize] = target;
+        self.len += 1;
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u32] {
+        &self.targets[..self.len as usize]
+    }
+}
+
 fn shareable(
     candidate: &CandidateAccesses,
     window: &WindowSummary,
-    successors: &[Vec<usize>],
+    successors: &[BlockSuccessors],
     load_marks: &[Vec<usize>],
     end_marks: &[bool],
     scratch: &mut ShareableScratch,
@@ -993,47 +1090,49 @@ fn shareable(
 
     scratch.reset();
     for &block_index in &window.store_blocks {
-        scratch.mark_touched(block_index);
-        scratch.exits[block_index] = Some(NEW);
-        scratch.queued[block_index] = true;
-        scratch.pending.push_back(block_index);
+        scratch.set_exit_and_queue(block_index, NEW);
     }
     for &(block_index, e_idx) in &candidate.store_blocks {
         let exit = match window.last_store[block_index] {
             Some(StorePosition::Instruction(w_idx)) => {
                 if e_idx > w_idx {
-                    Some(EXISTING)
+                    EXISTING
                 } else {
-                    Some(NEW)
+                    NEW
                 }
             }
-            Some(StorePosition::Boundary) | None => Some(EXISTING),
+            Some(StorePosition::Boundary) | None => EXISTING,
         };
-        scratch.mark_touched(block_index);
-        scratch.exits[block_index] = exit;
-        if !scratch.queued[block_index] {
-            scratch.queued[block_index] = true;
-            scratch.pending.push_back(block_index);
-        }
+        scratch.set_exit_and_queue(block_index, exit);
     }
     while let Some(block) = scratch.pending.pop_front() {
-        scratch.queued[block] = false;
-        let exit = scratch.exits[block].unwrap_or(scratch.entries[block]);
-        for &destination in &successors[block] {
-            let merged = scratch.entries[destination] | exit;
-            if merged == scratch.entries[destination] {
+        scratch.state[block] &= !SCRATCH_QUEUED;
+        let exit = scratch.exit_or_entry(block);
+        for &destination in successors[block].as_slice() {
+            let destination = destination as usize;
+            let prev_state = scratch.state[destination];
+            let prev_entry = prev_state & SCRATCH_ENTRY_MASK;
+            let merged = prev_entry | exit;
+            if merged == prev_entry {
                 continue;
             }
+            if (merged & EXISTING) != 0 && window.needs_entry_new[destination] {
+                return false;
+            }
+            if (merged & NEW) != 0 && candidate.needs_entry_clean(destination) {
+                return false;
+            }
             scratch.mark_touched(destination);
-            scratch.entries[destination] = merged;
-            if scratch.exits[destination].is_none() && !scratch.queued[destination] {
-                scratch.queued[destination] = true;
+            scratch.state[destination] =
+                (scratch.state[destination] & !SCRATCH_ENTRY_MASK) | merged;
+            if (scratch.state[destination] & (SCRATCH_HAS_EXIT | SCRATCH_QUEUED)) == 0 {
+                scratch.state[destination] |= SCRATCH_QUEUED;
                 scratch.pending.push_back(destination);
             }
         }
     }
     for &block_index in &window.load_blocks {
-        if !check_block(block_index, scratch.entries[block_index]) {
+        if !check_block(block_index, scratch.entry(block_index)) {
             return false;
         }
     }
@@ -1041,7 +1140,7 @@ fn shareable(
         if window.has_loads[block_index] {
             continue;
         }
-        if !check_block(block_index, scratch.entries[block_index]) {
+        if !check_block(block_index, scratch.entry(block_index)) {
             return false;
         }
     }

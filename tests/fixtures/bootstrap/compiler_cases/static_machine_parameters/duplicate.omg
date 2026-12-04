@@ -1,0 +1,1 @@
+machine bad<const N:u32,const N:u8>() {}machine main()->u8 {42}

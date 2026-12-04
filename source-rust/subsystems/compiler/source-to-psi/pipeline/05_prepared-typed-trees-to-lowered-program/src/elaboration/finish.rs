@@ -383,7 +383,9 @@ pub(super) fn finish_reading_into<'source>(
             });
             refusal.with_source_span(span)
         })?;
-    finish_storage(diagnostic, &mut elaboration, further, parallel_machines)?;
+    finish_storage(diagnostic, &mut elaboration, further, parallel_machines).map_err(
+        |refusal| references::results::moved_use_behind(&elaboration, &refusal).unwrap_or(refusal),
+    )?;
     elaboration.generic_storage = program.generic_storage_bindings(diagnostic)?;
     program.publish_opaque_carriers(
         diagnostic,

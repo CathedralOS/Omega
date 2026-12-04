@@ -1,0 +1,6 @@
+
+        machine scan(m:u32,n:u32,pos:u32)->u8 requires n<=4,pos<64 {
+
+            transition m<n && (pos+m)==42 {true->42,_->7}
+        }
+        machine main()->u8 {scan(4294967295,4,39)}

@@ -152,6 +152,163 @@ fn assert_normal_return(invocation: Invocation, (status, report): (ExitStatus, S
 }
 
 #[test]
+fn a_selected_generic_member_inherits_its_requirement_at_each_type() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let program = r#"
+public boundary trait Family {
+    machine choose<Value>(first: Value, wanted: u32) -> u32 ensures result == wanted reaches none;
+}
+machine provide<Item>(first: Item, wanted: u32) -> u32 satisfies Family::choose { wanted }
+public Both satisfies Family { Family::choose = provide; }
+machine entry() crashes? Trap {
+    transition Family::choose(1u8, 17u32) == 17u32 && Family::choose(true, 43u32) == 43u32 {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let target = host.target_name();
+    let build = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "generic_member" }};
+    Build::select_provider::<|app|::Family, |app|::Both>(builder, {target});
+    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
+}}"#
+    );
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        assert_normal_return(
+            invocation,
+            run_fixture(invocation, "generic_member", program, &build),
+        );
+    }
+    let wrong = program.replace("{ wanted }", "{ 99u32 }");
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "wrong_generic_member",
+        &wrong,
+        &build,
+    );
+    assert!(
+        !status.success()
+            && report.contains("cannot prove ensures contract")
+            && report.contains("wanted"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_selected_boundary_index_family_runs_both_overloads() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let target = host.target_name();
+    let program = r#"
+public data Buffer { byte: u8; }
+public boundary trait BufferAccess {
+    machine index<Value>(first: Value, width: u8) -> u8 reaches none;
+    machine index<First, Second>(value: First, other: Second, last: First) -> First reaches none;
+    machine [] index(items: @Buffer, index: u32) -> u8 reaches none;
+    machine [] index(items: @Buffer, index: u64) -> u8 reaches none;
+}
+machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies BufferAccess::index { items.byte }
+machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies BufferAccess::index { 43u8 }
+machine byte_impl<Item>(first: Item, width: u8) -> u8 satisfies BufferAccess::index { width }
+machine generic_impl<Item, Extra>(value: Item, other: Extra, last: Item) -> Item satisfies BufferAccess::index { value }
+public Both satisfies BufferAccess {
+    BufferAccess::index = byte_impl;
+    BufferAccess::index = generic_impl;
+    BufferAccess::index = wide_impl;
+    BufferAccess::index = narrow_impl;
+}
+machine entry() crashes? Trap {
+    let buffer: Buffer = Buffer { byte: 17u8 };
+    transition BufferAccess::index(@buffer, 0u32) == 17u8 && BufferAccess::index(@buffer, 0u64) == 43u8 {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let build = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "operator_family" }};
+    Build::select_provider::<|app|::BufferAccess::index, |app|::Both>(builder, {target});
+    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
+}}"#
+    );
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        assert_normal_return(
+            invocation,
+            run_fixture(invocation, "operator_family", program, &build),
+        );
+    }
+    // The token-family selector covers the two [] requirements. The ordinary
+    // generic sibling belongs to the whole boundary selection.
+    let with_generic = program.replace(
+        "BufferAccess::index(@buffer, 0u64) == 43u8 {",
+        "BufferAccess::index(@buffer, 0u64) == 43u8 && BufferAccess::index(true, 19u8) == 19u8 {",
+    );
+    let whole_service = build.replace("::BufferAccess::index,", "::BufferAccess,");
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        assert_normal_return(
+            invocation,
+            run_fixture(
+                invocation,
+                "generic_index_sibling",
+                &with_generic,
+                &whole_service,
+            ),
+        );
+    }
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "unselected_index_sibling",
+        &with_generic,
+        &build,
+    );
+    assert!(
+        !status.success() && report.contains("no provider is selected for boundary requirement"),
+        "{report}"
+    );
+    let swapped = program.replace(
+        "generic_impl<Item, Extra>(value: Item, other: Extra, last: Item) -> Item",
+        "generic_impl<Item, Extra>(value: Extra, other: Item, last: Extra) -> Extra",
+    );
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "swapped_generic_binders",
+        &swapped,
+        &build,
+    );
+    assert!(
+        !status.success() && report.contains("does not identify one exact inherited overload"),
+        "{report}"
+    );
+    let partial_program = format!(
+        "{program}\npublic trait One {{ machine narrow(items: @Buffer, index: u32) -> u8; }}\n\
+         public Narrow satisfies One {{ One::narrow = narrow_impl; }}"
+    );
+    let missing = build.replace("|app|::Both>", "|app|::Narrow>");
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "partial_operator_family",
+        &partial_program,
+        &missing,
+    );
+    assert!(
+        !status.success()
+            && report.contains("cannot cover boundary-operator family")
+            && report.contains("BufferAccess::index"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_selected_generic_provider_keeps_its_uncalled_requirement() {
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;
@@ -231,6 +388,83 @@ fn a_selected_provider_with_another_answer_traps_at_the_entry_check() {
         let (status, report) = run_fixture(invocation, "wrong-answer", &referenced("value"), BUILD);
         assert!(!status.success(), "{report}");
         assert!(!report.contains("no product route yet"), "{report}");
+        match invocation {
+            Invocation::Interpret => assert!(report.contains("Psi crash: Trap"), "{report}"),
+            Invocation::BuildAndRun => assert!(report.is_empty(), "{report}"),
+        }
+    }
+}
+
+/// A provider body that writes a field through a placed view. The write is
+/// `layout::write` on `view.held`, which the compiler realizes as a generated
+/// field accessor with no source declaration of its own.
+fn placed_writer(stored: u64) -> String {
+    format!(
+        "use {{omega}}/language/core/access/access.omg;
+use {{omega}}/language/core/layout.omg;
+use {{omega}}/language/core/reflect/reflect.omg;
+
+public data Cell {{ held: u64; }}
+public domain Cell::Placed access CellAccess;
+public data CellStorage = |layout|::LayoutStorage<Cell, CellLayout>;
+
+public CellLayout satisfies |layout|::FixedLayout<Cell> {{
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {{
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
+        |layout|::LayoutPlan {{ entries: entries, entry_count: 1, size_fixed: 8, size_is_dynamic: false, align: 8 }}
+    }}
+}}
+
+public CellAccess satisfies |layout|::AccessPolicy {{
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {{
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Cell::held),
+            |layout|::FieldAccess::Stable {{ read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported }});
+        plan
+    }}
+}}
+
+boundary trait Service {{
+    machine put(cell: @mutable Cell) reaches none;
+}}
+Native satisfies Service {{
+    machine put(cell: @mutable Cell) reaches none {{
+        let view: @mutable CellStorage in Cell::Placed = |access|::view_mut::<Cell, CellStorage in Cell::Placed>(cell);
+        |layout|::write::<|layout|::Accessor<u64>, u64>(@mutable view.held, {stored}u64);
+    }}
+}}
+
+machine entry() crashes? Trap {{
+    let mutable cell: Cell = Cell {{ held: 1 }};
+    Service::put(@mutable cell);
+    transition cell.held == 9 {{ true -> done(), _ -> bad() }}
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"
+    )
+}
+
+/// Package review reads each call in a selected provider's body for what it
+/// may reach and whether it may suspend or block. A generated field accessor
+/// does neither (`terminal_semantics::static_reach`,
+/// `is_generated_accessor_boundary`), so the provider is reviewed and its
+/// program runs. Review once refused the build with "cannot retain the
+/// checked boundary operational contract". The twin stores another value and
+/// traps at the entry's own check, so the body that ran is the one selected.
+#[test]
+fn a_selected_provider_writes_through_a_placed_view() {
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        assert_normal_return(
+            invocation,
+            run_fixture(invocation, "placed-writer", &placed_writer(9), BUILD),
+        );
+        let (status, report) =
+            run_fixture(invocation, "placed-writer-other", &placed_writer(8), BUILD);
+        assert!(!status.success(), "{report}");
         match invocation {
             Invocation::Interpret => assert!(report.contains("Psi crash: Trap"), "{report}"),
             Invocation::BuildAndRun => assert!(report.is_empty(), "{report}"),

@@ -1,382 +1,105 @@
 # Structural claims and cleanup
 
-Structural ownership is an exact live set of roots, projected claims, and
-remaining subtrees, not a Boolean property of an aggregate. Borrowed access is
-governed separately by [loans](loans.md) and [structural access](structural_access.md).
+Structural ownership tracks the exact live set of roots, projected claims, and remaining subtrees, not a Boolean flag on an aggregate. Borrowed access is defined separately in [loans](loans.md) and [structural access](structural_access.md).
 
 ## Claim paths
 
-An entry claim names a whole structural parameter or a canonical typed path.
-Record segments use the exact field identity: an authored numeric ID where
-present, otherwise the unnumbered field's spelling. Fixed-array segments use
-canonical zero-based literal indexes within a nonempty literal-length shape.
-Resolve every segment against the type reached by the previous segment.
+An entry claim names either a whole structural parameter or a canonical typed path. Record segments use the exact field identity (authored numeric ID when present, otherwise the unnumbered field spelling); fixed-array segments use zero-based literal indexes inside a nonempty literal-length array. Resolve each segment against the type reached by the previous one.
 
-The admitted projected-claim vocabulary traverses relevant structural fields,
-fixed indexes, and exact declared case payloads. A Case segment guards its
-payload namespace; it adds neither physical storage nor an independent claim.
-Typed catalogues may include mutually exclusive payloads, but live custody
-contains only the paths selected by actual case membership. Missing membership
-is an error, not evidence that a payload is inactive. Dynamic indexes,
-scalar/erased leaves, unknown segments, duplicate paths, ancestor/descendant
-overlap within the same active payload, and noncanonical order reject.
-A projected claim is linear even in an affine aggregate. Several disjoint
-linear sibling claims may coexist in one affine root.
+Projected claims may traverse relevant structural fields, fixed indexes, and declared case payloads. A Case segment guards its payload namespace without adding physical storage or an extra claim. Typed catalogs may list mutually exclusive payloads, but live custody holds only the paths of the active case; missing membership is an error, never proof that a payload is inactive. Reject dynamic indexes, scalar or erased leaves, unknown segments, duplicate paths, ancestor/descendant overlap within one active payload, and noncanonical order. A projected claim is linear even inside an affine aggregate, and disjoint linear sibling claims may coexist under one affine root.
 
-Direct calls agree on the complete active claim-path set for each structural
-argument, joined by exact typed relative path rather than catalogue position.
-Content bindings name the same root/path. A structural result binds
-its claims by path: each caller result binding continues the claim the callee's
-returning edge holds at the same path beneath the returned value, so every
-return is a bijection between the claims it hands back and the caller's result
-bindings. Claim identities stay machine-local. Result custody is established
-only on successful completion; it cannot also remain on the input owner.
+Direct calls match the active claim-path set for each structural argument by exact typed relative path rather than catalog position; content bindings name the same root and path. Structural results bind claims by path too: each caller result binding continues the claim held by the callee's returning edge at that path, forming a bijection between returned claims and caller bindings. Claim identities stay machine-local, and result custody activates only on normal completion without staying on the input owner.
 
-An owned block parameter may declare a destination-local claim-path roster in
-the machine's `block_entry_claims`. An edge captures all outgoing values and
-claims, removes their source custody, performs its ordered residual cleanup,
-then binds the complete active path set to the destination names. A binding
-continues the obligation that arrived; it is not a claim establishment. Two
-arms may supply different original identities, and simultaneous swaps or
-backedges may reuse names removed by that edge. A destination name cannot
-overwrite an obligation that survives the transfer and cleanup.
+An owned block parameter may list destination-local claim paths in the machine's `block_entry_claims`. An edge captures all outgoing values and claims, removes source custody, runs ordered residual cleanup, and binds the active path set to destination names. Binding continues the arriving obligation rather than creating a claim. Different arms may pass different original identities, and simultaneous swaps or backedges may reuse names retired by that edge, though a destination name cannot overwrite an obligation surviving transfer and cleanup.
 
-Case guards select binding rows from authenticated membership, never from a
-missing incoming identity. Missing or extra active paths, duplicate bindings,
-multiplicity drift and surviving-name collisions reject. After binding,
-arrivals still agree on the exact live ownership frontier. A parameter with
-no binding rows relocates the incoming identities unchanged; this is the
-ordinary identity-preserving transfer used by expression continuations.
+Case guards choose binding rows from authenticated membership, never from a missing incoming identity. Reject missing or extra active paths, duplicate bindings, multiplicity drift, and surviving-name collisions. After binding, all arrivals must match the live ownership frontier. A parameter with no binding rows relocates incoming identities unchanged (the ordinary transfer used by expression continuations).
 
-A claim declaration's path describes its establishment, not its permanent
-location. Construction, replacement stores and state transfers can rebase the
-same identity beneath a different owned home. Foundation validation authenticates
-the declared identity and typed operands; live ownership checks authenticate
-the current home and the exact path relative to the consuming argument. The
-original declaration is not rewritten when custody moves.
+A claim declaration's path records where it was established, not a permanent home. Construction, replacement stores, and state transfers can rebase that identity under another owned root. Foundation checks verify the declared identity and typed operands; live ownership checks verify the current home and path relative to the consuming argument, without rewriting the original declaration.
 
-Normal boundary completion carries the verifier-derived receipt set for every live
-claim at each exact argument position, not one receipt per parameter. Missing,
-duplicate, reordered, or path-mismatched rows reject. Commit consumption only
-after validating successful completion and its result. Rejection leaves the
-interpreter's ownership records unchanged; it cannot undo external effects a
-host already performed. Suspension must not repeat a committed transfer.
+Normal boundary completion carries a verifier-derived receipt for every live claim at every argument position, not one receipt per parameter. Reject missing, duplicate, reordered, or path-mismatched rows. Commit consumption only after validating completion and its result; rejection leaves interpreter ownership unchanged (though it cannot undo effects the host already ran), and suspension must not repeat a committed transfer.
 
 ## Partial ownership and residuals
 
-Moving a projection makes its ancestor unavailable for whole-value calls,
-returns, or disposal. Duplicate and prefix-overlapping moves reject regardless
-of the root's multiplicity. Moving every member of a dense linear sibling claim
-set settles that set; it does not license rebuilding an arbitrary value with a
-hole.
+Moving a projection blocks whole-value calls, returns, and disposal on its ancestor. Duplicate and prefix-overlapping moves reject regardless of root multiplicity. Moving every member of a dense linear sibling set settles that set without licensing arbitrary reconstruction around a hole.
 
-For an admitted finite structural affine root, derive its residual
-complement from the type and actual moves. Each row binds root identity, canonical
-path, and exact subtree type. List maximal live subtrees in recursive reverse
-declaration/index order. An untouched array is one residual subtree, not an
-expanded list of leaves. A partially moved ancestor cannot be discarded whole.
-An empty complement needs no residual row.
+For an admitted finite affine root, the checker derives its residual complement from the type and actual moves: each row names root identity, canonical path, and subtree type, listing maximal live subtrees in recursive reverse declaration/index order. An untouched array is one residual subtree rather than an expanded leaf list. A partially moved ancestor cannot be discarded whole, and an empty complement needs no row.
 
-A `Case` path enters the payload namespace of the exact selected sum; it is
-not another owned child. Its active payload fields
-participate in the same complement. Inactive cases contribute no values or
-cleanup. Each selected case must remain established at the transfer, and
-conflicting case identities cannot be combined into one residual partition.
-Plain scalar contents do not authorize copying an affine payload: an owned
-projection transfers its original custody, while a leaf-copy observation still
-requires unrestricted data or the separately admitted shared-descriptor loan.
+A `Case` path enters the selected sum's payload namespace rather than naming another owned child; its active payload fields enter the complement while inactive cases contribute no values or cleanup. Every selected case must hold at the transfer, and conflicting cases cannot merge into one residual partition. Plain scalar contents do not allow copying an affine payload: an owned projection transfers custody, while copying a leaf still requires unrestricted data or a separately admitted shared-descriptor loan.
 
-Jump, conditional, and case successors carry this same residual schedule within
-their ordered cleanup actions. Only the selected edge disposes its listed
-subtrees, after capturing outgoing arguments and before establishing destination
-bindings. Whole-root, residual and nominal actions follow the same reverse
-establishment order; consumers must not regroup them by action kind. A transferred
-subtree retains its descriptors even when a later edge disposes its former
-owner's complement.
+Jump, conditional, and case edges carry this same residual schedule inside their ordered cleanup actions. Only the selected edge disposes its subtrees, after capturing outgoing arguments and before binding destinations. Whole-root, residual, and nominal actions all follow reverse establishment order; consumers must not regroup them by kind. A transferred subtree keeps its descriptors even when a later edge disposes its former owner's complement.
 
-Structural fields carry their required cleanup; primitive and bounded-owned-byte
-fields keep their no-cleanup classification. Numeric range or arithmetic policy
-does not turn a primitive into an owned structural carrier, and a reference to
-that primitive does not inherit owned disposal.
+Structural fields carry their required cleanup, while primitive and bounded-owned-byte fields keep their no-cleanup classification. Numeric ranges and arithmetic policies never turn a primitive into an owned structural carrier, and references to primitives inherit no owned disposal.
 
-Source establishes fixed-array elements in increasing index order. Ordinary
-disposal names the remaining established elements in decreasing order, excluding
-moved elements and applying the rule recursively. Partial construction uses
-only its established prefix. Producer-supplied order, runtime liveness flags,
-or data-dependent cleanup loops cannot replace this static schedule.
+Source establishes fixed-array elements in increasing index order, so ordinary disposal lists remaining established elements in decreasing order (skipping moved elements, recursively). Partial construction disposes only its established prefix. Producer-supplied orders, runtime liveness flags, and data-dependent cleanup loops cannot replace this static schedule.
 
-Verification reconstructs the complement, rejecting missing/extra rows and
-path/type/order drift. Check the required output size before enumerating array
-children: a forged huge dimension with a short residual list must not force an
-unbounded scan. No-code disposal emits no target instruction or runtime bitmap.
+The verifier reconstructs the complement and rejects missing or extra rows and path, type, or order drift. Check output size before expanding array children so a forged huge dimension with a short residual list cannot force an unbounded scan. No-code disposal emits no target instructions or runtime bitmaps.
 
 ## Runtime-count cell custody
 
-[Typed runs](../resources/typed_runs.md) retain an opaque ordered-cell custody
-summary, distinct from the literal structural path roster above. Terminal Psi
-retains the element type and qualifications, policy and validated placement,
-backing occurrence, explicit count, contained-loan obligations and
-checked cell transformations. Dynamic selection transfers the selected cell's
-actual custody, not fresh authority inferred from its type or index.
+[Typed runs](../resources/typed_runs.md) keep an opaque ordered-cell custody summary separate from the literal path roster above. Terminal Psi records element type and qualifications, policy and placement, backing occurrence, explicit count, contained-loan obligations, and checked cell transformations. Dynamic selection transfers the selected cell's actual custody rather than inventing authority from its type or index.
 
-Validation checks initialization, extraction, partition/concatenation and
-relocation against that summary, including zero-footprint logical positions.
-Split records the exact input custody, cut and two resulting subsequences;
-merge records the two consumed inputs and their left-then-right concatenation.
-The contracts and primitive identity survive lowering, so validation checks
-the cell transfer as well as bounds, backing and count conservation. Merely
-matching descriptor bytes or a source helper name cannot authorize it.
-Calls and joins preserve its obligations. Ordinary element replacement and
-borrowed holes retain the existing restoration rules. Returning backing while
-cells remain live rejects; an authored consuming traversal may first dispose
-them, proving at each iteration that the remaining live run is smaller.
+Validation checks initialization, extraction, split, merge, and relocation against that summary, including zero-footprint logical positions. Split records input custody, cut point, and the two output subsequences; merge records the two consumed inputs and their left-then-right concatenation. Because contracts and primitive identities survive lowering, validation checks cell transfer alongside bounds, backing, and count conservation — matching descriptor bytes or helper names proves nothing. Calls and joins preserve these obligations, and element replacement or borrowed holes follow normal restoration rules. Returning backing with live cells rejects; an authored consuming traversal may dispose them first by proving the live run shrinks on each iteration.
 
-This traversal is not a replacement for the static fixed-array residual schedule.
-Neither the interpreter nor native realization introduces a per-cell custody
-table, tag or liveness bitmap for a run. Source-free consumption preserves the
-checked transformations, actual cleanup effects and loans without re-enumerating
-the runtime element count in proof metadata.
-Split and merge realize constant-size descriptor transformations in both engines,
-independent of the live cell count. Per-element cleanup remains the work of the
-authored consuming traversal and its selected element operations.
+This traversal does not replace the static fixed-array residual schedule. Neither interpreter nor native code adds per-cell custody tables, tags, or liveness bitmaps. Source-free consumption keeps checked transformations, cleanup effects, and loans without enumerating runtime element counts in proof metadata. Split and merge run as constant-size descriptor operations on both engines regardless of live cell count; authored traversals perform any per-element cleanup.
 
 ## Borrowed-storage restoration
 
-The [source ownership window](../language/ownership.md#borrowed-storage-invariant-windows)
-requires an exact relationship between an exclusive loan, its captured place,
-the projected move, and the later establishing store. Checking
-reconstructs that relationship from operations, loan authority, and control flow.
-A producer assertion that the owner is restored is not evidence.
+A [source ownership window](../language/ownership.md#borrowed-storage-invariant-windows) ties an exclusive loan, its captured place, the projected move, and the later restoring store together. Checking reconstructs that link from operations, loan authority, and control flow; a producer claim that the owner was restored is not evidence.
 
-The move transfers custody once and leaves restoration debt at the captured
-place. A checked store of a valid replacement clears that debt; matching a field
-name, carrier type, or bytes at another place is insufficient. Contained loans
-travel with their values, and filling vacant storage must not dispose the moved
-value again. Residual siblings and the removed value retain their own obligations.
+The move transfers custody once and leaves restoration debt on the captured place, cleared only by a checked store of a valid replacement (matching a field name, carrier type, or bytes elsewhere does not clear it). Contained loans travel with their values, filling a hole must not dispose the moved value again, and siblings and the extracted value keep their own obligations.
 
-Opening a window first rejects overlap with any live reference's carrier slot
-or possible referent origin, including references stored in other owned carriers.
-Only the exact exclusive parent permission authenticated for this move is exempt;
-its descendants must already have ended. Every candidate origin pins its region,
-and an unresolved projection conservatively pins its whole spelled root. Opaque
-ingress identities bound interference without identifying a runtime pointer or
-granting permission to repair another carrier's debt.
+Opening a window first rejects any overlap with a live reference's carrier slot or possible referent origin, including references stored in other owned carriers. Only the exact exclusive parent permission authenticated for this move is exempt, and its descendants must already have ended. Every candidate origin pins its region, and an unresolved projection conservatively pins its whole spelled root. Opaque ingress identities bound interference without naming a runtime pointer or authorizing repair of another carrier's debt.
 
-Whole-value replacement of intact freely discardable contents is distinct from
-restoring a vacancy. Its operation retains that disposition and the exact
-incoming value's unrestricted custody, with no contained claims or loan
-resources to discard. It requires write authority, exact receiving validity,
-and no overlapping open window or live descendant loan. It does not extract
-or observe the old contents. A missing extraction alone proves neither vacancy
-nor permission to discard. The whole replacement installs tag and payload
-together and preserves neighboring storage.
+Whole-value replacement of intact freely discardable contents is distinct from repairing a vacancy. It records that disposition and the incoming value's unrestricted custody (with no contained claims or loans to discard), requires write authority, exact receiving validity, and no overlapping open window or live descendant loan, and never extracts or reads the old contents. A missing extraction proves neither vacancy nor discardability. Whole replacement writes tag and payload together while leaving neighboring storage untouched.
 
-Whole-value assignment displacing an obligation through an exclusive loan (`referent = value` where
-`referent: @mutable T`) is the same window rooted at the loan itself: the move names
-no field and an empty path, vacating the whole referent, and the store reseats
-it. Only a mutable-borrowed machine or block parameter opens a root window; an
-owned home's whole value moves by ordinary transfer, and shared or write-only
-loans open no window.
-Retained exclusive descendants may spell the access through their live
-carriers while restoration debt stays on the captured parameter storage.
-Owning a carrier alone supplies no whole-root authority over unrelated storage.
-The displaced value carries the referent's exact type and
-its own declared multiplicity, exactly as a field window's: displaced affine
-contents owe ordinary disposal on a following edge, while plain contents need
-none. A borrowed parameter's multiplicity describes its loan carrier, not the
-referent, so it is no evidence for either value. Every observation of the root
-overlaps the vacated referent until the repair, and the repair invalidates every
-fact observed beneath the root. A plain sum loan, like a record loan, may join a
-block parameter as its referent's address, so a later state can replace it.
+Whole-value assignment through an exclusive loan (`referent = value` where `referent: @mutable T`) is the same window rooted at the loan itself: the move uses an empty path to vacate the whole referent, and the store reseats it. Only a mutable-borrowed machine or block parameter opens a root window; owned homes move by ordinary transfer, and shared or write-only loans open no window. Retained exclusive descendants may spell access through their live carriers while restoration debt stays on the captured parameter storage; owning a carrier alone gives no whole-root authority over unrelated storage. The displaced value keeps the referent's exact type and declared multiplicity: affine displaced values owe ordinary disposal on a later edge, while plain values need none. A borrowed parameter's multiplicity describes its loan carrier, not its referent. Every observation of the root overlaps the hole until repair, and repair invalidates every fact observed beneath the root. A plain sum loan, like a record loan, may join a block parameter as its referent's address so a later state can replace it.
 
-An element of an exclusive element view (`@mutable [T]`, a machine or block
-parameter) is a place reached through that view's loan. The view owns none of
-its elements and has no static extent, so the window keeps the view as its root
-and selects the element with a `RuntimeIndex`, a literal selector included,
-owed against the view's dominating `ElementViewLength`. The hole lies in the
-viewed collection; the displaced value carries the element type's own
-multiplicity, so an affine element is disposed before an occupied store and a
-moved-out element is repaired without disposal. A whole-collection view of
-visible owned or borrowed storage instead names that storage's own path.
+An element of an exclusive element view (`@mutable [T]`, machine or block parameter) is reached through that view's loan. Because the view owns no elements and has no static extent, the window roots at the view and selects the element with a `RuntimeIndex` (even for literal selectors) checked against the view's dominating `ElementViewLength`. The hole sits in the viewed collection, and the displaced value keeps the element type's multiplicity: an affine element is disposed before an occupied store, while a moved-out element is repaired without disposal. A whole-collection view of visible owned or borrowed storage instead names that storage's own path.
 
-Replay checks reads, calls, joins, loan restoration, and exits against the exact
-frontier. Reject missing repair on a returning path, duplicate extraction,
-overlapping observation, wrong-place repair, whole-owner cleanup while incomplete,
-and loss of restoration debt at a join. Suspension retains the window and its
-exclusive custody; it cannot publish a complete owner
-or repeat the move on resume. Crash and process-exit abandonment retain their
-separate outcome rules. Lowering preserves these relationships without replacing
-the caller's storage by a staged copy.
+Replay checks reads, calls, joins, loan restoration, and exits against the live frontier, rejecting missing repair on any returning path, duplicate extraction, overlapping observation, wrong-place repair, whole-owner cleanup while incomplete, and dropped restoration debt at a join. Suspension keeps the window and exclusive custody live without publishing a complete owner or repeating the move on resume; crash and process exit follow their separate rules. Lowering preserves these relations rather than staging a copy of caller storage.
 
-Normal exclusive-call completion returns custody of the checked caller region,
-not the identity of its displaced value. The completion names the exact call,
-owned home and root-relative region, together with the possible caller-local
-payload claim paths. Stored case guards select the live subset after the callee
-has restored the referent. Callee-local extraction claims do not become caller
-claims by matching bytes or renaming an old case's payload. Refresh only this
-region's claim roster and affine complement; a disjoint moved sibling remains
-moved. A crash, suspended call or abandoning boundary publishes no normal-return
-completion. Host boundaries join only after their authorized writeback.
+Normal completion of an exclusive call returns custody of the checked caller region, not the identity of its displaced value. The completion names the call, owned home, root-relative region, and possible caller-local payload claim paths, with stored case guards picking the live subset after the callee restores the referent. Callee-local extraction claims never become caller claims by matching bytes or renaming an old payload. Refresh only this region's claim roster and affine complement; disjoint moved siblings stay moved. Crashes, parked calls, and abandoning boundaries publish no normal completion, and host boundaries join only after authorized writeback.
 
 ## Roots, continuations, and order
 
-Parameter, named-local, and call-result roots retain distinct establishment
-identities. A result ordinal is not a parameter index. An anonymous projected
-argument retains its real producer expression rather than a fabricated local;
-the producer completes before the consumer even if captured call ordinals are
-preorder.
+Parameter, named-local, and call-result roots keep distinct establishment identities; a result ordinal is not a parameter index. An anonymous projected argument keeps its real producer expression instead of a fabricated local, and the producer finishes before the consumer even if captured call ordinals are preorder.
 
-A dying temporary's normal continuation owns its remaining cleanup. A final
-consumer may use the return edge; a continuing body uses an explicit continuation
-edge. Even an empty complement retains source continuation correspondence.
-Partial moves do not retire the whole root early. Other live roots remain live.
+A dying temporary's normal continuation owns its remaining cleanup: a return edge for a final consumer, or an explicit continuation edge for a continuing body. Even an empty complement keeps source continuation correspondence. Partial moves never retire the whole root early, and other live roots stay live.
 
-Region disposal and home retirement are distinct. A replacement disposes the old
-field value but retains the containing home for the establishing store. The
-checked dying-owner partition publishes `RetireHome` after its complete ordered
-region actions, including an empty complement; a last projected action alone
-does not identify a dying home. Whole-root discard and a single whole nominal
-leaf action consume their home intrinsically and need no second retirement.
-An affine region action may select the whole value with an empty path while
-retaining its binding for explicit retirement. This is distinct from
-`DiscardRoot`, which disposes and retires together; case selection does not
-change either action's claim or loan obligations.
-Retirement grants no claim discharge or loan restoration: linear claims must
-already be settled, and captured outgoing backing survives the frame binding.
-The reservation may include fields that never became values; only the checked
-partition identifies their absent obligations. A later store rejoins its exact
-region to an owned home's frontier, not to a borrowed referent's callee frame.
+Region disposal and home retirement are separate. Replacement disposes the old field value while keeping the containing home for the restoring store. A dying owner's checked partition emits `RetireHome` after all ordered region actions (even for an empty complement); a final projected action alone does not mark a dying home. Whole-root discard and a single whole nominal leaf action consume their home directly and need no separate retirement. An affine region action may select the whole value with an empty path while keeping its binding for explicit retirement, distinct from `DiscardRoot` (which disposes and retires together); case selection changes neither action's claim or loan duties. Retirement neither discharges linear claims nor restores loans — linear claims must already be settled, and captured outgoing backing outlives the frame binding. Reservations may include uninitialized fields whose absent obligations only the checked partition records. A later store joins its region to an owned home's frontier, never to a borrowed referent's callee frame.
 
-Each jump or selected conditional successor has its own exact cleanup/transfer
-partition. The transaction validates the current frontier, charges the edge,
-materializes scalar successor arguments, disposes the named remainder, then
-binds successor parameters. Work exhaustion leaves disposal uncommitted.
-Scalar arity/types/definitions and ownership are independently checked.
-Reconverging paths must establish the same ordered structural frontier; their
-scalar values need not be identical.
+Every jump or selected conditional edge carries its exact cleanup/transfer partition. The transaction checks the current frontier, charges the edge, materializes scalar successor arguments, disposes the listed remainder, and then binds successor parameters. Work exhaustion leaves disposal uncommitted. Scalar arity, types, and definitions check independently of ownership. Reconverging paths must reach the same ordered structural frontier, though scalar values may differ.
 
-This is an ownership-obligation frontier, not a catalog of every evaluated value.
-Plain unrestricted primitive-array, scalar-case, and plain record payloads have no disposal
-obligation. As with primitive local storage, their uses require an independently
-established producer that dominates the use, including operation order within a
-block. A branch-local payload cannot be used after a join reached without its
-construction, but an unused payload does not prevent that join. This does not
-erase claims, loans, partial moves, or affine/linear obligations.
+This frontier tracks ownership obligations, not every evaluated value. Plain unrestricted primitive arrays, scalar cases, and plain records have no disposal obligation; like primitive locals, their uses only need a dominating producer in block order. A branch-local payload cannot be read after a join reached without building it, but leaving it unused does not block that join. This never erases claims, loans, partial moves, or affine/linear obligations.
 
-Audit origin may remain path-sensitive. Operational metadata joins only when
-all alternatives use the same realization or an existing runtime discriminator
-preserves the distinction, such as a sum tag, provider key, or explicit state.
-Otherwise the author must represent the alternative or normalize custody.
-The checker cannot duplicate a semantic state to repair an invalid join.
-A call result whose claim lineage depends on the callee's exit is such a join:
-each alternative holds a claim of the same realization at every result path,
-so Terminal binds the result by path and the checked join receipts keep the
-per-exit origin.
+Audit origins may stay path-sensitive. Operational metadata joins only when all arms share one realization or an existing runtime discriminator (such as a sum tag, provider key, or explicit state) preserves the distinction. Otherwise the author must represent the choice or normalize custody; the checker cannot duplicate a semantic state to fix a bad join. A call result whose claim lineage varies by callee exit is such a join: every arm holds a claim of the same realization at every result path, so Terminal binds the result by path while checked join receipts keep the per-exit origin.
 
-On an ordinary continuing or returning edge, every incoming owned obligation
-occurs exactly once in the edge's transfer map,
-explicit terminal consumption, eligible automatic cleanup, or validated no-code
-affine discard. A dying linear obligation requires an owner-authorized terminal
-disposition. The target frontier checks shape, facts, multiplicity, access, and
-operational metadata; predecessor origins need not be identical. The complete
-partition and conservation evidence remain in proof and diagnostic artifacts.
+On every normal continuing or returning edge, each incoming owned obligation appears once in the transfer map, explicit terminal consumption, eligible automatic cleanup, or validated no-code affine discard. A dying linear obligation requires an owner-authorized terminal disposition. The target frontier checks shape, facts, multiplicity, access, and operational metadata without requiring identical predecessor origins. Complete partition and conservation evidence remain in proof and diagnostic artifacts.
 
-Every explicit parameter participates in this accounting. A machine's qualified
-name cannot remove a place or its claims from the frontier. An owned parameter
-requires evidenced disposition; a return alone supplies none.
-Affine cleanup/discard retains its ordinary charge and
-ordering, and linear cleanup still requires the owner's authorized plan.
+Every explicit parameter enters this accounting; a machine's qualified name cannot drop a place or its claims from the frontier. An owned parameter needs evidenced disposition rather than just a return; affine cleanup/discard keeps its charge and order, and linear cleanup still needs the owner's authorized plan.
 
-Calls retain authored order, independently of reverse cleanup order. Whole and
-residual cleanup must share a valid establishment-order schedule before a
-consumer may support their combination. Transformations unable to preserve an
-edge's residuals reject rather than silently dropping them. A crash retains its
-abandoned frontier and has no cleanup successor; see [calls and outcomes](calls_and_outcomes.md).
+Calls execute in authored order regardless of reverse cleanup order. Whole and residual cleanup must share one valid establishment-order schedule before any consumer combines them; transforms that cannot preserve residuals must reject rather than drop them. A crash keeps its abandoned frontier and has no cleanup successor; see [calls and outcomes](calls_and_outcomes.md).
 
-Canonical [process exit](../language/process_exit.md#abandonment-and-survivors)
-is a distinct non-crashing terminal abandonment. It creates no return value,
-consumption receipt, cleanup successor, or post-exit frontier. A reconstructed
-local frontier is only a lower bound, not a complete domain-wide resource census
-or evidence of safe survivors. Conditional exit does not alter the partition
-required on the returning branch.
+Canonical [process exit](../language/process_exit.md#abandonment-and-survivors) is a non-crashing terminal abandonment that produces no return value, consumption receipt, cleanup successor, or post-exit frontier. Any reconstructed local frontier is only a lower bound, never a full domain resource census or proof of safe survivors. Conditional exit does not change the partition required on the returning branch.
 
 ## Nominal cleanup
 
-The exact independently declared static cleanup target is an ordinary static
-machine whose one parameter takes the subject by value under
-[`owned-cleanup-consumer`](../language/ownership.md#consumers-and-cleanup). It
-is not a data-owned method. The cleanup edge retains it as an exact dependency
-and transfers the subject's ownership to it. Legacy `T::drop` attachment and
-name discovery are not accepted. Source
-[`dropped by` composition](../language/domains.md#domain-selected-automatic-cleanup)
-supplies the unique owner-authorized machine application and retained qualified
-subject obligations. Distinct selections on the same subject reject before
-lowering; repeated identical selections produce one invocation, not a sequence
-per domain. Field cleanup remains independently structural. Erasure retains the
-selected plan and its obligations. Authored early disposal
-uses the ordinary consuming `|drop|::drop(value)` call. The cleanup plan
-keeps Type-side discharge eligibility, logical prerequisites, operational
-reach/effects/work, and derived guarantees separate.
+A static cleanup target is an ordinary static machine taking the subject by value as its single parameter ([owned cleanup consumers](../language/ownership.md#consumers-and-cleanup)), not a data-owned method. The cleanup edge records it as a direct dependency and transfers ownership to it rather than resolving it by type attachment or name lookup. Source [`dropped by` composition](../language/domains.md#domain-selected-automatic-cleanup) picks the unique owner-authorized machine application and qualified subject obligations: conflicting selections on one subject reject before lowering, while repeated identical selections run once rather than once per domain. Field cleanup stays structural, erasure preserves the selected plan and obligations, and authored early disposal uses `|drop|::drop(value)`. The plan keeps type-side discharge eligibility, logical prerequisites, operational reach/effects/work, and derived guarantees separate.
 
-The target must return normally. Termination and exclusion of crashes alone
-are insufficient if its transitive contract permits external process exit.
+A cleanup target must return normally; termination and crash-freedom are not enough if its transitive contract allows external process exit.
 
-Each action names an exact place, type, and target. Reusing a target for different
-places remains multiple actions and multiple work charges. Empty cleanup emits
-no call; executable cleanup belongs to its edge/action ordinal and runs before
-teardown. The [normal cleanup contract](calls_and_outcomes.md#normal-cleanup)
-owns sequential execution and suspension.
+Each action names an exact place, type, and target; reusing one target for two places still counts as two actions and two work charges. Empty cleanup emits no call; executable cleanup sits at its edge/action ordinal and runs before teardown under [normal cleanup](calls_and_outcomes.md#normal-cleanup).
 
-A nominal invocation is an ordinary owned-call transfer of its exact subject
-to the target, with the same argument correspondence, claim rebasing and
-outcome accounting as a source call, and it does not relocate a subject
-whose backing must stay in place for an outstanding loan. The subject keeps its nominal disposition
-inside the target until an authorized consuming decomposition retires it and
-partitions the subject into component claims. A verifier re-establishes that
-authorization from the retained declaration-package identity or the exact
-cleanup selection, and re-derives the partition; a producer-supplied marker is
-not evidence. Obligations held independently of the nominal disposition
-continue through the resulting claims. The transfer is explicit action data,
-not inferred from the next action on the same edge: selected child cleanup may
-cross ordinary control blocks. Neither the transfer nor case selection settles
-child claims or retires a home; the complete disposal partition must finish
-before explicit home retirement. Budget exhaustion inside a begun invocation
-resumes that invocation without transferring the subject or charging a
-committed action again.
+A nominal call is an ordinary owned-call transfer of its subject to the target — with the same argument mapping, claim rebasing, and outcome accounting as a source call — and never relocates a subject whose backing is pinned by an active loan. Inside the target, the subject keeps its nominal disposition until an authorized consuming decomposition retires it and splits it into component claims. The verifier checks that authorization against the declaration-package identity or cleanup selection and re-derives the partition; a producer marker is not evidence. Independent obligations continue through the resulting claims. Transfer is explicit action data, never inferred from the next action on the edge, because child cleanup may cross control blocks. Neither transfer nor case selection settles child claims or retires a home; the full disposal partition must finish before explicit home retirement. Budget exhaustion inside a started cleanup call resumes it without repeating the transfer or edge charge.
 
-Cleanup prerequisites must already be proved locally or authored in `requires`;
-analysis cannot add a new caller demand. When the hook's value parameter is
-proof-only after checked erasure, the plan still substitutes the exact owned
-place for that parameter in each target clause and binds each action's
-proof independently, not by assuming identical positions in two fact lists.
-Only that erased form has a zero-argument operational target; erasure does not
-remove its source parameter, subject substitution or disposition obligations.
-Proof-site identities erase at
-the verified Psi-to-Omega boundary and cannot reappear downstream.
+Cleanup prerequisites must already hold locally or appear in `requires`; analysis cannot add new caller demands. When a hook's value parameter erases to proof-only, the plan still substitutes the owned place into each target clause and binds each action's proof independently rather than assuming matching list positions. Only that erased form takes zero runtime arguments, and erasure never drops its source parameter, substitution, or disposition duties. Proof-site identities erase at the verified Psi-to-Omega boundary and cannot reappear downstream.
 
-An owning erased descriptor must retain hidden payload/storage custody, size,
-alignment, movement, and the concrete type's eligible cleanup plan. Reconstruct
-that relationship under retained facts. Borrowed erased views have no
-referent-cleanup disposition. Descriptor lifecycle metadata is not a user-defined
-Drop conformance.
+An owning erased descriptor must record hidden payload and storage custody, size, alignment, movement, and the concrete type's eligible cleanup plan under retained facts. Borrowed erased views carry no referent cleanup, and descriptor lifecycle metadata is not a user-defined Drop conformance.
 
-Erasure into an automatically cleaned owner requires eligibility under that
-owner's retained invariant, or retained stable facts and authority establishing
-the concrete plan's prerequisites. Otherwise a linear payload needs an explicit
-consuming owner. Erasure neither supplies missing authority nor changes the
-disposition. A collection's structural plan invokes each owned erased element's
-descriptor plan; borrowed views do not dispose their referents.
+Erasing into an automatically cleaned owner requires eligibility under that owner's invariant or stable facts and authority proving the concrete plan's prerequisites; otherwise a linear payload needs an explicit consuming owner. Erasure neither adds missing authority nor alters disposition. A collection's structural plan runs each owned erased element's descriptor plan; borrowed views never dispose their referents.
 
 ## Physical realization
 
-Storage planning consumes the checked transfer map rather than reconstructing
-ownership from lexical scopes. Source and target storage may coalesce, but a
-borrow promising stable address requires a realization preserving that address.
-Cleanup suffix sharing and physical block cloning must retain every action's
-exact semantic edge and order. No-code actions still map to the permission ledger.
-Coalescing unchanged loop-carried large values is a performance acceptance
-requirement, never permission to accept an invalid transfer. An address-stability promise is instead
-a soundness obligation, whether realized by coalescing or another valid plan.
+Storage planning reads the checked transfer map rather than rebuilding ownership from lexical scopes. Source and target storage may coalesce, except that any borrow promising a stable address requires a realization that keeps that address. Cleanup suffix sharing and block cloning must keep each action's exact semantic edge and order, and no-code actions still map to the permission ledger. Coalescing unchanged loop-carried large values is a performance requirement, never license to accept an invalid transfer; an address-stability promise is a soundness obligation however realized.
 
-Admitting a Terminal claim or result does not establish native storage or cleanup
-support; each realization must discharge those obligations.
+Admitting a Terminal claim or result does not prove native storage or cleanup support; every realization must discharge those obligations itself.

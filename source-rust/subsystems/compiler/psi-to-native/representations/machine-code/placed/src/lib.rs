@@ -43,6 +43,10 @@ impl<Contracts> FunctionPlacement<Contracts> {
         }
     }
 
+    pub fn text_byte_count(&self) -> u64 {
+        self.text.text_section().byte_count
+    }
+
     pub fn into_parts(
         self,
     ) -> (

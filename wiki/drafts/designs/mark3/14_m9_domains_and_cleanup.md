@@ -19,34 +19,34 @@
   public domain Guard::Held dropped by release_guard;       // Automatic cleanup selection
   public domain Socket::Usable = Socket::Connected & Socket::Authenticated; // Transparent alias
   ```
-- `self` denotes the bare carrier value inside `requires` (no `(x)` subject binder; `self` is not a field or runtime parameter).
-- **Carrier-exact membership:** A domain declared on `u16` classifies only `u16`, never `u8` or `u32`.
-- **Refinement (`A::B::C`):** Single-parent inheritance; carrying a child implies carrying every ancestor. Aliases expand transparently into their normalized constituent atoms before identity comparison.
+- In `requires`, `self` names the bare underlying value (no `(x)` binder, field, or runtime parameter).
+- **Carrier-exact membership:** A domain on `u16` applies only to `u16`, never `u8` or `u32`.
+- **Refinement (`A::B::C`):** Single-parent inheritance; having a child implies having every ancestor. Aliases expand to their underlying domains before identity checks.
 
 ### 1.2 Type Syntax (`T in D1 & D2`) & Domain-Set Algebra
 - **Spec:** `wiki/spec/language/domains.md#literals-and-expected-types`, `#domain-composition-and-operators`, `#aliases-and-identity`.
-- A qualified type `T in D1 & D2` has the exact same layout, size, alignment, and ABI as `T` (zero runtime tag/wrapper).
-- **Set algebra:** Normalized set of atomic domains (alias-expanded, ancestor-closed): order-insensitive (`A & B == B & A`), idempotent (`A & A == A`).
-- **No implicit subtyping or weakening:** `let`, arguments, fields, returns, and CFG joins require **exact** normalized domain-set equality (`lhs.domain_mask == rhs.domain_mask`). A proved flow fact `x in D` does not change `x`'s static type or select operators.
+- `T in D1 & D2` shares the exact layout, size, alignment, and ABI of `T` (no runtime tag or wrapper).
+- **Set algebra:** Normalized domain sets expand aliases and include ancestors; order ignores position (`A & B == B & A`) and duplicates collapse (`A & A == A`).
+- **No implicit subtyping or weakening:** `let` bindings, arguments, fields, returns, and CFG joins require **exact** normalized domain equality (`lhs.domain_mask == rhs.domain_mask`). A proved flow fact `x in D` neither changes `x`'s static type nor selects operators.
 
 ### 1.3 Domain Casts (`as =D -D +D`) & Carrier Casts (`as T +D`)
 - **Spec:** `wiki/spec/language/domains.md#exact-coercion-and-erasure`, `#domain-only-casts`, `#carrier-casts`, `#mutable-views`, `#grouping`.
-- **Domain-only cast (`value as =A -B +C`):** Keeps the carrier and accounts for **every** currently attached domain simultaneously:
-  - `=D`: operand carries `D`, result keeps `D`.
-  - `-D`: operand carries `D`, result drops `D`. Retains all proved value facts (`x > 0` survives `as -Positive`), but **cannot** strip a `dropped by` cleanup obligation or access restriction.
-  - `+D`: operand lacks `D`, result adds `D` (and any missing ancestors). Must prove every `requires` predicate of `D` (and added ancestors) on `value`.
-  - Rejects: unaccounted attached domain (`CHK_DOMAIN_MISMATCH`), duplicate entry, `=D`/`-D` on absent domain, `+D` on present domain, removing an ancestor while keeping/adding its child (`CHK_DOMAIN_CONFLICT`).
-- **Carrier cast (`value as T [+D...]`):** Operand must carry **no** domains (`domain_mask == 0`, else `CHK_DOMAIN_MISMATCH`); converts carrier exactly, then proves any `+D` on the converted value.
-- **Mutable views (`@mutable x as -D`):** Removing `-D` through `@mutable` records a re-establishment debt on `x` (`place_dom_debt_mask`); when the loan ends, `D`'s predicate must be proved for `x`'s current contents.
-- **Zero runtime effect:** `as` never executes user code, traps, saturates, wraps, or allocates.
+- **Domain-only cast (`value as =A -B +C`):** Keeps the base type and accounts for **every** domain on `value`:
+  - `=D`: `value` has `D`; result keeps it.
+  - `-D`: `value` has `D`; result drops it. Proved facts survive (`x > 0` survives `as -Positive`), but `-D` **cannot** drop a `dropped by` cleanup handler or access restriction.
+  - `+D`: `value` lacks `D`; result adds `D` and missing ancestors after proving each `requires` predicate on `value`.
+  - Rejects unaccounted domains (`CHK_DOMAIN_MISMATCH`), duplicates, `=D`/`-D` on absent domains, `+D` on present domains, or dropping an ancestor while keeping/adding its child (`CHK_DOMAIN_CONFLICT`).
+- **Carrier cast (`value as T [+D...]`):** Requires **no** domains on `value` (`domain_mask == 0`, else `CHK_DOMAIN_MISMATCH`); converts the base type exactly, then proves any `+D`.
+- **Mutable views (`@mutable x as -D`):** Dropping `-D` through `@mutable` records `D` in `place_dom_debt_mask` on `x`; when the loan ends, the checker must prove `D`'s predicate on `x`.
+- **Zero runtime effect:** `as` never runs user code, traps, saturates, wraps, or allocates.
 
 ### 1.4 Built-In Numeric Policy Domains (`Wrapping`, `Saturating`, `Trapping`) & Policy Operators
 - **Spec:** `wiki/spec/language/numeric_values.md#overflow-policies`, `#policy-operators`, `#policy-domains`, `#integer-quotient-and-remainder`, `#shift-counts`, `#policy-realization`.
-- **Mutual exclusion:** At most one of `Wrapping`, `Saturating`, `Trapping` may qualify a type (`CHK_DOMAIN_CONFLICT`).
+- **Mutual exclusion:** At most one of `Wrapping`, `Saturating`, or `Trapping` may qualify a type (`CHK_DOMAIN_CONFLICT`).
 - **Operand rules:**
-  - Core policy domains declare `+`, `-`, `*`, `/`, `%`, unary `-`, `&`, `|`, `^`, `~` on `(T in P, T in P)`, `(T in P, T)`, `(T, T in P)` -> `T in P` (only when no other user domain is attached). Comparisons `<`, `<=`, `>`, `>=`, `==`, `!=` accept the same shapes -> `bool` (`crashes none`).
-  - Shifts `<<`, `>>`: shifted value selects policy & result type `T in P`; count may be `U` or `U in {Wrapping|Saturating|Trapping}` (count's policy never changes shift semantics).
-  - Suffixed policy operators (`+%`, `-%`, `*%`, `/%`, `%%`, `<<%`, `>>%`; `+|`, `-|`, `*|`, `/|`, `%|`, `<<|`, `>>|`; `+!`, `-!`, `*!`, `/!`, `%!`, `<<!`, `>>!`) take **unqualified** operands and return **unqualified** `T`.
+  - Core policy domains define `+`, `-`, `*`, `/`, `%`, unary `-`, `&`, `|`, `^`, `~` on `(T in P, T in P)`, `(T in P, T)`, and `(T, T in P)` returning `T in P` when no other user domain is attached. Comparisons `<`, `<=`, `>`, `>=`, `==`, `!=` accept the same shapes and return `bool` (`crashes none`).
+  - For shifts `<<`, `>>`, the shifted operand picks the policy and result `T in P`. The count may be `U` or `U in {Wrapping|Saturating|Trapping}`; its policy never changes shift behavior.
+  - Suffixed operators (`+%`, `-%`, `*%`, `/%`, `%%`, `<<%`, `>>%`; `+|`, `-|`, `*|`, `/|`, `%|`, `<<|`, `>>|`; `+!`, `-!`, `*!`, `/!`, `%!`, `<<!`, `>>!`) take **unqualified** operands and return **unqualified** `T`.
 - **Exact operation semantics (fixed-width `u8..u64`, `i8..i64`):**
 
 | Op | `Exact` (default) | `Wrapping` | `Saturating` | `Trapping` (`crashes Trap`) |
@@ -58,14 +58,14 @@
 | `<<`, `>>` | Static `0 <= cnt < W` (+ `<<` fit) | Count `mod W` (Euclidean) | Static `0 <= cnt < W`; `<<` clamps | Trap if `cnt < 0 \|\| cnt >= W` or `<<` overflows |
 | `&`, `\|`, `^`, `~` | Total | Total | Total | Total (`crashes none`) |
 
-- **Crash contract:** Every reachable `Trapping` arithmetic/shift/negation op whose trap predicate is not statically disproved is a `CRASH_TRAP` site and requires `crashes Trap` in the caller's ceiling (M8 `CHK_EFFECT_CRASHES`).
+- **Crash contract:** Any reachable `Trapping` arithmetic, shift, or negation op whose trap cannot be statically disproved is a `CRASH_TRAP` site requiring caller `crashes Trap` (M8 `CHK_EFFECT_CRASHES`).
 
 ### 1.5 Domain-Selected Automatic Cleanup (`dropped by`)
 - **Spec:** `wiki/spec/language/domains.md#domain-selected-automatic-cleanup`, `wiki/spec/language/ownership.md#consumers-and-cleanup`, `wiki/spec/terminal-psi/ownership.md#nominal-cleanup`.
-- `domain T::D dropped by fn;` or `data T [linear] dropped by fn { ... }` selects one exact static cleanup machine `fn(value: T [in D]) -> Unit`.
-- Zero or one distinct `cleanup_decl` per owned subject across default domain + attached domains (identical selections coalesce; differing selections reject `CHK_DOMAIN_CONFLICT`).
-- **Cleanup contract (M8 `EFF_IS_CLEANUP`):** `fn` must take exactly 1 by-value subject param, return `Unit`, and have `crashes none`, no `ProcessExit`, `suspends false`, `blocks false` (`CHK_DOMAIN_CLEANUP_FAIL` / `CHK_CRASH_LINEAR_LEAK`).
-- **Scope exit & M5 linearity:** Live (unmoved) owned places with `cleanup_decl != 0` invoke `cleanup_decl(move p)` in reverse declaration order on normal scope exit/return/overwrite. For `[linear]` types with `dropped by`, this emitted call discharges `place_linear_mask[p]`. Partial moves out of a cleanup-bearing place reject (`CHK_DOMAIN_CLEANUP_FAIL`); inside `cleanup_decl` (or the carrier's owning package), a complete consuming pattern `let T { ... } = move value;` retires the wrapper without re-triggering cleanup.
+- `domain T::D dropped by fn;` or `data T [linear] dropped by fn { ... }` binds one static cleanup machine `fn(value: T [in D]) -> Unit`.
+- Each owned value may select at most one distinct `cleanup_decl` across default and attached domains; identical handlers coalesce, conflicts reject (`CHK_DOMAIN_CONFLICT`).
+- **Cleanup contract (M8 `EFF_IS_CLEANUP`):** `fn` takes one by-value parameter, returns `Unit`, declares `crashes none`, avoids `ProcessExit`, and has `suspends false` and `blocks false` (`CHK_DOMAIN_CLEANUP_FAIL` / `CHK_CRASH_LINEAR_LEAK`).
+- **Scope exit and M5 linearity:** On normal scope exit, return, or overwrite, live owned places with `cleanup_decl != 0` call `cleanup_decl(move p)` in reverse declaration order, clearing `place_linear_mask[p]` for `[linear]` types. Partial moves out of places with cleanup reject (`CHK_DOMAIN_CLEANUP_FAIL`). Inside `cleanup_decl` or the type's owning package, `let T { ... } = move value;` unpacks the value without re-running cleanup.
 
 ---
 
@@ -129,7 +129,7 @@
   public const OP_DOMAIN_ASSERT: u8 = 56; // INST_ERASED: arg0 = pred bool ValId, imm = domain_bit (must prove 1..=1)
   ```
 - **Mutable-view domain debt in `CheckState` / `CfgStates` (`pass3_check/check.omg`):**
-  - `place_dom_debt: [u64; 128];` (bitmask of domains removed via `@mutable p as -D` and owed back at loan end; `CfgStates` flat `[u64; 4096]`, exact equality required at CFG joins like `place_rest_mask`).
+  - `place_dom_debt: [u64; 128];` tracks domains dropped via `@mutable p as -D` that must be proved again when the loan ends. `CfgStates` stores it flat in `[u64; 4096]` and requires exact equality at CFG joins, like `place_rest_mask`.
 
 ### 2.3 New Diagnostic Codes (`pass3_check/check.omg`, continuing after M8's `CHK_EFFECT_TRAIT_REFINE = 48`)
 ```omega
@@ -144,7 +144,7 @@ public const CHK_DOMAIN_CLEANUP_FAIL: u8 = 52; // Invalid `dropped by` contract/
 ## 3. Pass-by-Pass Implementation Plan
 
 ### 3.1 `lex/lexer.omg`
-- Reuse existing `TOK_AS (13)`, `TOK_IN (24)`, `TOK_REQUIRES (18)`, `TOK_AMP (61)`, `TOK_PLUS (52)`, `TOK_MINUS (53)`, `TOK_EQ (57)`.
+- Reuse `TOK_AS (13)`, `TOK_IN (24)`, `TOK_REQUIRES (18)`, `TOK_AMP (61)`, `TOK_PLUS (52)`, `TOK_MINUS (53)`, `TOK_EQ (57)`.
 - Add `TOK_DOMAIN: u16 = 37` (`domain`, after M8's `TOK_CRASH = 36`). Keep `dropped`, `by`, `Wrapping`, `Saturating`, `Trapping` as contextual `TOK_IDENT`s.
 - Add suffixed policy operator tokens in `82..=102`:
   - Wrapping: `TOK_PLUS_PCT (82)` `+%`, `TOK_MINUS_PCT (83)` `-%`, `TOK_STAR_PCT (84)` `*%`, `TOK_SLASH_PCT (85)` `/%`, `TOK_PCT_PCT (86)` `%%`, `TOK_SHL_PCT (87)` `<<%`, `TOK_SHR_PCT (88)` `>>%`.
@@ -152,89 +152,89 @@ public const CHK_DOMAIN_CLEANUP_FAIL: u8 = 52; // Invalid `dropped by` contract/
   - Trapping: `TOK_PLUS_BANG (96)` `+!`, `TOK_MINUS_BANG (97)` `-!`, `TOK_STAR_BANG (98)` `*!`, `TOK_SLASH_BANG (99)` `/!`, `TOK_PCT_BANG (100)` `%!`, `TOK_SHL_BANG (101)` `<<!`, `TOK_SHR_BANG (102)` `>>!`.
 
 ### 3.2 `pass1_index/index.omg`
-1. **Pre-seed `Wrapping`/`Saturating`/`Trapping`:** In `reset_program`, seed `domains[1..=3]` (`ancestor_mask = 1/2/4`, `carrier_ty = 0`) and register their names in `decl_buckets` (or resolve as core domains when imported/in scope).
+1. **Pre-seed `Wrapping`/`Saturating`/`Trapping`:** In `reset_program`, seed `domains[1..=3]` (`ancestor_mask = 1/2/4`, `carrier_ty = 0`) and register their names in `decl_buckets` (or resolve as core domains when in scope).
 2. **`scan_domain`:** Parse `[public] domain Carrier::Name[::Child...]`:
-   - If `=` follows: parse `&`-separated constituent domain names (`is_alias = 1`), end with `;`.
-   - Else: parse optional `requires <expr>` (record `pred_start`, `pred_len`), optional `dropped by <machine_name>` (record target span), require trailing `;` (reject `{ }` body).
-   - Allocate `bit = prog.domain_count + 1` (fail closed if `bit >= 64`), set `Decl.kind = DECL_DOMAIN`, `Decl.domain_bit = bit`.
-3. **`scan_data`:** Accept optional `dropped by <machine_name>` after `[copy]`/`[linear]` and before `requires` / `{`.
+   - If `=` follows, parse `&`-separated domain names (`is_alias = 1`) and end with `;`.
+   - Else parse optional `requires <expr>` (`pred_start`, `pred_len`), optional `dropped by <machine_name>`, and trailing `;` (reject `{ }` bodies).
+   - Allocate `bit = prog.domain_count + 1` (fail closed if `bit >= 64`); set `Decl.kind = DECL_DOMAIN`, `Decl.domain_bit = bit`.
+3. **`scan_data`:** Accept optional `dropped by <machine_name>` after `[copy]`/`[linear]` and before `requires` or `{`.
 4. **`resolve_domains` (2-state fixed-point pass in `resolve_layouts`):**
-   - Resolve `carrier_ty`, `parent_bit`, and `cleanup_decl` for every `DomainEntry` and `DECL_DATA`.
+   - Resolve `carrier_ty`, `parent_bit`, and `cleanup_decl` for each `DomainEntry` and `DECL_DATA`.
    - Compute transitive `ancestor_mask` (reject alias cycles).
-   - For every `cleanup_decl != 0`: stamp `prog.effects.decl_op_flags[cleanup_decl] |= EFF_IS_CLEANUP` (M8), verify signature is `(1 param of carrier/qualified type) -> TY_UNIT`, and verify `crashes == 0`, no `ProcessExit`, no `EFF_SUSPENDS`, no `EFF_BLOCKS` (`CHK_DOMAIN_CLEANUP_FAIL`).
-   - When interning `T in D1 & D2 ...`: compute `mask = union(ancestor_mask[Di])`, verify carrier-exact match for each `Di` (`carrier_ty == 0 || carrier_ty == base_ty`, else `CHK_DOMAIN_MISMATCH`), reject if `popcount(mask & DOM_MASK_NUMERIC_POLICY) > 1` (`CHK_DOMAIN_CONFLICT`), and resolve unique `cleanup_decl` across `base_decl.cleanup_decl` and all bits in `mask` (reject if two distinct non-zero cleanup decls exist -> `CHK_DOMAIN_CONFLICT`).
+   - For each `cleanup_decl != 0`, set `prog.effects.decl_op_flags[cleanup_decl] |= EFF_IS_CLEANUP` (M8), verify signature `(1 param of carrier/qualified type) -> TY_UNIT`, and verify `crashes == 0`, no `ProcessExit`, no `EFF_SUSPENDS`, no `EFF_BLOCKS` (`CHK_DOMAIN_CLEANUP_FAIL`).
+   - When interning `T in D1 & D2 ...`, compute `mask = union(ancestor_mask[Di])`, verify base-type match for each `Di` (`carrier_ty == 0 || carrier_ty == base_ty`, else `CHK_DOMAIN_MISMATCH`), reject `popcount(mask & DOM_MASK_NUMERIC_POLICY) > 1` (`CHK_DOMAIN_CONFLICT`), and resolve one `cleanup_decl` across `base_decl.cleanup_decl` and `mask` (reject conflicts with `CHK_DOMAIN_CONFLICT`).
 
 ### 3.3 `pass2_lower/lower.omg`
-1. **Type parsing (`resolve_type_span`):** After parsing base type `T`, if `TOK_IN` follows, parse `&`-separated domain paths (`D1 & D2 ...`) and intern `(T, normalized_mask)`.
+1. **Type parsing (`resolve_type_span`):** After base type `T`, if `TOK_IN` follows, parse `&`-separated domain paths (`D1 & D2 ...`) and intern `(T, normalized_mask)`.
 2. **Domain & carrier casts (`lower_postfix` on `TOK_AS`):**
-   - Parse optional carrier type `T`, then longest run of `=` / `+` / `-` `<domain_path>` entries (`domains.md#grouping`).
-   - **Carrier cast (`T` present):** require `src.domain_mask == 0` (else emit/flag `CHK_DOMAIN_MISMATCH`), emit `OP_CAST` to `T`, then lower any `+D` entries below.
-   - **Domain-only cast (`=`, `-`, `+`):** compute `keep_mask`, `rem_mask`, `add_mask` (expanding aliases and ancestors).
+   - Parse optional target type `T`, then the longest run of `=`/`+`/`-` `<domain_path>` entries (`domains.md#grouping`).
+   - **Carrier cast (`T` present):** Require `src.domain_mask == 0` (`CHK_DOMAIN_MISMATCH`), emit `OP_CAST` to `T`, then lower any `+D` entries below.
+   - **Domain-only cast (`=`, `-`, `+`):** Compute `keep_mask`, `rem_mask`, and `add_mask` (expanding aliases and ancestors):
      - Emit `OP_STRIP_DOMAIN` if `rem_mask != 0`.
-     - For each newly added bit `b` in `add_mask` whose `domains[b].pred_len > 0`: enter `erased_mode = 1`, bind `self` to `src_val` (at base carrier type), lower `domains[b].pred_start..pred_len` into `pred_val`, emit `OP_DOMAIN_ASSERT { arg0: pred_val, imm: b, flags: INST_ERASED }`, restore `erased_mode = 0`.
+     - For each added bit `b` in `add_mask` with `domains[b].pred_len > 0`, set `erased_mode = 1`, bind `self` to `src_val` (base type), lower `domains[b].pred_start..pred_len` into `pred_val`, emit `OP_DOMAIN_ASSERT { arg0: pred_val, imm: b, flags: INST_ERASED }`, and restore `erased_mode = 0`.
      - Emit `OP_ADMIT_DOMAIN` if `add_mask != 0`.
-   - For `@mutable p as ...`: lower as borrow re-type + record removed mask on the borrow `ValId` for Pass 3 debt tracking.
+   - For `@mutable p as ...`, re-type the borrow and record removed bits on the borrow `ValId` for Pass 3 loan-end checks.
 3. **Arithmetic & shift lowering (`lower_binary` / `lower_unary`):**
-   - **Suffixed operator (`+%`, `+|`, `+!`, etc.):** require both operands have `domain_mask == 0` (`CHK_DOMAIN_MISMATCH`), emit arithmetic op with `imm = ARITH_WRAP / ARITH_SAT / ARITH_TRAP` and result type `base_ty`.
+   - **Suffixed operator (`+%`, `+|`, `+!`, etc.):** Require both operands have `domain_mask == 0` (`CHK_DOMAIN_MISMATCH`); emit with `imm = ARITH_WRAP / ARITH_SAT / ARITH_TRAP` and result `base_ty`.
    - **Unsuffixed operator (`+`, `-`, `*`, `/`, `%`, unary `-`, `<<`, `>>`, `&`, `|`, `^`, `~`, comparisons):**
-     - Inspect `lhs_mask = types[lhs_ty].domain_mask`, `rhs_mask = types[rhs_ty].domain_mask`.
-     - If `lhs_mask == 0 && rhs_mask == 0`: emit `imm = ARITH_EXACT`.
-     - Else if both masks are subsets of `DOM_MASK_NUMERIC_POLICY` and compatible per spec (arithmetic/cmp/bitwise: `lhs_mask == rhs_mask` or one is `0`; shift: shifted value selects policy, count has any single policy or `0`): select `ARITH_WRAP`/`ARITH_SAT`/`ARITH_TRAP` from active policy bit, emit op with result type `T in P` (or `bool` for comparisons).
-     - Else (mixed policies or extra user domains without exact operator decl): reject (`CHK_DOMAIN_CONFLICT` / `CHK_DOMAIN_MISMATCH`).
+     - Read `lhs_mask = types[lhs_ty].domain_mask`, `rhs_mask = types[rhs_ty].domain_mask`.
+     - If `lhs_mask == 0 && rhs_mask == 0`, emit `imm = ARITH_EXACT`.
+     - Else if both masks stay within `DOM_MASK_NUMERIC_POLICY` and match spec rules (arithmetic/cmp/bitwise: `lhs_mask == rhs_mask` or one is `0`; shift: shifted operand picks policy, count has any single policy or `0`), emit `ARITH_WRAP`/`ARITH_SAT`/`ARITH_TRAP` returning `T in P` (or `bool` for comparisons).
+     - Else (mixed policies or extra user domains without exact operator decl), reject (`CHK_DOMAIN_CONFLICT` / `CHK_DOMAIN_MISMATCH`).
 4. **Automatic cleanup emission (`emit_scope_cleanups`):**
-   - Before `OP_RETURN` (and on scope-closing `OP_JUMP` / overwritten mutable place), walk live owned places in reverse declaration order (`p = ir.place_count .. 1`): if `types[p.type_id].cleanup_decl != 0` and `p` was not moved or consumed by a complete destructuring pattern in `cleanup_decl`/owning package, emit `OP_MOVE(p)` + `OP_CALL(cleanup_decl, [moved_val])`.
-   - Inside `lower_let_record_pattern`: if subject has `cleanup_decl != 0`, allow complete consuming pattern only when `cur_decl == cleanup_decl` or `decls[cur_decl].file_id` is in the carrier's owning package; mark place consumed so `emit_scope_cleanups` skips it.
+   - Before `OP_RETURN`, scope-closing `OP_JUMP`, or mutable overwrite, walk live owned places in reverse (`p = ir.place_count .. 1`). If `types[p.type_id].cleanup_decl != 0` and `p` was not moved or consumed by a complete pattern in `cleanup_decl`/owning package, emit `OP_MOVE(p)` and `OP_CALL(cleanup_decl, [moved_val])`.
+   - In `lower_let_record_pattern`, if the subject has `cleanup_decl != 0`, allow a complete consuming pattern only when `cur_decl == cleanup_decl` or `decls[cur_decl].file_id` is in the owning package, marking `p` consumed so `emit_scope_cleanups` skips it.
 
 ### 3.4 `pass3_check/check.omg`
-1. **Entry & parameter domain facts:** For every `PLACE_PARAM` whose `type_id` has `domain_mask != 0`, seed its `requires` predicate facts (emitted as `INST_ERASED` `OP_ASSUME` by Pass 2 on entry) so the body can rely on `param in D`.
-2. **Exact domain-mask matching:** On `OP_STORE`, `OP_FIELD_WRITE`, `OP_CALL` arguments, `OP_RETURN`, and `OP_SELECT`, require exact `TypeId` equality (which enforces `domain_mask` equality) -> else `CHK_DOMAIN_MISMATCH`.
+1. **Entry & parameter domain facts:** For each `PLACE_PARAM` with `domain_mask != 0` on its `type_id`, seed its `requires` facts (emitted as `INST_ERASED` `OP_ASSUME` by Pass 2) so the body relies on `param in D`.
+2. **Exact domain-mask matching:** `OP_STORE`, `OP_FIELD_WRITE`, `OP_CALL` args, `OP_RETURN`, and `OP_SELECT` require exact `TypeId` equality (`domain_mask` match), else `CHK_DOMAIN_MISMATCH`.
 3. **`OP_STRIP_DOMAIN` (`arg0 = src, imm = rem_mask`):**
    - Require `(src_mask & rem_mask) == rem_mask` (`CHK_DOMAIN_MISMATCH`).
-   - Require no surviving bit in `src_mask & ~rem_mask` has an ancestor in `rem_mask` (`CHK_DOMAIN_CONFLICT`).
+   - Require no remaining bit in `src_mask & ~rem_mask` has an ancestor in `rem_mask` (`CHK_DOMAIN_CONFLICT`).
    - Require no bit in `rem_mask` carries `cleanup_decl != 0` (`CHK_DOMAIN_CLEANUP_FAIL`).
-   - Copy interval & relational facts from `arg0` to `dst` (`-D` never discards proved facts!).
+   - Copy interval and relational facts from `arg0` to `dst` (`-D` keeps proved facts).
 4. **`OP_ADMIT_DOMAIN` (`arg0 = src, imm = add_mask`) & `OP_DOMAIN_ASSERT`:**
-   - `OP_DOMAIN_ASSERT`: require `val_lo[arg0] == 1 && val_hi[arg0] == 1` (proved `true` via existing sign-magnitude interval + relational solver) -> else `CHK_DOMAIN_PREDICATE`.
+   - `OP_DOMAIN_ASSERT`: require `val_lo[arg0] == 1 && val_hi[arg0] == 1` (proved `true` by the interval/relational solver), else `CHK_DOMAIN_PREDICATE`.
    - `OP_ADMIT_DOMAIN`: require `(src_mask & add_mask) == 0` (`CHK_DOMAIN_MISMATCH`), `popcount((src_mask | add_mask) & DOM_MASK_NUMERIC_POLICY) <= 1` (`CHK_DOMAIN_CONFLICT`), and copy interval/relational facts from `arg0` to `dst`.
 5. **Arithmetic / shift / negation checking by `inst.imm`:**
-   - `ARITH_EXACT (0)`: existing full static representability + divisor/shift-count proofs.
+   - `ARITH_EXACT (0)`: run existing representability, divisor, and shift-count proofs.
    - `ARITH_WRAP (1)`:
-     - `+`, `-`, `*`, unary `-`, `<<`, `>>`: no overflow obligation; set `dst` interval to carrier `[MIN, MAX]` (or exact wrapped constant if both operands are known singletons).
-     - `/`, `%`: still prove `0` not in `[rhs_lo, rhs_hi]`! (No `MIN / -1` rejection.)
+     - `+`, `-`, `*`, unary `-`, `<<`, `>>`: no overflow proof; set `dst` interval to `[MIN, MAX]` (or exact wrapped singleton).
+     - `/`, `%`: still prove `0` not in `[rhs_lo, rhs_hi]` (no `MIN / -1` rejection).
    - `ARITH_SAT (2)`:
-     - `+`, `-`, `*`, unary `-`: no overflow obligation; compute exact clamped interval `[clamp(lo), clamp(hi)]`.
+     - `+`, `-`, `*`, unary `-`: no overflow proof; compute `[clamp(lo), clamp(hi)]`.
      - `/`, `%`: prove `0` not in `[rhs_lo, rhs_hi]`.
-     - `<<`, `>>`: still prove `0 <= count < W`!
+     - `<<`, `>>`: still prove `0 <= count < W`.
    - `ARITH_TRAP (3)`:
-     - Evaluate whether the Exact safety condition is already statically proved (`can_trap = !exact_safe`).
-     - If `can_trap`: check M8 crash ceiling (`if infer_crashes == 0 && (CRASH_TRAP & ~ceil_crashes) == 0 -> CHK_EFFECT_CRASHES`; update `derived_crashes |= CRASH_TRAP`; reject with `CHK_CRASH_LINEAR_LEAK` if `EFF_IS_CLEANUP`).
-     - On normal continuation after a trapping op, tighten `dst` interval to the exact mathematical result intersected with `[MIN, MAX]`.
+     - Check whether Exact safety holds statically (`can_trap = !exact_safe`).
+     - If `can_trap`, check M8's crash ceiling (`if infer_crashes == 0 && (CRASH_TRAP & ~ceil_crashes) == 0 -> CHK_EFFECT_CRASHES`), update `derived_crashes |= CRASH_TRAP`, and reject (`CHK_CRASH_LINEAR_LEAK`) if `EFF_IS_CLEANUP`.
+     - On normal continuation, intersect `dst`'s interval with `[MIN, MAX]`.
 6. **Cleanup & partial-move checks:**
    - Reject `OP_MOVE` with `field_idx != FIELD_WHOLE` if `types[p.type_id].cleanup_decl != 0` (`CHK_DOMAIN_CLEANUP_FAIL`).
-   - When `OP_CALL(cleanup_decl, [moved_val])` runs on scope exit, `OP_MOVE` already cleared `place_linear_mask[p]`, so `check_return_inst`'s linear sweep passes cleanly.
-   - On NLL loan expiry (`expire_nll_loans`): if `place_dom_debt[root] != 0`, require lowered re-establishment `OP_DOMAIN_ASSERT` to have cleared every debt bit -> else `CHK_DOMAIN_PREDICATE`.
+   - When `OP_CALL(cleanup_decl, [moved_val])` runs on scope exit, `OP_MOVE` already cleared `place_linear_mask[p]`, so `check_return_inst`'s linear sweep passes.
+   - At `expire_nll_loans`, if `place_dom_debt[root] != 0`, require lowered `OP_DOMAIN_ASSERT` checks to have cleared all bits, else `CHK_DOMAIN_PREDICATE`.
 
 ### 3.5 `pass4_emit/emit.omg` (x86-64 Codegen)
-- `OP_ADMIT_DOMAIN`, `OP_STRIP_DOMAIN`, `OP_DOMAIN_ASSERT`: emit **0 bytes**.
+- `OP_ADMIT_DOMAIN`, `OP_STRIP_DOMAIN`, `OP_DOMAIN_ASSERT` emit **0 bytes**.
 - **`ARITH_WRAP (1)`:**
-  - `+`, `-`, `*`, unary `-`: standard `add`/`sub`/`imul`/`neg` + width truncation (`movzx`/`movsx` for `u8`/`i8`/`u16`/`i16`; 32-bit ops zero-extend `u32`, `movsxd` for `i32`).
+  - `+`, `-`, `*`, unary `-`: emit `add`/`sub`/`imul`/`neg` + width truncation (`movzx`/`movsx` for `u8`/`i8`/`u16`/`i16`; 32-bit zero-extends `u32`, `movsxd` for `i32`).
   - Signed `/` & `%`: `cmp rax, MIN; jne .div; cmp rcx, -1; jne .div; mov rax, (MIN | 0); jmp .done; .div: cqo; idiv rcx; .done:`.
-  - `<<`, `>>`: `and ecx, (W - 1)` (exact Euclidean mod for `W ∈ {8, 16, 32, 64}`), then `shl`/`shr`/`sar` + width mask/sign-extend.
+  - `<<`, `>>`: `and ecx, (W - 1)` (Euclidean mod for `W ∈ {8, 16, 32, 64}`), then `shl`/`shr`/`sar` + mask/sign-extend.
 - **`ARITH_SAT (2)`:**
-  - Unsigned `+`: `add` at carrier width + `mov rdx, MAX` + `cmovc rax, rdx` (for `u8`/`u16`, widen to 32/64-bit, `add`, `cmp rax, MAX`, `cmova rax, rdx`).
-  - Unsigned `-`: `sub` at carrier width + `xor edx, edx` + `cmovc rax, rdx`.
-  - Unsigned `*`: `u8`/`u16`/`u32` compute in 64-bit `imul` + `cmp rax, MAX; cmova rax, rdx`; `u64` uses `mul rcx; mov rdx, -1; cmovo rax, rdx`.
-  - Signed `+`/`-`/`*`: compute at carrier width (`add`/`sub`/`imul`); if `OF=1`, select `MAX` vs `MIN` from sign (`mov rdx, MAX; mov r8, MIN; cmovns rdx, r8; cmovo rax, rdx` for `+`/`-` where `SF=0` after overflow means negative->underflow `MIN` and `SF=1` means positive->overflow `MAX`; for `*`, sign of `lhs ^ rhs` selects `MIN` vs `MAX`).
-  - Signed unary `-`: `neg` at carrier width + `mov rdx, MAX` + `cmovo rax, rdx`. Unsigned unary `-`: `xor eax, eax`.
-  - Signed `/` & `%`: `MIN / -1` -> `MAX`, `MIN % -1` -> `0`; else `cqo; idiv rcx`.
+  - Unsigned `+`: `add` at type width, `mov rdx, MAX`, `cmovc rax, rdx` (for `u8`/`u16`, widen to 32/64-bit, `add`, `cmp rax, MAX`, `cmova rax, rdx`).
+  - Unsigned `-`: `sub` at type width, `xor edx, edx`, `cmovc rax, rdx`.
+  - Unsigned `*`: `u8`/`u16`/`u32` use 64-bit `imul`, `cmp rax, MAX; cmova rax, rdx`; `u64` uses `mul rcx; mov rdx, -1; cmovo rax, rdx`.
+  - Signed `+`/`-`/`*`: compute at width (`add`/`sub`/`imul`); if `OF=1`, pick `MAX`/`MIN` from sign (`mov rdx, MAX; mov r8, MIN; cmovns rdx, r8; cmovo rax, rdx` for `+`/`-`, where `SF=0` means underflow `MIN` and `SF=1` means overflow `MAX`; for `*`, sign of `lhs ^ rhs` selects `MIN`/`MAX`).
+  - Signed unary `-`: `neg` at width, `mov rdx, MAX`, `cmovo rax, rdx`. Unsigned unary `-`: `xor eax, eax`.
+  - Signed `/` & `%`: `MIN / -1` gives `MAX`, `MIN % -1` gives `0`; else `cqo; idiv rcx`.
 - **`ARITH_TRAP (3)`:**
-  - Inline 4-byte forward-not-taken trap stub (`jcc +2; 0F 0B` `ud2` — zero extra CFG blocks or fixups):
-    - Unsigned `+`/`-`: `add`/`sub` at carrier width + `jc +2; ud2` (or 64-bit `cmp` + `ja +2; ud2` for `u8`/`u16`).
-    - Signed `+`/`-`/unary `-`: `add`/`sub`/`neg` at carrier width + `jo +2; ud2`.
-    - `*`: unsigned `u64` `mul rcx; jo +2; ud2`; narrower unsigned `imul` in 64-bit + `cmp rax, MAX; ja +2; ud2`; signed `imul` at carrier width + `jo +2; ud2`.
+  - Emit inline 4-byte forward-not-taken trap stub (`jcc +2; 0F 0B` `ud2`), no extra CFG blocks or fixups:
+    - Unsigned `+`/`-`: `add`/`sub` at width + `jc +2; ud2` (or 64-bit `cmp` + `ja +2; ud2` for `u8`/`u16`).
+    - Signed `+`/`-`/unary `-`: `add`/`sub`/`neg` at width + `jo +2; ud2`.
+    - `*`: `u64` uses `mul rcx; jo +2; ud2`; narrower unsigned uses 64-bit `imul` + `cmp rax, MAX; ja +2; ud2`; signed uses `imul` at width + `jo +2; ud2`.
     - Unsigned unary `-`: `test rax, rax; jnz +2; ud2`.
-    - `/` & `%`: `test rcx, rcx; jz +2; ud2`; for signed also check `lhs == MIN && rhs == -1` -> `ud2`; then `div`/`idiv`.
-    - `<<` / `>>`: `cmp rcx, W; jae +2; ud2` (handles both negative signed counts and `>= W`); for `<<`, verify `(res >> cnt) == lhs` (arithmetic `sar` for signed, `shr` for unsigned), `jne +2; ud2`.
+    - `/` & `%`: `test rcx, rcx; jz +2; ud2`; signed also checks `lhs == MIN && rhs == -1` -> `ud2`; then `div`/`idiv`.
+    - `<<` / `>>`: `cmp rcx, W; jae +2; ud2` (catches negative counts and `>= W`); `<<` also checks `(res >> cnt) == lhs` (`sar` signed, `shr` unsigned) + `jne +2; ud2`.
 
 ---
 
@@ -242,22 +242,22 @@ public const CHK_DOMAIN_CLEANUP_FAIL: u8 = 52; // Invalid `dropped by` contract/
 
 | # | Axis / Rule | Positive Twin (Must Pass & Agree Native/Psi) | Negative Twin (Must Reject with Exact Code) |
 | --- | --- | --- | --- |
-| **T1** | `Wrapping` arithmetic (`+`, `-`, `*`, unary `-`, `<<`) | `(250u8 as +Wrapping) + 10 == 4`, `(-128i8 as +Wrapping) / -1 == -128`, `(1u32 as +Wrapping) << 33 == 2` | `(10u32 as +Wrapping) / x` with `x` possibly `0` -> `CHK_DIV_ZERO` (wrapping does not allow `/ 0`) |
-| **T2** | `Saturating` arithmetic (`+`, `-`, `*`, unary `-`) | `(250u8 as +Saturating) + 20 == 255`, `(3u8 as +Saturating) - 10 == 0`, `-( -128i8 as +Saturating ) == 127` | `(1u32 as +Saturating) << s` with `s == 32` -> shift count out of range (saturating still owes `0 <= cnt < W`) |
-| **T3** | `Trapping` + `crashes Trap` | `public machine add_t(a: u8 in Trapping, b: u8) -> u8 in Trapping crashes Trap { a + b }` (normal case agrees; overflow traps) | Same machine omitting `crashes Trap` (public default `crashes none`) -> `CHK_EFFECT_CRASHES` |
+| **T1** | `Wrapping` arithmetic (`+`, `-`, `*`, unary `-`, `<<`) | `(250u8 as +Wrapping) + 10 == 4`, `(-128i8 as +Wrapping) / -1 == -128`, `(1u32 as +Wrapping) << 33 == 2` | `(10u32 as +Wrapping) / x` with `x` possibly `0` -> `CHK_DIV_ZERO` (no `/ 0`) |
+| **T2** | `Saturating` arithmetic (`+`, `-`, `*`, unary `-`) | `(250u8 as +Saturating) + 20 == 255`, `(3u8 as +Saturating) - 10 == 0`, `-( -128i8 as +Saturating ) == 127` | `(1u32 as +Saturating) << s` with `s == 32` -> out-of-range shift (`0 <= cnt < W`) |
+| **T3** | `Trapping` + `crashes Trap` | `public machine add_t(a: u8 in Trapping, b: u8) -> u8 in Trapping crashes Trap { a + b }` (normal agrees; overflow traps) | Omitting `crashes Trap` (public default `crashes none`) -> `CHK_EFFECT_CRASHES` |
 | **T4** | Mutually exclusive numeric policies | `let x: u32 in Wrapping = 1u32 as +Wrapping; let y: u32 in Saturating = x as -Wrapping +Saturating;` | `let bad: u32 in Wrapping & Saturating = ...;` -> `CHK_DOMAIN_CONFLICT` |
-| **T5** | User predicate `domain` + `as +D` / `as -D` | `domain i32::Positive requires self > 0;`: `let p: i32 in Positive = 5 as +Positive; let prev: i32 = (p as -Positive) - 1;` (`p > 0` fact survives `-Positive`) | `let bad: i32 in Positive = 0 as +Positive;` (or unproved param `x as +Positive`) -> `CHK_DOMAIN_PREDICATE` |
+| **T5** | User predicate `domain` + `as +D` / `as -D` | `domain i32::Positive requires self > 0;`: `let p: i32 in Positive = 5 as +Positive; let prev: i32 = (p as -Positive) - 1;` (`p > 0` survives `-Positive`) | `let bad: i32 in Positive = 0 as +Positive;` (or unproved `x as +Positive`) -> `CHK_DOMAIN_PREDICATE` |
 | **T6** | Domain-cast accounting & parent/child refinement | `domain i32::Pos::Small requires self < 100;`: `let s: i32 in Pos::Small = 7 as +Pos::Small; let p: i32 in Pos = s as =Pos -Pos::Small;` | (a) `s as =Pos` (unaccounted `Small`) -> `CHK_DOMAIN_MISMATCH`; (b) `s as -Pos =Pos::Small` (orphaned child) -> `CHK_DOMAIN_CONFLICT` |
-| **T7** | Carrier-exact membership & carrier cast | `let a: u16 in Small = 7u16 as +Small; let b: u32 = (a as -Small) as u32;` | (a) `7u8 as +Small` (carrier `u8 != u16`) -> `CHK_DOMAIN_MISMATCH`; (b) `a as u32` (carrier cast on qualified value) -> `CHK_DOMAIN_MISMATCH` |
-| **T8** | Suffixed policy operators (`+%`, `+|`, `+!`) | `let a: u8 = 250u8 +% 10; let b: u8 = 250u8 +| 10;` (plain `u8` in and out, next `+` is Exact) | `let w: u8 in Wrapping = 1u8 as +Wrapping; let bad: u8 = w +% 1;` (qualified operand on suffixed op) -> `CHK_DOMAIN_MISMATCH` |
-| **T9** | Automatic `dropped by` cleanup + M5 linearity & M8 `EFF_IS_CLEANUP` | `data Guard [linear] dropped by release_guard { id: u64; }`: local `g` auto-calls `release_guard(move g)` on return (linear debt satisfied, side effect observed) | (a) `release_guard` declares `crashes Trap` or calls `ProcessExit` -> `CHK_DOMAIN_CLEANUP_FAIL` / `CHK_CRASH_LINEAR_LEAK`; (b) `g as -Held` stripping a cleanup domain -> `CHK_DOMAIN_CLEANUP_FAIL` |
+| **T7** | Carrier-exact membership & carrier cast | `let a: u16 in Small = 7u16 as +Small; let b: u32 = (a as -Small) as u32;` | (a) `7u8 as +Small` (`u8 != u16`) -> `CHK_DOMAIN_MISMATCH`; (b) `a as u32` (qualified carrier cast) -> `CHK_DOMAIN_MISMATCH` |
+| **T8** | Suffixed policy operators (`+%`, `+|`, `+!`) | `let a: u8 = 250u8 +% 10; let b: u8 = 250u8 +| 10;` (plain `u8` in/out, next `+` is Exact) | `let w: u8 in Wrapping = 1u8 as +Wrapping; let bad: u8 = w +% 1;` (qualified operand) -> `CHK_DOMAIN_MISMATCH` |
+| **T9** | Automatic `dropped by` cleanup + M5 linearity & M8 `EFF_IS_CLEANUP` | `data Guard [linear] dropped by release_guard { id: u64; }`: `g` auto-calls `release_guard(move g)` on return (clears linear tracking) | (a) `release_guard` declares `crashes Trap` or calls `ProcessExit` -> `CHK_DOMAIN_CLEANUP_FAIL` / `CHK_CRASH_LINEAR_LEAK`; (b) `g as -Held` strips cleanup -> `CHK_DOMAIN_CLEANUP_FAIL` |
 
 ---
 
 ## 5. Checker Performance Guardrails (for `source-rust` Psi 05/06)
 
-1. **$O(1)$ `u64` domain bitmasks:** Every type carries one `domain_mask: u64`. Set equality (`m1 == m2`), subset (`(m1 & m2) == m1`), union (`|`), policy exclusion (`(m & 7) & ((m & 7) - 1) == 0` — single-bit check with zero loops!), and cast accounting are constant-time bitwise ops.
-2. **Flat 1D SoA `DomainEntry[64]` & `place_dom_debt[4096]`:** Zero nested arrays or heap allocations; slot `0` is the ZII sentinel, and `CfgStates.place_dom_debt` is flat 1D (`blk * 128 + p`), keeping Psi 05/06 field-path tracking $O(\text{fields})$.
-3. **Lowered-form predicate checking (`OP_DOMAIN_ASSERT`):** Pass 2 lowers domain `requires` predicates once into `INST_ERASED` `FlatIR` instructions; Pass 3 never re-parses source spans and reuses its existing interval/relational solver with zero new solver loops.
-4. **Strict 2-state loops with explicit bounds:** `resolve_domains`, `emit_scope_cleanups`, and `check_domain_ancestors` use 2-state tail-recursive loops (`walk` <-> `step`) guarded by `bit < 64`, `decl_id < 512`, `p < 128` so `source-rust` discharges all array bounds in $O(1)$.
-5. **Zero CFG blowup for `Trapping`:** Pass 4 emits inline 4-byte `jcc +2; ud2` stubs directly inside the instruction stream — no synthetic trap blocks, no extra `CfgStates` slots, and no fixup-table pressure.
+1. **$O(1)$ `u64` domain bitmasks:** Each type stores one `domain_mask: u64`. Equality (`m1 == m2`), subset (`(m1 & m2) == m1`), union (`|`), policy exclusion (`(m & 7) & ((m & 7) - 1) == 0`, zero loops), and cast checks run in constant time.
+2. **Flat 1D SoA `DomainEntry[64]` & `place_dom_debt[4096]`:** No nested arrays or heap allocations; slot `0` is zero-initialized, and `CfgStates.place_dom_debt` is flat 1D (`blk * 128 + p`), keeping Psi 05/06 field tracking $O(\text{fields})$.
+3. **Lowered-form predicate checking (`OP_DOMAIN_ASSERT`):** Pass 2 lowers `requires` once into `INST_ERASED` `FlatIR` instructions; Pass 3 never re-parses source spans and reuses its interval/relational solver with no extra loops.
+4. **Strict 2-state loops with explicit bounds:** `resolve_domains`, `emit_scope_cleanups`, and `check_domain_ancestors` use 2-state tail-recursive loops (`walk` <-> `step`) guarded by `bit < 64`, `decl_id < 512`, `p < 128` so `source-rust` proves bounds in $O(1)$.
+5. **Zero CFG blowup for `Trapping`:** Pass 4 emits inline 4-byte `jcc +2; ud2` stubs directly in the instruction stream — no synthetic trap blocks, extra `CfgStates` slots, or fixup growth.

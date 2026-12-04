@@ -4,7 +4,6 @@ use super::super::activation::{Bindings, Destination, Frame};
 use super::super::storage::{Location, Storage, Stored};
 use super::super::successor;
 use super::{Acquisition, AtomicWrite, CellUpdate, Operand, ScalarFact, Subject};
-use crate::synchronization::progress::entry_scalars;
 use crate::synchronization::selected::{SelectedCall, Summaries};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_psi::{
@@ -113,7 +112,7 @@ impl<'m, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analysis<'m, '_, B> {
                     } if cleanup => {
                         let target = self.storage.locate(&frame.bindings, *place, path)?;
                         let subject = self.subject(&target)?;
-                        let ScalarFact::Literal(value) = *frame.bindings.values.get(value)? else {
+                        let ScalarFact::Literal(value) = *frame.bindings.fact(value)? else {
                             return None;
                         };
                         self.writes.push(AtomicWrite {
@@ -188,10 +187,7 @@ pub(in crate::storage::synchronization) fn guard_locks(
         acquired: Vec::new(),
         writes: Vec::new(),
     };
-    let mut bindings = Bindings {
-        values: entry_scalars(machine),
-        ..Bindings::new(module, machine)
-    };
+    let mut bindings = Bindings::entry(module, machine);
     for formal in &machine.structural_parameters {
         if !matches!(formal.access, terminal_psi::reading_borrow_pair_pattern!()) {
             return None;

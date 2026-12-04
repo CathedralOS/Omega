@@ -32,11 +32,11 @@ Extract satisfies ExtractionProvider<u64, u32> {
 }
 machine extract<Storage, Value>(storage: Storage, value: Value)
     -> Returned<Storage, Value>
-reaches ExtractionProvider
+reaches ExtractionProvider<Storage, Value>
 {
     transition ExtractionProvider::<Storage, Value>::extract(storage, value) {
-        Extraction::Moved { storage, value } -> Returned { storage: storage, value: value, moved: true },
-        Extraction::Held { storage, value } -> Returned { storage: storage, value: value, moved: false }
+        Extraction::Moved { storage as kept, value as found } -> Returned { storage: kept, value: found, moved: true },
+        Extraction::Held { storage as kept, value as found } -> Returned { storage: kept, value: found, moved: false }
     }
 }
 machine unpack<Storage, Value>(result: Extraction<Storage, Value>)
@@ -47,7 +47,7 @@ machine unpack<Storage, Value>(result: Extraction<Storage, Value>)
         Extraction::Held { storage, value } -> Returned { storage: storage, value: value, moved: false }
     }
 }
-machine main() reaches ExtractionProvider crashes? Trap {
+machine main() reaches ExtractionProvider<u64, u32> crashes? Trap {
     let direct: Returned<u64, u32> = extract::<u64, u32>(17, 29);
     let result: Extraction<u32, u64> = Extraction::Held { storage: 31, value: 43 };
     let forwarded: Returned<u32, u64> = unpack::<u32, u64>(result);
@@ -67,5 +67,5 @@ machine main() reaches ExtractionProvider crashes? Trap {
         false -> bad()
     }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -90,6 +90,104 @@ impl<'a> super::super::Storage<'a> {
             && parent.strictly_contains(&slot)
     }
 
+    /// A view stored in a field of a captured element lends its payload by
+    /// the permission the view itself holds, as `records` of the captured
+    /// `partitions[selected]` does. The captured element's exclusive loan
+    /// covers the field holding that view, not the payload behind it, so
+    /// the two loans name different storage. This recognizes the payload
+    /// loan by its formation: its descriptor is an inline field path
+    /// beneath a root the carrier's loan authorizes where the payload loan
+    /// forms. A reborrow of the carrier, such as the local
+    /// `output = @mutable partitions[..]`, may hold that root instead: it
+    /// lends the carrier's own storage, so it authorizes for the carrier.
+    pub(super) fn borrows_stored_view_through(
+        &self,
+        payload: &Formed,
+        carrier: &Formed,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+    ) -> bool {
+        use terminal_semantics::descriptor_lifetimes::DescriptorContentsStep;
+        if payload.invocation.is_some()
+            || payload.returned_by.is_some()
+            || payload.lender != Lender::Incoming
+            || !payload.permitted
+            || carrier.invocation.is_some()
+            || carrier.access != ReferenceAccess::Mutable
+            || carrier.obligation == payload.obligation
+        {
+            return false;
+        }
+        let Some(descriptor) = &payload.from else {
+            return false;
+        };
+        let inline = descriptor
+            .steps
+            .iter()
+            .take_while(|step| {
+                matches!(
+                    step,
+                    DescriptorContentsStep::Address(
+                        DescriptorPathSegment::Field(_)
+                            | DescriptorPathSegment::Case(_)
+                            | DescriptorPathSegment::FixedIndex(_)
+                    )
+                )
+            })
+            .count();
+        // The slot lies in the carrier's own storage, and nothing but the
+        // selection of the view's element follows it.
+        if inline == 0
+            || !descriptor.steps[inline..]
+                .iter()
+                .all(|step| matches!(step, DescriptorContentsStep::Element { .. }))
+        {
+            return false;
+        }
+        let Ok(structural_type) = self.root_type(descriptor.root, Construct::Machine) else {
+            return false;
+        };
+        let slot = descriptor.steps[..inline]
+            .iter()
+            .filter_map(|step| match step {
+                DescriptorContentsStep::Address(segment) => Some(*segment),
+                DescriptorContentsStep::Element { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        if !terminal_semantics::descriptor_lifetimes::descriptor_location_type(
+            self.types,
+            structural_type,
+            &slot,
+        )
+        .and_then(|slot| self.declaration(slot, Construct::Machine).ok())
+        .is_some_and(|slot| slot.shape.is_view_descriptor())
+        {
+            return false;
+        }
+        let holder = DescriptorLocation::whole(descriptor.root);
+        let holds = |loan: &Formed| {
+            loan.lifetime.as_ref().is_some_and(|live| {
+                live.authorized
+                    .get(&payload.at)
+                    .is_some_and(|names| names.contains(&holder))
+                    && live
+                        .surviving
+                        .get(&payload.at)
+                        .is_some_and(|names| names.contains(&holder))
+            })
+        };
+        holds(carrier)
+            || formed.iter().any(|reborrow| {
+                reborrow.invocation.is_none()
+                    && reborrow.access == ReferenceAccess::Mutable
+                    && reborrow.obligation != payload.obligation
+                    && holds(reborrow)
+                    && self
+                        .descends(reborrow, carrier, formed, by_obligation)
+                        .unwrap_or(false)
+            })
+    }
+
     pub(in crate::storage::places) fn borrowed_resource(
         &self,
         parameter: &terminal_psi::StructuralParameterDeclaration,

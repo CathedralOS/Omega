@@ -1,21 +1,21 @@
 # Lifetimes and carried borrows
 
-A lifetime relates a borrowed result or stored view to storage that remains
-valid for its use. It does not create a loan, widen access, or identify a
-referent by itself. [Loan resources](../terminal-psi/loans.md) retain the exact
-captured place, lineage, formation and restoration evidence separately.
+A lifetime ties a borrowed result or stored view to storage that stays valid
+while used. It creates no loan, widens no access, and identifies no referent on
+its own. [Loan resources](../terminal-psi/loans.md) track the captured place,
+lineage, formation, and restoration evidence separately.
 
-A `some` binder hides a type choice, not a reference lifetime. Packages keep
-ordinary lifetime parameters or permitted elision; their fields and concrete
-returned borrows remain tied to the same input/storage origins. Opening or
-repacking cannot extend those lifetimes. See [some packages](some_packages.md).
+A `some` binder hides a type choice, not a lifetime. Packages use ordinary
+lifetime parameters or allowed elision, so their fields and returned borrows
+stay tied to the same origins. Opening or repacking cannot extend those
+lifetimes. See [some packages](some_packages.md).
 
 ## Binders and source applications
 
-Lifetime binders use tick spelling in the declaration's `<>` list alongside
-type, const and static-machine parameters. A reference places its lifetime
-before its access modifier: `@'buffer T`, `@'buffer mutable T`, or
-`@'buffer write T`. Borrow-carrying data declares the lifetimes of its views:
+Write lifetime binders with a leading tick in a declaration's `<>` list beside
+type, const, and static-machine parameters. Put a reference's lifetime before
+its access modifier: `@'buffer T`, `@'buffer mutable T`, or `@'buffer write T`.
+Borrow-carrying data declares the lifetimes of its views:
 
 ```omega
 data Message<'buffer> {
@@ -23,77 +23,73 @@ data Message<'buffer> {
 }
 ```
 
-Named data applications supply lifetime arguments before type/const/machine
-arguments. They must match the declaration's lifetime arity and use binders
-declared in the lexical owner. Duplicate binders and undeclared tags reject.
-Lifetime arguments are erased regions, separate from runtime generic arity,
-layout and monomorphization. Erasure does not remove semantic lifetime relations
-or loan obligations. [Conformance telescopes](conformances.md#declaration-and-selection)
-have their own normalized public mapping and application-elision rules.
+Named data applications pass lifetime arguments before type, const, and machine
+arguments. They must match the declaration's lifetime arity and name binders in
+the enclosing lexical scope; duplicate binders and undeclared tags reject.
+Lifetime arguments are erased regions separate from runtime generic arity,
+layout, and monomorphization, though erasure leaves semantic lifetime relations
+and loan obligations intact.
+[Conformance telescopes](conformances.md#declaration-and-selection) set their
+own normalized public mappings and application-elision rules.
 
-Static callable requirements may additionally bind fresh lifetimes for each
-invocation under [generic family matching](generics.md#invocation-lifetime-families).
-These are distinct from captured-environment lifetimes. The rule permits repeated
-reborrowing and requires universal requirement refinement; it does not introduce
-general authored outlives bounds or higher-ranked whole-conformance arguments.
+Static callable requirements can also bind fresh per-invocation lifetimes under
+[generic family matching](generics.md#invocation-lifetime-families), distinct
+from captured-environment lifetimes. This allows repeated reborrowing and
+requires universal refinement without adding general authored outlives bounds or
+higher-ranked whole-conformance arguments.
 
 ## Returned views
 
-An explicit result lifetime that an input carries relates its reference leaves
-to the corresponding input lifetime. One that no input carries is
-[chosen by the caller](#caller-chosen-result-lifetimes). The source must supply
-the result's declared access and remain live for the result's use. A signature
-does not authorize returning unrelated storage merely because its type has the
-same lifetime spelling.
+A result lifetime carried by an input ties the result's reference leaves to that
+input lifetime. One carried by no input is
+[chosen by the caller](#caller-chosen-result-lifetimes). The source must support
+the result's access and stay live while the result is used. Matching lifetime
+spellings never authorize returning unrelated storage.
 
-An admitted foreign boundary may establish a provider-owned reference under its
-complete safe contract, including through an output slot. Its backing need not
-be contained in the lifetime-related input object: authority comes from
+An admitted foreign boundary may produce a provider-owned reference under its
+complete safe contract, including via an output slot. Its backing need not sit
+inside the lifetime-related input object: authority comes from
 [provider admission](../build/foreign_storage.md#provider-owned-views-and-completion),
-not from the lifetime spelling. Ordinary checked machines still establish
-their result's backing and access.
+not the lifetime spelling. Checked machines must still prove their result's
+backing and access.
 
-For an elided output, one unambiguous reference input supplies the relation.
-A qualified machine name, parameter name, or first-argument position grants no
-priority among possible sources. Several unnamed carried
-references do not become one source merely because they occupy one parameter.
-Ambiguous elision requires an explicit relation, not a guess by name or position.
+An elided result lifetime takes its relation from one unambiguous reference
+input. Qualified machine names, parameter names, and first-argument position
+grant no priority, and multiple unnamed references inside one parameter count as
+separate candidates. Ambiguous elision rejects—write the relation explicitly.
 With no eligible reference input, the elided lifetime is one
 [caller-chosen](#caller-chosen-result-lifetimes) lifetime. References inside
-input aggregates count as inputs, and an input whose reference frontier is
-unresolved, such as one of generic type, is not an input without references:
-elision there requires an explicit relation.
+input aggregates count as inputs, and an input with an unresolved reference
+frontier (such as a generic type parameter) is not reference-free: elision there
+needs an explicit relation.
 
-Returned carriers preserve their complete structural lifetime frontier through
-nested records, active sum payloads, fixed arrays, qualifications and concrete
-generic arguments. A field's output path retains its corresponding source
-paths and access; matching input/output field names are not required. Within a
-selected input, every reference leaf carrying the selected lifetime remains a
-possible source unless exact correspondence narrows it. Each possible source
-must support the returned access. A direct reference returned from an owned
-borrow-carrying input follows the same rule without an enclosing output path.
-The result carries loans into the original backing, not a borrow of the caller's
-private carrier storage.
+Returned carriers preserve their structural lifetime frontier through nested
+records, active sum payloads, fixed arrays, qualifications, and concrete generic
+arguments. Each output field keeps its source paths and access; input and output
+field names need not match. Within a selected input, every reference leaf with
+that lifetime stays a possible source unless exact correspondence narrows it,
+and every possible source must support the returned access. Returning a direct
+reference from an owned borrow-carrying input follows the same rule without an
+enclosing output path: the result borrows the original backing, not the caller's
+carrier storage.
 
-Generic returned views require the complete instantiated frontier and its
-result-to-input relation. A template-dependent frontier is not an empty one;
-discarding the result cannot excuse missing call admission. General outlives
-syntax and broader multiple-source result relations are not supplied by the
-single-source elision rule. Unresolved loans cannot be omitted.
+Generic returned views need the full instantiated frontier and result-to-input
+relation. A template-dependent frontier is never empty, and discarding the
+result never skips call admission. Single-source elision adds neither general
+outlives syntax nor multi-source result relations. Unresolved loans cannot be
+dropped.
 
 ### Caller-chosen result lifetimes
 
-Named decision: `image-storage-result-lifetime`, ratified 2026-11-13.
-
-A lifetime that a machine binds and no input carries is chosen independently by
-each caller: the call instantiates it from the result's use, as a quoted literal
-takes the lifetime its use requires. The body must establish every returned view
-for every admissible choice, including its backing, access and retention. It
-cannot assume the choice coincides with an input lifetime, and checking never
-shortens the promised lifetime to fit a local or input borrow. Instantiating a
-lifetime creates neither backing nor retention authority. For a
-[native borrow formed from an address](../resources/native_borrows.md#forming-a-borrow),
-the unsafe caller vouches for both throughout the chosen lifetime.
+Each caller independently instantiates any lifetime that a machine binds and no
+input carries from how the result is used—just as a quoted literal takes
+whatever lifetime its use needs. The body must prove every returned view's
+backing, access, and retention for all admissible choices. It cannot assume the
+choice matches an input lifetime, and the checker never shortens it to fit a
+local or input borrow. Instantiating a lifetime creates neither backing nor
+retention authority. For a
+[native borrow from an address](../resources/native_borrows.md#forming-a-borrow),
+the unsafe caller vouches for both across the chosen lifetime.
 
 ```omega
 machine package_name() -> @[u8] { "my_library" }
@@ -103,59 +99,65 @@ machine kind_name<'name>(value: @Value) -> @'name [u8] { "record" }
 machine leak<'name>(text: @[u8]) -> @'name [u8] { text }   // Rejected.
 ```
 
-`package_name` has no reference input, so its elided result lifetime is chosen
-by the caller. `kind_name` binds one explicitly, so its result does not keep
-`value` borrowed. `leak` rejects because `text` is valid only for its own input
-lifetime. What qualifies is the backing a view denotes, not the form of the
-returning expression: a literal, a subslice of one, a choice between such views,
-and a view projected from another caller-chosen result all qualify. A view of
-local storage does not, even when empty.
+`package_name` has no reference input, so the caller chooses its elided result
+lifetime. `kind_name` binds one explicitly, so its result does not borrow
+`value`. `leak` rejects because `text` is valid only for its input lifetime.
+Eligibility depends on the backing a view points to, not the return expression's
+form: literals, subslices of literals, branches between them, and views
+projected from another caller-chosen result all qualify. Views of local storage
+never qualify, even when empty.
 
 A [quoted literal](data_and_literals.md#quoted-bytes) satisfies every choice
-because its image storage is retained for every accepted use. Where that image
-can be reclaimed independently of the caller, the
+because its image storage outlives every accepted use. When that image can be
+reclaimed independently of the caller,
 [era custody rules](../build/component_publication.md#returned-values-and-custody)
-decide whether the backing is retained: a view whose backing exists only while
-one loaded image is held instead relates to an input that retains it, through
-an ordinary lifetime parameter. There is no `'static`, image or component
-lifetime constant.
+decide retention: a view backed only while a loaded image is held must instead
+tie itself to an input retaining that image via an ordinary lifetime parameter.
+Omega has no `'static`, image, or component lifetime constant.
 
-A published signature retains whether each result lifetime is input-related or
-caller-chosen. Forwarding, generic matching, requirement refinement and callable
-construction preserve that distinction. A callable already instantiated at one
-lifetime does not become one returning at any lifetime chosen later; this adds
-no runtime lifetime-polymorphic callable values beyond the
+Published signatures record whether each result lifetime is input-related or
+caller-chosen; forwarding, generic matching, requirement refinement, and
+callable construction preserve that split. A callable already instantiated at
+one lifetime cannot become one returning at any later caller-chosen lifetime;
+this adds no runtime lifetime-polymorphic callables beyond
 [invocation-lifetime families](generics.md#invocation-lifetime-families). A
-bodyless requirement or admitted boundary that promises a caller-chosen result
-must establish backing for every choice under its contract.
+bodyless requirement or admitted boundary promising a caller-chosen result must
+establish backing for every choice under its contract.
 
 ## Carried-loan transport
 
-Moving a borrow-carrying value transfers its exact contained loan paths and
-access. Constructing an enclosing field or array element prefixes those paths;
-it does not merge unrelated siblings. The leaves of one value formed together
-are held at once, so they obey the compatibility of one call's operands: an
-exclusive or write-only leaf must not overlap another leaf of that value.
-Projecting a field retains that field's
-loans. A fixed index can retain its element's loans, while an unresolved dynamic
-selection conservatively retains all possible sources.
+Moving a borrow-carrying value transfers its exact loan paths and access.
+Placing it in a field or array element prefixes those paths without merging
+siblings. All leaves constructed together are live at once and obey call-operand
+compatibility: an exclusive or write-only leaf cannot overlap another leaf of
+that value. Field projection keeps that field's loans; fixed indexing keeps that
+element's loans; unresolved dynamic indexing conservatively keeps all possible
+sources.
 
-Assignment evaluates the replacement while old loans remain active, ends the
-overwritten field's carried loans, then installs the replacement's exact loans.
-If an owned move already emptied the field under a
+Assignment evaluates the replacement while old loans stay active, ends the
+overwritten field's carried loans, and installs the replacement's loans. If an
+owned move already emptied the field during a
 [borrowed-storage invariant window](ownership.md#borrowed-storage-invariant-windows),
-its contained loans moved with the removed value; filling the hole does not end
-those loans a second time. The store installs the replacement's loans and closes
-the exact place's restoration obligation, without ending the enclosing exclusive
-loan prematurely.
-Replacing one field neither preserves its former source nor releases a sibling's
-loans. Domain-only casts, including removal of non-owning qualifications,
-preserve source places and access. [Representation recasts](../layouts/recasts.md)
-instead require the complete validated footprint and overlap judgment.
+its loans moved with that value, so refilling the hole does not end them twice.
+The store installs the replacement's loans and closes that place's restoration
+obligation without ending the enclosing exclusive loan early. Replacing one
+field neither keeps its former source nor releases a sibling's loans.
+Domain-only casts—including stripping non-owning qualifications—preserve source
+places and access. [Representation recasts](../layouts/recasts.md) require the
+complete validated footprint and overlap check.
 
-Transitions may transport references only while their storage outlives the
-target path. Persistent fields retain exact field/case/index provenance across
-control-flow edges only under valid source correspondence; a coincident name or runtime
-index cannot supply it. Reference copies still denote live storage, unlike
-integer snapshots. [Live-fact invalidation](state_contracts.md#mutation-and-subject-identity)
-and loan authority remain separate checks.
+A `mutable` local whose view lifetime is elided (such as `mutable cursor: @[u8]`)
+takes the common intersection of every input lifetime assigned to it, outliving
+the body. Reassigning it to a view from another input lifetime ends the prior
+loan and installs the replacement's loan; reading, passing, and reborrowing the
+local inside the body stay valid on that common lifetime. Returning it or
+storing it under a specific lifetime `'a` still rejects unless every reaching
+assignment carries `'a`. A `mutable` local annotated with an explicit lifetime
+(`mutable cursor: @'a [u8]`) remains pinned to `'a`.
+
+Transitions carry references only while their storage outlives the target path.
+Persistent fields keep field, case, and index provenance across control-flow
+edges only under valid source correspondence; matching names or runtime indices
+never supply it. Copied references still point to live storage, unlike integer
+snapshots. [Live-fact invalidation](state_contracts.md#mutation-and-subject-identity)
+and loan authority are checked separately.

@@ -39,7 +39,7 @@ pub fn evaluated_syscall_identity_digest(
     number: u32,
 ) -> ForeignLocatorIdentityDigest {
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.evaluated-syscall-binding.sha256.v1\0",
+        b"omega.evaluated-syscall-binding.blake3.v1\0",
     );
     digest.bytes(target.target_name().as_bytes());
     digest.raw(&number.to_le_bytes());
@@ -259,7 +259,7 @@ fn identity_digest(
     target: TargetProfile,
 ) -> ForeignLocatorIdentityDigest {
     let mut digest =
-        crate::digest_encoder::DomainDigestEncoder::new(b"omega.foreign-locator.sha256.v1\0");
+        crate::digest_encoder::DomainDigestEncoder::new(b"omega.foreign-locator.blake3.v1\0");
     digest.bytes(target.target_name().as_bytes());
     match locator {
         ForeignLocatorCandidate::PeByName { library, export } => {

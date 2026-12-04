@@ -1,25 +1,23 @@
 # Epsilon v1 language contract
 
-Epsilon is the closed compiler-host language used to author the first full Omega
-compiler, `D`. Its spelling is deliberately familiar to Omega authors, but its
-meaning is independent and completely specified here. An Omega document, a
-compiler implementation, a historical source file, or an accepted program
-cannot add to or amend this contract.
+Epsilon is the small compiler-host language used to write the first full Omega
+compiler, `D`. Its syntax resembles Omega, but its semantics are independent and
+fully specified here. No Omega document, compiler implementation, old source
+file, or accepted program can amend this specification.
 
-Epsilon v1 is intentionally small. It has finite nominal data, fixed storage,
-checked scalar operations, deterministic state-machine control, and one sealed
-byte-I/O capability. It has no packages, heap, proof language, dependent types,
-or implicit host services.
+Epsilon v1 has finite nominal data, fixed storage, checked scalar math,
+deterministic state-machine control, and one sealed byte-I/O capability. It has
+no packages, heap, proof language, dependent types, or ambient host services.
 
 ## 1. Source and judgments
 
-An Epsilon source closure is presented to the compiler as one finite byte string.
-Package resolution and closure membership happen before Epsilon checking. The
-closure owner records every member by stable source identity, byte length, and
-SHA-256 digest, then packs the members in stable source-identity order. Member
-paths are diagnostic locations only; they are not Epsilon names or namespaces.
+The compiler receives an Epsilon source closure as one finite byte sequence.
+Package resolution and file collection happen beforehand: the caller records
+each file's stable ID, byte length, and SHA-256 hash, then concatenates the
+files in stable ID order. File paths are for diagnostics only, not Epsilon names
+or namespaces.
 
-Epsilon has two judgments:
+Epsilon defines two semantic functions:
 
 ```text
 CheckEpsilon(source)
@@ -32,59 +30,58 @@ RunEpsilon(program, stdin)
    | Diverges(stdout_prefixes)
 ```
 
-`Reject` is a checking result and occurs before execution. `Exit`, `Trap`, and
-`Diverges` are execution results. `stdout` and `stdout_prefix` are exact byte
-sequences; `stdout_prefixes` is the ordered finite-prefix trace of a divergent
-execution. Divergence means an actual infinite execution, not that a bounded
-evaluator ran out of steps.
+`Reject` happens during static checking before execution starts. `Exit`, `Trap`,
+and `Diverges` are runtime outcomes. `stdout` and `stdout_prefix` are exact byte
+sequences; `stdout_prefixes` is the ordered trace of finite prefixes written by
+a nonterminating run. Divergence means actual infinite execution, not hitting an
+evaluator step limit.
 
-`Incomplete` and `InternalFailure` are outcomes of a compiler, checker, or
-bounded evaluator, not Epsilon program results. They grant no Epsilon judgment and
-publish no partial artifact. Epsilon v1 has no implicit allocating operation and
-therefore no language-level `Exhausted` result.
+`Incomplete` and `InternalFailure` are compiler or evaluator outcomes, never
+Epsilon program results; they grant no acceptance and publish no partial output.
+Because Epsilon v1 has no implicit allocation, it has no language-level
+`Exhausted` result.
 
 ## 2. Source bytes and tokens
 
-Epsilon source obeys the chain-wide closed textual-ASCII envelope:
+Epsilon source accepts only the closed textual-ASCII byte set:
 
 ```text
 HT (0x09), LF (0x0A), CR (0x0D), and printable ASCII (0x20..0x7E)
 ```
 
-Every other byte rejects before tokenization at its exact packed byte offset.
-There is no source decoding, Unicode normalization, locale-sensitive
-classification, or newline rewriting.
+Any other byte fails before tokenization at its packed byte offset. Epsilon
+performs no encoding conversion, Unicode normalization, locale checks, or
+newline rewriting.
 
-Space, tab, CR, and LF are whitespace. A `//` comment continues through the
-next CR, LF, or source end. Identifiers match
-`[A-Za-z_][A-Za-z0-9_]*`. Decimal digits are exactly `0` through `9`.
+Space, tab, CR, and LF are whitespace. A `//` comment runs to the next CR, LF,
+or end of input. Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Decimal digits are
+`0` through `9`.
 
-Character literals denote one byte. Their direct content is one printable
-ASCII byte other than quote or backslash. String literals denote immutable byte
-sequences and admit printable ASCII other than quote and backslash. Both forms
-use this closed escape set:
+Character literals denote one byte and allow any printable ASCII character
+except quote or backslash. String literals denote immutable byte sequences with
+the same character set. Both allow only these escapes:
 
 ```text
 \n  \r  \t  \"  \\  \xHH
 ```
 
-`HH` is exactly two hexadecimal ASCII digits. Unknown escapes reject.
-Unterminated character or string literals report their opening quote.
+`HH` is exactly two ASCII hex digits. Any other escape rejects. Unterminated
+character or string literals report their opening quote offset.
 
-The universally reserved words are:
+Reserved words are:
 
 ```text
 boundary trait data case machine transition
 let return assert true false self mutable i32 u8 never
 ```
 
-There are no contextual keywords. In particular, `use`, `in`, `requires`,
-`ensures`, `terminates`, `by`, `min`, and `max` are ordinary identifiers.
+There are no contextual keywords: `use`, `in`, `requires`, `ensures`,
+`terminates`, `by`, `min`, and `max` are ordinary identifiers.
 
 ## 3. Grammar
 
-The notation below uses `?`, `*`, and `+` conventionally. Punctuation is
-literal. A machine with no return annotation is resultless.
+`?`, `*`, and `+` have standard EBNF meanings; punctuation is literal. A
+machine without a return type is resultless.
 
 ```text
 program        := declaration+
@@ -165,204 +162,161 @@ primary        := INT | CHAR | STRING | "true" | "false" | "self" | IDENT
                 | "(" expression ")"
 ```
 
-`NAT` is a nonempty decimal integer with no sign. `INT` is a nonempty decimal
-integer token; unary `-` is separate. The one magnitude `2147483648` is admitted
-only as the operand spelling of `-2147483648`; every other integer token must be
-within nonnegative `i32` range. Binary levels associate left. Postfix and unary
-bind more tightly than every binary level.
+`NAT` is an unsigned nonempty decimal integer. `INT` is a nonempty decimal token
+without a sign; unary `-` is separate. The literal `2147483648` is valid only as
+`-2147483648`; every other `INT` must fit in nonnegative `i32`. Binary operators
+associate left; postfix and unary bind tighter than all binary operators.
 
-Every owner-qualified data machine begins with `@mutable self`; a receiverless
-owner-qualified machine is not a Epsilon declaration. An unqualified declaration
-accepts ordinary parameters only, so `&` in its input list is
-`UnexpectedToken` at that byte. Conversely, `)` or an ordinary parameter where
-a qualified declaration requires its receiver is `UnexpectedToken` at that
-token.
+Every owner-qualified data machine must start with `@mutable self`; receiverless
+qualified machines are invalid. An unqualified machine accepts only ordinary
+parameters, so `&` in its parameter list rejects as `UnexpectedToken` at `&`.
+Conversely, `)` or an ordinary parameter where a qualified machine expects a
+receiver rejects as `UnexpectedToken` at that token.
 
-For `machine Buffer::clear(@mutable self)`, the first input is exactly the mutable
-`Buffer` instance. `self` is its fixed reserved binding symbol: it has the
-owner's nominal type and storage place, remains active in the machine's states,
-and lowers as that receiver rather than as a distinct runtime value. The parser
-normalizes an authored `self` expression to the ordinary local-reference path
-using the keyword's own source span. Outside a machine that introduced this
-binding, `self` therefore follows the existing absent-local rule and is
-`UnknownName`; there is no direct contextual-`self` rejection.
+In `machine Buffer::clear(@mutable self)`, the first input is the mutable
+`Buffer` receiver. `self` is a reserved binding with the owner's nominal type
+and assignable place; it stays in scope inside all states of that machine and
+lowers directly to the receiver rather than a copy. The parser lowers `self`
+through the ordinary local-lookup path with its source span, so using `self`
+outside a receiver machine reports `UnknownName`.
 
-Every machine application has an authored argument list, including `()` for a
-zero-parameter unqualified machine or receiver method. Owner-qualified data
-machines are invoked only through a receiver postfix such as `buffer.clear()`.
-For a data owner, `Owner::name` and `Owner::name(...)` are constructor syntax,
-not static-machine syntax.
+Every machine call requires parentheses, including `()` for zero arguments.
+Owner-qualified data machines are called only with receiver syntax
+(`buffer.clear()`). For a data type, `Owner::name` and `Owner::name(...)` are
+always sum constructors, never static machine calls.
 
-The checker classifies a postfix expression by its resolved declaration. A
-`place` may contain only field and single-index suffixes rooted at `self`, a
-parameter, or a local. A `call` must end in a resolved machine application. A
-slice, `.len`, `.as_slice`, constructor, or call is not an assignable place.
-Within a transition, a continuation resolves to a state transfer, a complete
-expression result, or the explicit empty resultless block. State names and
-callable names that would make that resolution ambiguous reject. Every state transfer has an authored argument
-list, including `()` for a zero-parameter state. A known bare state is not a
-transfer, regardless of its arity, and is `InvalidControlTarget` at the
-continuation expression's first byte. A bare known machine and an unqualified
-state/machine collision produce the same judgment at that coordinate. These
-are distinct source causes with one public rejection; neither arity nor the
-published outcome distinguishes them.
+The checker classifies postfix expressions using their resolved declarations. A
+`place` consists solely of field and single-index accesses rooted at `self`, a
+parameter, or a local. A `call` must end in a resolved machine invocation.
+Slices, `.len`, `.as_slice`, constructors, and calls are never assignable
+places. Inside a transition, a continuation is a state transfer, a complete
+expression result, or `{}`. State transfers always require parentheses (`()` for
+zero parameters); a bare state name, a bare machine name, or an ambiguous
+state/machine name all reject as `InvalidControlTarget` at the continuation's
+first byte.
 
-The grammar admits no `use` declaration, attribute, domain annotation, range
-type, contract clause, `terminates by` clause, special result binding,
-wrapping or saturating placement, generic parameter, or package/module form.
+Epsilon has no `use` statements, attributes, domains, range types, contracts,
+`terminates by` clauses, special result bindings, wrapping/saturating operators,
+generics, or modules.
 
 ## 4. Names, types, and closure checking
 
-Checking is whole-closure and two-pass. After parsing, the first pass performs
-one complete scoped identity census before type formation. It collects type
-owners, machines, boundary members, fields or cases and their payload names,
-machine and state parameters, states, `let` binders, and every syntactic
-transition payload binder. Every duplicate-name failure belongs to this
-declaration-collection phase. Across all scoped duplicate pairs,
-`DuplicateName` reports the first byte of the globally earliest later
-declaration. Collection records identities without granting visibility: a
-`let` remains unavailable in its initializer, and a transition binder is
-visible only in its arm's continuation.
+Checking runs in two whole-closure passes after parsing. First, a scoped name
+census collects all type owners, machines, boundary members, fields/cases and
+payload names, machine/state parameters, states, `let` bindings, and syntactic
+transition payload binders. All duplicate errors happen in this pass, reporting
+`DuplicateName` at the first byte of the globally earliest offending re-declaration.
+Collection records names without making them visible early: a `let` is not in
+scope inside its own initializer, and a transition binder is visible only in its
+own arm.
 
-The second pass resolves types, owners, machines, calls, states, and bodies.
-Top-level declarations and states within a machine may be referenced before
-their textual declaration. States are direct children of one machine body;
-state bodies cannot declare nested states. Therefore packing order affects
-coordinates but not valid program meaning.
+The second pass checks types, owners, machines, calls, states, and bodies.
+Top-level declarations and states within one machine may appear in any order
+(states cannot nest inside states), so file packing order changes byte offsets
+but never valid program behavior.
 
-Grammar position and qualification select distinct namespaces:
+Syntax selects disjoint namespaces:
 
-- boundary traits and data declarations share one type-owner namespace;
-- a machine identity is `(optional owner, machine name)`, so a type owner may
-  share its spelling with an unqualified machine and `parse` differs from
-  `Parser::parse`;
-- boundary members, record fields or sum cases, state labels, and local values
-  use their exact owner-local scopes; and
-- a member name may share its spelling with a local binder because `self.name`
-  or another postfix `.name` is position-qualified while bare `name` is local.
+- boundary traits and `data` declarations share one type-owner namespace;
+- machine identity is `(optional owner, machine name)`, so a type owner and an
+  unqualified machine may share a name, and `parse` differs from `Parser::parse`;
+- boundary members, record fields/sum cases, state names, and locals each use
+  their own owner-local scope;
+- a member name may match a local because `self.name` or `.name` is dot-qualified
+  while bare `name` is local.
 
-Boundary members are externally realized callable identities, not source-
-fillable implementation slots. Once collection identifies an authored
-qualified machine's owner as a boundary trait, the declaration rejects as
-`InvalidBoundary` whether or not its member name exists. Duplicate member
-signatures inside the boundary declaration remain `DuplicateName`. Qualified
-machine bodies on data owners are ordinary machine identities and must be
-unique under that owner. `InvalidBoundary` is anchored at the first byte of the
-authored qualified machine declaration and competes with every `DuplicateName`
-candidate by smallest packed coordinate in the same collection phase.
-Classification requires one unique owner identity. A boundary/data owner
-collision contributes `DuplicateName`; qualified bodies under that ambiguous
-spelling contribute no inferred owner-kind failure.
+Boundary members are externally implemented capabilities, not source-defined
+bodies. If a qualified machine's owner resolves to a boundary trait, it rejects
+as `InvalidBoundary` at the declaration's first byte whether or not the member
+exists (competing by smallest offset with `DuplicateName` in the same collection
+pass). Duplicate signatures inside a boundary trait are `DuplicateName`.
+Qualified machines on data types must be unique under that owner. If a boundary
+and a `data` type collide, they report `DuplicateName` and qualified machines on
+that ambiguous owner do not also emit `InvalidBoundary`.
 
-The fixed entry shape has one narrow phase-ownership exception. If the source
-contains an authored `Main::main` owner/name candidate, duplicate `Main` and
-`Console` owners, `Console` member identities, `Main.console` fields, and exact
-`Main::main` declarations are reserved for the type-formation entry judgment
-and reject as `InvalidEntry`. This exception exists so malformed reserved entry
-support cannot be preempted by the generic census. It does not suppress any
-unrelated duplicate, and without an authored entry-name candidate the ordinary
-declaration census remains unchanged.
+One narrow exception protects entry diagnostics: when source defines a
+`Main::main` candidate, duplicate `Main` or `Console` owners, duplicate `Console`
+members, duplicate `Main.console` fields, and duplicate `Main::main`
+declarations are handled by type formation's entry check and report
+`InvalidEntry` instead of `DuplicateName`. Unrelated duplicates still report
+normally, and if no `Main::main` exists, normal census rules apply.
 
-A sum case and receiver machine under one data owner may share a spelling.
-`Owner::name(...)` selects the case namespace, while `value.name(...)` selects
-the receiver-machine namespace; neither expected type nor arity chooses between
-them. Fields likewise remain position-distinguished, and the existing
-field/case member collision rule inside a data declaration is unchanged.
+A sum case and a receiver machine on the same `data` type may share a name:
+`Owner::name(...)` selects the case, while `value.name(...)` selects the
+receiver machine regardless of arity or expected type. Fields and cases still
+cannot collide within a `data` declaration.
 
-Epsilon v1 permits no active local shadowing. Machine parameters are active
-throughout the invocation. A state parameter is active only in that state body.
-A `let` initializer sees the current outer environment; its binder becomes
-active only after successful initialization and for the remainder of that entry
-or state body. A state parameter or `let` may not reuse an active machine
-parameter, state parameter, or earlier local. Entry and distinct state bodies
-have disjoint local environments and may reuse spellings. Locals cannot cross a
-state transfer except as explicitly evaluated state arguments.
+Active locals cannot be shadowed. Machine parameters stay active across entry
+and all states. State parameters are active only in that state. A `let`
+initializer sees outer bindings and activates its own name only for subsequent
+statements in that entry or state block. No state parameter or `let` may reuse
+an active machine parameter, state parameter, or earlier `let`. Entry and
+different state blocks have separate local scopes and may reuse names; locals do
+not persist across state transfers except when passed as state arguments.
 
-Transition payload binders are mutually unique within one arm and cannot reuse
-an active machine parameter, state parameter, or earlier `let`. They are visible
-only in that arm's continuation. Distinct arms are disjoint and may reuse the
-same spelling; a sibling-arm reference is `UnknownName`. Every syntactic binder
-participates in collection even when later checking finds an unknown case or
-wrong payload arity, so an earlier-phase `DuplicateName` may be followed by
-`ArityMismatch` after the duplicate is repaired. `DuplicatePattern` applies to
-repeated transition selectors or cases, never to repeated binder spellings.
+Transition payload binders must be unique within an arm and cannot shadow an
+active machine parameter, state parameter, or `let`. They are visible only in
+their arm's continuation; sibling arms may reuse names, and referencing another
+arm's binder is `UnknownName`. Binders enter the name census even if the case is
+unknown or has wrong arity, so fixing `DuplicateName` can later reveal
+`ArityMismatch`. `DuplicatePattern` applies only to repeated selectors or cases,
+never to binder names.
 
-A `data` declaration is exactly one of:
+A `data` declaration is either:
 
 - a record containing only named fields; or
 - a sum containing only named cases with finite payload fields.
 
-An empty declaration is explicitly a zero-field record. It has exactly one
-zero-initialized value and is never an empty sum. Mixing fields and cases
-rejects as `InvalidDataShape` at the declaration name. Cases may have any
-finite payload arity. A sum value's home tag is its case's zero-based
-declaration position; the first case is the zero-initialized home case. Foreign
-integer correspondences are ordinary mapping machines, not inline case numbers
-or layout facts.
+An empty `data` declaration is a zero-field record with one zero-initialized
+value (never an empty sum). Mixing fields and cases rejects as `InvalidDataShape`
+at the declaration name. Sum cases have zero-based declaration tags, and the
+first case is the default zero-initialized variant. Map sums to external
+integers with ordinary machines rather than inline discriminants.
 
-Sum constructors are ordinary values. Epsilon v1 has no record-literal form:
-records are established as declared `Main` storage, nested fields, array
-elements, parameters, or returned copies, then updated through checked places.
-All non-capability parameters and returns have value semantics.
+Sum constructors are values. Epsilon v1 has no record literals: records start as
+zero-initialized `Main` fields, nested fields, array elements, parameters, or
+copies, then mutate via places. All non-capability parameters and returns pass
+by value.
 
-Every value type is finite and nonrecursive by value. Direct or indirect
-recursive records, sums, arrays, or payloads reject. Epsilon has no heap or
-recursive reference type. Consequently, `D` represents dynamic compiler
-structures in source-declared fixed arrays with `i32` indexes. For example, an
-AST node may store a tag and child indexes into `[Node; N]`; `N`, the cursor,
-and capacity-failure behavior are authored program state.
+Every value type must be finite and nonrecursive; direct or indirect cycles
+through records, sums, arrays, or payloads reject. With no heap or recursive
+pointers, `D` stores dynamic structures in fixed arrays indexed by `i32` (for
+example `[Node; N]` with authored length `N`, cursors, and overflow handling).
 
-An array length is admitted exactly when its authored `NAT` lies in
-`1..2147483647`. Zero rejects as `InvalidArrayLength` at the first byte of its
-length literal. A negative spelling is not a `NAT` and therefore fails during
-parsing; a positive token above `2147483647` is
-`IntegerLiteralOutOfRange`. Whether the selected application profile has enough
-physical storage for an admitted array is not type formation and never changes
-Epsilon validity.
+Array lengths require `NAT` in `1..2147483647`. Zero rejects as
+`InvalidArrayLength` at the length literal. Negative tokens fail parsing;
+numbers above `2147483647` fail as `IntegerLiteralOutOfRange`. Physical memory
+limits of an evaluator profile never affect type validity.
 
-`i32` is the ordinary scalar and arithmetic type. `u8` is storage-only: it may
-occur in stored data, arrays, and byte views, but arithmetic and comparisons
-operate on the zero-extended `i32` read. A store to `u8` requires `0..255` and
-otherwise traps as `ByteRange`.
+`i32` is the scalar arithmetic type. `u8` is storage-only (fields, payloads,
+arrays, byte views): reading `u8` zero-extends to `i32`, and storing checks
+`0..255` at runtime or traps as `ByteRange`.
 
-`never` is a bottom/control type permitted only as a machine return type. It has
-no values and is forbidden in fields, payloads, parameters, locals, arrays, and
-views. A call returning `never` cannot be bound or assigned. A
-semicolon-terminated call is syntactically a statement; when its resolved
-result is `never`, it gives the block no normal return. An authored `-> never`
-machine admits no normal return or falloff in any entry or state block; it may
-transfer state, diverge, or terminate through another `never` call. Every
-declared block is checked regardless of reachability. Any later executable
-construct in that block rejects as `InvalidTerminal` at its terminating `;` or,
-for a transition, its closing `}`. State declarations following the entry
-sequence are not executable successors.
+`never` is allowed only as a machine's outer return type; any other placement
+rejects as `TypeMismatch` at `never`. Calls returning `never` cannot be bound or
+assigned. As a semicolon-terminated statement, a `never` call ends normal
+control flow for that block. A `-> never` machine allows no normal return or
+falloff in entry or any state; it may only transfer state, diverge, or call
+another `never` machine. Every block is checked even if unreachable. Any
+statement or terminal after a `never` call rejects as `InvalidTerminal` at its
+closing `;` or transition `}` (following state declarations are not successors).
 
-The permitted occurrence is the exact outer machine-return type. Every other
-authored `never` occurrence rejects as `TypeMismatch` at the `never` token.
+`@[T]` is an immutable bounded view allowed only in parameters and locals (and
+passed downward). Storing a view in a field, payload, array, or return type
+rejects as `EscapingView` at the outermost forbidden `&`, suppressing errors
+nested inside that forbidden view. Views in valid parameter/local positions check
+their element types normally.
 
-A `@[T]` is an immutable bounded view. Views may be parameters and locals and
-may be passed onward. They cannot occur in stored data, sums, arrays, or return
-types. There is no lifetime syntax. Static checking rejects every escaping
-view. A forbidden view rejects as `EscapingView` at its outermost forbidden
-`&`. That outer placement failure suppresses defects nested inside the view;
-children of an admitted parameter or local view are checked normally.
-
-Type formation constructs these placement, shape, recursion, and unknown-type
-candidates against the complete declaration census, then reports the smallest
-packed source coordinate independent of traversal order or wire-code number.
-Its final whole-program subjudgment validates the entry shape described below;
-body/control checking begins only after the complete type-formation phase
-succeeds. Candidate identity is exactly `(packed offset, rejection reason)`.
-Repeated derivation of one pair merges. Producing two different type-formation
-reasons at one exact anchor is a compiler contradiction and therefore
-`InternalFailure`, never an arbitrary reason-table tie-break. A compiler may
-derive a private equality discriminator from the closed reason table, but no
-separately authored kind may disagree with the reason and reason-code order
-never supplies priority.
+Type formation checks placement, shape, recursion, and unknown types against the
+complete name census and reports the smallest byte offset regardless of
+traversal order or reason code. Its final step validates the entry shape before
+body checking starts. A candidate is `(packed offset, rejection reason)`:
+identical pairs merge, while two different reasons at the exact same offset are
+a compiler bug (`InternalFailure`), never broken by reason-code order.
 
 ## 5. Entry and boundary
 
-Every accepted program declares exactly this boundary trait:
+Every valid program declares this exact boundary trait:
 
 ```text
 boundary trait Console {
@@ -373,141 +327,116 @@ boundary trait Console {
 }
 ```
 
-No other boundary declaration is admitted in v1. `Main` is a record with
-exactly one `console: Console` field and any finite program-owned fields. The
-entry is exactly:
+No other boundary trait is allowed in v1. `Main` must be a record with exactly
+one `console: Console` field plus any finite program fields. The entry machine
+must be:
 
 ```text
 machine Main::main(@mutable self)
 ```
 
-`Console` is a sealed entry capability, not an ordinary named value type. Its
-only admitted occurrence is the exact `Main.console` field above. Any other
-placement, missing field, duplicate field, or competing entry shape rejects as
-`InvalidEntry` through the entry-shape judgment. `InvalidBoundary` remains
-owned solely by declaration collection for authored bodies on boundary owners.
+`Console` is a sealed capability allowed only in `Main.console`. Any other use,
+missing/duplicate field, or malformed entry rejects as `InvalidEntry` during
+type formation (`InvalidBoundary` applies only to authored bodies on boundary
+owners during name collection).
 
-The entry-shape judgment closes inside type formation. It first asks whether an
-authored owner/name candidate for `Main::main` exists, before validating that
-candidate's signature. If none exists, `MissingEntry` at source extent is the
-sole entry verdict; absent `Main`, `Console`, and `Main.console` components do
-not add candidates. Once such a candidate exists, every malformed, duplicate,
-or competing entry and supporting component is `InvalidEntry`, never
-`MissingEntry`.
+Type formation's entry check first looks for any authored `Main::main`
+declaration. If none exists, it reports only `MissingEntry` at source extent
+(omitting `Main` or `Console` adds no extra error). Once a `Main::main` exists,
+every missing, duplicate, or malformed entry or support declaration reports
+`InvalidEntry`—at the offending construct's first byte for authored defects, or
+at source extent for missing components (which merge). The four `Console`
+members may appear in any order and use any parameter names.
 
-An authored defect anchors at the first byte of its offending entry, boundary,
-member, data, field, or type construct. A required but absent supporting
-component anchors `InvalidEntry` at source extent. Multiple absent components
-therefore merge as the same reason/coordinate. The four `Console` members are
-an unordered exact identity/signature set, and parameter binder spellings are
-nonsemantic. Reordering members or renaming their binders does not change the
-entry shape. No synthetic omission coordinate exists.
+`Main::main` takes no extra parameters and returns nothing. Falling off the end
+exits with code 0; nonzero exits call `self.console.exit_process(code)`. There
+are no bare I/O functions or implicit receiver sugar.
 
-It has no value parameters and no return value. Normal falloff exits with code
-zero. Every nonzero normal status is expressed by
-`self.console.exit_process(code)`. There are no bare read, write, line, or exit
-operations and no implicit sugar for the receiver-qualified calls.
+The runtime supplies `Console` and sealed stdin. `read_byte` returns the next
+byte in `0..255` or `-1` at EOF. `console.remaining_input` returns an immutable
+`@[u8]` covering bytes from the current cursor to EOF without advancing the
+cursor; later reads advance the cursor while earlier views keep their original
+bounds and bytes, and EOF yields an empty view. Ordinary view rules apply, and
+this field exists on `Console` automatically without being declared.
+`write_byte` emits one byte and traps as `ByteRange` outside `0..255`.
+`write_line` emits the view's bytes plus LF (byte 10). `exit_process` flushes
+prior writes and exits with its exact `i32` code.
 
-The execution adapter supplies the one `Console` capability and sealed input.
-`read_byte` returns the next byte as `0..255`, then returns stable `-1` at EOF.
-`console.remaining_input` yields an immutable `@[u8]` over the bytes from the
-current cursor through the end of the sealed guest input. Evaluating this
-field leaves the cursor in place. Later reads advance the cursor and earlier
-views retain their original bounds and bytes. At EOF the view is empty.
-Ordinary view indexing, slicing and escape rules apply. The field is available
-on the sealed `Console` capability without an authored member declaration.
-`write_byte` appends exactly one byte and traps as `ByteRange` outside
-`0..255`. `write_line` appends its exact view bytes followed by byte 10.
-`exit_process` terminates after all earlier writes with the exact semantic
-`i32` code.
-
-String literals have type `@[u8]` and immutable program-lifetime backing. Their
-decoded bytes may be passed directly to `write_line` or any matching parameter.
-Character literals have type `i32` and denote their decoded byte.
+String literals have type `@[u8]` with immutable program-lifetime backing and
+pass directly to `write_line`. Character literals have type `i32` with their
+decoded byte value.
 
 ## 6. Storage and values
 
-Epsilon has no ambient heap, pointer arithmetic, filesystem, environment, clock,
-network, threads, process spawning, or foreign memory. All program storage is
-visible in source.
+Epsilon has no heap, pointer arithmetic, filesystem, environment, clock,
+network, threads, child processes, or foreign memory; all storage is visible in
+source.
 
-Before entry, the adapter installs `Main.console`; every program-owned `Main`
-field is logically zero-initialized. Scalars and array elements are zero;
-records recursively use those homes; sums select their first case with zeroed
-payload storage. Each machine invocation logically creates unestablished local
-slots. Physical implementations may clear those slots, but their values do not
-exist until their initializers complete.
+Before `Main::main` runs, the runtime installs `Main.console` and logically
+zero-initializes all other `Main` fields (zero scalars/arrays, recursive zero
+records, and first-case sums with zeroed payloads). Local variables start
+uninitialized and exist only after their initializers finish.
 
-Records and sum payloads establish fields in declaration order. Constructor
-arguments, call arguments, assignments, and ordinary operands evaluate exactly
-once from left to right. Arrays are fixed in length and never allocate.
-An indexed assignment evaluates its destination base and index and checks
-bounds before evaluating the right side. A failed bounds check suppresses
-right-side effects and traps.
+Records and sum payloads initialize fields in declaration order. Constructor
+arguments, call arguments, assignments, and operands evaluate once left to
+right. Arrays have fixed length and never allocate. Indexed assignments evaluate
+the base and index and check bounds before evaluating the right-hand side; a
+bounds trap skips right-side effects.
 
 <a id="epsilon-constructor-payload-establishment-order"></a>
 
-Sum construction evaluates each argument exactly once and immediately
-establishes its corresponding payload field before evaluating the next
-argument. If argument evaluation or field establishment traps or exits,
-construction stops and later arguments do not run. Effects already performed
-remain observable. In particular, a `u8` payload value outside `0..255` traps as
-`ByteRange` before any later argument's effects, trap, or exit. The completed
-sum value becomes available only after every payload field is established.
+Sum constructors evaluate each argument once and immediately write its payload
+field before evaluating the next argument. If evaluating or writing a field
+traps or exits, construction stops and later arguments never run, while earlier
+effects remain visible. In particular, an out-of-range `u8` payload traps as
+`ByteRange` before any later argument runs. The sum value exists only after all
+fields succeed.
 
-An array or view access evaluates its base and then its index. An index outside
-`0..length-1` traps as `Bounds` before any access. A slice `a[lo..hi]` requires
-`0 <= lo <= hi <= length`; otherwise it traps as `Bounds`. `.len` returns an
-`i32`.
+Array and view indexing evaluates base then index, trapping as `Bounds` outside
+`0..length-1`. Slicing `a[lo..hi]` requires `0 <= lo <= hi <= length` or traps
+as `Bounds`. `.len` returns `i32`.
 
-`.as_slice` is a field-like contextual postfix admitted only on a complete
-fixed-array value that carries a place. It evaluates that receiver exactly once
-and returns a non-place immutable `@[T]` view over the array's exact full range
-`0..N`; it performs no allocation, copy, or bounds check and cannot trap. A
-fixed-array value without a place contributes `InvalidPlace` at the receiver
-expression's start. Every other complete receiver type, including an existing
-immutable view, contributes `TypeMismatch` at the enclosing postfix
-expression's start. An unresolved receiver contributes no `.as_slice`
-candidate. An authored record field named `as_slice` remains an ordinary field:
-contextual selection occurs only after base-type classification.
+`.as_slice` is valid only on a complete fixed-array value that has an assignable
+place. It evaluates the receiver once and returns a non-place immutable `@[T]`
+view over `0..N` with no allocation, copy, or trap. A fixed array without a
+place rejects as `InvalidPlace` at the receiver's start; any other complete
+receiver type (including an existing view) rejects as `TypeMismatch` at the
+postfix expression's start. Unresolved receivers add no `.as_slice` error. A
+record field named `as_slice` stays an ordinary field because contextual members
+apply only after checking the base type.
 
-Because postfix suffixes compose, `array.as_slice()` parses as
-`(array.as_slice)()` rather than as an alternate spelling of the contextual
-operation. The resulting view is not callable, so the additional call suffix
-contributes `TypeMismatch` under the ordinary call rule.
+Because postfix operators chain, `array.as_slice()` parses as
+`(array.as_slice)()` and rejects as `TypeMismatch` because views are not
+callable.
 
 ## 7. Scalar operations
 
-`i32` is signed two's-complement with range
-`-2147483648..2147483647`. Epsilon defines:
+`i32` is signed two's-complement (`-2147483648..2147483647`):
 
-- checked `+`, `-`, and `*`, trapping as `Overflow` when the mathematical
-  result is outside that range;
-- `/` truncating toward zero and `%` with the dividend's sign;
-- `DivisionByZero` for a zero divisor;
-- `SignedDivisionOverflow` for `-2147483648 / -1` (and its remainder form);
-- shifts whose count must be in `0..31`, otherwise `ShiftCount`; `<<` wraps in
-  the 32-bit representation and `>>` is arithmetic;
-- bitwise `&`, `^`, and `|` on the 32-bit representation; and
-- comparisons returning exactly `0` or `1`.
+- `+`, `-`, and `*` trap as `Overflow` outside `i32` range;
+- `/` truncates toward zero and `%` keeps the dividend's sign;
+- dividing or taking remainder by zero traps as `DivisionByZero`;
+- `-2147483648 / -1` (and remainder) traps as `SignedDivisionOverflow`;
+- shifts require a count in `0..31` or trap as `ShiftCount`; `<<` wraps in 32
+  bits and `>>` is arithmetic;
+- `&`, `^`, and `|` operate bitwise on 32 bits;
+- comparisons return `0` or `1`.
 
-There is no implicit truth conversion. `true` is `1` and `false` is `0`.
-`&&` and `||` evaluate the left operand first, require each evaluated operand
-to be exactly zero or one, and short-circuit. Any other Boolean-context value
-traps as `NonBoolean`. `assert` uses the same Boolean check; false traps as
-`Assertion`.
+There is no implicit truthiness: `true` is `1` and `false` is `0`. `&&` and `||`
+evaluate left to right, short-circuit, and trap as `NonBoolean` on any evaluated
+operand other than `0` or `1`. `assert` checks the same Boolean rule and traps
+as `Assertion` on `0`.
 
-`min` and `max` have no privileged meaning. Authors may declare ordinary
-machines with those names.
+`min` and `max` are ordinary identifiers with no special meaning.
 
 ## 8. Machines, states, and transitions
 
-Named decision: `epsilon-expression-arm-results`, settled 2026-11-03.
-Transition arms use Omega-like expression results rather than an optional
-arm-level `return expression?`. A value expression returns that value; a
-value-returning machine continuation forwards its normal result. `{}` is the
-explicit resultless completion, not a general statement block or a new value
-type. State applications retain their existing same-invocation transfer rule.
+Named decision: `epsilon-expression-arm-results` (2026-11-03). Transition arms
+evaluate to expression results like Omega instead of using arm-level
+`return expression?`. A value expression returns that value; a value-returning
+machine call forwards its result; `{}` marks explicit resultless completion (not
+a general block or value type); state calls keep same-invocation transfer
+semantics.
 
 ```text
 transition code {
@@ -517,179 +446,132 @@ transition code {
 }
 ```
 
-Here `compute` and `fallback` return the enclosing machine's result type. A
-resultless machine can instead use `_ -> {}`. Ordinary block-level
-`return expression?;` remains unchanged; `-> return` and `-> return expression`
-are retired arm forms, not alternate spellings. Parsing an expression arm does
-not use the old nullable-return probe to inspect the following pattern.
+Here `compute` and `fallback` return the enclosing machine's return type; a
+resultless machine can use `_ -> {}`. Block-level `return expression?;` is
+unchanged, while `-> return` and `-> return expression` are retired. Parsing
+expression arms no longer peeks ahead to distinguish nullable returns from the
+next pattern.
 
-Unqualified calls bind value parameters. Every owner-qualified data-machine
-call additionally binds its first input to the receiver's mutable data place;
-the declaration spelling `@mutable self` has exactly the owning data type. All
-effects are committed before return. Recursion and state cycles are permitted;
-Epsilon v1 does not require a termination annotation.
+Unqualified calls pass arguments by value. Owner-qualified data machines also
+bind `@mutable self` to the receiver's mutable place. Side effects commit before
+return. Recursion and state cycles are allowed with no termination annotations.
 
-Callable identity resolves before arity or type checking. A data-owner
-`Owner::name(...)` considers only sum cases, while `value.name(...)` considers
-only receiver machines and a bare `name(...)` considers only unqualified
-machines. Statement position, expected result type, argument arity, and
-declaration order never select a callable namespace. A uniquely resolved
-constructor is not a call statement or control target. An unqualified state and machine that both match one
-transition continuation, a known bare state, and a known bare machine all
-reject as `InvalidControlTarget` at that continuation expression's first byte.
-These distinct causes deliberately share one judgment. A bare state retains no
-state application or first-class reference: no application was authored, and
-state labels are not values. A bare machine may retain the general callable
-reference already used by machine resolution without becoming an application.
+Callable resolution precedes arity and type checks: `Owner::name(...)` looks up
+only sum cases, `value.name(...)` looks up only receiver machines, and bare
+`name(...)` looks up only unqualified machines. Context, return type, arity, and
+declaration order never switch namespaces. Constructors are never call
+statements or control targets. In a transition continuation, an ambiguous
+state/machine name, a bare state name, or a bare machine name all reject as
+`InvalidControlTarget` at the continuation's first byte (bare states record no
+state reference, while bare machines may retain callable lookup without forming
+a call).
 
-Body and control checking is one finite premise DAG, not traversal-driven error
-recovery. Every authored child judgment is visited and derives its independent
-candidate even when its parent cannot be formed. The candidate set may be
-reduced online to the smallest coordinate without physically retaining later
-losers. A failed child, whether it
-contributes a candidate or no semantic fact, does not satisfy a parent premise
-and is never replaced by an error type, guessed `i32`, place, or callable. A
-parent success or rejection candidate exists exactly when every fact consumed
-by that rule has resolved.
+Body and control checking forms a finite dependency DAG rather than ad-hoc error
+recovery. Every child expression is checked independently even if its parent
+fails, and the checker can keep only the smallest-offset error online. A failed
+child supplies no fake error type, guessed `i32`, place, or callable; a parent
+rule fires only when all child facts it needs succeed.
 
-Callable resolution and argument checking branch after the callable spelling
-is resolved and admitted for the current expression, statement, or control
-context. Arity consumes that admitted callable and the authored argument count,
-but not argument facts; argument expressions are checked independently and an
-`ArityMismatch` may therefore coexist with a failure inside an argument.
-Argument-type comparison additionally consumes arity success and the complete
-argument facts, and only that join can produce the call result. An identity
-inadmissible in the current context contributes `InvalidControlTarget` or
-`TypeMismatch` without also contributing arity or argument-type failures, while
-its authored argument expressions remain independently checked.
+Once a call head resolves and fits its context, arity checks run independently
+of argument typing, so `ArityMismatch` can coexist with an error inside an
+argument. Argument type checks require both arity success and complete argument
+facts, and only then produce the call's result. A wrong-context target reports
+`InvalidControlTarget` or `TypeMismatch` without checking arity or argument
+types, though argument expressions still check on their own.
 
-A complete expression result is exactly a value with its type and optional
-place, a resultless call, or a `never` call. A place-required judgment consumes
-only a complete value result. A value with no place contributes `InvalidPlace`;
-an unresolved expression cannot. A resultless call used where a value is
-required contributes `TypeMismatch`. When it is a direct machine or constructor
-argument, that failure anchors at the authored argument expression's first byte,
-including an outer grouping `(`. A `never` call is admitted only as an exact
-semicolon-terminated statement or an admitted machine continuation; embedding
-it in another expression contributes `InvalidTerminal`, and any later
-executable construct in the same block also contributes `InvalidTerminal` at
-its terminating delimiter. A grouped `never` argument retains the exact
-mispositioned call-head anchor rather than the surrounding group. No mutability
-discriminator exists: immutable views and other nonassignable values simply
-carry no place.
+A complete expression yields a value (with type and optional place), a
+resultless call, or a `never` call. Place-requiring operations accept only
+complete values and report `InvalidPlace` when no place exists (unresolved
+expressions do not). Using a resultless call as a value reports `TypeMismatch`—at
+the argument expression's first byte (including outer `(`) when passed directly
+as a machine or constructor argument. A `never` call is valid only as a
+semicolon-terminated statement or a machine continuation; embedding it anywhere
+else reports `InvalidTerminal` (at the call head even if grouped), and any later
+executable construct in the same block reports `InvalidTerminal` at its closing
+`;` or `}`. Immutable views simply carry no place.
 
-Projection rules consume complete base and index/bound facts. An absent member
-on any complete base contributes `UnknownName` at the member spelling. A known
-member of the wrong kind, a known contextual member on an unsupported receiver,
-or a non-`i32` required index or bound contributes `TypeMismatch` at the
-enclosing postfix expression's start. The fixed-array `.as_slice` relation is
-the one contextual exception requiring a place fact: a supported array type
-without that fact contributes `InvalidPlace` rather than `TypeMismatch`.
+Projections require complete base and index/bound facts. Missing members report
+`UnknownName` at the member name; wrong member kinds, unsupported contextual
+receivers, or non-`i32` indexes/bounds report `TypeMismatch` at the enclosing
+postfix start. `.as_slice` is the one contextual member requiring a place,
+reporting `InvalidPlace` on a non-place fixed array.
 
-Body/control anchors are otherwise exact. Unary, binary, call, constructor,
-and postfix relational failures use the enclosing expression start; arity uses
-the application start. `InvalidPlace` uses the left-side place start or the
-receiver start of a place-requiring contextual postfix. A `let`,
-assignment, `assert`, return, or transition value-type relation uses the
-initializer, assigned value, asserted expression, returned expression, or
-transition subject start respectively. A required but absent return value uses
-the `return` keyword. `InvalidControlTarget` uses the continuation expression
-start. `InvalidTerminal` uses the mispositioned `never` call, or the terminating
-`;`/`}` of the first later executable construct after a successful `never`
-statement.
+All other body/control errors use exact anchors: enclosing expression start for
+unary/binary/call/constructor/postfix errors; application start for arity; left
+side or receiver start for `InvalidPlace`; initializer, right side, asserted
+expression, returned expression, or subject start for `let`, assignment,
+`assert`, return, and transition type mismatches; `return` for a missing return
+value; continuation start for `InvalidControlTarget`; and the misplaced `never`
+call or following statement's `;`/`}` for `InvalidTerminal`.
 
-All admitted body/control candidates merge by smallest packed source
-coordinate. Repeated derivation of the same reason at the same coordinate is
-one candidate. No two simultaneously derivable distinct reasons may share one
-coordinate by construction. Finding such a pair after applying the premise DAG
-is a compiler contradiction and produces outer `InternalFailure`, never a
-Epsilon rejection chosen by reason-code order. Every relation consuming a call's
-result category is blocked by that call's arity failure because the result
-exists only after its arity and argument-type join succeeds. Runtime short-
-circuiting, transition selection, and source traversal do not suppress static
-checking of authored child expressions or arms.
+All body/control errors merge by smallest packed offset; identical
+`(offset, reason)` pairs collapse, and two distinct reasons at the same offset
+are a compiler bug (`InternalFailure`), never broken by reason-code order. An
+arity failure blocks any parent rule that depends on the call's result. Runtime
+short-circuiting and branch selection never skip static checking of any child.
 
-Every machine entry and every declared state block has only local exit effects:
+Every entry and state block has one local exit effect:
 
 ```text
 Falloff | ReturnNone | ReturnValue(type) | NoNormalReturn | StateTransfer(state)
 ```
 
-A resultless machine admits `Falloff`, `ReturnNone`, `NoNormalReturn`, and
-`StateTransfer`. A machine returning `T` admits a structurally compatible
-`ReturnValue(T)`, `NoNormalReturn`, and `StateTransfer`. A `never` machine
-admits only `NoNormalReturn` and `StateTransfer`. An incompatible falloff is
-`TypeMismatch` at the exact closing `}` of the entry or state body. Every block
-is checked independently, including unused states; return validation performs
-no reachability traversal, cycle detection, or termination proof.
+Resultless machines allow `Falloff`, `ReturnNone`, `NoNormalReturn`, and
+`StateTransfer`. Machines returning `T` allow matching `ReturnValue(T)`,
+`NoNormalReturn`, and `StateTransfer`. `never` machines allow only
+`NoNormalReturn` and `StateTransfer`. Disallowed falloff rejects as
+`TypeMismatch` at the block's closing `}`. Every block (including unreachable
+states) checks locally with no reachability or termination analysis.
 
-State declarations are control labels inside one machine invocation. State
-arguments initialize their parameters simultaneously. A transition evaluates
-its subject exactly once, then inspects arms in source order. It evaluates only
-the selected continuation and its arguments. Each arm has one local exit
-effect. A state application is `StateTransfer` and is compatible with every
-machine category because every target state is checked under that same machine
-category. A resultless machine continuation becomes `Falloff` if it returns; a
-`never` machine continuation is `NoNormalReturn`; and a value-returning machine
-continuation forwards `ReturnValue(type)` and must match the enclosing machine's
-declared result. Other value expressions have the same `ReturnValue(type)` exit
-without an explicit `return` keyword. The empty `{}` continuation has
-`ReturnNone`; it is valid only for a resultless machine, and a mismatch anchors
-at the opening `{`. A value-result mismatch anchors at the expression's first
-byte. No continuation runs after a selected machine call completes. These rules
-introduce neither general expression statements nor fall-through into another
-arm or state. `never` and state-transfer outcomes keep their existing meanings.
+States are control labels within one machine invocation; arguments bind
+simultaneously on transfer. A transition evaluates its subject once, matches
+arms in source order, and runs only the matching continuation. State transfers
+yield `StateTransfer` and fit any machine return type because every state checks
+against the enclosing machine's return type. Resultless machine continuations
+yield `Falloff`; `never` continuations yield `NoNormalReturn`; value-returning
+machine continuations and value expressions yield `ReturnValue(type)` and must
+match the machine's return type (mismatches anchor at the expression start). `{}`
+yields `ReturnNone` and is valid only in resultless machines (mismatches anchor
+at `{`). Nothing runs after a continuation finishes; arms never fall through.
 
-A transition has at least one arm. Its grammar admits at most one `_`, only as
-the final arm. After parsing a wildcard arm the next token must therefore be
-`}`; another pattern, including another `_`, is `UnexpectedToken` at that next
-token. Wildcards do not participate in `DuplicatePattern`, whose scope remains
-repeated scalar selectors and exact sum cases.
+A transition has at least one arm and at most one `_`, which must be last. Any
+pattern after `_` (including another `_`) rejects as `UnexpectedToken` at that
+token. Wildcards never trigger `DuplicatePattern`.
 
-A sum transition must name every case exactly once or end with `_`; this is a
-static rule and the `or` is inclusive. Naming every current case and retaining
-a final `_` is legal, so adding a case does not invalidate an untouched
-transition. A scalar transition may select an integer, a quoted byte or a
-Boolean, with an optional final `_`. If no scalar arm matches, execution traps as
-`NonExhaustiveTransition`.
+A sum transition must either name every case once or end with `_` (inclusive
+`or`, so keeping a trailing `_` after listing all cases stays valid). Scalar
+transitions match integers, quoted bytes, or Booleans with an optional final
+`_`; an unmatched scalar traps at runtime as `NonExhaustiveTransition`.
 
-Pattern names resolve before semantic checks. An unknown owner or case is
-`UnknownName` at that name. A known boundary or record owner used where a sum
-case is required, a scalar selector used with a sum subject, a case used with a
-scalar subject, or a case from a different nominal sum is `TypeMismatch` at the
-pattern's first byte. An incompatible pattern contributes no duplicate or
-payload-arity candidate.
+Pattern names resolve first: unknown owners or cases report `UnknownName` at the
+name. Non-sum owners, scalar patterns on sums, case patterns on scalars, or
+cases from another sum report `TypeMismatch` at the pattern's first byte and
+skip duplicate/arity checks.
 
-A subject-compatible scalar selector or exact case claims its semantic identity
-before payload arity is checked. A later occurrence of that identity is solely
-`DuplicatePattern` at the later pattern's first byte, even when the earlier
-unique case subsequently fails arity. A unique case with the wrong payload
-binder count is solely `ArityMismatch` at its pattern's first byte. Only a
-unique, category-compatible, arity-compatible pattern supplies complete pattern
-and typed-binder facts.
+Compatible scalar selectors and sum cases claim semantic identity before arity
+checks. A repeated identity reports `DuplicatePattern` at the later pattern even
+if the first occurrence fails arity; a unique case with wrong binder count
+reports `ArityMismatch` at the pattern start. Only a unique, type-compatible,
+arity-valid pattern supplies typed payload binders.
 
-Scalar selector identity is the validated `i32` value, never its token spelling:
-`false`, `0`, and `00` are one selector, and `true`, `1`, and `001` are one
-selector. A quoted byte selects its decoded value. For example, `'/'`,
-`'\x2F'` and `47` all select 47. Mixing these spellings in one transition
-reports `DuplicatePattern` at the second selector. Negative patterns are not
-grammatical because unary `-` is not part of `nonwildcard_pattern`; `-1 ->` is `UnexpectedToken` at `-`. Out-of-range
-positive integer tokens reject before semantic selector identity is formed.
+Scalar selector identity is the `i32` value, not its spelling: `false`, `0`, and
+`00` are identical; `true`, `1`, and `001` are identical; `'/'`, `'\x2F'`, and
+`47` all mean 47. Mixing them in one transition reports `DuplicatePattern` at
+the second one. Negative patterns are disallowed because unary `-` is excluded
+from `nonwildcard_pattern`, so `-1 ->` rejects as `UnexpectedToken` at `-`.
+Out-of-range integer tokens reject before selector checking.
 
-Static sum coverage consumes a complete sum subject and completed pattern
-premises. If neither every case nor a final wildcard covers the sum,
-`NonexhaustiveSum` anchors at the transition subject's first byte. A failed
-category, duplicate, or arity premise suppresses coverage; after that defect is
-repaired, missing coverage may become the next rejection. This deliberate
-two-round diagnosis is premise ordering, not traversal-dependent recovery.
+Sum exhaustiveness runs only when the subject and all pattern checks succeed;
+missing cases report `NonexhaustiveSum` at the subject's first byte. A pattern
+type, duplicate, or arity error suppresses exhaustiveness until repaired.
 
-The subject of a scalar transition is not a Boolean context. For example, `7`
-against only `true` and `false` arms produces `NonExhaustiveTransition`, not
-`NonBoolean`. `NonBoolean` applies only to `&&`, `||`, and `assert`.
+Scalar transitions are not Boolean contexts: matching `7` against `true` and
+`false` traps as `NonExhaustiveTransition`, not `NonBoolean` (which applies only
+to `&&`, `||`, and `assert`).
 
 ## 9. Closed rejection and trap identities
 
-`EpsilonRejectReason` is this closed nominal set:
+`EpsilonRejectReason` is this fixed enum:
 
 ```text
 InvalidSourceByte       InvalidToken          InvalidCharacterLiteral
@@ -703,28 +585,26 @@ EscapingView            InvalidControlTarget  InvalidTerminal
 DuplicatePattern        NonexhaustiveSum
 ```
 
-Checking phases are lexical, parse, declaration collection, type formation,
-then body/control checking. The earliest packed offset within the earliest
-failing phase is reported. Type-formation and body/control candidates have
-separate carriers and are never compared by coordinate. Coordinates are exact:
+Checking runs in five phases: lexical, parse, declaration collection, type
+formation, and body/control checking. The checker reports the earliest offset in
+the earliest failing phase. Type-formation and body/control errors stay in
+separate buckets and never compete by offset. Anchors are exact:
 
-- an invalid source byte, token, escape, name, type, place, pattern, or control
-  target reports its first byte;
-- an unterminated literal reports its opening quote;
-- an unexpected end, missing entry, absent required entry component, or other
-  whole-program omission reports the source extent;
-- a duplicate reports the later declaration;
-- an invalid boundary body reports the first byte of its authored qualified
-  machine declaration; and
-- an invalid mixed data shape reports its declaration name, a zero array length
-  reports its length literal, a standalone value-position `u8` or misplaced
-  `never` reports that type token, and a forbidden view reports its outermost
-  forbidden `&`; and
-- a body error follows the premise-DAG relation anchors in section 8 rather
-  than a compiler traversal or statement-wide fallback.
+- invalid source bytes, tokens, escapes, names, types, places, patterns, and
+  control targets anchor at their first byte;
+- unterminated literals anchor at their opening quote;
+- unexpected EOF, missing entry, and missing entry components anchor at source
+  extent;
+- duplicates anchor at the later declaration;
+- invalid boundary bodies anchor at the qualified machine declaration's first
+  byte;
+- mixed data shapes anchor at the declaration name, zero array lengths at the
+  length literal, standalone `u8` or misplaced `never` at that type token, and
+  forbidden views at the outermost forbidden `&`;
+- body errors follow the exact anchors in section 8.
 
-The Epsilon checking reason-code table is explicit and is not derived from a
-Delta constructor order:
+Wire reason codes are fixed explicitly and never depend on implementation enum
+order:
 
 ```text
  1 InvalidSourceByte        2 InvalidToken
@@ -742,12 +622,10 @@ Delta constructor order:
 25 DuplicatePattern        26 NonexhaustiveSum
 ```
 
-Zero and unknown codes are noncanonical. Reordering an implementation sum does
-not change this table. The final evaluator observation profile must preserve a
-total bijection over the exact closed reason set. Changing that set requires an
-explicit language and observation-profile decision.
+Zero and unlisted codes are invalid. Changing this table requires an explicit
+spec and observation-format update.
 
-`TrapKind` is exactly:
+`TrapKind` is:
 
 ```text
 Overflow
@@ -761,105 +639,88 @@ Assertion
 NonExhaustiveTransition
 ```
 
-The Epsilon v1 runtime trap codes are 1 through 9 in that displayed order. This
-is an explicit execution-profile table rather than declaration-order identity.
-A trap preserves the exact stdout prefix written before the fault.
+Wire trap codes are 1 through 9 in this exact order. A trap keeps the exact
+stdout bytes written before it occurred.
 
 ## 10. Resource classification
 
-Epsilon distinguishes three kinds of bounds.
+Epsilon separates three kinds of limits:
 
-Source-visible semantic bounds include every array length, the fixed storage
-chosen by `D`, `i32` and `u8` widths, first-case sum homes, and all authored
-capacity/failure logic. Enlarging `[Node; N]` produces a different `D` source
-subject, not a different Epsilon language.
+Source-visible semantic bounds cover array lengths, `D`'s fixed buffers, `i32`/
+`u8` widths, default first-case sums, and explicit capacity checks in source.
+Changing `[Node; N]` creates a new `D` program, not a new language.
 
-Execution-profile bounds include sealed stdin, Alpha memory and return-stack
-capacities, evaluator output bytes, and a finite observation-step budget.
-They are recorded with the checked evaluator run but cannot change Epsilon
-meaning.
+Execution-profile bounds cover sealed stdin size, Alpha memory and call-stack
+limits, output buffer size, and optional step limits. They are documented per
+evaluator build and never change Epsilon semantics.
 
-Private implementation budgets include parser tables, syntax arenas, symbol
-tables, output buffers, recursion stacks, and temporary proof or lowering
-storage. Exhausting any execution-profile or private budget yields outer
-`Incomplete(resource, limit, requested, coordinate?)` before publication. A
-detected evaluator contradiction yields outer `InternalFailure`. Neither is an
-Epsilon rejection, trap, divergence verdict, or partial successful observation.
+Private implementation budgets cover parser tables, AST arenas, symbol tables,
+output buffers, recursion stacks, and temporary lowering memory. Hitting any
+profile or private limit produces outer
+`Incomplete(resource, limit, requested, coordinate?)` before output is
+published; an internal checker/evaluator contradiction yields `InternalFailure`.
+Neither is an Epsilon rejection, trap, divergence, or partial success.
 
-Interpreted Epsilon has no separate admission limit on hypothetical fully
-expanded storage. Declared array extents constrain valid indexes and values;
-they do not require a dense allocation or a logical byte-layout analysis.
-Sparse zero homes, immutable sharing, and updates must preserve those exact
-source semantics, including independence of copied values and view identity.
+Interpreted Epsilon imposes no separate static limit on hypothetical dense
+memory. Array lengths bound valid indexes and values without requiring dense
+allocation; sparse zero defaults and immutable sharing must preserve exact value
+isolation and view behavior.
 
-The selected execution profile accounts for the storage its implementation
-actually consumes, including retained snapshots, temporary construction, and
-cumulative allocation where the lower evaluator cannot reclaim storage.
-A small logical array does not bound repeated-update allocation, and a large
-logical array does not imply that its untouched cells were allocated.
-Resource counters, address calculations, and storage accesses must be checked
-before operations that could overflow or exceed backing storage. Exhaustion
-must reach the outer failure boundary above, not unchecked access or a partial
-successful artifact. The profile specifies its counters and deterministic
-refusal witnesses; diagnostic execution alone does not establish containment.
+An evaluator profile accounts for actual memory consumed—retained snapshots,
+temporary values, and append-only allocations where storage is not freed. A
+small array can still exhaust memory under repeated updates, and a huge array
+need not allocate untouched elements. All counters, offsets, and accesses must
+be checked before overflowing or exceeding backing memory so exhaustion triggers
+outer `Incomplete` instead of unchecked access or partial output.
 
-These bounds do not substitute for independent evaluator refinement or the
-lower chain's memory-safety obligations. No new source rejection, Epsilon trap,
-or general-purpose storage facility follows from a private representation.
+Resource bounds never replace independent conformance checks or lower-chain
+memory safety, and private storage tricks never add new source rejections or
+traps.
 
-Epsilon v1 imposes no small semantic maximum such as 128 declarations, 64
-locals, four parameters, three case fields, or 1,024 states. A compiler may
-have such a finite private ceiling only if it reports it fail-closed as
-`Incomplete`.
+Epsilon v1 sets no small language caps (such as 128 declarations, 64 locals, 4
+parameters, 3 case fields, or 1,024 states). Any finite implementation limit
+must fail closed as `Incomplete`.
 
 ## 11. Evaluator application and observation boundary
 
-The Delta-written Epsilon evaluator implements the two judgments from section
-1. It checks one exact Epsilon source closure before execution and then runs the
-accepted program over one sealed stdin byte sequence. Divergence is represented
-by actual nontermination of the evaluator, not by a returned staging value or a
-work limit.
+The Delta-written evaluator implements section 1: it checks one Epsilon source
+closure, then runs the accepted program on one sealed stdin sequence. Divergence
+means actual nontermination, not a returned sentinel or step limit.
 
-The final physical request and observation envelope remains open until the
-evaluator executes every Epsilon construct and Console effect. That envelope
-must bind the exact evaluator artifact, source closure, stdin, resource profile,
-and complete `RunEpsilon` observation without host parsing or policy. A private
-`Unsupported` result is permitted only while developing an incomplete evaluator;
-it grants no Epsilon judgment and cannot appear in a selected edge.
+The physical request/observation envelope must bind the exact evaluator binary,
+source closure, stdin, resource profile, and full `RunEpsilon` result without
+host parsing or policy. A private `Unsupported` result is allowed only during
+development and never in a shipped entry.
 
-Epsilon has no Alpha backend. In particular, the evaluator owns no Alpha
-instruction representation, label/fixup pass, tape serializer, or emitted-tape
-capacity. An Epsilon program may write arbitrary bytes through its sealed
-Console capability. The Epsilon-written Omega compiler D uses that ordinary
-program behavior to publish an Alpha tape only because `alpha_bootstrap` is an
-Omega compilation target implemented by D.
+Epsilon has no Alpha backend: the evaluator has no Alpha instructions, fixup
+pass, tape serializer, or tape buffer. Programs simply write bytes through
+`Console`; `D` emits Alpha tapes only because `alpha_bootstrap` is an Omega
+target implemented inside `D`.
 
-The required evaluator-correctness relation is:
+Evaluator correctness requires:
 
 ```text
 accepted Epsilon source + sealed stdin + evaluator execution
   -> the evaluator observation equals RunEpsilon(source, stdin)
 ```
 
-The checker reconstructs Epsilon meaning independently. The evaluator may use
-private execution representations, but may not invoke an Epsilon compiler,
-Alpha assembler, host compiler, or another semantic stage to determine program
-behavior. Agreement with another implementation is diagnostic and never
-replaces checked evaluator refinement.
+Independent checks derive Epsilon behavior directly from this spec. The
+evaluator may use private runtime structures, but may not shell out to an
+Epsilon compiler, Alpha assembler, host compiler, or another semantic stage.
+Agreement with another implementation is a useful cross-check, not a substitute
+for spec-based verification.
 
 ## 12. Conformance and change control
 
-A conforming implementation provides:
+A conforming implementation supplies:
 
-1. positive and negative coverage of this grammar and every closed reason;
-2. exact byte-coordinate, trap, evaluation-order, and I/O tests;
-3. whole-closure forward-reference and fixed-storage controls;
-4. private-budget controls proving evaluator exhaustion publishes no Epsilon
-  observation; and
-5. direct checked evaluator refinement with mutations of the source, stdin,
-  resource profile, and observation.
+1. positive and negative tests for this grammar and every rejection reason;
+2. exact byte-offset, trap, evaluation-order, and I/O tests;
+3. whole-closure forward-reference and fixed-storage tests;
+4. resource-limit tests proving exhaustion emits no Epsilon observation;
+5. independent refinement tests mutating source, stdin, profile, and output.
 
-No existing Epsilon corpus is authoritative. The former translator and samples
-were deleted, and no compatibility behavior survives through Git history.
-Future syntax or semantics enter Epsilon only through an explicit contract
-revision justified by the concrete needs and total assurance cost of `D`.
+No legacy Epsilon corpus defines the language: the old translator and samples
+were deleted and carry no backward-compatibility weight. New syntax or semantics
+require an explicit spec update justified by `D`'s concrete needs and total
+audit cost.

@@ -3,10 +3,10 @@ use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::storage::ByteSequenceStorage;
 use build_model::accounting::EvaluationInvocationAccount;
 use layout_plans::{
-    AggregateFieldSchema, AggregateFieldValue, ByteOrder, IntegerInterpretation,
-    LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport,
+    AggregateFieldSchema, AggregateFieldValue, ByteOrder, LayoutFieldEntryReport,
+    LayoutPlacementReport, LayoutPlanReport,
 };
-use semantic_vocabulary::{AuthoredFieldStorage, IntegerSign, ScalarType, StructuralTypeId};
+use semantic_vocabulary::{AuthoredFieldStorage, ScalarType, StructuralTypeId};
 use terminal_psi::{
     StructuralArgument, StructuralFieldDeclaration, StructuralPathSegment, StructuralRecordStorage,
     StructuralTypeShape, TerminalAccessLifecyclePlan,
@@ -18,11 +18,27 @@ pub(crate) mod geometry;
 pub(crate) use decoding::restore;
 use geometry::ImageGeometry;
 
+pub(super) fn byte_order(
+    execution: &TerminalExecution<'_>,
+    target: Option<&terminal_psi::TargetLayoutInput>,
+) -> ByteOrder {
+    let little_endian = target.map(|input| input.little_endian).or_else(|| {
+        execution
+            .program
+            .target_layouts
+            .as_ref()
+            .map(|layout| layout.target_facts().little_endian)
+    });
+    match little_endian {
+        Some(false) => ByteOrder::BigEndian,
+        _ => ByteOrder::LittleEndian,
+    }
+}
+
 pub(crate) fn prepare(
     execution: &TerminalExecution<'_>,
     plan: &TerminalAccessLifecyclePlan,
     source: &StructuralArgument,
-    byte_order: ByteOrder,
 ) -> Result<ByteSequenceStorage, TerminalInterpretError> {
     let value = execution.resolve_live_projection(source.place, &source.path, source.access)?;
     if source.access != terminal_psi::StructuralAccess::Owned
@@ -39,6 +55,7 @@ pub(crate) fn prepare(
     else {
         return Err(malformed());
     };
+    let byte_order = byte_order(execution, plan.target.as_ref());
     let geometry = ImageGeometry::new(execution, plan.target.as_ref())?;
     require_runtime_fields(&geometry, fields)?;
     let mut reader = ValueImageReader {
@@ -93,7 +110,7 @@ pub(super) fn prepare_structure(
     ValueImageReader {
         execution,
         source,
-        byte_order: ByteOrder::LittleEndian,
+        byte_order: byte_order(execution, target),
         path: source.path.clone(),
         active: Vec::new(),
         geometry: ImageGeometry::new(execution, target)?,
@@ -222,7 +239,8 @@ impl ValueImageReader<'_, '_, '_> {
                 )
             }
             StructuralTypeShape::Sum { cases } => self.sum(root, &[], cases),
-            StructuralTypeShape::Mixed { fields, cases } => self.sum(root, fields, cases),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => self.sum(root, fields, cases),
             StructuralTypeShape::Reference { .. } => {
                 // Carried references are retained in `StagedOwnedValue.storage.references`
                 // and forwarded on extraction; occupy their pointer-sized slot in the image.
@@ -264,24 +282,9 @@ impl ValueImageReader<'_, '_, '_> {
         let mut bytes = zeroed(layout.storage.byte_size, self.execution.account.as_ref())?;
         match layout.discriminant {
             layout_plans::SumDiscriminantEncoding::Tagged => {
-                let width = self.geometry.tag_width()?;
-                let tag = u64::try_from(case_position).map_err(|_| malformed())?;
-                if width < 8 && tag >= (1_u64 << (width * 8)) {
-                    return Err(malformed());
-                }
-                let encoded = match self.byte_order {
-                    ByteOrder::LittleEndian => tag.to_le_bytes(),
-                    ByteOrder::BigEndian => tag.to_be_bytes(),
-                };
-                let encoded = match self.byte_order {
-                    ByteOrder::LittleEndian => &encoded[..width],
-                    ByteOrder::BigEndian => &encoded[8 - width..],
-                };
-                bytes
-                    .bytes_mut()
-                    .get_mut(..width)
-                    .ok_or(malformed())?
-                    .copy_from_slice(encoded);
+                layout
+                    .write_tag(bytes.bytes_mut(), self.byte_order, case_position)
+                    .map_err(|_| malformed())?;
                 self.sum_fields(common, &layout.common_field_offsets, &mut bytes)?;
                 self.path.push(StructuralPathSegment::Case(case.id));
                 self.sum_fields(
@@ -459,25 +462,6 @@ fn record_layout(
                         .ok_or(malformed())?;
                     append(&mut layout, LayoutPlacementReport::At { offset });
                 }
-            }
-            (
-                StructuralRecordStorage::Authored(_),
-                Some(AuthoredFieldStorage::Scalar {
-                    byte_offset,
-                    stored_scalar: Some(ScalarType::Integer(integer)),
-                }),
-            ) => {
-                append(
-                    &mut layout,
-                    LayoutPlacementReport::IntegerAt {
-                        offset: *byte_offset,
-                        stored_width: u64::from(execution.closed_integer(*integer)?.bits()),
-                        interpretation: match integer.sign() {
-                            IntegerSign::Signed => IntegerInterpretation::Signed,
-                            IntegerSign::Unsigned => IntegerInterpretation::Unsigned,
-                        },
-                    },
-                );
             }
             (StructuralRecordStorage::Authored(_), Some(placement)) => {
                 append(

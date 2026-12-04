@@ -1,39 +1,38 @@
 # Bounded byte input
 
-This is the library and boundary contract for bounded line input.
-[Bounded growth](bounded_growth.md)
-owns container invariants; [boundary calls](../terminal-psi/boundary_calls.md)
-owns exact provider identity, calls, and result custody.
+This page specifies the library and boundary contract for bounded line input.
+[Bounded growth](bounded_growth.md) owns container invariants;
+[boundary calls](../terminal-psi/boundary_calls.md) own provider identity,
+calls, and result custody.
 
 ## Destination and ownership
 
-Input fills a caller-supplied mutable byte slice. Its existing length is the
-maximum writable extent, not a request to grow storage. An ordinary fixed array
-may lend its full range; its length remains fixed. The operation neither resizes
-an allocation nor changes the slice extent or an owner's live-length metadata.
-There is no new output descriptor, resizable-container primitive, or implicit
-allocator selection.
+Input writes into a caller-supplied mutable byte slice. The slice's length sets
+the maximum writable extent, not a request to grow storage. An ordinary fixed
+array can lend its full range while keeping its fixed length. Reading neither
+resizes an allocation nor updates slice extent or an owner's live-length
+metadata. There is no new output descriptor, resizable-container primitive, or
+implicit allocator selection.
 
-The caller supplies valid writable storage and the required exclusive access
-for the invocation's lifetime. The provider must obey that range and the
-declared write and completion contract. Memory accessibility checks by an OS
-do not establish the allocation's language-level extent. A selected external
-provider retains its ordinary admission obligations; caller bounds proofs do
-not prove that an external implementation respects them.
+The caller must supply valid writable storage and exclusive access for the
+duration of the call. The provider must stay within that range and honor the
+declared write and completion contract. OS memory-accessibility checks do not
+establish an allocation's language-level extent. A selected external provider
+still requires ordinary admission; caller bounds proofs do not prove that an
+external implementation obeys them.
 
-On normal return, the reported prefix contains exactly the newly read bytes,
-in order. The operation writes only that prefix and leaves the remaining
-destination unchanged. The result's bound refers to the exact supplied slice,
-not another buffer or a hidden capacity. A caller may borrow the reported prefix
-or explicitly update its own container length under that owner's contract.
-An ordinary slice exposes existing initialized elements, not spare capacity or
-uninitialized storage. Any owner-specific writable-window operation must
-independently establish its storage, initialization, and lifetime obligations.
+On normal return, the reported prefix holds the newly read bytes in order. The
+operation writes only that prefix and leaves the rest of the destination
+untouched. The returned count refers to the exact supplied slice, not another
+buffer or hidden capacity. The caller may borrow that prefix or update its own
+container length under the owner's contract. An ordinary slice exposes only
+existing initialized elements, not spare capacity or uninitialized storage; any
+owner-specific writable-window operation must independently prove its storage,
+initialization, and lifetime rules.
 
 ## Line result and zero initialization
 
-The library result in `source/library/system/console.omg` has this shape; native
-provider and complete caller support remain implementation obligations:
+The library result in `source/library/system/console.omg` has this shape:
 
 ```omega
 data LineReadResult {
@@ -45,98 +44,100 @@ data LineReadResult {
 }
 ```
 
-`Invalid` is the first, ZII-valid case. It means no completed read result is
-established, not EOF, a successful empty line, or a recoverable OS error. Every
-normal return from `read_line` establishes one of the four counted cases. Their
-counts satisfy `count <= destination.length` and bind the written prefix to that
-invocation. Constructing a same-shaped result independently establishes no I/O
-observation. Non-Unit results retain ordinary strict-use and case checking.
+`Invalid` is the first, ZII-valid case. It means no read has completed—not EOF,
+not an empty line, and not a recoverable OS error. Every normal return from
+`read_line` produces one of the four counted cases, with
+`count <= destination.length`, tying the written prefix to that call.
+Constructing a matching value directly establishes no I/O observation. Non-Unit
+results follow ordinary strict-use and case checks.
 
 ## Greedy stopping rules
 
 `read_line` fills the destination from the logical byte stream until the first
-applicable completion below. It may wait for further input; it is not a
-nonblocking query for currently available bytes.
+matching condition below. It may wait for more input; it is not a nonblocking
+poll for already-available bytes.
 
 | Condition | Result and input consumption |
 | --- | --- |
 | Destination length is zero | `Full(0)`, without reading. |
 | LF is read while room remains | Store LF and return `LineComplete(count)`, including LF in the positive count. |
-| EOF is observed while room remains | `EndOfInput(count)`, retaining any partial final line; zero means observed EOF without bytes. |
+| EOF is observed while room remains | `EndOfInput(count)`, keeping any partial final line; zero means EOF with no bytes read. |
 | The next byte read fails | `Error(count)`, including every byte already stored. Failure before the first byte returns `Error(0)`. |
-| Destination fills without LF | `Full(count)`, where count equals destination length; do not read another byte to discover what follows. |
+| Destination fills without LF | `Full(count)`, where count equals destination length; do not read another byte to check what follows. |
 
-LF in the last available position produces `LineComplete`, not `Full`.
-Reaching capacity before observing EOF produces `Full`, even when EOF would be
-the next observation. `Full` means line completion has not been established;
-it does not prove that the line is too long. The next call resumes the remaining
-input rather than discarding or draining it. Repeated calls with larger or reused
-storage can assemble a line under ordinary checked length and resource rules.
+An LF in the last available slot produces `LineComplete`, not `Full`. Filling
+the buffer before seeing EOF produces `Full`, even if the next observation would
+be EOF. `Full` means only that the line has not finished yet, not that the line
+is too long. The next call continues with the remaining input instead of
+discarding or draining it, so repeated calls with larger or reused storage can
+assemble a full line under ordinary length and resource checks.
 
-Only byte `0x0A` is the delimiter. Preserve bytes exactly, including NUL, CR,
-and LF. There is no terminator byte added beyond the input, no CRLF normalization,
-silent truncation, or lossy character conversion. A full prefix may end inside a
-multibyte encoding. A text wrapper may strip delimiters or normalize explicitly.
+Only byte `0x0A` ends a line. The reader preserves bytes verbatim, including
+NUL, CR, and LF. It adds no terminator, performs no CRLF normalization, never
+silently truncates, and never runs lossy character conversion. A full prefix
+may stop mid-character in a multibyte encoding; text wrappers strip delimiters
+or normalize explicitly.
 
 `Console::read_byte` returns `ByteRead::Byte`, `ByteRead::Eof`, or
-`ByteRead::Error`. An observed input failure, including a failure to prepare the
-input stream for byte reads, returns `Error`. The portable result carries no
-platform error number. `Console::read_line` propagates the failure with the
-count of bytes already written. The suffix stays untouched and previously
-consumed bytes stay consumed. The caller chooses how to handle the prefix and
-whether to retry. Both operations declare `reaches StandardInput`, `blocks?`,
-and `terminates?`, with no crash routes.
+`ByteRead::Error`. Any input failure, including failing to prepare the stream
+for byte reads, returns `Error`; the portable result carries no platform error
+number. `Console::read_line` reports that failure with the count of bytes
+already written. Untouched suffix bytes stay unchanged and already-consumed
+bytes stay consumed, leaving the caller to decide how to handle the prefix or
+retry. Both operations declare `reaches StandardInput`, `blocks?`, and
+`terminates?`, with no crash routes.
 
 ## Library composition and target realization
 
-Use shared checked library code over bounded byte input, initially the existing
-`read_byte` leaf. Target-specific implementations may satisfy the same line
-contract directly if they preserve its byte sequence, stopping reason, logical
-input consumption, bounds, and operational envelope under ordinary provider
-verification and admission. A richer target does not redefine portable meaning.
+Build line reading in shared checked library code over bounded byte input,
+starting with the `read_byte` leaf. Target-specific implementations may satisfy
+the line contract directly if they preserve its byte sequence, stopping reason,
+logical input consumption, bounds, and operational envelope under ordinary
+provider verification and admission. A richer target cannot change portable
+semantics.
 
-A provider over a previously captured finite byte sequence observes bytes and
-EOF. The [Alpha tape reader](../../../bootstrap/alpha/SEMANTICS.md) has that
-interface. Its seed executable can report a host read failure using the same
-word as EOF. Its byte/EOF interface therefore implements this contract for
-successfully captured finite input. Adapting a live fallible stream requires
-preserving the host error before that distinction is lost.
+A provider backed by a captured finite byte sequence observes bytes and EOF.
+The [Alpha tape reader](../../../bootstrap/alpha/SEMANTICS.md) provides that
+interface, though its seed executable can report a host read failure with the
+same word as EOF. Its byte/EOF interface therefore satisfies this contract only
+for successfully captured finite input; adapting a live fallible stream must
+preserve the host error before that distinction disappears.
 
 POSIX `read(fd, buffer, count)` on Linux/macOS and Windows
-`ReadFile(handle, buffer, count, ...)` accept a maximum byte count. They need
-not return a complete requested range or a line. Short reads alone are not EOF;
-the adapter interprets each target's actual status and continues as necessary.
-Terminal modes and redirected input do not justify assuming one OS call has
-the portable line semantics. Native console encoding conversions, when used,
-belong to an explicitly selected text contract rather than this raw-byte API.
+`ReadFile(handle, buffer, count, ...)` take a maximum byte count and may return
+fewer bytes than requested or less than a full line. A short read is not EOF;
+the adapter must inspect the target's actual status and keep reading as needed.
+Terminal modes and redirected input never justify assuming one OS call gives
+portable line semantics. Native console encoding conversions belong to an
+explicit text contract, not this raw-byte API.
 
-Byte-at-a-time input avoids surplus read-ahead but is not a performance mandate.
-A buffered provider must retain bytes read beyond a delimiter or completed
-prefix for subsequent logical reads. It needs explicit storage and stream
-custody; surplus bytes cannot be discarded or made unavailable when switching
-operations. No hidden allocation or repeated external effect after suspension
-is permitted. Blocking/suspension and progress premises compose normally: finite
-destination size bounds successful appends, not how long an input operation waits.
+Byte-at-a-time reading avoids read-ahead surplus, though it is not required for
+performance. A buffered provider must retain any bytes read past a delimiter or
+completed prefix for later logical reads, using explicit storage and stream
+custody; it cannot discard surplus bytes or lose them when switching operations.
+Hidden allocation and repeated external effects after suspension are forbidden.
+Blocking, suspension, and progress rules compose as usual: a finite buffer
+bounds successful appends, not how long input waits.
 
 ## Encoding and higher-level owners
 
 UTF-8 is an imported library domain with checked recognition and preservation,
-not a compiler-known predicate spelling or a per-sample capacity-specific
-declaration. Predicate-only membership requires proof, not a privileged minter.
-Empty bytes satisfy UTF-8, but arbitrary input mutation does not preserve that
-fact. Validate the exact written prefix before qualifying it; neither the result
-tag nor the rest of the destination establishes its encoding. See
+not a compiler-known predicate spelling or per-sample capacity declaration.
+Predicate-only membership requires proof, never a privileged minter. Empty
+bytes are valid UTF-8, but arbitrary writes do not preserve that property.
+Validate the exact written prefix before qualifying it; neither the result tag
+nor the rest of the destination proves its encoding. See
 [encoding domains](../language/domains.md#byte-containers-and-encoding-domains).
 
-Keep the raw destination unqualified when its contents need not remain UTF-8.
-Higher-level text APIs may return validated views or explicit encoding failures.
-Resizable containers, growth, owner-length updates, and allocator authority
-belong to ordinary wrappers, not the low-level reader. A bounded destination
-needs no advance proof that the complete input line fits: the checked full-buffer
-outcome prevents out-of-range writes.
+Leave the raw destination unqualified when its contents do not need to stay
+UTF-8. Higher-level text APIs may return validated views or explicit encoding
+errors. Resizable containers, growth, owner-length updates, and allocator
+authority belong to ordinary wrappers, not this low-level reader. A bounded
+destination needs no advance proof that an entire input line fits: the checked
+full-buffer outcome prevents out-of-range writes.
 
-Size queries are optional source-specific protocols, not a prerequisite for
-reading. Available-byte counts are hints unless exact item identity and stability
-are guaranteed. Discovering a stream line's length can require consumption and
-explicit buffering. A stronger query-then-read guarantee needs a stable item or
-reservation; it cannot silently replace bounded-read outcomes.
+Size queries are optional source-specific protocols, not prerequisites for
+reading. Available-byte counts are hints unless the source guarantees exact
+item identity and stability. Finding a stream line's length can require reading
+and explicit buffering. A stronger query-then-read guarantee requires a stable
+item or reservation and cannot silently replace bounded-read outcomes.

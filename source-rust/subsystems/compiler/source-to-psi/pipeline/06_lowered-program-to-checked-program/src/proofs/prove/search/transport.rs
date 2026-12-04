@@ -122,7 +122,7 @@ impl<'a> Prover<'a> {
             let defined_by_literal = definition.is_some_and(|definition| {
                 matches!(
                     self.facts[definition].proposition(),
-                    Proposition::Equal(_, term) if term.integer_value().is_some()
+                    Proposition::Equal(_, term) if term.integer_big().is_some()
                 )
             });
             if !defined_by_literal
@@ -168,15 +168,10 @@ impl<'a> Prover<'a> {
         value: ValueId,
         integer: IntegerType,
     ) -> Option<ProofNode> {
-        let upper = self.bound_literal(value, Direction::Upper)?;
-        let lower = self.bound_literal(value, Direction::Lower)?;
-        if integer.compare(lower, upper) != Some(Ordering::Equal) {
-            return None;
-        }
+        let literal = self.landed_literal(value, integer)?.scalar(integer)?;
         let upper = self.bound(value, Direction::Upper)?;
         let lower = self.bound(value, Direction::Lower)?;
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
-        let literal = ScalarTerm::integer(integer, upper.literal).ok()?;
         Some(node(
             Proposition::Equal(subject, literal),
             ProofRule::IntegerOrderAntisymmetry {
@@ -255,7 +250,7 @@ impl<'a> Prover<'a> {
                     .or_else(|| self.equivalent_integer_equality(&target))
                     .or_else(|| {
                         (!self.floor_only())
-                            .then(|| self.sum_order(&target))
+                            .then(|| self.unfolded_arithmetic_order(&target))
                             .flatten()
                     })
                     .or_else(|| {
@@ -396,6 +391,11 @@ impl<'a> Prover<'a> {
         } else {
             PrimitiveJudgment::ClosedIntegerRelation
         };
+        if self.floor_only()
+            && !ordering::premise_order::floor_allows_closed_comparison(&proposition)
+        {
+            return None;
+        }
         decide_primitive(self.context, &proposition, judgment)
             .ok()
             .map(|()| primitive(proposition, judgment))

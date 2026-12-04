@@ -89,7 +89,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             _ if self.deferred_machines.is_some() => return Ok(()),
             _ => {
                 return Err(format!(
-                    "constant initializer call has no exact ordinary machine declaration: selected {:?} at {reference:?}",
+                    "internal compiler error: constant initializer call did not resolve to a machine declaration (selected {:?} at {reference:?})",
                     symbol.kind,
                 ));
             }
@@ -657,7 +657,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         if machine.body_status == MachineBodyStatus::Deferred {
             let Some(deferred) = &mut self.deferred_machines else {
                 return Err(format!(
-                    "constant dependency requires a deferred machine body: `{}` at {:?}",
+                    "internal compiler error: constant dependency `{}` is missing a deferred machine body at {:?}",
                     program.symbols.display_path(symbol, "::"),
                     program.symbols.symbol_source_span(symbol),
                 ));
@@ -725,7 +725,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                             return Err("constant dependency assembly has stale blocks".to_owned());
                         }
                         for block in blocks.iter().rev() {
-                            for span in [block.requires, block.ensures] {
+                            for span in [block.requires, block.ensures, block.ranking] {
                                 let expressions =
                                     declarations.assembly_expressions.span_or_empty(span);
                                 if expressions.len() != span.len() {

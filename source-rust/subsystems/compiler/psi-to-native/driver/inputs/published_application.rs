@@ -267,12 +267,27 @@ fn prepare_admitted_saved_program(
     target: SavedProgramTarget<'_>,
     timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    let issued = provider_demand::IssuedProviderDemand::from_saved_program(
-        authorization.shared_artifact(),
-        target.profile,
-        target.requested_boundaries,
-        target.installation,
-    )?;
+    let issued = if let Some(shared) = target.application.foreign_shared_library.as_ref() {
+        let roots = resolve_saved_shared_library_roots(
+            authorization.shared_artifact(),
+            target.profile,
+            shared,
+        )?;
+        provider_demand::IssuedProviderDemand::from_saved_shared_library(
+            authorization.shared_artifact(),
+            target.profile,
+            &roots,
+            target.requested_boundaries,
+            target.installation,
+        )?
+    } else {
+        provider_demand::IssuedProviderDemand::from_saved_program(
+            authorization.shared_artifact(),
+            target.profile,
+            target.requested_boundaries,
+            target.installation,
+        )?
+    };
     prepare_issued_program(
         authorization,
         ProductPolicySource::SavedPsi,
@@ -291,6 +306,103 @@ fn prepare_admitted_saved_program(
     .map_err(Into::into)
 }
 
+fn resolve_saved_shared_library_roots(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    profile: target::TargetProfile,
+    shared: &target::ForeignSharedLibraryRequest,
+) -> Result<Vec<semantic_vocabulary::MachineId>, Vec<Diagnostic>> {
+    let refuse = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    };
+    let publication = artifact.publication_metadata().ok_or_else(|| {
+        refuse("saved Psi lacks entry declaration owners; recompile it to publish them".into())
+    })?;
+    let module = artifact.semantic_module();
+    let provenance = publication.machine_provenance();
+    let target_name = profile.target_name();
+    let mut roots = Vec::with_capacity(shared.exports.len());
+    for export in &shared.exports {
+        let path = export.declaration_path.as_str();
+        let lookup_path = path
+            .strip_prefix('|')
+            .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+            .unwrap_or(path);
+        let leaf = lookup_path.rsplit("::").next().unwrap_or(lookup_path);
+        let matching_data: Vec<_> = publication
+            .exported_data()
+            .iter()
+            .filter(|row| {
+                row.target == target_name
+                    && (row.declaration_path == path
+                        || (!path.contains("::")
+                            && row.declaration_path.rsplit("::").next() == Some(leaf)))
+            })
+            .collect();
+        let mut exact = Vec::new();
+        let mut by_leaf = Vec::new();
+        for machine in &module.machines {
+            let Some(name) = provenance.exact_name(machine.id) else {
+                continue;
+            };
+            if name == path || name == lookup_path {
+                exact.push(machine.id);
+            } else if !lookup_path.contains("::") && name.rsplit("::").next() == Some(leaf) {
+                by_leaf.push(machine.id);
+            }
+        }
+        let matching_machines = if !exact.is_empty() { exact } else { by_leaf };
+        match (matching_data.as_slice(), matching_machines.as_slice()) {
+            ([data], []) => {
+                for reloc in &data.relocations {
+                    if !roots.contains(&reloc.target_machine) {
+                        roots.push(reloc.target_machine);
+                    }
+                }
+            }
+            ([], [machine_id]) => {
+                if !roots.contains(machine_id) {
+                    roots.push(*machine_id);
+                }
+            }
+            ([_, ..], [_, ..]) => {
+                return Err(refuse(format!(
+                    "shared library export `{path}` matches both a lowered machine and a data object for target `{target_name}`"
+                )));
+            }
+            _ => {
+                return Err(refuse(format!(
+                    "shared library export `{path}` did not resolve to one lowered machine or data object for target `{target_name}`"
+                )));
+            }
+        }
+    }
+    if roots.is_empty() && !shared.exports.is_empty() {
+        let anchor = module
+            .machines
+            .iter()
+            .find(|machine| {
+                provenance
+                    .exact_name(machine.id)
+                    .is_some_and(|name| name == "@foreign-shared-library-data-anchor")
+            })
+            .or_else(|| {
+                module.machines.iter().find(|machine| {
+                    machine.parameters.is_empty()
+                        && machine.structural_parameters.is_empty()
+                        && machine.result == terminal_psi::TerminalMachineResult::Unit
+                })
+            })
+            .or_else(|| module.machines.first());
+        if let Some(machine) = anchor {
+            roots.push(machine.id);
+        }
+    }
+    Ok(roots)
+}
+
 /// Admit an issued target demand against its authorized Psi, then use its selected
 /// providers and application settings to prepare one native invocation.
 fn prepare_issued_program<Publisher>(
@@ -304,14 +416,32 @@ fn prepare_issued_program<Publisher>(
     isolated_execution_grant: Option<provider_admission::IsolatedExecutionGrant>,
     timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
+    let psi_bytes = timings
+        .is_enabled()
+        .then(|| authorization.artifact().semantic_bytes().len() as u64);
+    let psi_ops = timings
+        .is_enabled()
+        .then(|| authorization.artifact().semantic_module().operation_count());
     let admitted = timings
-        .record_result(
+        .record_result_counted(
             StageMeta::new(
                 "Native 00 admission",
                 "IssuedDemand",
                 "AdmittedNativeInputs",
             ),
             || native_inputs::admit(authorization, issued),
+            |result| {
+                let input = psi_bytes.unwrap_or(0);
+                match result {
+                    Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
+                        input,
+                        "psi_bytes",
+                        psi_ops.unwrap_or(0),
+                        "psi_ops",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "psi_bytes"),
+                }
+            },
         )
         .map_err(|error| {
             vec![
@@ -323,7 +453,7 @@ fn prepare_issued_program<Publisher>(
         .iter()
         .map(|(&package, supplier)| (package, Arc::clone(&supplier.component)))
         .collect();
-    let (terminal, permissions) = timings.record_result(
+    let (terminal, permissions) = timings.record_result_counted(
         StageMeta::new("Native 01 binding", "AdmittedNativeInputs", "BoundProgram"),
         || {
             provider_realization::bind(provider_realization::PublishedApplicationBinding {
@@ -332,6 +462,15 @@ fn prepare_issued_program<Publisher>(
                 components: descriptions,
                 behavior_exclusions,
             })
+        },
+        |result| {
+            let input = psi_ops.unwrap_or(0);
+            match result {
+                Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
+                    input, "psi_ops", input, "psi_ops",
+                ),
+                Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "psi_ops"),
+            }
         },
     )?;
     Ok(crate::NativeProgram {

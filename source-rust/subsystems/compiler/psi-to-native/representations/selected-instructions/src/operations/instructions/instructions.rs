@@ -186,6 +186,15 @@ pub enum SelectedInstructionKind {
     NearestIeeeFloatArithmetic {
         form: crate::IeeeFloatArithmeticForm,
     },
+    ScalarFloatBinaryReg {
+        form: crate::IeeeFloatArithmeticForm,
+    },
+    ScalarFloatUnaryReg {
+        form: crate::IeeeFloatArithmeticForm,
+    },
+    ScalarFloatCompareReg {
+        form: crate::IeeeFloatArithmeticForm,
+    },
     FloatResultPolicy {
         form: crate::FloatResultPolicyForm,
     },
@@ -220,6 +229,9 @@ pub enum SelectedInstructionKind {
     PackedSubF32x4,
     PackedMulF32x4,
     PackedFmaF32x4,
+    PackedDot1F32x8,
+    PackedDot1F32x64,
+    PackedDot4F32x1024x2048,
     PackedAbsDiffI16x8,
     PackedMulI16x8,
     PackedTblU8x16,
@@ -675,6 +687,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF32x4
             | $crate::SelectedInstructionKind::PackedMulF32x4
             | $crate::SelectedInstructionKind::PackedFmaF32x4
+            | $crate::SelectedInstructionKind::PackedDot1F32x8
+            | $crate::SelectedInstructionKind::PackedDot1F32x64
+            | $crate::SelectedInstructionKind::PackedDot4F32x1024x2048
             | $crate::SelectedInstructionKind::PackedAbsDiffI16x8
             | $crate::SelectedInstructionKind::PackedMulI16x8
             | $crate::SelectedInstructionKind::PackedTblU8x16
@@ -733,6 +748,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedClmulStepU64x2Reg
             | $crate::SelectedInstructionKind::PackedClmulXorU64x2Reg
             | $crate::SelectedInstructionKind::PackedAddF32x4Reg
+            | $crate::SelectedInstructionKind::ScalarFloatBinaryReg { .. }
+            | $crate::SelectedInstructionKind::ScalarFloatUnaryReg { .. }
+            | $crate::SelectedInstructionKind::ScalarFloatCompareReg { .. }
             | $crate::SelectedInstructionKind::PackedSubF32x4Reg
             | $crate::SelectedInstructionKind::PackedMulF32x4Reg
             | $crate::SelectedInstructionKind::PackedFmaF32x4Reg

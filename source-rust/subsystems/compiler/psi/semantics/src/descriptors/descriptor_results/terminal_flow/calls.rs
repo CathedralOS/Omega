@@ -244,8 +244,8 @@ impl FlowAdapter<'_> {
                     let all_lifetime_dependencies = if inventory.unknown_contents.is_empty() {
                         Vec::new()
                     } else {
-                        replay::retained_input_debts(
-                            &self.module.types.structural_types,
+                        replay::retained_input_debts_indexed(
+                            self.zeroed_cases.types(),
                             &public.contract().structural_parameters,
                         )?
                     };
@@ -737,11 +737,29 @@ impl FlowAdapter<'_> {
             .iter()
             .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
         {
-            step.definitions.extend(self.slot_kind.slots(
+            let slots = self.slot_kind.slots(
                 types,
                 actual.place,
                 *self.graph.place_types.get(&actual.place)?,
-            )?);
+            )?;
+            // A borrowed argument reaches only storage at or below its own
+            // path. When that path has no exact location, such as an
+            // element at a runtime index, its longest located prefix still
+            // bounds what the callee can write: descriptors above that
+            // prefix, like the reference the path is reached through, keep
+            // their accounts.
+            let reach = (actual.access != StructuralAccess::Owned)
+                .then(|| {
+                    (0..=actual.path.len()).rev().find_map(|length| {
+                        self.location(actual.place, &actual.path[..length], None)
+                    })
+                })
+                .flatten();
+            step.definitions.extend(
+                slots
+                    .into_iter()
+                    .filter(|slot| reach.as_ref().is_none_or(|reach| reach.contains(slot))),
+            );
         }
         Some(())
     }

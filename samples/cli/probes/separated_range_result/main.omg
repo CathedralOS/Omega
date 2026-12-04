@@ -26,7 +26,7 @@ machine check(value: RangePair) -> Checked {
         let first_end: u64 = value.first_base + value.first_length;
         let second_end: u64 = value.second_base + value.second_length;
         transition first_end <= value.second_base || second_end <= value.first_base {
-            true -> Checked::Ready { value: value },
+            true -> Checked::Ready { value: value as + Separated },
             _ -> Checked::Rejected
         }
     }
@@ -38,7 +38,7 @@ machine accepted(value: RangePair) -> bool {
         Checked::Rejected -> (false)
     }
 }
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     let revalidated: bool = mutation_cycle(Range { base: 100, length: 20 });
     let ordered: bool = accepted(RangePair { first_base: 4096, first_length: 4096, second_base: 16384, second_length: 8192 });
     let reversed: bool = accepted(RangePair { first_base: 16384, first_length: 8192, second_base: 4096, second_length: 4096 });
@@ -53,7 +53,7 @@ machine main() crashes? Trap {
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 // Revisit the same read sites after a mutation. The first iteration establishes
@@ -62,9 +62,9 @@ data Range [copy] { base: u64; length: u64; }
 domain Range::Bounded
 requires embed(self.base) + embed(self.length) <= 18446744073709551615;
 data RangeChecked { value: Range in Bounded; }
-machine mutation_cycle(value: Range) -> bool {
+machine mutation_cycle(value: Range) -> bool terminates? {
     transition { _ -> inspect(value, false) }
-    machine inspect(mutable value: Range, repeated: bool) -> bool {
+    machine inspect(mutable value: Range, repeated: bool) -> bool terminates? {
         let base: u64 = value.base;
         let length: u64 = value.length;
         transition base <= 18446744073709551615 - length {
@@ -73,15 +73,16 @@ machine mutation_cycle(value: Range) -> bool {
         }
     }
     machine admitted(value: Range, repeated: bool) -> bool
+    terminates?
     requires value.base <= 18446744073709551615 - value.length
     {
-        let result: RangeChecked = RangeChecked { value: value };
+        let result: RangeChecked = RangeChecked { value: value as + Bounded };
         transition repeated {
             true -> (false),
-            _ -> replace(result.value as Range)
+            _ -> replace(result.value as - Bounded)
         }
     }
-    machine replace(mutable value: Range) -> bool {
+    machine replace(mutable value: Range) -> bool terminates? {
         value.base = 18446744073709551615;
         value.length = 1;
         transition { _ -> inspect(value, true) }

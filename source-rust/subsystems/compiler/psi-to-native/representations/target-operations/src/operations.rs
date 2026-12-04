@@ -258,7 +258,7 @@ pub enum TargetUnitOperation {
         tag_byte_size: u8,
         discriminant: calling_conventions::SumDiscriminantEncoding,
         case: semantic_vocabulary::StructuralCaseId,
-        case_tag: u32,
+        case_tag: u64,
         indices: Vec<TargetStructuralRuntimeIndex>,
         /// Pointer words crossed before the tag load, in chase order.
         pointer_slots: Vec<crate::TargetCasePointerSlot>,
@@ -356,8 +356,8 @@ pub enum TargetUnitOperation {
     },
     ByteSequenceWrite {
         psi_operation: OperationId,
-        destination: semantic_vocabulary::PlaceId,
-        view: crate::TargetByteView,
+        destination: terminal_psi::StructuralArgument,
+        indices: Vec<crate::TargetStructuralRuntimeIndex>,
         index: TargetUnitScalarArgumentSource,
         value: TargetUnitScalarArgumentSource,
         length: ValueId,

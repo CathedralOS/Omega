@@ -102,7 +102,7 @@ pub(super) fn executed_sites<'s>(
         return Err("private layout repeats an emitted call site".into());
     }
     if emitted.len() != sites.len() {
-        return Err("an emitted private placement lacks its authored slot selection".into());
+        return Err("emitted private placement is missing its declared slot selection".into());
     }
     Ok(sites)
 }
@@ -269,7 +269,10 @@ pub(super) fn close(
         if selected.declaration_identity
             != accepted.normalized_hermetic_symbol_identity(group[0].selected_slot.symbol)?
         {
-            return Err("the layout receipt selects another source declaration".into());
+            return Err(
+                "internal compiler error: layout record selects a different source declaration"
+                    .into(),
+            );
         }
         if selected.layout_identity != layout || selected.semantic_identity != semantic {
             return Err("private callback slot belongs to another layout or semantic type".into());
@@ -313,18 +316,14 @@ pub(super) fn validate(
     if geometry.private_callback_demands.is_empty() {
         return Ok(());
     }
-    let layout = &geometry.validated_layout;
+    let layout = geometry.validated_layout.record()?;
     let size = layout
         .size
         .ok_or("private callback slots require fixed storage")?;
     let mut occupied = Vec::new();
     for field in fields {
         let storage = field.record_storage(layout, typed.symbols.name(field.schema_field))?;
-        occupied.extend(super::validation::occupied_bits(
-            &storage,
-            field.byte_size,
-            target.little_endian,
-        )?);
+        occupied.extend(storage.occupied_bits(field.byte_size, target.little_endian)?);
     }
     for demand in &geometry.private_callback_demands {
         let mut physical = Vec::new();

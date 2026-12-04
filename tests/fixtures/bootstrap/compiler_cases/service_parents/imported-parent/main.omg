@@ -1,0 +1,4 @@
+use part1.omg;
+    boundary trait Child: |part1|::Root {}
+    machine operation()->u8 reaches |part1|::Root {42}
+    machine main()->u8 reaches Child {operation()}

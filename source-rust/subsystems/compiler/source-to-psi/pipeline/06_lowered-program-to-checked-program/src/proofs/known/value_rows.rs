@@ -146,7 +146,6 @@ impl<T: Clone> ValueRows<T> {
 
     /// Each family member and its row, in value order. Values outside the
     /// family are not listed.
-    #[cfg(test)]
     pub(crate) fn members(&self) -> impl Iterator<Item = (ValueId, &T)> {
         self.family.members.iter().copied().zip(&self.rows)
     }

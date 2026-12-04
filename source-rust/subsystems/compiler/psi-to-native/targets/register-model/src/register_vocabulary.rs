@@ -7,6 +7,226 @@ digest helpers shared across register-model identity calculations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RegisterUnitId(pub u16);
 
+/// Compact list of `RegisterUnitId`s storing up to 6 units inline (16 bytes total,
+/// zero heap allocation) and spilling to a boxed slice only for larger sets (such as
+/// call clobber lists).
+#[derive(Clone)]
+pub enum RegisterUnitList {
+    Inline { len: u8, units: [RegisterUnitId; 6] },
+    Heap(Box<Box<[RegisterUnitId]>>),
+}
+
+const _: () = assert!(std::mem::size_of::<RegisterUnitList>() == 16);
+
+impl RegisterUnitList {
+    pub const fn new() -> Self {
+        Self::Inline {
+            len: 0,
+            units: [RegisterUnitId(0); 6],
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[RegisterUnitId] {
+        match self {
+            Self::Inline { len, units } => &units[..usize::from(*len)],
+            Self::Heap(boxed) => boxed,
+        }
+    }
+
+    pub fn from_slice(slice: &[RegisterUnitId]) -> Self {
+        if slice.len() <= 6 {
+            let mut units = [RegisterUnitId(0); 6];
+            units[..slice.len()].copy_from_slice(slice);
+            Self::Inline {
+                len: slice.len() as u8,
+                units,
+            }
+        } else {
+            Self::Heap(Box::new(slice.into()))
+        }
+    }
+
+    /// Collects register units into sorted, deduplicated order without allocating
+    /// a `BTreeSet` on the heap for the common case of at most 16 raw inputs.
+    pub fn from_sorted_dedup(iter: impl IntoIterator<Item = RegisterUnitId>) -> Self {
+        let mut stack = [RegisterUnitId(0); 16];
+        let mut len = 0usize;
+        let mut overflow: Option<Vec<RegisterUnitId>> = None;
+        for unit in iter {
+            if let Some(vec) = overflow.as_mut() {
+                vec.push(unit);
+            } else if len < stack.len() {
+                stack[len] = unit;
+                len += 1;
+            } else {
+                let mut vec = Vec::with_capacity(32);
+                vec.extend_from_slice(&stack);
+                vec.push(unit);
+                overflow = Some(vec);
+            }
+        }
+        if let Some(mut vec) = overflow {
+            vec.sort_unstable();
+            vec.dedup();
+            Self::from_slice(&vec)
+        } else {
+            let slice = &mut stack[..len];
+            slice.sort_unstable();
+            let mut write = 0usize;
+            for read in 0..len {
+                if write == 0 || slice[read] != slice[write - 1] {
+                    slice[write] = slice[read];
+                    write += 1;
+                }
+            }
+            Self::from_slice(&slice[..write])
+        }
+    }
+
+    pub fn push(&mut self, unit: RegisterUnitId) {
+        match self {
+            Self::Inline { len, units } if usize::from(*len) < 6 => {
+                units[usize::from(*len)] = unit;
+                *len += 1;
+            }
+            _ => {
+                let mut vec = self.as_slice().to_vec();
+                vec.push(unit);
+                *self = Self::from_slice(&vec);
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::new();
+    }
+}
+
+impl Default for RegisterUnitList {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::ops::Deref for RegisterUnitList {
+    type Target = [RegisterUnitId];
+
+    #[inline]
+    fn deref(&self) -> &[RegisterUnitId] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[RegisterUnitId]> for RegisterUnitList {
+    #[inline]
+    fn as_ref(&self) -> &[RegisterUnitId] {
+        self.as_slice()
+    }
+}
+
+impl std::borrow::Borrow<[RegisterUnitId]> for RegisterUnitList {
+    #[inline]
+    fn borrow(&self) -> &[RegisterUnitId] {
+        self.as_slice()
+    }
+}
+
+impl std::fmt::Debug for RegisterUnitList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_slice(), f)
+    }
+}
+
+impl PartialEq for RegisterUnitList {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for RegisterUnitList {}
+
+impl std::hash::Hash for RegisterUnitList {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl PartialEq<[RegisterUnitId]> for RegisterUnitList {
+    #[inline]
+    fn eq(&self, other: &[RegisterUnitId]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl PartialEq<&[RegisterUnitId]> for RegisterUnitList {
+    #[inline]
+    fn eq(&self, other: &&[RegisterUnitId]) -> bool {
+        self.as_slice() == *other
+    }
+}
+
+impl PartialEq<Vec<RegisterUnitId>> for RegisterUnitList {
+    #[inline]
+    fn eq(&self, other: &Vec<RegisterUnitId>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<const N: usize> PartialEq<[RegisterUnitId; N]> for RegisterUnitList {
+    #[inline]
+    fn eq(&self, other: &[RegisterUnitId; N]) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl From<&[RegisterUnitId]> for RegisterUnitList {
+    #[inline]
+    fn from(slice: &[RegisterUnitId]) -> Self {
+        Self::from_slice(slice)
+    }
+}
+
+impl From<Vec<RegisterUnitId>> for RegisterUnitList {
+    #[inline]
+    fn from(vec: Vec<RegisterUnitId>) -> Self {
+        if vec.len() <= 6 {
+            Self::from_slice(&vec)
+        } else {
+            Self::Heap(Box::new(vec.into_boxed_slice()))
+        }
+    }
+}
+
+impl<const N: usize> From<[RegisterUnitId; N]> for RegisterUnitList {
+    #[inline]
+    fn from(array: [RegisterUnitId; N]) -> Self {
+        Self::from_slice(&array)
+    }
+}
+
+impl FromIterator<RegisterUnitId> for RegisterUnitList {
+    fn from_iter<T: IntoIterator<Item = RegisterUnitId>>(iter: T) -> Self {
+        let mut list = Self::new();
+        for unit in iter {
+            list.push(unit);
+        }
+        list
+    }
+}
+
+impl<'a> IntoIterator for &'a RegisterUnitList {
+    type Item = &'a RegisterUnitId;
+    type IntoIter = std::slice::Iter<'a, RegisterUnitId>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RegisterViewId(pub u16);
 
@@ -76,17 +296,17 @@ pub trait Sha256RegisterDigest {
     fn raw(&mut self, bytes: &[u8]);
 }
 
-impl Sha256RegisterDigest for sha2::Sha256 {
+impl Sha256RegisterDigest for blake3::Hasher {
     fn byte(&mut self, value: u8) {
-        sha2::Digest::update(self, [value]);
+        self.update(&[value]);
     }
 
     fn u64(&mut self, value: u64) {
-        sha2::Digest::update(self, value.to_le_bytes());
+        self.update(&value.to_le_bytes());
     }
 
     fn raw(&mut self, bytes: &[u8]) {
-        sha2::Digest::update(self, bytes);
+        self.update(bytes);
     }
 }
 

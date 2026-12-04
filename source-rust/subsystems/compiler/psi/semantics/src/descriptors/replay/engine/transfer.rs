@@ -267,7 +267,26 @@ impl<'a> Replay<'a> {
         };
         let ty = self.resolved_location(machine, state, source, reads)?.1?;
         let value = if self.is_descriptor(ty) {
-            self.read_with_depth(machine, state, source, reads)
+            let held = self.read_with_depth(machine, state, source, reads);
+            // A descriptor in an element of an incoming view, such as
+            // `partitions[selected].records`, reads as the entry contents
+            // of some element: its contents query cannot name the runtime
+            // selector. While those contents are unchanged, the descriptor's
+            // own captured address names the same payload and keeps the
+            // selector, so an element of it has an exact address.
+            let unlocated_entry = !state.contents_invalidated
+                && held.as_ref().is_some_and(|origins| {
+                    !origins.is_empty()
+                        && origins.iter().all(|origin| {
+                            matches!(
+                                origin,
+                                Origin::IncomingContents(query, entry)
+                                    if query.exact_location().is_none()
+                                        && *entry == Projection::new(&[])
+                            )
+                        })
+                });
+            if unlocated_entry { storage() } else { held }
         } else {
             storage()
         };
@@ -361,6 +380,67 @@ impl<'a> Replay<'a> {
         )
     }
 
+    fn relative_tracked_slots(
+        &self,
+        machine: &DescriptorMachine,
+        state: &State,
+        location: &DescriptorLocation,
+        reads: &DescriptorReadDepth<'_>,
+    ) -> Option<Vec<Vec<DescriptorPathSegment>>> {
+        let (_, endpoint) = self.resolved_location(machine, state, location, reads)?;
+        if let Some(endpoint) = endpoint {
+            let inventory = self.slot_kind.owned_inventory_indexed(
+                &self.type_index,
+                location.root,
+                endpoint,
+            )?;
+            return Some(
+                inventory
+                    .into_observations()
+                    .map(|slot| slot.path)
+                    .collect(),
+            );
+        }
+        if matches!(
+            self.slot_kind,
+            DescriptorSlotKind::Views | DescriptorSlotKind::BorrowedStorage
+        ) && self.location_carries_backing(machine, state, location, reads)?
+        {
+            Some(vec![Vec::new()])
+        } else {
+            Some(Vec::new())
+        }
+    }
+
+    fn extend_payload_targets(
+        targets: &BTreeSet<DescriptorPayloadTarget>,
+        relative: &[DescriptorPathSegment],
+    ) -> BTreeSet<DescriptorPayloadTarget> {
+        if relative.is_empty() {
+            return targets.clone();
+        }
+        targets
+            .iter()
+            .cloned()
+            .map(|mut target| {
+                match &mut target {
+                    DescriptorPayloadTarget::Storage { location, .. } => {
+                        location.path.extend_from_slice(relative);
+                    }
+                    DescriptorPayloadTarget::Incoming(query) => {
+                        query.steps.extend(
+                            relative
+                                .iter()
+                                .copied()
+                                .map(DescriptorContentsStep::Address),
+                        );
+                    }
+                }
+                target
+            })
+            .collect()
+    }
+
     pub(super) fn transfer_states<'locations>(
         &self,
         machine: &DescriptorMachine,
@@ -388,20 +468,58 @@ impl<'a> Replay<'a> {
                         .map(TransferDestination::Slot);
                 }
                 let resolution = self.resolve_storage(machine, before, location, None)?;
-                if let Some(slot) = resolution.slot_coordinate(location) {
-                    return Some(TransferDestination::Slot(slot));
+                if let Some(slot) = resolution.local_coordinate() {
+                    return Some(TransferDestination::Slot(slot.clone()));
                 }
-                self.checked_storage_family(machine, before, resolution)
+                if let Some(slot) = resolution.slot_coordinate(location) {
+                    let relative_slots =
+                        self.relative_tracked_slots(machine, before, location, reads);
+                    if matches!(relative_slots.as_deref(), Some([])) {
+                        return Some(TransferDestination::Slot(slot));
+                    }
+                    let guest_storage = match &resolution {
+                        StorageResolution::Projected(origin)
+                        | StorageResolution::OpaqueProjection(origin, _) => match origin {
+                            DescriptorCallOrigin::Argument { projection, .. } => {
+                                !projection.is_native_enclosing_storage()
+                                    && !projection.is_resident_extent_view()
+                            }
+                            DescriptorCallOrigin::NativeAddress { .. }
+                            | DescriptorCallOrigin::AccessFormation { .. } => false,
+                            _ => true,
+                        },
+                        _ => false,
+                    };
+                    if !guest_storage {
+                        return Some(TransferDestination::Slot(slot));
+                    }
+                    if let Some(relative_slots) = relative_slots
+                        && let Ok(origins) =
+                            self.checked_storage_family(machine, before, resolution)
+                        && let Some(targets) =
+                            self.storage_family_targets(machine, before, &origins, reads)
+                    {
+                        return Some(TransferDestination::ProjectedSlot {
+                            slot,
+                            targets,
+                            relative_slots,
+                        });
+                    }
+                    return Some(TransferDestination::UnresolvedProjectedSlot(slot));
+                }
+                let origins = self
+                    .checked_storage_family(machine, before, resolution)
                     .ok()?;
-                let (_, endpoint) = self.resolved_location(machine, before, location, reads)?;
-                let slots = self.slot_kind.owned_slots_indexed(
-                    &self.type_index,
-                    location.root,
-                    endpoint?,
-                )?;
-                slots
-                    .is_empty()
-                    .then_some(TransferDestination::UntrackedFamily)
+                let relative_slots =
+                    self.relative_tracked_slots(machine, before, location, reads)?;
+                if relative_slots.is_empty() {
+                    return Some(TransferDestination::UntrackedFamily);
+                }
+                let targets = self.storage_family_targets(machine, before, &origins, reads)?;
+                Some(TransferDestination::TargetFamily {
+                    targets,
+                    relative_slots,
+                })
             } else {
                 Some(TransferDestination::Slot(location.clone()))
             }
@@ -427,29 +545,106 @@ impl<'a> Replay<'a> {
         }
         let mut definitions = Vec::with_capacity(overwritten.len());
         let mut unlocated_write = false;
+        let mut invalidate_contents = false;
+        let mut target_definitions = Vec::new();
         for definition in &overwritten {
             match canonical(definition)? {
                 TransferDestination::Slot(slot) => definitions.push(slot),
+                TransferDestination::ProjectedSlot {
+                    slot,
+                    targets,
+                    relative_slots,
+                } => {
+                    definitions.push(slot);
+                    target_definitions.push((definition.clone(), targets, relative_slots));
+                }
+                TransferDestination::UnresolvedProjectedSlot(slot) => {
+                    definitions.push(slot);
+                    invalidate_contents = true;
+                }
+                TransferDestination::TargetFamily {
+                    targets,
+                    relative_slots,
+                } => {
+                    unlocated_write = true;
+                    target_definitions.push((definition.clone(), targets, relative_slots));
+                }
                 TransferDestination::UntrackedFamily => unlocated_write = true,
             }
         }
         let mut assigned = LocationMap::new();
+        let mut target_replacements = BTreeMap::new();
+        let mut assigned_target_slots = BTreeSet::new();
         for (source, destination) in derivations.clone() {
-            let TransferDestination::Slot(slot) = canonical(destination)? else {
-                continue;
+            let (slot_destination, family_targets) = match canonical(destination)? {
+                TransferDestination::Slot(slot) => (Some(slot), None),
+                TransferDestination::ProjectedSlot {
+                    slot,
+                    targets,
+                    relative_slots,
+                } => (Some(slot), Some((targets, relative_slots))),
+                TransferDestination::UnresolvedProjectedSlot(slot) => {
+                    invalidate_contents = true;
+                    (Some(slot), None)
+                }
+                TransferDestination::TargetFamily {
+                    targets,
+                    relative_slots,
+                } => (None, Some((targets, relative_slots))),
+                TransferDestination::UntrackedFamily => continue,
             };
             let projection = position.and_then(|position| {
                 machine
                     .projections
                     .get(&(position, source.clone(), destination.clone()))
             });
-            if position.is_some_and(|position| {
+            let is_storage_derivation = position.is_some_and(|position| {
                 machine.storage_derivations.contains(&(
                     position,
                     source.clone(),
                     destination.clone(),
                 ))
-            }) {
+            });
+            let contents_query = position.and_then(|position| {
+                machine
+                    .contents_queries
+                    .get(&(position, source.clone(), destination.clone()))
+            });
+            if let Some((targets, relative_slots)) = family_targets {
+                for relative in relative_slots {
+                    let mut src = source.clone();
+                    src.path.extend_from_slice(&relative);
+                    let value = if relative.is_empty() && is_storage_derivation {
+                        self.capture_storage(machine, before, source, reads)
+                    } else if relative.is_empty()
+                        && let Some(query) = contents_query
+                    {
+                        self.read_contents_with_depth(machine, before, query, reads)
+                    } else {
+                        self.read_with_depth(machine, before, &src, reads)
+                    };
+                    let value = self.project(machine, value, projection);
+                    let extended = Self::extend_payload_targets(&targets, &relative);
+                    if self
+                        .apply_target_replacements(
+                            machine,
+                            before,
+                            &extended,
+                            value,
+                            &mut target_replacements,
+                            reads,
+                        )
+                        .is_none()
+                    {
+                        invalidate_contents = true;
+                    }
+                    assigned_target_slots.insert((destination.clone(), relative));
+                }
+            }
+            let Some(slot) = slot_destination else {
+                continue;
+            };
+            if is_storage_derivation {
                 let value = self.capture_storage(machine, before, source, reads);
                 merge_value(
                     &mut assigned,
@@ -458,11 +653,6 @@ impl<'a> Replay<'a> {
                 );
                 continue;
             }
-            let contents_query = position.and_then(|position| {
-                machine
-                    .contents_queries
-                    .get(&(position, source.clone(), destination.clone()))
-            });
             let value = match contents_query {
                 Some(query) => self.read_contents_with_depth(machine, before, query, reads),
                 None => self.read_with_depth(machine, before, source, reads),
@@ -486,6 +676,27 @@ impl<'a> Replay<'a> {
                             projection,
                         ),
                     );
+                }
+            }
+        }
+        for (definition, targets, relative_slots) in target_definitions {
+            for relative in relative_slots {
+                if assigned_target_slots.contains(&(definition.clone(), relative.clone())) {
+                    continue;
+                }
+                let extended = Self::extend_payload_targets(&targets, &relative);
+                if self
+                    .apply_target_replacements(
+                        machine,
+                        before,
+                        &extended,
+                        None,
+                        &mut target_replacements,
+                        reads,
+                    )
+                    .is_none()
+                {
+                    invalidate_contents = true;
                 }
             }
         }
@@ -517,6 +728,8 @@ impl<'a> Replay<'a> {
                 after.slots_mut().insert(location, value);
             }
         }
+        Self::install_contents(&mut after, target_replacements);
+        after.contents_invalidated |= invalidate_contents;
         Some(after)
     }
     #[allow(clippy::too_many_arguments)]

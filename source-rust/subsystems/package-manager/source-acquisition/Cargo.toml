@@ -18,6 +18,8 @@ platform-custody = { path = "../../../foundation/filesystem" }
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
 sha1-checked = { version = "0.10.0", default-features = false }
+blake3 = "1.8.7"
+# Retained strictly for Git's SHA-256 object format (`git/objects/identity.rs`).
 sha2 = "0.10.9"
 
 [target.'cfg(unix)'.dependencies]

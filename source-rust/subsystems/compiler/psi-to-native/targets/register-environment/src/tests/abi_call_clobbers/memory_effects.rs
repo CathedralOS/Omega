@@ -185,7 +185,7 @@ fn floating_control_storage_binds_exact_architectural_state_on_every_target() {
                     MachineMemoryEffect::WriteFrameStorageV1
                 }
             );
-            let [alternative] = declaration.alternatives.as_slice() else {
+            let [alternative] = &*declaration.alternatives else {
                 panic!("one control form");
             };
             let encoded = &alternative.encoded;
@@ -429,9 +429,9 @@ fn expected_size(
                 resolved(width * 8 + (width - 1) * 7, width * 9 + (width - 1) * 7)
             }
             StorePacked => resolved(32, 83),
-            Store => resolved(7, 9),
-            AddressOffset | Load32 | Load64 => resolved(7, 8),
-            Load8 | Load16 => resolved(8, 9),
+            Store => resolved(3, 9),
+            AddressOffset | Load32 | Load64 => resolved(3, 8),
+            Load8 | Load16 => resolved(4, 9),
             Load8Indexed => MachineSizeKnowledge::ExactBytes(9),
             // REX, opcode, ModRM and SIB, plus a zero disp8 for an rbp or r13
             // base; the 16-bit form adds the 0F escape byte.
@@ -785,8 +785,9 @@ fn every_selected_memory_rule_rejects_encoded_memory_forgery_on_every_target() {
             }
 
             let mut corrupted = catalog.clone();
-            declaration_mut(&mut corrupted, key, semantic).alternatives[0].size =
-                MachineSizeKnowledge::ExactBytes(997);
+            declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                alts[0].size = MachineSizeKnowledge::ExactBytes(997);
+            });
             assert_eq!(
                 validate_effects(case, environment.constraints(), corrupted),
                 Err(EffectRejection::SemanticMismatch),

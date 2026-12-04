@@ -15,7 +15,7 @@
 //   * `Shape` is a sum; `measure` matches the case `box` built.
 //   * `take(unwrap(wrap(make(..))))` nests three owned producers.
 //   * `pair(@base, make(..))` lends `base` before it moves the temporary.
-//   * `label("Owned")` builds its result from a byte literal before the
+//   * `label("Owned" as +Utf8)` builds its result from a byte literal before the
 //     result moves into `labelled`.
 //   * `later` receives `make(..)` through a state transition and passes
 //     another call result in that later state.
@@ -23,6 +23,7 @@
 // A wrong result crashes with `Trap`; no standard-library dependency.
 
 
+use {omega}/language/core/byte_observation/byte_observation.omg;
 use {omega}/language/core/drop.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Ticket { value: i32 in |numeric_policy|::Wrapping; }
@@ -70,44 +71,49 @@ machine settle(receipt: Receipt) -> i32 in |numeric_policy|::Wrapping {
     code
 }
 
-domain [u8; 5]::Utf8 requires valid_utf8(self);
+domain [u8; 5]::Utf8 requires |byte_observation|::valid_utf8(@self[..]);
 data Label { text: [u8; 5] in Utf8; }
 machine label(text: [u8; 5] in Utf8) -> Label { Label { text: text } }
-machine labelled(label: Label) -> bool { label.text == "Owned" }
+machine labelled(label: Label) -> bool {
+    let text: [u8; 5] = label.text as -Utf8;
+    @text[..] == "Owned"
+}
 
 machine box(width: i32 in |numeric_policy|::Wrapping) -> Shape { Shape::Box { width: width } }
 machine measure(shape: Shape) -> i32 in |numeric_policy|::Wrapping {
     transition shape {
         Shape::Box { width } -> (width),
-        _ -> 0
+        _ -> (0i32) as + |numeric_policy|::Wrapping
     }
 }
 
 machine main() crashes? Trap {
-    let affine: i32 in |numeric_policy|::Wrapping = take(make(3));
+    let affine: i32 in |numeric_policy|::Wrapping = take(make((3i32) as + |numeric_policy|::Wrapping));
     let mutable log: i32 = 0;
-    let hooked: i32 in |numeric_policy|::Wrapping = absorb(note(@mutable log, 5));
+    let hooked: i32 in |numeric_policy|::Wrapping = absorb(note(@mutable log, (5i32) as + |numeric_policy|::Wrapping));
     let observed: i32 = log;
-    let linear: i32 in |numeric_policy|::Wrapping = settle(issue(7));
-    let sum: i32 in |numeric_policy|::Wrapping = measure(box(11));
-    let nested: i32 in |numeric_policy|::Wrapping = take(unwrap(wrap(make(13))));
-    let base: Ticket = make(17);
-    let mixed: i32 in |numeric_policy|::Wrapping = pair(@base, make(19));
-    let named: bool = labelled(label("Owned"));
+    let linear: i32 in |numeric_policy|::Wrapping = settle(issue((7i32) as + |numeric_policy|::Wrapping));
+    let sum: i32 in |numeric_policy|::Wrapping = measure(box((11i32) as + |numeric_policy|::Wrapping));
+    let nested: i32 in |numeric_policy|::Wrapping = take(unwrap(wrap(make((13i32) as + |numeric_policy|::Wrapping))));
+    let base: Ticket = make((17i32) as + |numeric_policy|::Wrapping);
+    let mixed: i32 in |numeric_policy|::Wrapping = pair(@base, make((19i32) as + |numeric_policy|::Wrapping));
+    let named: bool = labelled(label("Owned" as +Utf8));
     let total: i32 in |numeric_policy|::Wrapping = affine + hooked + linear + sum + nested + mixed;
-    transition total == 75 && observed == 2 && named {
-        true -> later(make(23)),
+    transition (total as - |numeric_policy|::Wrapping) == 75 && observed == 2 && named {
+        true -> later(make((23i32) as + |numeric_policy|::Wrapping)),
         false -> bad()
     }
 
-    machine later(ticket: Ticket) {
-        let carried: i32 in |numeric_policy|::Wrapping = take(ticket) + take(make(24));
-        transition carried == 47 {
+    machine later(ticket: Ticket) crashes? Trap {
+        let first: i32 in |numeric_policy|::Wrapping = take(ticket);
+        let second: i32 in |numeric_policy|::Wrapping = take(make((24i32) as + |numeric_policy|::Wrapping));
+        let carried: i32 in |numeric_policy|::Wrapping = first + second;
+        transition (carried as - |numeric_policy|::Wrapping) == 47 {
             true -> done(),
             false -> bad()
         }
     }
 
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -18,6 +18,31 @@ use terminal_check_tables::{
     UnprovedCause,
 };
 
+/// Whether a knowledge row defines a value the way an operation's equation
+/// does. A callee guarantee `result == expression` over the call's own
+/// result is such a definition: two calls with that guarantee and the same
+/// arguments return equal values, and a bound on one expression is a bound
+/// on every value it defines. The expression must not name the result, and a
+/// guarantee that the result is another value stays an ordinary equality.
+pub(crate) fn is_definition(
+    tables: &MachineTables,
+    row: &terminal_check_tables::values::KnowledgeRow,
+) -> bool {
+    match row.justification {
+        Justification::OperationSemantics(_) => true,
+        Justification::CalleeGuarantee { .. } => matches!(
+            &tables.propositions.get(row.proposition),
+            Some(Proposition::Equal(ScalarTerm::Value { id, .. }, definition))
+                if matches!(
+                    tables.values.get(*id).map(|value| value.origin),
+                    Some(terminal_check_tables::values::ValueOrigin::Operation(_))
+                ) && !matches!(definition, ScalarTerm::Value { .. })
+                    && !definition.any_value_id(|value| value == *id)
+        ),
+        _ => false,
+    }
+}
+
 pub(crate) enum NarrowedKnowledge {
     Narrowed(Hypotheses),
     All(Hypotheses),
@@ -73,6 +98,7 @@ pub(crate) struct SharedKnowledgeIndex<'a> {
     row_val_ranges: Vec<(u32, u32)>,
     row_vals: Vec<u32>,
     always_kept: Vec<u32>,
+    has_incomplete_rows: bool,
 }
 
 pub(crate) struct KnowledgeIndex<'a> {
@@ -169,15 +195,13 @@ impl<'a> SharedKnowledgeIndex<'a> {
         let mut row_complete = Vec::with_capacity(row_count);
         let mut row_val_slices = Vec::with_capacity(row_count);
         let mut flat_raw_vals = Vec::new();
+        let mut has_incomplete_rows = false;
 
         for (row_pos, (row, knowledge_row)) in tables.knowledge.iter().enumerate() {
             let row_idx = u32::try_from(row_pos).unwrap_or(u32::MAX);
             row_ids.push(row);
             row_points.push(knowledge_row.available_from);
-            row_is_axiom.push(matches!(
-                knowledge_row.justification,
-                Justification::OperationSemantics(_)
-            ));
+            row_is_axiom.push(is_definition(tables, knowledge_row));
             let inputs = tables
                 .propositions
                 .value_inputs(knowledge_row.proposition)
@@ -223,6 +247,9 @@ impl<'a> SharedKnowledgeIndex<'a> {
             row_locations.push(location);
             let start = flat_raw_vals.len() as u32;
             if let Some((values, complete)) = inputs {
+                if !complete {
+                    has_incomplete_rows = true;
+                }
                 if !complete || values.is_empty() {
                     always_kept.push(row_idx);
                     row_complete.push(false);
@@ -375,6 +402,7 @@ impl<'a> SharedKnowledgeIndex<'a> {
             row_val_ranges,
             row_vals,
             always_kept,
+            has_incomplete_rows,
         })
     }
 
@@ -616,6 +644,105 @@ impl<'a> KnowledgeIndex<'a> {
         Ok(shared.materialize(&self.kept_rows))
     }
 
+    /// Dominating hypotheses at `ProgramPoint::BlockEntry(block)` narrowed to
+    /// the connected components of the knowledge rows introduced at `block`
+    /// (dominating incoming edge rows and block-entry rows), plus `always_kept`
+    /// ground rows. Returns `Ok(None)` when `block` introduces no new knowledge
+    /// rows at all, so any contradiction at `block` would already hold before
+    /// the branch.
+    pub(crate) fn narrowed_for_block_entry(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        block: BlockId,
+    ) -> Checked<Option<Hypotheses>> {
+        let point = ProgramPoint::BlockEntry(block);
+        self.shared
+            .check_bad_rows(graph, tables, id, concerns, point)?;
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+        let slot = usize::try_from(used_block.get() - 1).unwrap_or(usize::MAX);
+        let edge_seeds = &self.shared.edge_target_rows[slot];
+        let block_rows = &self.shared.block_rows[slot];
+        let block_limit = block_rows.partition_point(|row| row.pos <= used_pos);
+        if edge_seeds.is_empty() && block_limit == 0 {
+            return Ok(None);
+        }
+        if self.shared.has_incomplete_rows {
+            return self.full(graph, tables, id, concerns, point).map(Some);
+        }
+        let shared = &*self.shared;
+        let used_start = used_dom.traversal_start();
+        if self.stamp == u32::MAX {
+            self.visited_val.fill(0);
+            self.visited_row.fill(0);
+            self.stamp = 1;
+        } else {
+            self.stamp += 1;
+        }
+        let stamp = self.stamp;
+        self.queue.clear();
+        self.kept_rows.clear();
+        let mut seed_row = |row_idx: u32| {
+            let idx = row_idx as usize;
+            if self.visited_row[idx] == stamp {
+                return;
+            }
+            self.visited_row[idx] = stamp;
+            self.kept_rows.push(row_idx);
+            let (val_start, val_end) = shared.row_val_ranges[idx];
+            for &dense in &shared.row_vals[val_start as usize..val_end as usize] {
+                if self.visited_val[dense as usize] != stamp {
+                    self.visited_val[dense as usize] = stamp;
+                    self.queue.push(dense);
+                }
+            }
+        };
+        for &row_idx in edge_seeds {
+            seed_row(row_idx);
+        }
+        for row in &block_rows[..block_limit] {
+            seed_row(row.row_idx);
+        }
+        while let Some(dense) = self.queue.pop() {
+            let (start, end) = shared.val_row_ranges[dense as usize];
+            let entries = &shared.val_rows[start as usize..end as usize];
+            let limit = entries.partition_point(|entry| {
+                (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+            });
+            for entry in &entries[..limit] {
+                let row_idx = entry.row_idx as usize;
+                if self.visited_row[row_idx] == stamp {
+                    continue;
+                }
+                self.visited_row[row_idx] = stamp;
+                if !shared.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
+                    continue;
+                }
+                self.kept_rows.push(entry.row_idx);
+                let (val_start, val_end) = shared.row_val_ranges[row_idx];
+                for &other_val in &shared.row_vals[val_start as usize..val_end as usize] {
+                    if self.visited_val[other_val as usize] != stamp {
+                        self.visited_val[other_val as usize] = stamp;
+                        self.queue.push(other_val);
+                    }
+                }
+            }
+        }
+        for &row_idx in &shared.always_kept {
+            let idx = row_idx as usize;
+            if self.visited_row[idx] != stamp
+                && shared.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+            {
+                self.visited_row[idx] = stamp;
+                self.kept_rows.push(row_idx);
+            }
+        }
+        self.kept_rows.sort_unstable();
+        Ok(Some(shared.materialize(&self.kept_rows)))
+    }
+
     pub(crate) fn narrowed_or_full(
         &mut self,
         graph: &Graph,
@@ -820,7 +947,7 @@ impl<'a> KnowledgeIndex<'a> {
                 tables
                     .propositions
                     .checked(row.proposition, id, Construct::Machine)?;
-            if matches!(row.justification, Justification::OperationSemantics(_)) {
+            if is_definition(tables, row) {
                 axioms.push(proposition);
             } else {
                 assumptions.push(proposition);
@@ -868,7 +995,7 @@ impl<'a> KnowledgeIndex<'a> {
                 continue;
             }
             let row = tables.knowledge.get(row_id).expect("indexed bad row");
-            let premises = if matches!(row.justification, Justification::OperationSemantics(_)) {
+            let premises = if is_definition(tables, row) {
                 &mut axioms
             } else {
                 &mut assumptions

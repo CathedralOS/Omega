@@ -1,0 +1,1 @@
+machine choose(bytes:@[u8],i:u64)->u8 requires i<bytes.length {transition inspect(bytes){true->read(bytes,i),_ ->0}machine read(bytes:@[u8],i:u64)->u8 requires i<bytes.length {bytes[i]}}machine main()->u8{let bytes:[u8;1]=[42];choose(@bytes[..],0)}machine inspect(bytes:@[u8])->bool{bytes.length>0}

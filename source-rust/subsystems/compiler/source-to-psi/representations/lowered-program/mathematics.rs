@@ -1,12 +1,11 @@
-//! The mathematical declarations of one compilation as a single kernel
-//! signature. Stage 05 writes it from the typed declarations; stage 06 checks
-//! it once with the kernel and judges each law against the entries before it.
+//! Mathematical declarations for one compilation as a single kernel signature.
+//! Stage 05 builds it from typed declarations; stage 06 checks it once and
+//! verifies each law against earlier entries.
 //!
-//! Data that contains itself has no storage, so it and the machines over it
-//! exist only here: the data as a native inductive declaration with its
-//! constructors and induction principle, each machine defined by cases as a
-//! definition, and each law as a statement whose proof stage 06 produces. A law's own statement is not among the entries its
-//! proof is checked against, so a law cannot supply its own evidence.
+//! Self-containing data has no runtime storage and lives only here: data types
+//! as inductive declarations with constructors and induction principles, case
+//! machines as definitions, and laws as statements proved in stage 06 (never
+//! using a law's own statement as evidence).
 
 use mathematical_kernel::{Declaration, PlainData, Term, TermArena, TermHandle};
 use source_text::SourceSpan;
@@ -20,40 +19,27 @@ pub struct MathematicalSignature {
     /// What each declaration is, by the same index.
     pub entries: Vec<SignatureEntry>,
     pub laws: Vec<Law>,
-    /// The laws that let a proof regroup or reorder the operands of one
-    /// operation, in the order of their statements. A proof may use the
-    /// ones whose statement comes before its own law's.
+    /// Commutativity, associativity, and distributivity laws in declaration order.
+    /// A proof may use only laws declared before its own.
     pub licenses: Vec<OperandLicense>,
-    /// Where the integer vocabulary is declared, when the program has data
-    /// indexed by integers: the carrier, its relations and operations, and
-    /// the numeral constructors. Stage 06 searches for proofs against it.
+    /// Positions of the integer vocabulary declarations for integer-indexed data.
     pub integers: Option<IntegerPositions>,
-    /// Each data declaration indexed by values, as the kernel's builder
-    /// declared it. A law over one names it by its position here.
+    /// Value-indexed data declarations built for the kernel, indexed by laws.
     pub families: Vec<mathematical_kernel::DeclaredIndexedData>,
-    /// What the Identity goals of each generic check form with const
-    /// record parameters name that is the same in every one of its
-    /// obligations: the carriers its trait operations take and give, those
-    /// operations and the laws its machines may cite. Stage 06 declares and
-    /// checks each table once, and every Identity obligation of the form
-    /// starts from it.
+    /// Shared `Identity` tables for generic check forms with const record
+    /// parameters: trait operation types, operations, and laws. Stage 06 checks
+    /// each table once and starts every `Identity` proof check from it.
     pub identities: Vec<IdentityTable>,
 }
 
-/// The Identity table of one generic check form. Its carriers and law
-/// instances are identities of that form's module.
+/// Shared `Identity` table for one generic check form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentityTable {
-    /// The check form: its generic declaration's position in
-    /// `PreparedCompilation::forms`, then its own among that declaration's
-    /// forms.
+    /// `(declaration_index, form_index)` inside `PreparedCompilation::forms`.
     pub form: (u32, u32),
-    /// The form's const record parameters, the suppliers of its trait
-    /// operations. An Identity obligation that applies an operation of one of
-    /// them must find it here.
+    /// Const record parameters supplying trait operations for this form.
     pub suppliers: Vec<symbols::SymbolHandle>,
-    /// Every carrier the operations and laws name: the form's type
-    /// parameters and whatever data or scalars the operations take and give.
+    /// Types named by this form's operations and laws.
     pub carriers: Vec<semantic_vocabulary::ClauseCarrier>,
     pub operations: Vec<IdentityOperation>,
     pub laws: Vec<IdentityLaw>,
@@ -67,20 +53,18 @@ pub struct IdentityOperation {
     pub result: semantic_vocabulary::ClauseCarrier,
 }
 
-/// One `ensures` equality of a law requirement of one of the form's const
-/// record parameters.
+/// One `ensures` equality on a law requirement of a const record parameter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentityLaw {
-    /// The machine that stands for the requirement in the form's module.
+    /// Requirement machine ID in this form's module.
     pub instance: semantic_vocabulary::MachineId,
-    /// Its position among that machine's `ensures` clauses.
+    /// Index of this `ensures` clause on that machine.
     pub clause: u32,
-    /// The const record parameter (supplier) whose trait declares this law.
+    /// Const record parameter (supplier) whose trait declares this law.
     pub supplier: Option<symbols::SymbolHandle>,
-    /// The carrier of each formal, structural formals first and then scalar
-    /// ones, as a citation supplies them.
+    /// Formal types, structural formals first then scalar, in citation order.
     pub formals: Vec<semantic_vocabulary::ClauseCarrier>,
-    /// The equality, with formal `k` written `ClauseOperand::Formal(k)`.
+    /// Equality statement with formal `k` as `ClauseOperand::Formal(k)`.
     pub statement: semantic_vocabulary::ClauseIdentity,
 }
 
@@ -118,11 +102,9 @@ pub enum OperandLaw {
     },
 }
 
-/// A law that satisfies a requirement of a trait application and states
-/// `law` of an operation satisfying a requirement of the same application.
-/// For distributivity the operation it distributes over must satisfy a
-/// requirement of that application too. A program licenses rearrangement by
-/// declaring the conformance; a law that merely has the right shape does not.
+/// Trait-licensed rearrangement law for an operation in the same trait
+/// application (for distributivity, both operations must satisfy requirements
+/// of that application). Merely matching the equation shape is not enough.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OperandLicense {
     /// The entry of the operation.
@@ -132,11 +114,9 @@ pub struct OperandLicense {
     pub law: OperandLaw,
 }
 
-/// Reads a closed statement as commutativity or associativity of the one
-/// operation it applies, or as distributivity of one operation over another,
-/// over formals of one type. Stage 05 uses it on a requirement to read such
-/// laws first and on each statement to record the license; nothing else
-/// decides what counts as any of these laws.
+/// Classifies a closed statement as commutativity, associativity, or
+/// distributivity over formals of one type. Stage 05 uses this to order
+/// requirement reads and record operand licenses.
 pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, OperandLaw)> {
     let mut body = statement;
     let mut formals = Vec::new();
@@ -266,20 +246,16 @@ pub struct SignatureEntry {
 
 #[derive(Debug, Clone)]
 pub enum SignatureEntryKind {
-    /// A plain data declaration, or one application of generic data: its
-    /// type, whose cases and fields `shape` describes. The constructors and
-    /// the induction principle follow it.
+    /// Plain or instantiated data type described by `shape`; constructors and
+    /// induction principle follow.
     Data {
         declaration: SymbolHandle,
         shape: PlainData,
-        /// The data's source type identity text. Stage 06 publishes it as
-        /// the identity of the data's mathematical carrier row; nothing
-        /// compares it while checking.
+        /// Source type identity text published by stage 06 (not compared during checks).
         type_identity: String,
     },
-    /// A record's fields form a right-nested tuple in source order. A
-    /// constrained record pairs that tuple with the boxes of its checked
-    /// strict conditions; each condition is about that exact tuple.
+    /// Record fields as a right-nested tuple in source order, paired with boxed
+    /// strict conditions over that tuple.
     Record {
         declaration: SymbolHandle,
         /// Each field's domain under the binders of its preceding fields.
@@ -288,22 +264,16 @@ pub enum SignatureEntryKind {
         strict_conditions: usize,
         type_identity: String,
     },
-    /// `bool`, the carrier of a Boolean formal or result: a definition equal
-    /// to the kernel's `Two`, with `false` its zero and `true` its one
-    /// (kernel_metatheory.md, "Boolean values denote `Two`"). A signature
-    /// declares it once, the first time a machine needs it.
+    /// `bool` defined as the kernel's `Two` (`false` = 0, `true` = 1;
+    /// kernel_metatheory.md), declared once on first use.
     Boolean,
     /// A theorem's arbitrary element type. Its declaration has a type and
     /// no definition, constructors, equations or inhabitants.
     TypeParameter { declaration: SymbolHandle },
-    /// A proof-only view of an admitted total unary callable: its closed
-    /// function type. Records keep this entry when a field holds it.
+    /// Closed function type for a total unary callable stored in a record field.
     FunctionType,
-    /// The inductive former of a generic data declaration (`Seq<T>`), a
-    /// function from its type parameters to a type. Its constructors and
-    /// recursor follow it as `Encoding` entries; each application the
-    /// program uses is declared after them as a `Data` entry equal to the
-    /// former at the application's type arguments.
+    /// Generic data type former (`Seq<T>`), followed by its `Encoding` entries;
+    /// concrete instantiations follow as `Data` entries.
     GenericData { declaration: SymbolHandle },
     /// A case of the data declared at index `data`, as a function of its fields.
     Constructor { data: u32, case: u32 },
@@ -317,26 +287,15 @@ pub enum SignatureEntryKind {
         machine: SymbolHandle,
         cases: Option<FunctionCases>,
     },
-    /// The statement of `laws[law]`, closed over its formals. It has no body:
-    /// a proof that cites the law depends on it as an assumption, and the
-    /// law's own proof is judged separately.
+    /// Closed statement of `laws[law]` (bodyless assumption; proved separately).
     Statement { law: u32 },
-    /// A proof a definition of machine `machine` cites, with its body: that
-    /// an operation lifted out of two quotients respects the first one's
-    /// relation. The kernel checks it once, with the signature; stage 06
-    /// leaves it folded, as it does a law's statement, so a goal that
-    /// mentions the definition compares it by name.
+    /// Proof cited by `machine`'s definition (for example, quotient lifting
+    /// respects the relation). Checked once and kept folded by name.
     Proof { machine: SymbolHandle },
-    /// One declaration of the kernel's quotient scheme
-    /// (`mathematical_kernel::quotient_scheme`). The kernel numbers those
-    /// declarations from zero, so a signature that has a quotient starts
-    /// with them, in the kernel's order.
+    /// Declaration from `mathematical_kernel::quotient_scheme` (placed first, from 0).
     Scheme,
-    /// A quotient of the data at entry `carrier` by the relation defined at
-    /// entry `relation`: the kernel's quotient of the two. A value's class
-    /// is the kernel's projection of it. The quotient, its projection and
-    /// its soundness law are assumptions of the scheme, so a proof that
-    /// uses them reports them in its closure.
+    /// Kernel quotient of `carrier` by `relation`; uses scheme assumptions
+    /// reported in any citing proof's closure.
     Quotient {
         declaration: SymbolHandle,
         carrier: u32,
@@ -348,12 +307,7 @@ pub enum SignatureEntryKind {
     },
 }
 
-/// A function defined by cases on one parameter: the induction over the data
-/// at entry `data` whose subject is formal `subject`. `motive` and each
-/// branch are closed, as `PlainData::induct` takes them. Applied to a case
-/// of the data in that position, the function is that case's branch over the
-/// case's fields, then the function itself at each field, then its other
-/// arguments.
+/// Function defined by induction on `subject` over `data` (`PlainData::induct`).
 #[derive(Debug, Clone)]
 pub struct FunctionCases {
     pub data: u32,
@@ -364,8 +318,7 @@ pub struct FunctionCases {
     pub branches: Vec<TermHandle>,
 }
 
-/// One `ensures` equality of a machine with no result, and how its body
-/// argues for it.
+/// One `ensures` equality of a resultless machine and its proof script.
 #[derive(Debug, Clone)]
 pub struct Law {
     pub machine: SymbolHandle,
@@ -375,10 +328,8 @@ pub struct Law {
     pub statement: u32,
     /// The type of each formal under the formals before it, in declaration order.
     pub formals: Vec<TermHandle>,
-    /// The equalities the machine requires, each under one binder per
-    /// formal. The statement quantifies a proof of each after the formals,
-    /// the proof may use them as hypotheses, and whoever cites the law must
-    /// prove each at the cited arguments.
+    /// Machine `requires` equalities under one binder per formal, usable as
+    /// hypotheses and required from every caller.
     pub premises: Vec<TermHandle>,
     /// The proposition, under one binder per formal.
     pub goal: TermHandle,
@@ -393,16 +344,12 @@ pub struct Law {
     pub source: Option<SourceSpan>,
 }
 
-/// The statement a law must be: the one the trait requirement its machine
-/// satisfies declares, with each operation resolved to its satisfier, or
-/// the one owed by the declaration that selects the machine as its
-/// evidence (an equivalence of a quotient, a theorem of a quotient
-/// operation).
+/// Expected statement when a trait requirement or quotient declaration
+/// constrains a law.
 #[derive(Debug, Clone)]
 pub struct DeclaredLaw {
-    /// Each premise, under one binder per formal. The law must have exactly
-    /// these and no other. Their order is not compared: a machine's
-    /// `requires` clauses are kept in canonical order, not as written.
+    /// Required premises under one binder per formal (order-independent, since
+    /// `requires` clauses are stored canonically).
     pub premises: Vec<TermHandle>,
     /// The equality, under one binder per formal.
     pub goal: TermHandle,
@@ -431,23 +378,12 @@ pub enum LawProof {
         formal: u32,
         data: u32,
         cases: Vec<LawCase>,
-        /// For data in a mutual block, the laws proved together with this
-        /// one: for each member of the block, in order, the machine whose
-        /// law is about that member, this law's own at its member. The
-        /// block's induction takes a motive per member, and a hypothesis at
-        /// a field of a member is that member's law there. Empty for data of
-        /// its own.
+        /// For mutual data blocks, the machine proving each member's law in block
+        /// order; empty for standalone data.
         mutual: Vec<Option<SymbolHandle>>,
     },
-    /// The machine is defined by recursion on fuel, over the data at entry
-    /// `data`, and takes its fuel from formal `formal`. Its law is proved
-    /// for every amount of fuel, by induction on it: `goal` is the law's
-    /// equality with the machine's result read as that definition, stated
-    /// under the fuel and then the formals. `script` is the body's
-    /// argument, the same in every case of the fuel. A unit of fuel is
-    /// guarded by the ranked formal's truncated subtraction at entry
-    /// `order`: when the rest of the fuel already reaches the ranked
-    /// formal, the unit does nothing.
+    /// Proof by induction on fuel over `data` from `formal`, using truncated
+    /// subtraction at `order` to guard each fuel step.
     Fuel {
         data: u32,
         formal: u32,
@@ -455,25 +391,17 @@ pub enum LawProof {
         goal: TermHandle,
         script: LawCase,
     },
-    /// A goal about integers, proved from the law's premises by the integer
-    /// search: what a case of indexed data requires of a value a running
-    /// machine builds.
+    /// Integer goal proved by the integer prover from the law's premises.
     Integers,
-    /// A theorem over data indexed by values (`families[family]`): an
-    /// induction over the evidence. The law's formals are the indices, and
-    /// its goal, as a function of the index, is the declared `invariant`.
-    /// There is one case per case of the data, in declared order.
+    /// Induction over value-indexed data (`families[family]`) with `invariant`
+    /// over the index formals and one case per data variant.
     Family {
         family: u32,
         invariant: TermHandle,
         cases: Vec<FamilyLawCase>,
     },
-    /// The statement a declaration needs, from the law at entry `row` that
-    /// takes the binders of the needed conclusion's dependent arrow as its
-    /// last `binders` formals (`wiki/spec/proofs/mathematical_bindings.md`,
-    /// "Pointwise theorem citations"). The needed conclusion is introduced
-    /// through its boxes, squashes and arrows, and the row is applied at
-    /// those binders, each of its premises met by a hypothesis.
+    /// Pointwise theorem application (`wiki/spec/proofs/mathematical_bindings.md`):
+    /// introduces binders and applies `row` with each premise met by a hypothesis.
     Pointwise { row: u32, binders: u32 },
 }
 
@@ -496,26 +424,19 @@ pub struct AppliedLawCase {
 pub struct FamilyLawCase {
     /// How many payload values the case holds.
     pub payload: u32,
-    /// The type of each payload value, in declared order: the integer
-    /// carrier, or the data it is. The law's formals are the indices'.
+    /// Payload types in declared order (integer type or data).
     pub payload_domains: Vec<TermHandle>,
-    /// What the data's declaration requires of a value in this case.
+    /// Constraints required by the data declaration in this case.
     pub constraints: Vec<TermHandle>,
-    /// For each child, the index it sits at, one term per index.
+    /// Index terms for each recursive child.
     pub children: Vec<Vec<TermHandle>>,
-    /// For each child, whether the body cites the theorem at it: only then
-    /// is the theorem at that child a hypothesis of the case.
+    /// True if the body cites the theorem at that child (enabling its hypothesis).
     pub cited: Vec<bool>,
-    /// What the step the case calls requires. Each must follow from
-    /// `constraints`.
+    /// Preconditions required by the called step, proved from `constraints`.
     pub owed: Vec<TermHandle>,
-    /// That each index and payload value of an unsigned type is not
-    /// negative. The family's values are integers; these say what the
-    /// source's types add, and only `descent` rests on them.
+    /// Non-negativity facts for unsigned indices/payloads, used only by `descent`.
     pub natural: Vec<TermHandle>,
-    /// For each child the body cites the theorem at: the index the theorem
-    /// is ranked on is smaller at the child. Each must follow from
-    /// `constraints` and `natural`.
+    /// Termination descent facts for cited children, proved from `constraints` and `natural`.
     pub descent: Vec<TermHandle>,
     /// The case as the source names it. For diagnostics only.
     pub name: String,
@@ -533,9 +454,8 @@ pub struct LawCase {
     pub split: Option<LawSplit>,
 }
 
-/// A split inside a case of a law: one script per case of the value split,
-/// in declared order. It is a case analysis only. The law as a hypothesis
-/// comes from the induction of [`LawProof::Cases`], never from here.
+/// Case analysis inside a law case (no induction hypothesis; induction comes
+/// only from [`LawProof::Cases`]).
 #[derive(Debug, Clone)]
 pub struct LawSplit {
     pub subject: SplitSubject,
@@ -561,29 +481,18 @@ pub enum SplitSubject {
 pub struct Citation {
     pub evidence: Evidence,
     pub arguments: Vec<TermHandle>,
-    /// Where the body wrote a recursive call whose descent this citation's
-    /// premise states, in a law's induction on fuel. A premise left unproved
-    /// is then reported there, as the descent of that call
-    /// (`wiki/spec/language/termination.md`, "Computed recursive arguments
-    /// in proofs").
+    /// Span of a recursive call whose descent premise this citation checks
+    /// (`wiki/spec/language/termination.md`).
     pub descent: Option<SourceSpan>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Evidence {
-    /// Another law, by its statement entry. Stage 05 admits only an earlier
-    /// entry, so citations cannot form a cycle.
+    /// Earlier law statement (acyclic by stage 05 ordering).
     Statement(u32),
-    /// The law itself at one field of the case: the induction hypothesis.
-    /// `arguments` then holds the remaining formals' actuals in order. Over
-    /// a mutual block it is the law of the field's member, which may be
-    /// another law of the group.
-    /// At a field that holds a function to the data, `at` is the argument
-    /// the law is cited at the child of, a term like `arguments`: the
-    /// hypothesis is the law at every child, applied there.
+    /// Induction hypothesis at `field` (with remaining arguments in `arguments`;
+    /// for function fields, `at` gives the child argument).
     Hypothesis { field: u32, at: Option<TermHandle> },
-    /// The law itself with one unit of fuel less, in a law proved by
-    /// induction on fuel. `arguments` holds every formal's actual. With no
-    /// fuel left there is no such hypothesis and the citation is nothing.
+    /// Induction hypothesis at one less unit of fuel (empty at zero fuel).
     Fuel,
 }

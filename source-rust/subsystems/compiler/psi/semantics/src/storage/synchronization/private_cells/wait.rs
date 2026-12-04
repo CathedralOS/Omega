@@ -7,8 +7,9 @@ use super::super::spin::{
     CellUpdate, Observation, Operand, SpinCondition, SpinWait, Trip, WaitRule,
 };
 use super::activation::Bindings;
+use super::operands;
 use super::storage::{Storage, Stored};
-use semantic_vocabulary::Proposition;
+use semantic_vocabulary::{Proposition, ValueId};
 use terminal_psi::{StructuralArgument, StructuralPathSegment};
 
 pub(super) fn apply(
@@ -16,11 +17,37 @@ pub(super) fn apply(
     bindings: &Bindings,
     memory: &mut Storage,
     arguments: &[StructuralArgument],
-    scalar: impl Fn(usize) -> Option<ScalarFact>,
+    argument: impl Fn(usize) -> Option<ValueId>,
     requirements: &[Proposition],
     scope: ProgressScope,
 ) -> Result<(), ProgressFailure> {
-    let resolve = |operand: Operand| operand.binding(&scalar);
+    let read_only = matches!(&wait.0, WaitRule::Observations(_))
+        || wait
+            .single_cell()
+            .is_some_and(|cell| cell.update == CellUpdate::Observe);
+    operands::apply(bindings, memory, read_only, |memory, lookup| {
+        let resolve = |operand| operands::actual(operand, &argument, lookup);
+        apply_resolved(
+            wait,
+            bindings,
+            memory,
+            arguments,
+            &resolve,
+            requirements,
+            scope,
+        )
+    })
+}
+
+fn apply_resolved(
+    wait: &SpinWait,
+    bindings: &Bindings,
+    memory: &mut Storage,
+    arguments: &[StructuralArgument],
+    resolve: &dyn Fn(Operand) -> Option<ScalarFact>,
+    requirements: &[Proposition],
+    scope: ProgressScope,
+) -> Result<(), ProgressFailure> {
     let locate = |subject: &Subject| {
         let actual = arguments.get(subject.parameter)?;
         if !matches!(actual.access, terminal_psi::reading_borrow_pair_pattern!()) {
@@ -87,7 +114,8 @@ pub(super) fn apply(
             };
             let observation = classify_entries(memory, &location, ty, requirements, assess);
             require_progress(observation, scope)?;
-            let facts = Evidence::new(requirements, &memory.conditions);
+            let common = memory.conditions.common();
+            let facts = Evidence::new(requirements, &common);
             let updated = match trip(None, &facts) {
                 Some(Trip::Returns(Some(word))) if !stored.includes_pending_provider() => {
                     Stored::Scalar(ScalarFact::Literal(word))
@@ -194,7 +222,8 @@ fn classify_entries(
     requirements: &[Proposition],
     failure: impl Fn(Option<ScalarFact>, &Evidence<'_>) -> Option<ProgressFailure>,
 ) -> Observation {
-    let evidence = Evidence::new(requirements, &memory.conditions);
+    let common = memory.conditions.common();
+    let evidence = Evidence::new(requirements, &common);
     let assess = |stored: &Stored| observation(stored, ty, &evidence, &failure);
     let result = assess(&memory.get(location));
     if result != Observation::Known(false)

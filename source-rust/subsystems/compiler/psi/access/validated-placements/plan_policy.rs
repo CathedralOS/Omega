@@ -455,31 +455,6 @@ pub(crate) mod access_fields_validation {
                     },
                 ))
             }
-            [
-                LayoutPlacementReport::IntegerAt {
-                    offset,
-                    stored_width,
-                    ..
-                },
-            ] => {
-                if *stored_width != u64::from(transfer_width_bits) {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "access field `{field}` requests a {transfer_width_bits}-bit transfer over a {stored_width}-bit stored integer"
-                    )));
-                }
-                let offset = *offset;
-                validate_transfer_range(field, offset, transfer_bytes, layout_size)?;
-                Ok((
-                    offset,
-                    LogicalFieldExtent {
-                        fragments: vec![fragment(offset, 0, 0, *stored_width)?],
-                    },
-                    RelativeEffectFootprint {
-                        byte_offset: offset,
-                        length_bytes: transfer_bytes,
-                    },
-                ))
-            }
             placements => {
                 let mut container = None;
                 let mut fragments = Vec::with_capacity(placements.len());
@@ -564,9 +539,7 @@ pub(crate) mod normalized_identities {
         TransferRule,
     };
     use extent_contracts::{ExtentContentInterpretation, ExtentContentInterpretationId};
-    use layout_plans::{
-        IntegerInterpretation, LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport,
-    };
+    use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 
     struct AccessPolicyEncoder(Vec<u8>);
 
@@ -752,19 +725,6 @@ pub(crate) mod normalized_identities {
             LayoutPlacementReport::At { offset } => {
                 bytes.push(0);
                 bytes.extend(offset.to_le_bytes());
-            }
-            LayoutPlacementReport::IntegerAt {
-                offset,
-                stored_width,
-                interpretation,
-            } => {
-                bytes.push(1);
-                bytes.extend(offset.to_le_bytes());
-                bytes.extend(stored_width.to_le_bytes());
-                bytes.push(match interpretation {
-                    IntegerInterpretation::Signed => 0,
-                    IntegerInterpretation::Unsigned => 1,
-                });
             }
             LayoutPlacementReport::Bits {
                 container,

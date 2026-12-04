@@ -1,0 +1,6 @@
+machine bounded(value: u32) -> u8 requires value <= 16 { 42 }
+machine inspect(x: u32, y: u32) -> u8 {
+    let capped: u32 = match x { 17 -> x, _ -> 0 };
+    bounded(capped)
+}
+machine main() -> u8 { match inspect(3, 50) == 42 && inspect(42, 1) == 42 { true -> 42, _ -> 1 } }

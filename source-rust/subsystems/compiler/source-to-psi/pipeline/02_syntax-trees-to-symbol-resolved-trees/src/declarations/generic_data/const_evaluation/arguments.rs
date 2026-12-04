@@ -452,7 +452,7 @@ pub(in crate::declarations::generic_data) fn evaluate_const_argument_expression(
                             && actual != expected
                         {
                             return Err(format!(
-                                "constant `{name}` has carrier `{actual}`, expected `{}`",
+                                "constant `{name}` has type `{actual}`, expected `{}`",
                                 expected.name(),
                             ));
                         }
@@ -615,7 +615,7 @@ pub(in crate::declarations::generic_data) fn apply_integer_operator(
         }
     };
     let value = const_integer_within_budget(value)
-        .ok_or("integer evaluation exceeds the canonical-value resource budget")?;
+        .ok_or("compile-time integer evaluation exceeded the evaluation limit")?;
     if let Some(integer_type) = integer_type {
         validate_declared_integer(integer_type, &value).map_err(|reason| {
             let operation = match operator {
@@ -658,7 +658,7 @@ pub(crate) fn validate_declared_integer(
     value: &BigInt,
 ) -> Result<(), String> {
     if value.bit_length() > super::values::MAXIMUM_CONST_INTEGER_BITS {
-        return Err("integer constant exceeds its canonical-value resource budget".to_owned());
+        return Err("integer constant exceeded the compile-time size limit".to_owned());
     }
     if !integer_type.admits(value) {
         return Err(format!(

@@ -45,7 +45,7 @@ impl super::RetainedTerminalArtifact {
     ) -> Result<Self, Vec<Diagnostic>> {
         let artifact = authorization.shared_artifact();
         let target_profile = request.target_profile;
-        let body = project_terminal_native_body(artifact, target_profile, &request)?;
+        let mut body = project_terminal_native_body(artifact, target_profile, &request)?;
         let root =
             match request.root {
                 NativeRootNomination::Program {
@@ -99,6 +99,12 @@ impl super::RetainedTerminalArtifact {
                     }
                 }
             };
+        let entry_table_suppliers =
+            collect_entry_table_suppliers(artifact.semantic_module(), &root, &request.application);
+        body.providers.native_bindings = body
+            .providers
+            .native_bindings
+            .with_entry_table_suppliers(entry_table_suppliers);
         let scope_source = target_bound_program::NativeScopeSource::admit(
             &authorization,
             root,
@@ -137,6 +143,88 @@ impl super::RetainedTerminalArtifact {
             },
         })
     }
+}
+
+fn collect_entry_table_suppliers(
+    module: &terminal_psi::TerminalModule,
+    root: &target_bound_program::NativeRoot,
+    application: &target::NativeApplicationMetadata,
+) -> Vec<native_binding_admission::EntryTableSupplier> {
+    let mut suppliers = Vec::new();
+    match root {
+        target_bound_program::NativeRoot::Program(entry) => {
+            suppliers.push(
+                native_binding_admission::EntryTableSupplier::PhysicalEntry {
+                    machine: entry.checked_entry().terminal_entry(),
+                    boundary: None,
+                },
+            );
+            if let (Some(adapter), Some(calling)) = (
+                entry.physical_adapter(),
+                entry.physical_calling_application(),
+            ) {
+                let machine = adapter.machine();
+                let mut matches = module
+                    .interfaces
+                    .provider_candidates
+                    .iter()
+                    .filter(|candidate| {
+                        candidate.candidate == machine
+                            && module
+                                .calling_abi_identity(candidate.boundary)
+                                .ok()
+                                .as_ref()
+                                == Some(&calling.abi)
+                    })
+                    .map(|candidate| candidate.boundary);
+                if let (Some(boundary), None) = (matches.next(), matches.next()) {
+                    suppliers.push(
+                        native_binding_admission::EntryTableSupplier::PhysicalEntry {
+                            machine,
+                            boundary: Some(boundary),
+                        },
+                    );
+                }
+            }
+        }
+        target_bound_program::NativeRoot::Component { .. } => {
+            // Component provider exports are verified directly from
+            // `module.interfaces.provider_exports` inside native-binding admission.
+        }
+        target_bound_program::NativeRoot::SharedLibrary { .. } => {
+            if let Some(shared) = application.foreign_shared_library.as_ref() {
+                for export in &shared.exports {
+                    match &export.target {
+                        target::ForeignSharedLibraryExportTarget::Function { machine_id } => {
+                            if let Some(machine) = semantic_vocabulary::MachineId::new(*machine_id)
+                            {
+                                suppliers.push(
+                                    native_binding_admission::EntryTableSupplier::ForeignExport {
+                                        machine,
+                                    },
+                                );
+                            }
+                        }
+                        target::ForeignSharedLibraryExportTarget::Data { relocations, .. } => {
+                            for reloc in relocations {
+                                if let Some(machine) =
+                                    semantic_vocabulary::MachineId::new(reloc.target_machine_id)
+                                {
+                                    suppliers.push(
+                                        native_binding_admission::EntryTableSupplier::ForeignExport {
+                                            machine,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        target::ForeignSharedLibraryExportTarget::Unresolved => {}
+                    }
+                }
+            }
+        }
+    }
+    suppliers
 }
 
 fn project_terminal_native_body(

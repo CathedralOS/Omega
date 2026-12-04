@@ -247,7 +247,7 @@ impl PackagePolicyNativeBinding {
                     || *evaluation == [0; 32]
                 {
                     return Err(
-                        "unused generic import lacks its open declaration or Build provenance",
+                        "internal compiler error: unused generic import is missing its declaration or Build origin",
                     );
                 }
                 if let Some(policy) = custom_calling_policy {

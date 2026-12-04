@@ -1,63 +1,49 @@
-use crate::integer_rules::fixed_integer::{fixed_integer_term, integer_value_as_i128};
 use crate::integer_rules::integer_affine::witness_checking::CheckedIntegerEndpointStep;
 use crate::integer_rules::integer_affine::{
     CheckedIntegerAffineForm, IntegerAffineBoundConversionError,
 };
-use semantic_vocabulary::{IntegerSign, Proposition};
+use bignum::BigInt;
+use semantic_vocabulary::{IntegerSign, Proposition, ScalarTerm};
 
 pub fn integer_affine_truth_bounds(
     form: &CheckedIntegerAffineForm,
 ) -> Result<Vec<Proposition>, IntegerAffineBoundConversionError> {
-    let mut minimum = form
-        .integer_type()
-        .minimum_value()
-        .and_then(integer_value_as_i128)
+    let integer = form.integer_type();
+    let carrier_minimum = integer
+        .minimum_big()
         .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-    let mut maximum = form
-        .integer_type()
-        .maximum_value()
-        .and_then(integer_value_as_i128)
+    let carrier_maximum = integer
+        .maximum_big()
         .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-    let carrier_minimum = minimum;
-    let carrier_maximum = maximum;
+    let (mut minimum, mut maximum) = (carrier_minimum.clone(), carrier_maximum.clone());
     let mut saw_total_image = false;
     for step in &form.endpoint_steps {
         match step {
             CheckedIntegerEndpointStep::Add(value) => {
-                minimum = minimum
-                    .checked_add(*value)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                maximum = maximum
-                    .checked_add(*value)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
+                minimum = minimum.add(&BigInt::from_i128(*value));
+                maximum = maximum.add(&BigInt::from_i128(*value));
             }
             CheckedIntegerEndpointStep::SaturatingAdd(value) => {
                 minimum = minimum
-                    .checked_add(*value)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
-                    .clamp(carrier_minimum, carrier_maximum);
+                    .add(&BigInt::from_i128(*value))
+                    .clamp(carrier_minimum.clone(), carrier_maximum.clone());
                 maximum = maximum
-                    .checked_add(*value)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
-                    .clamp(carrier_minimum, carrier_maximum);
+                    .add(&BigInt::from_i128(*value))
+                    .clamp(carrier_minimum.clone(), carrier_maximum.clone());
                 saw_total_image = true;
             }
             CheckedIntegerEndpointStep::Subtract(value) => {
-                minimum = minimum
-                    .checked_sub(*value)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                maximum = maximum
-                    .checked_sub(*value)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
+                minimum = minimum.sub(&BigInt::from_i128(*value));
+                maximum = maximum.sub(&BigInt::from_i128(*value));
             }
             CheckedIntegerEndpointStep::Multiply(value) => {
-                let left = minimum
-                    .checked_mul(*value)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                let right = maximum
-                    .checked_mul(*value)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                (minimum, maximum) = (left.min(right), left.max(right));
+                let left = minimum.mul(&BigInt::from_i128(*value));
+                let right = maximum.mul(&BigInt::from_i128(*value));
+                (minimum, maximum) = if left <= right {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
                 if *value == 0 {
                     saw_total_image = true;
                 }
@@ -67,55 +53,47 @@ pub fn integer_affine_truth_bounds(
                     return Err(IntegerAffineBoundConversionError::NonTotalDivisionImage);
                 }
                 let left = carrier_minimum
-                    .checked_div(*value)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
+                    .div_rem(&BigInt::from_i128(*value))
+                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
+                    .0;
                 let right = carrier_maximum
-                    .checked_div(*value)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                (minimum, maximum) = (left.min(right), left.max(right));
+                    .div_rem(&BigInt::from_i128(*value))
+                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
+                    .0;
+                (minimum, maximum) = if left <= right {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
                 saw_total_image = true;
             }
             CheckedIntegerEndpointStep::Remainder(value) => {
-                let magnitude = value
-                    .checked_abs()
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                minimum = if form.integer_type().sign() == IntegerSign::Signed {
-                    1_i128
-                        .checked_sub(magnitude)
-                        .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?
+                maximum = BigInt::from_i128(*value).abs().sub(&BigInt::from_i64(1));
+                minimum = if integer.sign() == IntegerSign::Signed {
+                    maximum.negate()
                 } else {
-                    0
+                    BigInt::zero()
                 };
-                maximum = magnitude
-                    .checked_sub(1)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
                 saw_total_image = true;
             }
             CheckedIntegerEndpointStep::ShiftLeft(count) => {
                 if *count == 0 {
-                    minimum = carrier_minimum;
-                    maximum = carrier_maximum;
+                    minimum = carrier_minimum.clone();
+                    maximum = carrier_maximum.clone();
                     saw_total_image = true;
                     continue;
                 }
-                let scale = 1_i128
-                    .checked_shl(*count)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                minimum = minimum
-                    .checked_mul(scale)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
-                maximum = maximum
-                    .checked_mul(scale)
-                    .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
+                minimum = minimum.shl_bits(*count as usize);
+                maximum = maximum.shl_bits(*count as usize);
             }
             CheckedIntegerEndpointStep::ShiftRight(count) => {
-                minimum = carrier_minimum >> count;
-                maximum = carrier_maximum >> count;
+                minimum = carrier_minimum.shr_bits(*count as usize);
+                maximum = carrier_maximum.shr_bits(*count as usize);
                 saw_total_image = true;
             }
             CheckedIntegerEndpointStep::BitwiseAndMask(mask) => {
-                minimum = 0;
-                maximum = *mask;
+                minimum = BigInt::zero();
+                maximum = mask.clone();
                 saw_total_image = true;
             }
             CheckedIntegerEndpointStep::BitwiseOrLiteralImage(_) => {
@@ -125,8 +103,8 @@ pub fn integer_affine_truth_bounds(
                 if !required_bounds.is_empty() {
                     return Err(IntegerAffineBoundConversionError::TruthRootWithoutTotalImage);
                 }
-                minimum = 0;
-                maximum = 0;
+                minimum = BigInt::zero();
+                maximum = BigInt::zero();
                 saw_total_image = true;
             }
             CheckedIntegerEndpointStep::WrappingAdd { .. }
@@ -148,10 +126,10 @@ pub fn integer_affine_truth_bounds(
     if !saw_total_image {
         return Err(IntegerAffineBoundConversionError::TruthRootWithoutTotalImage);
     }
-    let minimum = fixed_integer_term(form.integer_type(), minimum)
-        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-    let maximum = fixed_integer_term(form.integer_type(), maximum)
-        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+    let minimum = ScalarTerm::integer_literal(integer, minimum)
+        .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
+    let maximum = ScalarTerm::integer_literal(integer, maximum)
+        .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
     Ok(vec![
         Proposition::LessOrEqual(minimum, form.target().clone()),
         Proposition::LessOrEqual(form.target().clone(), maximum),

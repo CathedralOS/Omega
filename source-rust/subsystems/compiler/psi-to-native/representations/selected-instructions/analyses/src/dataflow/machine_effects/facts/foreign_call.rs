@@ -101,10 +101,11 @@ pub(super) fn declaration<'catalog>(
             Cow::Borrowed(base)
         };
         if record.is_some_and(|record| record.call.suspension_crossing.is_some()) {
-            for alternative in &mut declaration.to_mut().alternatives {
+            declaration.to_mut().map_alternatives(|alternative| {
                 alternative.encoded =
                     private_inputs::with_owner_effects(&alternative.encoded).ok_or_else(invalid)?;
-            }
+                Ok(())
+            })?;
         }
         return Ok(declaration);
     }

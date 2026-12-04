@@ -1,0 +1,157 @@
+// An order against a shared record field compares the actual referent and
+// field selected at this call. An equal byte offset on another record, or
+// the length of a slice descriptor, cannot discharge the obligation.
+machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, bound: OmegaEntryBound, guard: i32, truth: i32, strict: i32) -> i32 {
+    transition self.value_kinds[right] {
+        OmegaCheckedValueKind::ForwardedReference -> base(self.value_payloads[right], bound.right_offset)
+        OmegaCheckedValueKind::Borrow -> borrowed(self.value_payloads[right])
+        _ -> return 0
+    }
+    machine borrowed(place: i32) {
+        transition self.place_offsets[place] >= 0 {
+            true -> base(self.place_roots[place], self.place_offsets[place] + bound.right_offset)
+            _ -> return 0
+        }
+    }
+    machine base(root: i32, offset: i32) {
+        return self.scalar_field_order(source, state, before, left, root, offset, bound.right_field, guard, truth, strict);
+    }
+}
+
+machine OmegaScalarCompiler::scalar_field_order(@mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, root: i32, offset: i32, field: i32, guard: i32, truth: i32, strict: i32) -> i32 {
+    let literal: i32 = self.interval_literal(left);
+    transition (literal >= 0) && (literal <= 2147483647 - strict) {
+        true -> return self.prove_place_bound(source, state, before, root, offset, field,
+            self.field_types[field], literal + strict, -1, guard, truth)
+        _ -> direct()
+    }
+    machine direct() {
+        transition self.shifted_field_order(source, state, before, left, left, root, offset, field, guard, truth, strict) {
+            1 -> return 1
+            _ -> snapshot(self.immutable_value_source(left))
+        }
+    }
+    machine snapshot(value: i32) {
+        return (value != left) && (self.shifted_field_order(source, state, before, left, value, root,
+            offset, field, guard, truth, strict) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, value: i32, root: i32, offset: i32, field: i32, guard: i32, truth: i32, strict: i32) -> i32 {
+    let base: i32 = self.order_base(value);
+    let need: i32 = strict + (base != value);
+    transition need <= 1 {
+        true -> operand(base, need)
+        _ -> return 0
+    }
+    machine operand(base: i32, need: i32) {
+        transition value == left {
+            true -> cell(need, self.ordered_scalar_cell(source, state, before, base, 1, 1))
+            _ -> captured(base, need)
+        }
+    }
+    machine captured(base: i32, need: i32) {
+        // Reuse the cell selected at the original read. Resolving its name
+        // again here could instead find a later binding of the same name.
+        transition self.value_kinds[base] {
+            OmegaCheckedValueKind::Place -> frozen(base, need)
+            _ -> return 0
+        }
+    }
+    machine frozen(base: i32, need: i32) {
+        transition self.stable_bound_argument(state, base) {
+            1 -> cell(need, self.place_roots[base])
+            _ -> return 0
+        }
+    }
+    machine cell(need: i32, index: i32) {
+        transition index >= 0 { true -> proof(need, index) _ -> return 0 }
+    }
+    machine proof(need: i32, index: i32) {
+        transition self.guard_implies(OmegaGuardGoal::PlaceOrder(index, 0, -1, root, offset, field, need), guard, truth) {
+            1 -> return 1
+            _ -> preserved(need, index)
+        }
+    }
+    machine preserved(need: i32, index: i32) {
+        transition (index < 16384) && (root < 16384) &&
+            (self.preserve_entry_place(state, before, index, 0) == 1) &&
+            (self.preserve_entry_place(state, before, root, offset) == 1) {
+            true -> row(need, index, 0)
+            _ -> return 0
+        }
+    }
+    machine row(need: i32, index: i32, cursor: i32) {
+        transition cursor < self.bound_count[state] {
+            true -> evidence(need, index, cursor, self.entry_bounds[self.bound_first[state] + cursor])
+            _ -> return 0
+        }
+    }
+    machine evidence(need: i32, index: i32, cursor: i32, fact: OmegaEntryBound) {
+        transition fact.kind {
+            OmegaEntryBoundKind::StrictOrder -> matches(need, index, cursor, fact, 1)
+            OmegaEntryBoundKind::InclusiveOrder -> matches(need, index, cursor, fact, 0)
+            _ -> row(need, index, cursor + 1)
+        }
+    }
+    machine matches(need: i32, index: i32, cursor: i32, fact: OmegaEntryBound, strength: i32) {
+        transition (strength >= need) && (fact.root == index) && (fact.right == root) &&
+            (fact.right_field == field) && (fact.right_offset == offset) {
+            true -> return 1
+            _ -> row(need, index, cursor + 1)
+        }
+    }
+}
+
+
+// A cast or a computed result can occupy the same scratch word as a place.
+// Field evidence uses a checked place with the exact projected declaration.
+machine OmegaScalarCompiler::guard_scalar_field(@mutable self, value: i32, root: i32, offset: i32, field: i32) -> i32 {
+    let read: i32 = self.guard_read(value, root);
+    return (read >= 0) && (self.place_offsets[read] == offset) &&
+        (self.place_extent[read] == 8) && (self.place_fields[read] == field);
+}
+
+// An immutable scalar copy still names the current field value when the
+// original read was through an immutable shared parameter. Other snapshots
+// keep their own identity, including copies made through an exclusive borrow.
+machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) -> i32 {
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::Place -> direct()
+        _ -> return -1
+    }
+    machine direct() {
+        transition self.place_roots[value] == root {
+            true -> return value
+            _ -> parameter()
+        }
+    }
+    machine parameter() {
+        transition (root >= 0) && (root < 16384) {
+            true -> carrier(self.parameter_types[root])
+            _ -> return -1
+        }
+    }
+    machine carrier(kind: i32) {
+        transition (kind >= 400000) && (kind < 404096) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
+            true -> snapshot(self.immutable_value_source(value))
+            _ -> return -1
+        }
+    }
+    machine snapshot(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Place -> identity(origin)
+            _ -> return -1
+        }
+    }
+    machine identity(origin: i32) {
+        transition (self.place_roots[origin] == root) && (self.place_fields[origin] >= 0) {
+            true -> return origin
+            _ -> return -1
+        }
+    }
+}

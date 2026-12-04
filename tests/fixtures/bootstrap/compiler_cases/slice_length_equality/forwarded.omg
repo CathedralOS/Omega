@@ -1,0 +1,7 @@
+
+machine pick(data:@[u8],size:u64,index:u64)->u8
+requires size==data.length,index<size { data[index] }
+
+machine pass(s:@[u8],length:u64,i:u64)->u8
+requires s.length==length, i<length {pick(s,length,i)}
+machine main()->u8 {pass("12*",3,2)}

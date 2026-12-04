@@ -89,8 +89,10 @@ impl Program<'_> {
     }
 
     /// One `[erased]` field or payload field. Its type is read as an erased
-    /// binding's is (`erased_local`): this slice serves a plain scalar,
-    /// whose term the literal supplies; anything else is refused by name.
+    /// binding's is (`erased_local`): a plain scalar, whose term the literal
+    /// supplies, or plain data, whose term the literal names or leaves to
+    /// the type's only constructor (`erased_data_term`). Anything else is
+    /// refused by name.
     pub(super) fn declared_erased(
         &mut self,
         id: MachineId,
@@ -118,9 +120,16 @@ impl Program<'_> {
         } else {
             self.value_type(id, field.type_reference)?
         };
-        if !matches!(value_type, ValueType::Scalar(_, Qualification::NONE)) {
+        // An erased field has no layout, so data is as good a type for one
+        // as a scalar: Terminal Psi keeps its type identity alone. A
+        // qualified type would owe a membership proof no term here states.
+        if !matches!(
+            value_type,
+            ValueType::Scalar(_, Qualification::NONE)
+                | ValueType::Record(_, Qualification::NONE, crate::body::Regions::NONE)
+        ) {
             return Err(unserved(
-                "data with an erased field that is not a plain scalar",
+                "data with an erased field of a qualified, borrowed or generic type",
             ));
         }
         let identity = field.member_identity().spelling();
@@ -487,7 +496,7 @@ impl Program<'_> {
             })
     }
 
-    pub(super) fn payload_type(
+    pub(in crate::read) fn payload_type(
         &mut self,
         id: MachineId,
         record: Opened,

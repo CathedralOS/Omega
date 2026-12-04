@@ -21,6 +21,19 @@ impl<'t> Program<'t> {
                 || arguments == table.static_machine_application_arguments(application))
     }
 
+    /// The record of a member copy closed at a named call's own arguments.
+    pub(super) fn captured_member_closure(
+        &self,
+        closed: SymbolHandle,
+    ) -> Option<crate::source_state::CapturedMemberClosure> {
+        self.typed
+            .captured_machine_applications
+            .iter()
+            .flat_map(|(_, group)| group.closed_members.iter())
+            .find(|closure| closure.closed == closed)
+            .copied()
+    }
+
     /// A prepared static tuple binds a type parameter once in this occurrence.
     pub(super) fn bound_type_argument(
         &self,
@@ -393,7 +406,36 @@ impl<'t> Program<'t> {
         let owner = member.implementation;
         let row = member.row;
         self.visible_to(id, row.requirement)?;
-        self.visible_declaration_to(id, owner.symbol, owner.is_public)?;
+        if call.application().is_valid()
+            && self
+                .typed
+                .expression_table
+                .static_machine_application_is_valid(call.application())
+            && self
+                .typed
+                .expression_table
+                .static_machine_application(call.application())
+                .source_record_receiver
+                .is_some()
+        {
+            let supplying_argument = self
+                .typed
+                .static_record_source_receiver_argument(call.application())
+                .map_err(|reason| {
+                    let mut refusal = refuse_at(id, Unserved::Call("static record receiver"));
+                    refusal.detail.push_str(": ");
+                    refusal.detail.push_str(&reason);
+                    refusal
+                })?
+                .and_then(|(_, _, argument)| argument);
+            if let Some(argument) = supplying_argument {
+                self.static_conformance_selection(id, argument, owner.symbol)?;
+            } else {
+                self.visible_declaration_to(id, owner.symbol, owner.is_public)?;
+            }
+        } else {
+            self.visible_declaration_to(id, owner.symbol, owner.is_public)?;
+        }
         let template = row.realization_machine;
         if owner.type_parameters.is_empty() {
             let body = self.selected_member_instance(id, call, template, row.requirement)?;
@@ -497,10 +539,13 @@ impl<'t> Program<'t> {
             StaticArgumentCall::Expression(_, written)
                 if written.requirement_application.is_valid() =>
             {
-                self.typed.applied_requirement_scope(
-                    source.lexical_owner,
-                    written.requirement_application,
-                )
+                self.typed
+                    .named_conformance_capture_key(written)
+                    .map_err(unserved)?
+                    .and_then(|(supplier, _)| {
+                        self.typed
+                            .applied_requirement_scope(supplier, written.requirement_application)
+                    })
             }
             _ => group.conformance_application.trait_scope.scope(self.typed),
         }
@@ -520,8 +565,25 @@ impl<'t> Program<'t> {
                 "named capture supplies another requirement application",
             ));
         }
+        // The copy keeps the member's own static parameters; stage 04 closed
+        // it at this call's own arguments and recorded the closed machine.
+        let body = if self
+            .typed
+            .machine_by_symbol(capture.instance)
+            .is_none_or(|copy| self.typed.machine_callable_parameters(copy).is_empty())
+        {
+            capture.instance
+        } else {
+            group
+                .closed_member(call.application(), capture.instance)
+                .ok_or_else(|| {
+                    unserved(
+                        "named capture with its own static parameters was not closed at the call",
+                    )
+                })?
+        };
         Ok(NamedCallTarget {
-            body: NamedCallBody::Closed(capture.instance),
+            body: NamedCallBody::Closed(body),
             member,
         })
     }

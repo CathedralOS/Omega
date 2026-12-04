@@ -1,0 +1,81 @@
+public data SourceId [copy] {
+    value: u32 in Trapping;
+}
+
+public data Span [copy] {
+    start: u64 in Trapping;
+    end: u64 in Trapping;
+}
+
+public data SourceSpan [copy] {
+    source: SourceId;
+    span: Span;
+}
+
+public data SourceUnit
+requires
+    length <= 131072,
+{
+    id: SourceId;
+    bytes: [u8; 131072];
+    length: u64;
+    last_retained: bool;
+}
+
+machine source_unit_clear(source_unit: @mutable SourceUnit, id: SourceId) {
+    source_unit.id = id;
+    source_unit.length = 0;
+    source_unit.last_retained = true;
+}
+
+public data ModulePath
+requires
+    length <= 256,
+{
+    bytes: [u8; 256];
+    length: u64;
+}
+
+public data SourceRange [copy] {
+    start: u64 in Trapping;
+    length: u64 in Trapping;
+}
+
+public data PackageRow [copy] {
+    name: SourceRange;
+    toolchain: bool;
+}
+
+public data DependencyScope [copy] {
+    case Product;
+    case Build;
+}
+
+public data DependencyRow [copy] {
+    requester: u64 in Trapping;
+    scope: DependencyScope;
+    alias: SourceRange;
+    target: u64 in Trapping;
+}
+
+public data SourceSet
+requires
+    unit_count <= 512,
+    byte_count <= 8388608,
+    path_byte_count <= 16384,
+    package_count <= 64,
+    dependency_count <= 256,
+{
+    bytes: [u8; 8388608];
+    byte_count: u64;
+    path_bytes: [u8; 16384];
+    path_byte_count: u64;
+    units: [SourceRange; 512];
+    paths: [SourceRange; 512];
+    unit_packages: [u64; 512];
+    unit_count: u64;
+    packages: [PackageRow; 64];
+    package_count: u64;
+    dependencies: [DependencyRow; 256];
+    dependency_count: u64;
+}

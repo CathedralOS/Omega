@@ -1,39 +1,33 @@
 use super::*;
 
-/// A binary operation with the proved laws that let the search regroup and
-/// reorder its operands. Each law is a closed term of the signature; using
-/// it puts it in the proof, so the certificate names what it relied on.
+/// Binary operation with proved associativity/commutativity laws used for automatic
+/// operand rearrangement. Using a law records it in the proof certificate.
 #[derive(Clone, Copy)]
 pub(crate) struct License {
     pub operation: TermHandle,
     pub carrier: TermHandle,
-    /// `op(op(x, y), z) = op(x, op(y, z))` for all operands, or its mirror
-    /// when the flag is false.
+    /// `op(op(x, y), z) = op(x, op(y, z))`, or reversed when the flag is false.
     pub associates: Option<(TermHandle, bool)>,
-    /// `op(x, y) = op(y, x)` for all operands.
+    /// `op(x, y) = op(y, x)`.
     pub commutes: Option<TermHandle>,
 }
 
-/// A proved law that one binary operation distributes over another. Using
-/// it puts it in the proof, like a [`License`]'s laws.
+/// Proved distributivity law between two binary operations. Using it records it in the proof.
 #[derive(Clone, Copy)]
 pub(crate) struct Distribution {
-    /// The operation that is expanded: multiplication in a semiring.
+    /// Outer operation to expand (e.g., multiplication in a semiring).
     pub outer: TermHandle,
-    /// The operation it distributes over: addition in a semiring.
+    /// Inner operation distributed over (e.g., addition in a semiring).
     pub inner: TermHandle,
     pub carrier: TermHandle,
     pub law: TermHandle,
-    /// `outer(x, inner(y, z)) = inner(outer(x, y), outer(x, z))` when true;
-    /// `outer(inner(x, y), z) = inner(outer(x, z), outer(y, z))` when false.
+    /// `outer(x, inner(y, z)) = inner(outer(x, y), outer(x, z))` if true; right-hand form if false.
     pub from_left: bool,
-    /// Whether the law's statement has the product on its left side.
+    /// True when the law puts the product on the left side.
     pub product_first: bool,
 }
 
-/// The laws a proof may rearrange under without citing them: each licensed
-/// operation's associativity and commutativity, and distributivity of one
-/// licensed operation over another.
+/// Associativity, commutativity, and distributivity laws a proof can apply automatically.
 #[derive(Clone, Copy)]
 pub(crate) struct Licenses<'l> {
     pub operations: &'l [License],
@@ -51,21 +45,17 @@ impl Default for Licenses<'_> {
     }
 }
 
-/// The most summands one product may expand to, counted before the
-/// expansion is built: the default of the automatic expansion strategy
-/// (`wiki/spec/proofs/contracts.md`, "Proved index compatibility").
-/// A product that would expand further stops the proof with
-/// [`SearchError::Budget`], which says nothing about whether the goal holds.
+/// Maximum summands a single product expansion may produce (`wiki/spec/proofs/contracts.md`,
+/// "Proved index compatibility"). Exceeding this stops with [`SearchError::Budget`].
 pub(crate) const MAX_SUMMANDS: usize = 64;
 
-/// One rewrite of the term at the subterm reached by taking these child
-/// slots in turn.
+/// One rewrite rule applied at the subterm located by `slots`.
 pub(super) struct Step {
     pub(super) slots: Vec<usize>,
     pub(super) rule: Equality,
 }
 
-/// The operation and the two operands of a binary application.
+/// Splits a binary application into `(operation, first, second)`.
 pub(super) fn binary(
     arena: &TermArena,
     term: TermHandle,
@@ -87,7 +77,7 @@ pub(super) fn binary(
     Some((operation, first, second))
 }
 
-/// The two operands of `term` when it applies `operation`.
+/// Returns `(first, second)` if `term` applies `operation`.
 pub(super) fn operands_of(
     arena: &TermArena,
     operation: TermHandle,
@@ -98,20 +88,18 @@ pub(super) fn operands_of(
         .map(|(_, first, second)| (first, second))
 }
 
-/// Which operands of a product the licensed laws expand.
+/// Which operands of a product licensed laws can expand.
 #[derive(Clone, Copy)]
 pub(super) enum Expands {
-    /// Only a sum on the right, as a left distributivity law states it.
+    /// Right operand only (left distributivity).
     Right,
-    /// Only a sum on the left.
+    /// Left operand only (right distributivity).
     Left,
-    /// A sum on either side: both laws, or one law and commutativity.
+    /// Both operands (both laws, or one law plus commutativity).
     Both,
 }
 
-/// How many summands of `law.inner` the term expands to under `law` and
-/// `expands`, or `None` past `usize`. The count walks the term once and
-/// builds nothing.
+/// Counts how many summands `term` expands to under `law` without building the expansion.
 pub(super) fn summands(
     arena: &TermArena,
     law: &Distribution,
@@ -132,7 +120,7 @@ pub(super) fn summands(
     Some(1)
 }
 
-/// Whether the term applies `operation` anywhere, beneath any term former.
+/// Returns true if `operation` appears anywhere in `term`.
 pub(super) fn mentions(arena: &TermArena, operation: TermHandle, term: TermHandle) -> bool {
     arena.structurally_equal(term, operation)
         || arena
@@ -141,7 +129,7 @@ pub(super) fn mentions(arena: &TermArena, operation: TermHandle, term: TermHandl
             .any(|child| mentions(arena, operation, child))
 }
 
-/// The law at `x`, `y`, `z`, oriented from the product to its expansion.
+/// Instantiates `law` at `(x, y, z)`, oriented from product to sum.
 pub(super) fn distributivity(
     arena: &mut TermArena,
     law: &Distribution,
@@ -185,11 +173,8 @@ pub(super) fn distributivity(
     }
 }
 
-/// The rewrites that expand the product at `term` by one licensed
-/// distributivity law: the law itself where the sum is on the side the law
-/// states, or a commutation first where the product's operation commutes and
-/// the sum is on the other side. The product's full expansion is counted
-/// before anything is built.
+/// Returns rewrite steps to expand one product at `term` using a distributivity law
+/// (commuting first if needed), checking the expansion budget before building terms.
 pub(super) fn next_expansion(
     arena: &mut TermArena,
     licenses: &[License],
@@ -281,8 +266,7 @@ pub(super) fn licensed<'l>(
         .map(|license| (license, first, second))
 }
 
-/// A total order on terms that depends only on their structure, never on
-/// where the arena happens to store them.
+/// Structural total order on terms, independent of arena indices.
 pub(super) fn order(arena: &TermArena, left: TermHandle, right: TermHandle) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let rank = |term: &Term| match term {
@@ -372,12 +356,9 @@ pub(super) fn commutativity(
     })
 }
 
-/// The next rewrites toward the canonical form of a licensed operation's
-/// chains: products expanded under the distributivity laws in
-/// `distributions`, then each chain nested to the right and, where the
-/// operation also commutes, with operands in `order`. One call returns one
-/// expansion, one regrouping, or the three rewrites that swap two
-/// neighbours. `None` means the term is canonical.
+/// Finds the next rewrite toward canonical form: expand products via `distributions`,
+/// right-associate chains, and sort commutative operands by `order`. Returns `None`
+/// when canonical.
 pub(super) fn next_rearrangement(
     arena: &mut TermArena,
     licenses: &[License],
@@ -399,7 +380,7 @@ pub(super) fn next_rearrangement(
     }
     if let Some((license, first, second)) = licensed(arena, licenses, term) {
         let license = *license;
-        // op(op(x, y), z) regroups to op(x, op(y, z)).
+        // Regroup op(op(x, y), z) -> op(x, op(y, z)).
         if let Some((inner, x, y)) = licensed(arena, licenses, first)
             && arena.structurally_equal(inner.operation, license.operation)
             && let Some(rule) = associativity(arena, &license, x, y, second)
@@ -414,8 +395,7 @@ pub(super) fn next_rearrangement(
                 .filter(|(inner, ..)| arena.structurally_equal(inner.operation, license.operation))
                 .map(|(_, next, rest)| (next, rest));
             match tail {
-                // op(x, op(y, rest)) with x after y: regroup to the left,
-                // commute the pair, regroup back.
+                // For op(x, op(y, rest)) with x > y: left-associate, swap (x, y), right-associate.
                 Some((next, rest)) => {
                     if order(arena, first, next) == Greater
                         && let Some(regroup) = associativity(arena, &license, first, next, rest)
@@ -453,9 +433,7 @@ pub(super) fn next_rearrangement(
             }
         }
     }
-    // Operands are rearranged wherever they sit beneath a term former that
-    // binds nothing: an application, a pair or a projection. A binder is not
-    // entered: a law is stated outside it.
+    // Recurse through non-binding term formers only; laws are stated outside binders.
     let node = arena.get(term);
     if matches!(
         node,
@@ -480,7 +458,7 @@ pub(super) fn next_rearrangement(
     Ok(None)
 }
 
-/// The path of surrounding terms for a list of child slots.
+/// Builds the context path of surrounding terms for `slots`.
 pub(super) fn path_to(
     arena: &TermArena,
     term: TermHandle,
@@ -499,10 +477,8 @@ pub(super) fn path_to(
     Some(path)
 }
 
-/// The canonical form of the term under the licenses, and the rewrites that
-/// reach it in order. Every rewrite is charged to `search_steps`, so a
-/// rearrangement that does not finish within it stops with
-/// [`SearchError::Budget`].
+/// Rewrites `term` into canonical form under `licenses` and `distributions`, charging
+/// each step to `search_steps` (stopping with [`SearchError::Budget`] if exhausted).
 pub(super) fn rearrange(
     arena: &mut TermArena,
     licenses: &[License],
@@ -533,7 +509,7 @@ pub(super) fn rearrange(
     Ok((term, taken))
 }
 
-/// Extend a proof that `left` equals `term` by one rewrite of `term`.
+/// Extends a proof of `left = term` by applying one rewrite to `term`.
 pub(super) fn rewrite(
     arena: &mut TermArena,
     ty: TermHandle,
@@ -557,7 +533,7 @@ pub(super) fn rewrite(
     Ok((rewritten, rule.eliminate(arena, conclusion, base)))
 }
 
-/// The operands of a chain of `operation`, left to right, however it nests.
+/// Flattens a nested chain of `operation` into its operands, left to right.
 pub(super) fn chain(
     arena: &TermArena,
     operation: TermHandle,
@@ -573,8 +549,7 @@ pub(super) fn chain(
     }
 }
 
-/// The operands joined by `operation`, nested to the right, or `None` for no
-/// operand.
+/// Right-associates `operands` with `operation`, or returns `None` if empty.
 pub(super) fn joined(
     arena: &mut TermArena,
     operation: TermHandle,
@@ -586,8 +561,7 @@ pub(super) fn joined(
     }))
 }
 
-/// `operands` with one occurrence of each of `taken` removed, or `None` when
-/// some term of `taken` has no occurrence left.
+/// Removes one occurrence of each term in `taken` from `operands`, or returns `None`.
 pub(super) fn without(
     arena: &TermArena,
     operands: &[TermHandle],
@@ -603,16 +577,14 @@ pub(super) fn without(
     Some(rest)
 }
 
-/// A chain of an operation that both commutes and associates: where it sits
-/// in its term, the operation's license and the chain's operands.
+/// Maximal chain of a commutative, associative operation with its path and operands.
 pub(super) struct Chain {
     pub(super) slots: Vec<usize>,
     pub(super) license: License,
     pub(super) operands: Vec<TermHandle>,
 }
 
-/// Every such chain in the term outside a binder, the longest at each place:
-/// a chain's operands are searched for chains of other operations only.
+/// Collects maximal commutative-associative chains outside binders.
 pub(super) fn chains(
     arena: &TermArena,
     licenses: &[License],
@@ -657,15 +629,9 @@ pub(super) fn chains(
     }
 }
 
-/// The ways to write a chain so that it contains `stated`, the left side of
-/// a rule, as one operand: each is the rewritten chain and the slots of
-/// `stated` in it. `parts` are the operands of `stated` in canonical form.
-///
-/// The chain may hold the parts as they are: `(x + y) + rest` for a rule
-/// about `x + y`. Or, where another licensed operation distributes over the
-/// chain's, it may hold every part times one common factor:
-/// `(x + y) * c + rest` for operands `x * c` and `y * c`. The caller proves
-/// the chain equal to what is returned before it uses the rule there.
+/// Lists ways to regroup `found` so `stated` (canonical operands `parts`) appears as one
+/// operand: either directly as `(x + y) + rest`, or factored under a distributive product
+/// as `(x + y) * c + rest`. Callers prove equality to each arrangement before applying rules.
 pub(super) fn arrangements(
     arena: &mut TermArena,
     licenses: &[License],
@@ -694,7 +660,7 @@ pub(super) fn arrangements(
         }) else {
             continue;
         };
-        // Two laws, one from each side, distribute the same product.
+        // Skip duplicate product when both left and right distributivity laws exist.
         if products
             .iter()
             .any(|known| arena.structurally_equal(known.operation, product.operation))
@@ -710,7 +676,7 @@ pub(super) fn arrangements(
         let first = factors(arena, parts[0]);
         let mut scales: Vec<Vec<TermHandle>> = Vec::new();
         for &operand in &found.operands {
-            // The factors an operand has beyond the first part's.
+            // Extra factors in this operand beyond `parts[0]`'s factors.
             let Some(mut scale) = without(arena, &factors(arena, operand), &first) else {
                 continue;
             };
@@ -725,7 +691,7 @@ pub(super) fn arrangements(
             if scale.is_empty() || scales.iter().any(known) {
                 continue;
             }
-            // Every part times those factors must be an operand of its own.
+            // Require every part multiplied by `scale` to appear as its own operand.
             let mut rest = found.operands.clone();
             let complete = parts.iter().all(|&part| {
                 let mut wanted = factors(arena, part);
@@ -753,8 +719,7 @@ pub(super) fn arrangements(
     arrangements
 }
 
-/// A term a side of the goal has been rewritten to, and the proof that the
-/// side (`origin`) equals it.
+/// Current rewritten form of one goal side and the proof that `origin` equals it.
 #[derive(Clone, Copy)]
 pub(super) struct Rewriting {
     pub(super) ty: TermHandle,
@@ -783,17 +748,11 @@ impl Rewriting {
     }
 }
 
-/// Each rule used on part of a chain of a licensed operation: a hypothesis
-/// `x + y = z` rewrites `x + w + y` to `z + w`, and under distributivity
-/// `x * c + w + y * c` to `z * c + w`. Matching a rule against a whole
-/// subterm never finds these.
+/// Applies rules to sub-chains of licensed operations (e.g., `x + y = z` rewrites
+/// `x + w + y` to `z + w`, or `x * c + w + y * c` to `z * c + w` under distributivity).
 ///
-/// The term is put in canonical form, where a chain's operands are the
-/// summands the licensed laws give it. For each chain that contains a rule's
-/// operands ([`arrangements`]), the chain is rewritten to hold the rule's
-/// left side as one operand, the rule is used there, and the result is put
-/// in canonical form again, so the same sum reached two ways is one term.
-/// Every step is a licensed law or the rule, added to the proof.
+/// Canonicalizes `current`, regroups matching chains via [`arrangements`], applies the
+/// rule, normalizes, and re-canonicalizes, recording every step in the proof.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn exchange(
     arena: &mut TermArena,
@@ -829,7 +788,7 @@ pub(super) fn exchange(
         for chain_found in &found {
             let mut parts = Vec::new();
             chain(arena, chain_found.license.operation, stated, &mut parts);
-            // A rule about one operand already matches it as a whole subterm.
+            // Single-operand rules already match whole subterms directly.
             if parts.len() < 2 {
                 continue;
             }
@@ -867,7 +826,7 @@ pub(super) fn exchange(
                 let mut place = chain_found.slots.clone();
                 place.extend(at);
                 rewriting.step(arena, &place, rule)?;
-                // As after any rewrite, the kernel converts the computed form.
+                // Normalize after rewriting so the kernel can convert computed forms.
                 rewriting.term = normal(arena, context, definitions, rewriting.term, conversion)?;
                 let (_, settle) = rearrange(
                     arena,
@@ -887,10 +846,7 @@ pub(super) fn exchange(
     Ok(reached)
 }
 
-/// What an equality of two pairs gives: the equality of their first
-/// components and of their second ones, as a record's identity gives the
-/// identity of each field. Each proof applies a projection to both sides;
-/// the kernel computes it to the component where the result is used.
+/// Projects an equality between pairs into equalities of their first and second components.
 pub(super) fn paired(
     arena: &mut TermArena,
     context: &Context,

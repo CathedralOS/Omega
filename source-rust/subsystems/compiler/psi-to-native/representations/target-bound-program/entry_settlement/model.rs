@@ -122,9 +122,10 @@ pub(crate) struct ValidatedNativeProgramEntryCallingPlans {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedNativeProgramEntrySettlement {
-    pub(super) artifact: terminal_codec::TerminalArtifactIdentity,
+    pub(crate) artifact: terminal_codec::TerminalArtifactIdentity,
     pub(crate) checked_entry: CheckedProgramEntryTerminalReceipt,
     pub(crate) physical_adapter: Option<PhysicalProgramEntry>,
+    pub(crate) direct_physical_inbound_ordinals: Option<Vec<u32>>,
     pub(crate) target: target::NativeTarget,
     pub(crate) source: SelectedProgramEntrySignature,
     pub(crate) semantic_calling_application: Option<BoundaryCallingApplication>,
@@ -147,6 +148,20 @@ impl ValidatedNativeProgramEntrySettlement {
                     adapter.machine()
                 }),
         )
+    }
+
+    /// Machine invoked directly by the generated UEFI physical entry shell:
+    /// either the selected `UefiPhysicalEntry` adapter (`uefi_x86_64::ProgramEntry`)
+    /// or the bound entry itself (`uefi_x86_64::PhysicalEntry`).
+    pub fn physical_entry_machine(&self) -> Option<semantic_vocabulary::MachineId> {
+        if let Some(adapter) = self.physical_adapter() {
+            Some(adapter.machine())
+        } else if self.source.target_slot().schema == target::ProgramEntrySchema::UefiPhysicalImage
+        {
+            Some(self.checked_entry.terminal_entry())
+        } else {
+            None
+        }
     }
 
     pub fn bind_physical_adapter(

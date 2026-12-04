@@ -65,6 +65,87 @@ pub(super) fn from_terminal(
     }
     let arguments = slot.visible_parameters;
     let parameters = &machine.structural_parameters;
+    if slot.schema == target::ProgramEntrySchema::UefiPhysicalImage {
+        if parameters.len() != arguments.len()
+            || machine.parameter_order.len() != arguments.len()
+            || machine
+                .parameter_order
+                .iter()
+                .any(|kind| *kind != BoundaryParameterKind::Structural)
+            || checked.parameter_types.len() != arguments.len()
+        {
+            return Err(format!(
+                "UEFI physical entry has unexpected parameter shape (structural={}, order={}, checked={})",
+                parameters.len(),
+                machine.parameter_order.len(),
+                checked.parameter_types.len(),
+            ));
+        }
+        if !method.has_result {
+            return Err("UEFI physical entry contract must declare a return value".into());
+        }
+        if !method.entry_claims.is_empty() {
+            return Err(
+                "UEFI physical entry contract unexpectedly declares routed method claims".into(),
+            );
+        }
+        let [session_claim] = machine.entry_claims.as_slice() else {
+            return Err(format!(
+                "UEFI physical entry expects exactly one whole linear claim for EfiBootSession, found {}",
+                machine.entry_claims.len()
+            ));
+        };
+        if !session_claim.path.is_empty() || session_claim.input != parameters[0].place {
+            return Err(
+                "UEFI physical entry linear claim must belong to whole parameter 0 (EfiBootSession)"
+                    .into(),
+            );
+        }
+        let geometry = NativeGeometry::new(&module.types.structural_types)
+            .map_err(|error| format!("UEFI physical entry has invalid type geometry: {error:?}"))?;
+        let word = calling_conventions::ValueShape::integer(8, 8);
+        let mut signature = Vec::with_capacity(arguments.len());
+        for (ordinal, (argument, parameter)) in arguments.iter().zip(parameters).enumerate() {
+            match argument.role {
+                program_entry_contracts::ProgramStorageEntryRootRole::EfiBootSession => {
+                    if parameter.access != terminal_psi::StructuralAccess::Owned {
+                        return Err(
+                            "UEFI physical entry parameter 0 must accept owned EfiBootSession"
+                                .into(),
+                        );
+                    }
+                    let shape = geometry.shape(parameter.structural_type).map_err(|error| {
+                        format!("UEFI physical entry session has invalid geometry: {error:?}")
+                    })?;
+                    if shape.byte_size != 8 || shape.alignment != 8 {
+                        return Err(
+                            "UEFI physical entry EfiBootSession must be one 8-byte x86-64 word"
+                                .into(),
+                        );
+                    }
+                }
+                program_entry_contracts::ProgramStorageEntryRootRole::EfiSystemTable => {
+                    if parameter.access != terminal_psi::StructuralAccess::SharedBorrow {
+                        return Err(
+                            "UEFI physical entry parameter 1 must borrow @EfiSystemTable".into(),
+                        );
+                    }
+                }
+                _ => {
+                    return Err("UEFI physical entry declared an unsupported parameter role".into());
+                }
+            }
+            signature.push(SelectedProgramEntrySignature::physical_parameter(
+                argument.role,
+                ordinal,
+                checked.parameter_types[ordinal],
+                word,
+                false,
+                false,
+            ));
+        }
+        return Ok(signature);
+    }
     if parameters.len() != arguments.len()
         || machine.parameter_order.len() != arguments.len()
         || machine

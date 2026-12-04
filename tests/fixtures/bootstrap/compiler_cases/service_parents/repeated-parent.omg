@@ -1,0 +1,5 @@
+boundary trait Root {}
+    boundary trait Left:Root {} boundary trait Right:Root {}
+    boundary trait Leaf:Left + Right + Right {}
+        machine operation()->u8 reaches Root {42}
+        machine main()->u8 reaches Leaf {operation()}

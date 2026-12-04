@@ -3,16 +3,15 @@ use int.omg;
 use nat.omg;
 use rat.omg;
 
-// Core proof meaning for floating-point values.
+// Proof-level meaning for floating-point values (`FloatMeaning`).
 //
-// Runtime float carriers retain their exact target-format bits. This sum is
-// the payload-stable proof view consumed by executable FloatSemantics:
-// finite nonzero values embed in signed Rat, zero and infinity retain their
-// sign, and NaN intentionally erases representation-specific payload bits.
+// Runtime `f32` and `f64` values keep their exact bit patterns, while
+// `FloatMeaning` represents their mathematical value for `FloatSemantics`:
+// non-zero finite values map to `Rat`, zero and infinity keep their sign, and
+// NaN erases payload bits.
 //
-// FloatMeaning is proof-only because its finite case contains Rat, whose Nat
-// recursion has no runtime layout. Target providers state identity of this
-// meaning in contracts; they do not pass it across runtime boundaries.
+// `FloatMeaning` is proof-only (because `Rat` contains recursive `Nat`) and
+// appears only in contracts, never at runtime.
 
 
 public data Sign [copy] {
@@ -20,9 +19,8 @@ public data Sign [copy] {
     case Positive;
 }
 
-// The finite case is domain-qualified so rational zero cannot overlap either
-// signed Zero case. A caller may establish this body from an ordinary checked
-// fact; no compiler-known float or rational predicate is involved.
+// `NonZero` keeps rational zero out of `Finite` so it cannot overlap with
+// signed `Zero`.
 public domain |rat|::Rat::NonZero
 requires
     !|proof|::Identity::<|nat|::Nat>(self.num.pos, self.num.neg);
@@ -34,9 +32,8 @@ public data FloatMeaning {
     case NaN;
 }
 
-// Construction starts from explicit signed coordinates so the domain
-// premise is a direct Nat inequality rather than an opaque predicate over an
-// already packaged Rat.
+// Takes explicit signed coordinates so the non-zero check is a direct `Nat`
+// inequality.
 machine nonzero_rat(
     negative: |nat|::Nat,
     positive: |nat|::Nat,

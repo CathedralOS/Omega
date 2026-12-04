@@ -4,4 +4,4 @@ use domain/table/table.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine negative(table: @|table|::Table) -> f64 { transition { _ -> (table.survival[-1]) } }
 machine past_end(table: @|table|::Table) -> f64 { transition { _ -> (table.survival[32]) } }
-machine unproved(table: @|table|::Table, index: i32 in |numeric_policy|::Wrapping) -> f64 { transition { _ -> (table.survival[index]) } }
+machine unproved(table: @|table|::Table, index: i32 in |numeric_policy|::Wrapping) -> f64 { transition { _ -> (table.survival[index as - |numeric_policy|::Wrapping]) } }

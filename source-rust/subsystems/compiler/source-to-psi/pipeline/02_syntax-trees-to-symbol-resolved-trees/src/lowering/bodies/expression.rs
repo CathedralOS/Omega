@@ -150,7 +150,7 @@ pub(crate) mod match_dispatch {
     .ok_or_else(|| {
         let head = syntax_trees.display_expression_name(saved.pattern_head);
         Diagnostic::error(format!(
-            "saved match subject read has no enclosing arm capture in `{}::{}` for `{head}`: capture {:?}, head {:?}, purpose {:?}, enclosing {:?}",
+            "internal compiler error: match subject read has no enclosing arm capture in `{}::{}` for `{head}` (capture {:?}, head {:?}, purpose {:?}, enclosing {:?})",
             lowerer.machine_body.as_ref().map_or("<declaration>", |machine| machine.name.as_str()),
             lowerer.current_state_name.as_deref().unwrap_or("<signature>"),
             saved.capture, saved.pattern_head,
@@ -327,13 +327,17 @@ pub(crate) fn lower_expression_into_table(
     };
     retain_authored_expression(lowerer, lowered, source_span);
     if lowerer.current_authored_expression_exposure.is_none()
-        && matches!(
-            syntax_trees.expressions.expression(expression),
-            syntax::expression::ExpressionNode::Call(_)
-        )
-        && lowerer.alias_definition_references.contains(&source_span)
+        && match syntax_trees.expressions.expression(expression) {
+            syntax::expression::ExpressionNode::Call(_) => {
+                lowerer.alias_definition_references.contains(&source_span)
+            }
+            syntax::expression::ExpressionNode::Binary(_)
+            | syntax::expression::ExpressionNode::Unary(_)
+            | syntax::expression::ExpressionNode::Indexed(_) => lowerer.alias_expansion_depth > 0,
+            _ => false,
+        }
     {
-        lowerer.projected_alias_calls.push(lowered);
+        lowerer.projected_alias_expressions.push(lowered);
     }
     if let Some(sources) = &mut lowerer.equation_sources {
         sources.expressions.push((expression, lowered));

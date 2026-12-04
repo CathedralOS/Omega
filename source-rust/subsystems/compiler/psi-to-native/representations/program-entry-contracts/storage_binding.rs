@@ -29,9 +29,15 @@ impl SelectedProgramStorageEntryPlan {
         schema: build_providers::plans::ServiceSchema,
         requirement_identity: String,
     ) -> Result<Self, ProgramStorageEntryDiagnostic> {
-        if slot != slot.owner.program_entry_slot()
-            || slot.semantic_arrival_requirement
-                != format!("{PROGRAM_STORAGE_ENTRY_OWNER}::{PROGRAM_STORAGE_ENTRY_METHOD}")
+        let (expected_owner, expected_method) = match slot.schema {
+            target::ProgramEntrySchema::UefiPhysicalImage => ("UefiDirectPhysicalEntry", "enter"),
+            target::ProgramEntrySchema::HostedApplication
+            | target::ProgramEntrySchema::ProgramStorageApplication => {
+                (PROGRAM_STORAGE_ENTRY_OWNER, PROGRAM_STORAGE_ENTRY_METHOD)
+            }
+        };
+        if !slot.owner.recognizes_entry_slot(slot)
+            || slot.semantic_arrival_requirement != format!("{expected_owner}::{expected_method}")
         {
             return Err(ProgramStorageEntryDiagnostic(format!(
                 "target root slot `{}::{}` does not declare the exact program-storage entry contract",
@@ -75,11 +81,9 @@ impl SelectedProgramStorageEntryPlan {
                 requirement_identity,
             )));
         };
-        if method.requirement_owner != PROGRAM_STORAGE_ENTRY_OWNER
-            || method.name != PROGRAM_STORAGE_ENTRY_METHOD
-        {
+        if method.requirement_owner != expected_owner || method.name != expected_method {
             return Err(ProgramStorageEntryDiagnostic(format!(
-                "target program-storage arrival requirement `{requirement_identity}` drifted from `{PROGRAM_STORAGE_ENTRY_OWNER}::{PROGRAM_STORAGE_ENTRY_METHOD}`",
+                "target program-storage arrival requirement `{requirement_identity}` drifted from `{expected_owner}::{expected_method}`",
             )));
         }
 

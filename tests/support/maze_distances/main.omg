@@ -1,0 +1,135 @@
+use {system}/console.omg;
+use {system}/stderr.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+
+machine entry_start() blocks? terminates?
+reaches |process_authority|::StandardInput + |process_authority|::StandardError + |process_exit|::ProcessExit {
+    // A wall border lets each open cell inspect its four neighbours. The
+    // displayed 5 by 5 maze occupies the interior of this 7 by 7 map.
+    let terrain: [[u8; 7]; 7] = [
+        "#######",
+        "#.....#",
+        "#####.#",
+        "#.....#",
+        "#.#####",
+        "#.....#",
+        "#######"
+    ];
+    let mutable distances: [i32; 49];
+    distances[8] = 1;
+    flood(@terrain, @mutable distances, 1, 8);
+    blocks? check_transcript(@distances, 0, 0, 0);
+}
+
+// Store distance plus one so zero means unvisited. Each pass grows one
+// breadth-first layer, independent of the sample's queue and rendering code.
+machine flood(terrain: @[[u8; 7]; 7], distances: @mutable [i32; 49], layer: i32, cell: u64)
+terminates? {
+    transition {
+        layer > 24 -> done(),
+        cell > 40 -> flood(terrain, distances, layer + 1, 8),
+        cell >= 8 && cell <= 40 && layer <= 24 -> visit(terrain, distances, layer, cell),
+        _ -> done()
+    }
+    machine done() { }
+    machine visit(terrain: @[[u8; 7]; 7], distances: @mutable [i32; 49], layer: i32, cell: u64)
+    requires cell >= 8 && cell <= 40 && layer <= 24
+    terminates? {
+        transition {
+            terrain[cell / 7][cell % 7] == 46 && distances[cell] == 0 &&
+                (distances[cell - 7] == layer || distances[cell + 7] == layer ||
+                 distances[cell - 1] == layer || distances[cell + 1] == layer)
+                -> mark(terrain, distances, layer, cell),
+            _ -> flood(terrain, distances, layer, cell + 1)
+        }
+    }
+    machine mark(terrain: @[[u8; 7]; 7], distances: @mutable [i32; 49], layer: i32, cell: u64)
+    requires cell >= 8 && cell <= 40 && layer <= 24
+    terminates? {
+        distances[cell] = layer + 1;
+        transition { _ -> flood(terrain, distances, layer, cell + 1) }
+    }
+}
+
+machine check_transcript(distances: @[i32; 49], line: u64, column: u64, total: u64)
+requires line <= 8 && column <= 235 && total <= 235
+blocks? terminates? reaches |process_authority|::StandardInput + |process_authority|::StandardError + |process_exit|::ProcessExit {
+    let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
+    transition observed {
+        |console|::ByteRead::Eof -> finish(line, column, total),
+        |console|::ByteRead::Error -> invalid("could not read the transcript"),
+        |console|::ByteRead::Byte { value } -> blocks? check_byte(distances, line, column, total, value)
+    }
+
+    machine finish(line: u64, column: u64, total: u64) {
+        transition {
+            total == 235 && line == 8 && column == 0 -> |process_exit|::ProcessExit::exit_process(0),
+            _ -> invalid("expected eight LF-terminated ASCII lines totaling 235 bytes")
+        }
+    }
+
+    machine check_byte(distances: @[i32; 49], line: u64, column: u64, total: u64, byte: i32)
+    blocks? terminates? {
+        transition {
+            byte < 128 && total < 235 && line < 8 && column < 235 -> blocks? accept_byte(distances, line, column, total, byte),
+            _ -> invalid("expected eight LF-terminated ASCII lines totaling 235 bytes")
+        }
+    }
+
+    machine accept_byte(distances: @[i32; 49], line: u64, column: u64, total: u64, byte: i32)
+    requires total < 235 && line < 8 && column < 235
+    blocks? terminates? {
+        transition {
+            byte == 10 && line >= 1 && line <= 5 && column != 16 -> invalid("maze row must be 16 bytes before LF"),
+            byte == 10 -> blocks? check_transcript(distances, line + 1, 0, total + 1),
+            line >= 1 && line <= 5 && column < 16 -> blocks? grid_byte(distances, line, column, total, byte),
+            line >= 1 && line <= 5 -> invalid("maze row must be 16 bytes before LF"),
+            _ -> blocks? check_transcript(distances, line, column + 1, total + 1)
+        }
+    }
+
+    machine grid_byte(distances: @[i32; 49], line: u64, column: u64, total: u64, byte: i32)
+    requires line >= 1 && line <= 5 && column < 16 && total < 235
+    blocks? terminates? {
+        transition {
+            column == 15 || column % 3 == 2 -> blocks? compare(distances, line, column, total, byte, 32),
+            _ -> blocks? compare(distances, line, column, total, byte, field_digit(distances[line * 7 + 1 + column / 3], column % 3))
+        }
+    }
+
+    machine compare(distances: @[i32; 49], line: u64, column: u64, total: u64, byte: i32, expected: i32)
+    requires line >= 1 && line <= 5 && column < 16 && total < 235
+    blocks? terminates? {
+        transition {
+            byte == expected -> blocks? check_transcript(distances, line, column + 1, total + 1),
+            _ -> mismatch(line, column)
+        }
+    }
+
+    machine mismatch(line: u64, column: u64)
+    requires line >= 1 && line <= 5 && column < 16 {
+        |stderr|::ErrorConsole::write("unexpected byte in maze row ");
+        |stderr|::ErrorConsole::write_byte(48 + (line as i32));
+        |stderr|::ErrorConsole::write(", byte offset ");
+        |stderr|::ErrorConsole::write_byte(48 + (column as i32) / 10);
+        |stderr|::ErrorConsole::write_byte(48 + (column as i32) % 10);
+        |stderr|::ErrorConsole::write_line(" (check distance, wall or spacing)");
+        |process_exit|::ProcessExit::exit_process(1);
+    }
+}
+
+machine field_digit(encoded: i32, digit: u64) -> i32 {
+    transition {
+        encoded == 0 -> 35,
+        encoded < 1 || encoded > 25 -> -1,
+        digit == 0 && encoded <= 10 -> 32,
+        digit == 0 -> (48 + (encoded - 1) / 10),
+        _ -> (48 + (encoded - 1) % 10)
+    }
+}
+
+machine invalid(message: @[u8]) reaches |process_authority|::StandardError + |process_exit|::ProcessExit {
+    |stderr|::ErrorConsole::write_line(message);
+    |process_exit|::ProcessExit::exit_process(1);
+}

@@ -14,8 +14,8 @@ Fail-closed live Git source acquisition pipeline (`wiki/spec/packages/resolver_s
      `.gitmodules`, and path escapes inside the selected tree or named member, while
      leaving unrelated sibling gitlinks/`.gitmodules` inert during named-member
      selection.
-  4. Canonical SHA-256 content capture (`"omega-source-content-v1"`) over
-     `package_key.omg`'s `Sha256Ctx`.
+  4. Canonical BLAKE3 content capture (`"omega-source-content-v1"`) over
+     `package_key.omg`'s `Blake3Ctx`.
 */
 
 use security.omg as sec;
@@ -72,7 +72,7 @@ public data ResolvedGitSource [copy] {
     content_digest: |pkey|::Digest32;
 }
 
-// --- 1. Pre-launch fail-closed validation ---
+// --- 1. Pre-launch input validation ---
 
 // Validate a full 40-char (SHA-1) or 64-char (SHA-256) lowercase hex commit ID.
 // Because every byte must be in `0-9` or `a-f`, leading `-` and uppercase are rejected.
@@ -146,7 +146,7 @@ public machine validate_acquire_request(req: @GitAcquireRequest) -> u8 terminate
     }
 }
 
-// --- 2. Canonical hardened `-c` flag array builder ---
+// --- 2. Hardened `-c` flag array builder ---
 
 machine push_hardened_arg(out: @mutable HardenedGitArgs, arg: @[u8]) -> bool terminates? {
     let idx: u64 = out.count;
@@ -524,25 +524,25 @@ public machine parse_and_validate_ls_tree(
     }
 }
 
-// --- 4. Canonical SHA-256 content capture (`"omega-source-content-v1"`) ---
+// --- 4. Deterministic BLAKE3 content capture (`"omega-source-content-v1"`) ---
 
-public machine content_hash_init(ctx: @mutable |pkey|::Sha256Ctx) terminates? {
+public machine content_hash_init(ctx: @mutable |pkey|::Blake3Ctx) terminates? {
     let prefix: [u8; 23] = "omega-source-content-v1";
-    |pkey|::sha256_init(ctx);
-    |pkey|::sha256_update_field(ctx, @prefix[..]);
+    |pkey|::blake3_init(ctx);
+    |pkey|::blake3_update_field(ctx, @prefix[..]);
 }
 
 public machine content_hash_add_entry(
-    ctx: @mutable |pkey|::Sha256Ctx,
+    ctx: @mutable |pkey|::Blake3Ctx,
     path: @[u8],
     mode: u32,
     payload: @[u8]
 ) terminates? {
-    |pkey|::sha256_update_field(ctx, path);
-    |pkey|::sha256_update_u64_be(ctx, mode as u64);
-    |pkey|::sha256_update_field(ctx, payload);
+    |pkey|::blake3_update_field(ctx, path);
+    |pkey|::blake3_update_u64_be(ctx, mode as u64);
+    |pkey|::blake3_update_field(ctx, payload);
 }
 
-public machine content_hash_finish(ctx: @mutable |pkey|::Sha256Ctx) -> |pkey|::Digest32 terminates? {
-    |pkey|::sha256_final(ctx)
+public machine content_hash_finish(ctx: @mutable |pkey|::Blake3Ctx) -> |pkey|::Digest32 terminates? {
+    |pkey|::blake3_final(ctx)
 }

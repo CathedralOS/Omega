@@ -39,7 +39,7 @@ pub(super) fn nominal_contract(
                     selection.generic_parameter_roles(syntax, &owner, &[SymbolKind::Trait]);
                 if parameters.is_some_and(|parameters| !parameters.is_empty()) {
                     return Err(Diagnostic::error(
-                        "a nominal callable type must supply its trait arguments before `::requirement`; member arguments do not supply the trait telescope",
+                        "named callable type must supply trait arguments before `::requirement`, not on the member",
                     )
                     .with_source_span(base_name.source_span())
                     .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid));
@@ -62,14 +62,14 @@ pub(super) fn nominal_contract(
             };
             if !application.lifetime_arguments.is_empty() {
                 return Err(Diagnostic::error(
-                    "a nominal callable requirement trait application takes no lifetime arguments",
+                    "trait application in a named callable type does not take lifetime arguments",
                 )
                 .with_source_span(owner.source_span())
                 .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid));
             }
             if !application.member.is_valid() {
                 return Err(Diagnostic::error(
-                    "a nominal callable type must name one exact trait requirement",
+                    "named callable type must name a single trait requirement",
                 )
                 .with_source_span(owner.source_span())
                 .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid));
@@ -78,12 +78,14 @@ pub(super) fn nominal_contract(
                 .expressions
                 .static_member(application.member)
                 .ok_or_else(|| {
-                    Diagnostic::error("a nominal callable type has an invalid requirement member")
-                        .with_source_span(owner.source_span())
-                        .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid)
+                    Diagnostic::error(
+                        "named callable type references an invalid trait requirement member",
+                    )
+                    .with_source_span(owner.source_span())
+                    .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid)
                 })?;
             let [name] = member.path.as_ref() else {
-                return Err(Diagnostic::error("a nominal callable type must name one exact trait requirement after its application")
+                return Err(Diagnostic::error("named callable type must name a single trait requirement after its trait arguments")
                     .with_source_span(owner.source_span())
                     .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid));
             };
@@ -118,7 +120,7 @@ pub(super) fn nominal_contract(
 // trait arguments. Supporting that applied type remains compiler work.
 fn applied_member_not_implemented(member: &Identifier) -> Diagnostic {
     Diagnostic::error(
-        "applying a nominal requirement member in a callable parameter type is not implemented",
+        "applying a named trait requirement member in a callable parameter type is not supported",
     )
     .with_source_span(member.source_span())
     .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid)

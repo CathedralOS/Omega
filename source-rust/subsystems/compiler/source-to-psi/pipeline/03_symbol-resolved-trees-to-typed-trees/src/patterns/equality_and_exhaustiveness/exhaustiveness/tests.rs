@@ -45,6 +45,7 @@ fn capturing_a_call_result_or_adding_a_wildcard_closes_coverage() {
     for text in [
         "machine flag() -> bool { false } machine covered() { let value: bool = flag(); transition { value == true -> {}, value == false -> {} } }",
         "machine flag() -> bool { false } machine covered() { transition flag() { true -> {}, false -> {} } }",
+        "data Predicate = machine(value: @u64) -> bool; machine covered<const P: Predicate>(value: u64) { transition P(@value) { true -> {}, false -> {} } }",
         "machine flag() -> bool { false } machine covered() { transition { flag() == true -> {}, _ -> {} } }",
         "machine covered(value: u32) { transition { value == 0u32 -> {}, value != 0u32 -> {} } }",
     ] {
@@ -491,4 +492,37 @@ transition subject {
         error.message.contains("Outcome::Err"),
         "inhabited empty record should still require Outcome::Err: {error:?}"
     );
+}
+
+#[test]
+fn a_case_pattern_belongs_to_its_subjects_exact_sum() {
+    let declarations = "data Choice<T [copy]> [copy] { case Value(value: T); case Empty; } \
+        data Other [copy] { case Value(value: u64); case Empty; } \
+        data Plain [copy] { case Value(value: u64); case Empty; } \
+        data Renamed = Plain; \
+        machine word() -> Choice<u64> { Choice::Value { value: 17u64 } } ";
+    for body in [
+        "machine observe(selected: Choice<u64>) -> u64 { transition selected { Choice::Value { value } -> value, Choice::Empty -> 0 } }",
+        "machine observe() -> u64 { transition word() { Choice::Value { value } -> value, Choice::Empty -> 0 } }",
+        "machine observe(selected: @Plain) -> u64 { transition selected { Plain::Value { value } -> value, Plain::Empty -> 0 } }",
+        "machine observe(selected: Renamed) -> u64 { transition selected { Plain::Value { value } -> value, Plain::Empty -> 0 } }",
+    ] {
+        let program = resolve(&format!("{declarations}{body}"));
+        crate::lower_symbol_resolved_trees(&program)
+            .expect("a case of the subject's own sum is selected");
+    }
+    for body in [
+        "machine observe(selected: Choice<u64>) -> u64 { transition selected { Other::Value { value } -> value, Choice::Empty -> 0, _ -> 0 } }",
+        "machine observe() -> u64 { transition word() { Other::Value { value } -> value, Choice::Empty -> 0, _ -> 0 } }",
+    ] {
+        let program = resolve(&format!("{declarations}{body}"));
+        let error = crate::lower_symbol_resolved_trees(&program)
+            .expect_err("a same-spelled case of another sum supplies no authority");
+        assert!(
+            error.message.contains(
+                "match pattern does not select a record or case of its subject's exact carrier"
+            ) && error.message.contains("`Other::Value` is not a case of `Choice<u64>`"),
+            "{error:?}"
+        );
+    }
 }

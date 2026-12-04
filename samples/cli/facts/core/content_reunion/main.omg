@@ -6,7 +6,19 @@ use {omega}/language/core/drop.omg;
 use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
-domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(issue)>;
+domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;
+// Fresh `Owned` content enters only through this admitted provider, which the Build selects.
+boundary trait RegionRoots {
+    machine grant(root: Region) -> Region
+    reaches none
+    ensures result in Owned, result.base == root.base, result.length == root.length;
+}
+TestRegionRoots satisfies RegionRoots {
+    machine grant(root: Region) -> Region
+    reaches none
+    ensures result.base == root.base, result.length == root.length
+    { root }
+}
 machine Owned::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
 satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
     |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
@@ -14,7 +26,7 @@ satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::projec
 }
 machine issue() -> Region in Owned
 ensures result.base == 10, result.length == 48
-{ Region { base: 10, length: 48 } as +Owned }
+{ RegionRoots::grant(Region { base: 10, length: 48 }) as +Owned }
 machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
 data Holder { parts: Parts; }
 data Parts { left: Region in Owned; right: Region in Owned; }
@@ -147,7 +159,7 @@ ensures result in Owned,
     result.base == whole.base, result.length == whole.length,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Owned::content(old(@whole)), Owned::content(@result))
 {
-    let returned: Region in Owned = rejoin_state(whole, requested);
+    let returned: Region in Owned = rejoin_state(whole, requested) as +Owned;
     let parts: Parts = partition(returned, requested);
     let joined: Region in Owned = merge(parts.left, parts.right);
     let finished: Region in Owned = finish_reunion(joined);
@@ -186,13 +198,13 @@ ensures result in Owned,
 machine exercise(requested: u64) -> bool
 requires requested <= 48
 {
-    let local: Region in Owned = rejoin_local(issue(), requested);
-    let field: Region in Owned = rejoin_field(issue(), requested);
-    let state_result: Region in Owned = rejoin_state(issue(), requested);
-    let nested: Region in Owned = rejoin_nested(issue(), requested);
-    let composed: Region in Owned = rejoin_call_result(issue(), requested);
-    let returned_local: Region in Owned = rejoin_return_local(issue(), requested);
-    let anonymous: Region in Owned = rejoin_anonymous(issue(), requested);
+    let local: Region in Owned = rejoin_local(issue(), requested) as +Owned;
+    let field: Region in Owned = rejoin_field(issue(), requested) as +Owned;
+    let state_result: Region in Owned = rejoin_state(issue(), requested) as +Owned;
+    let nested: Region in Owned = rejoin_nested(issue(), requested) as +Owned;
+    let composed: Region in Owned = rejoin_call_result(issue(), requested) as +Owned;
+    let returned_local: Region in Owned = rejoin_return_local(issue(), requested) as +Owned;
+    let anonymous: Region in Owned = rejoin_anonymous(issue(), requested) as +Owned;
     let correct: bool = local.base == 10 && local.length == 48 &&
         field.base == 10 && field.length == 48 &&
         state_result.base == 10 && state_result.length == 48 &&

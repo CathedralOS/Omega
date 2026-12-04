@@ -1,64 +1,59 @@
 # Expanded Gamma program
 
-Start at [gamma.gamma](gamma.gamma). A program owns a counted, authored-order
-list of definitions. Each definition retains its function name, ordered
-parameter binding atoms, and fully expanded Gamma body. The existing fixed
-byte helpers and profile adapters remain separately selected publication text;
-they are not reconstructed as authored-function plans.
+Start at [gamma.gamma](gamma.gamma). A program holds a counted, authored-order
+list of definitions, each with its function name, ordered parameter binding
+atoms, and fully expanded Gamma body. Fixed byte helpers and profile adapters
+are emitted separately rather than built as function plans.
 
 [gamma/expressions.gamma](gamma/expressions.gamma) defines expression nodes and
-their constructors. [gamma/names.gamma](gamma/names.gamma) separates admitted
-source atoms, source binding identities, function names, generated names,
-integer constants, and fixed words.
-[gamma/primitives.gamma](gamma/primitives.gamma) builds ordinary Gamma primitive
-applications from those nodes; it does not write a textual template.
+constructors. [gamma/names.gamma](gamma/names.gamma) separates source atoms,
+source binding IDs, function names, generated names, integer constants, and
+fixed words. [gamma/primitives.gamma](gamma/primitives.gamma) builds Gamma
+primitive calls from those nodes instead of text templates.
 
-An expression retains its kind, expanded expression-list height, serialization
-summaries, and kind-specific payload. Atoms have height zero. A call adds one
-to the maximum height of its arguments; a let adds one to the maximum of its
-initializer and body. This counts generated Gamma lists, including lowering wrappers, not
-Delta expression levels or compiler continuation frames. Reused nodes remain
-immutable snapshots; height describes their expansion at each occurrence.
+Each expression stores its kind, expanded expression-list height, two
+serialization summaries, and kind-specific payload. Atoms have height 0. A call
+adds 1 to the maximum height of its arguments; a let adds 1 to the maximum of
+its initializer and body. This counts generated Gamma lists, including lowering
+wrappers, not Delta expression depth or compiler continuation frames. Reused
+nodes are immutable; height records their expanded nesting at each use.
 
-The byte extent likewise describes one complete serialized occurrence, not
-unique DAG storage. Construction derives it once from the
-[serializer's shared formatting helpers](../emission/extents.gamma) and already
-constructed child extents. Those count-only calls write no bytes and make no
-Delta lowering decisions. Rebuilding a node after helper extraction refreshes
-the extent automatically; free-binding collection retains the completed body
-and its summaries unchanged. Checked addition prevents wrapped
-summaries. The extent keeps payload preflight from repeatedly unfolding shared
-projection tails. Function spelling includes the
-selected compilation profile; definition framing, fixed runtime text, and the
-entry-owned final LF remain outside expression extents.
+The byte-extent summary records one complete serialized occurrence, not unique
+DAG storage. Constructors compute it once from the
+[serializer's shared formatting helpers](../emission/extents.gamma) and child
+extents, without writing bytes or running Delta lowering. Rebuilding a node
+after helper extraction refreshes the extent automatically; free-binding
+collection keeps the completed body and its summaries unchanged. Checked
+addition prevents wraparound. Caching this extent stops payload preflight from
+repeatedly unfolding shared projection tails. Function spelling depends on the
+compilation profile; definition framing, fixed runtime text, and the final LF
+stay outside expression extents.
 
-The other serialization summary is an optional compact prefix for unary calls
-with short fixed-word heads. [Its emission owner](../emission/unary_words.gamma)
-derives it from the call shape and exact visible word bytes; no primitive is
-special-cased. Zero selects the ordinary serializer. The two summaries together
-cost two immutable pairs per node beyond kind, height, and payload. Accessors
-keep that private layout out of lowering and normalization. Reconstruction
-refreshes both summaries, while reused nodes retain their immutable values.
+The second summary is an optional compact prefix for unary calls with short
+fixed-word heads. [Its emission helper](../emission/unary_words.gamma) derives
+it from the call shape and visible word bytes without special-casing any
+primitive. Zero selects ordinary serialization. Both summaries add two
+immutable pairs per node beyond kind, height, and payload. Accessors hide this
+layout from lowering and normalization. Rebuilt nodes refresh both summaries;
+reused nodes keep theirs.
 
-Admitted source atom payloads retain exact source spans through retained-node
-accessors. A serializer may copy those bytes; it does not traverse Delta
-expressions, classify source constructs, or resolve names.
+Source atom payloads hold exact source spans via retained-node accessors. The
+serializer copies those bytes directly without walking Delta expressions,
+classifying constructs, or resolving names.
 
 Source parameters, lets, and pattern binders receive binding atoms. Every
-lowered reference reuses its established binding atom, so equal spellings in
-disjoint scopes do not erase declaration identity. Lowering-generated bindings
-retain an explicit marker and source coordinate. Normalization uses that same
-atom form with a marker and program-wide allocated identity for fresh helper
-names. Helper parameters and call arguments share the ordered original binding
-atoms; the [normalizer's scope argument](../normalization/README.md#captured-bindings)
-establishes their spelling safety in independently scoped Gamma functions.
-Binding references reuse their established atom; no
-comparison observes the numeric provenance of a Gamma pair reference.
+lowered reference reuses its binding atom, so identical names in disjoint scopes
+keep distinct declaration identities. Lowering-generated bindings carry a marker
+and source coordinate; normalization uses the same atom form with a marker and
+program-wide ID for fresh helper names. Helper parameters and call arguments
+share the ordered original binding atoms, whose spelling safety in independently
+scoped Gamma functions is shown in the
+[normalizer's scope proof](../normalization/README.md#captured-bindings). No
+comparison inspects the numeric address of a Gamma pair reference.
 
-This representation is shared by source-dependent lowering,
-[body-height normalization](../normalization/README.md), and Gamma
-serialization. Normalization consumes its explicit heights and binding atoms
-and produces another program in the same representation. The complete
-normalized plan exists before receipt publication. This representation does
-not itself establish complete Gamma-profile admission, compiler-owned resource
-accounting, or internal-failure publication.
+Lowering, [body-height normalization](../normalization/README.md), and Gamma
+serialization all share this representation. Normalization reads heights and
+binding atoms and produces another program in the same form. The complete
+normalized plan exists before any output is written. The representation alone
+does not prove full Gamma-profile acceptance, compiler resource accounting, or
+internal-failure reporting.

@@ -137,28 +137,18 @@ fn prepare_aggregate_field<'source>(
         {
             return Err(failure("whole-field and scalar placements cannot mix"));
         }
-        let integer = entries
-            .iter()
-            .any(|entry| matches!(entry.placement, LayoutPlacementReport::IntegerAt { .. }));
-        let representation_bits = if integer {
-            field
-                .byte_size
-                .checked_mul(8)
-                .ok_or_else(|| failure("carrier width overflows"))?
-        } else {
-            entries.iter().try_fold(0_u64, |maximum, entry| {
-                let LayoutPlacementReport::Bits {
-                    source_lsb, width, ..
-                } = entry.placement
-                else {
-                    return Err(failure("unsupported scalar placement"));
-                };
-                source_lsb
-                    .checked_add(width)
-                    .map(|end| maximum.max(end))
-                    .ok_or_else(|| failure("fragment source width overflows"))
-            })?
-        };
+        let representation_bits = entries.iter().try_fold(0_u64, |maximum, entry| {
+            let LayoutPlacementReport::Bits {
+                source_lsb, width, ..
+            } = entry.placement
+            else {
+                return Err(failure("unsupported scalar placement"));
+            };
+            source_lsb
+                .checked_add(width)
+                .map(|end| maximum.max(end))
+                .ok_or_else(|| failure("fragment source width overflows"))
+        })?;
         if representation_bits > field.byte_size * 8 {
             return Err(failure("fragment exceeds its semantic carrier"));
         }
@@ -251,7 +241,7 @@ mod tests {
     use crate::storage_materialization::test_support::{
         layout_field_entry, numbered_layout_field_entry,
     };
-    use layout_plans::{AggregateFieldValue, IntegerInterpretation};
+    use layout_plans::AggregateFieldValue;
 
     fn decode_aggregate_field(
         layout: &LayoutPlanReport,
@@ -283,14 +273,7 @@ mod tests {
                         width: 3,
                     },
                 ),
-                layout_field_entry(
-                    "signed",
-                    LayoutPlacementReport::IntegerAt {
-                        offset: 4,
-                        stored_width: 8,
-                        interpretation: IntegerInterpretation::Signed,
-                    },
-                ),
+                layout_field_entry("signed", LayoutPlacementReport::At { offset: 4 }),
             ],
         };
         for order in [ByteOrder::LittleEndian, ByteOrder::BigEndian] {
@@ -315,13 +298,14 @@ mod tests {
                 .unwrap(),
                 [2]
             );
-            let signed =
-                layout_plans::ScalarFieldValue::new("signed", 64, (-2_i64) as u64).unwrap();
+            let signed = layout_plans::ScalarFieldValue::new(
+                "signed",
+                8,
+                u64::from((-2_i8).to_ne_bytes()[0]),
+            )
+            .unwrap();
             stage_scalar_field(&layout, &signed, order, &mut image).unwrap();
             expected[4] = 0xfe;
-            assert_eq!(image, expected);
-            let too_large = layout_plans::ScalarFieldValue::new("signed", 64, 128).unwrap();
-            assert!(stage_scalar_field(&layout, &too_large, order, &mut image).is_err());
             assert_eq!(image, expected);
             let missing = layout_plans::ScalarFieldValue::new("absent", 8, 0).unwrap();
             assert!(stage_scalar_field(&layout, &missing, order, &mut image).is_err());
@@ -341,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn decode_aggregate_field_inverts_narrow_fragments_integers_and_whole_bytes() {
+    fn decode_aggregate_field_inverts_fragments_and_whole_bytes() {
         let layout = LayoutPlanReport {
             schema_report_fingerprint: 0,
             offsets: None,
@@ -368,27 +352,20 @@ mod tests {
                         width: 3,
                     },
                 ),
-                layout_field_entry(
-                    "signed",
-                    LayoutPlacementReport::IntegerAt {
-                        offset: 1,
-                        stored_width: 8,
-                        interpretation: IntegerInterpretation::Signed,
-                    },
-                ),
+                layout_field_entry("signed", LayoutPlacementReport::At { offset: 1 }),
                 layout_field_entry("bytes", LayoutPlacementReport::At { offset: 4 }),
             ],
         };
         let schemas = [
             AggregateFieldSchema::new("enabled", 1).unwrap(),
             AggregateFieldSchema::new("small", 4).unwrap(),
-            AggregateFieldSchema::new("signed", 8).unwrap(),
+            AggregateFieldSchema::new("signed", 1).unwrap(),
             AggregateFieldSchema::new("bytes", 8).unwrap(),
         ];
         for order in [ByteOrder::LittleEndian, ByteOrder::BigEndian] {
             let (small, signed) = match order {
-                ByteOrder::LittleEndian => (5_u32.to_le_bytes(), (-2_i64).to_le_bytes()),
-                ByteOrder::BigEndian => (5_u32.to_be_bytes(), (-2_i64).to_be_bytes()),
+                ByteOrder::LittleEndian => (5_u32.to_le_bytes(), (-2_i8).to_le_bytes()),
+                ByteOrder::BigEndian => (5_u32.to_be_bytes(), (-2_i8).to_be_bytes()),
             };
             let values = [
                 AggregateFieldValue::new("enabled", vec![1]).unwrap(),

@@ -122,10 +122,7 @@ pub(crate) fn reject_private_types_in_public_signatures(
                     let name = program.symbols.display_path(symbol, "::");
                     diagnostics.push(
                         Diagnostic::error(format!(
-                            "public machine `{}` names the private data declaration `{name}` in \
-                             its signature: a consumer could call it but could not name `{name}`, \
-                             and public interfaces cannot select private declarations; mark \
-                             `{name}` `public` or keep the machine private",
+                            "public machine `{}` exposes private type `{name}` in its signature; mark `{name}` `public` or make the machine private",
                             machine.name.as_str(),
                         ))
                         .with_refusal_kind(

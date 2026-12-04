@@ -232,7 +232,7 @@ fn a_computed_constant_uses_its_source_receipt_only_when_reached() {
     ));
     assert_eq!(
         validate_constant_evaluations(&typed, &Default::default(), reaches).unwrap_err(),
-        "constant result has no accepted invocation receipt"
+        "internal compiler error: constant result has no accepted invocation record"
     );
     let original = Arc::downgrade(accounting.constant_input(receipt).unwrap().unwrap());
     let mut retry = SourceCompletionAccounting::default();

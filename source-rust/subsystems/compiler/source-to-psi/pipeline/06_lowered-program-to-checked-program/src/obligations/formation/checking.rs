@@ -17,12 +17,49 @@ use terminal_semantics::substitution::clauses::substitute_clause;
 use super::content_projections;
 use super::scope::{Facts, Root, Scope};
 
+fn borrows_indexed_input(clause: &Proposition) -> bool {
+    let mut pending = Vec::new();
+    let mut first = Some(clause);
+    while let Some(clause) = first.take().or_else(|| pending.pop()) {
+        match clause {
+            Proposition::DeclarationIdentity(identity) => {
+                if identity.values.iter().any(|value| {
+                    matches!(
+                        value.operand,
+                        semantic_vocabulary::ClauseOperand::ProjectedInput(_)
+                    )
+                }) {
+                    return true;
+                }
+            }
+            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                pending.extend(parts)
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                pending.extend([premise.as_ref(), conclusion.as_ref()]);
+            }
+            Proposition::IsMere(inner)
+            | Proposition::Squash(inner)
+            | Proposition::Boxed(inner)
+            | Proposition::Universal { body: inner, .. } => pending.push(inner),
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(super) fn owes(
     clauses: impl IntoIterator<Item = impl std::borrow::Borrow<Proposition>>,
 ) -> bool {
     let mut owes = false;
     for clause in clauses {
         let clause = clause.borrow();
+        if borrows_indexed_input(clause) {
+            return true;
+        }
         clause.visit_scalar_terms(|term| {
             // A total byte observation still owes its exact carrier and path.
             // Every declaration entrance must form it, even under Falsehood.
@@ -50,7 +87,7 @@ pub(super) fn roots(parameters: &[terminal_psi::StructuralParameterDeclaration])
             ty: formal.structural_type,
             access: formal.access,
             result: false,
-            has_entry: true,
+            parameter_position: Some(formal.position),
         })
         .collect()
 }
@@ -147,6 +184,7 @@ pub(crate) fn module(
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
+            connective_premises: false,
             facts: Facts::default(),
             activity: &mut *activity,
         };
@@ -203,6 +241,7 @@ pub(crate) fn module(
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
+            connective_premises: true,
             facts: Facts::default(),
             activity: &mut *activity,
         };
@@ -212,7 +251,7 @@ pub(crate) fn module(
                 ty,
                 access: StructuralAccess::Owned,
                 result: true,
-                has_entry: false,
+                parameter_position: None,
             });
         }
         scope.clauses(&boundary.scalar_requires, "boundary requires")?;
@@ -243,6 +282,7 @@ pub(crate) fn module(
                 subject_root: None,
                 subject_prefix: Vec::new(),
                 completion: false,
+                connective_premises: true,
                 facts: Facts::default(),
                 activity: &mut *activity,
             };

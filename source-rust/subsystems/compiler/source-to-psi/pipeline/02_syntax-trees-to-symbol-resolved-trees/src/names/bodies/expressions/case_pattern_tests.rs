@@ -132,3 +132,66 @@ fn payload_cases_and_value_calls_are_not_empty_case_patterns() {
         );
     }
 }
+
+#[test]
+fn transparent_alias_cases_select_the_underlying_carrier_case() {
+    let source = "data Choice<T [copy]> [copy] { case Some(value: T); case Empty; }\n\
+        data Chosen<T [copy]> = Choice<T>;\n\
+        machine choose(value: Chosen<u64>) -> u64 {\n\
+            match value { Chosen::Some { value as inner } -> inner, Chosen::Empty -> 17u64 }\n\
+        }\n\
+        machine make() -> Chosen<u64> { Chosen::Empty }\n\
+        machine fill() -> Chosen<u64> { Chosen::Some { value: 4u64 } }";
+    let program = resolved(source);
+    let table = &program.tables.bodies.expressions;
+    let choice = program
+        .data_definitions
+        .iter()
+        .find(|definition| definition.name.as_str() == "Choice")
+        .expect("carrier")
+        .symbol;
+    let matched = dispatch(&program);
+    for arm in table.match_arms(matched.arms) {
+        let [MatchPattern::Destructure(pattern)] = table.match_patterns(arm.patterns) else {
+            panic!("case pattern")
+        };
+        let head = table.name_path_node(pattern.head).unwrap();
+        assert_eq!(
+            program.symbols.get(head.symbol).kind,
+            symbols::SymbolKind::Variant
+        );
+        assert_eq!(program.symbols.get(head.symbol).parent, choice);
+    }
+    let literals = table
+        .iter_expressions()
+        .filter_map(|(_, node)| match node {
+            ExpressionNode::StructLiteral(literal) => Some(literal.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(literals.len() >= 2, "{literals:?}");
+    assert!(
+        literals.iter().any(|literal| literal
+            .case_name
+            .as_ref()
+            .is_some_and(|case| case.as_str() == "Empty")),
+        "the payload-free value constructs the carrier case"
+    );
+    for (_, node) in table.iter_expressions() {
+        if let ExpressionNode::Membership(membership) = node {
+            assert_eq!(membership.case_type_symbol, choice, "{membership:?}");
+        }
+    }
+    for (handle, node) in table.iter_expressions() {
+        if matches!(node, ExpressionNode::Name(_)) {
+            assert_ne!(
+                table.unresolved_name(handle),
+                crate::source_symbols::UnresolvedName::NoVisibleDeclaration
+            );
+        }
+    }
+    for literal in literals {
+        assert_eq!(literal.type_symbol, choice);
+        assert!(literal.case_symbol.is_some_and(|case| case.is_valid()));
+    }
+}

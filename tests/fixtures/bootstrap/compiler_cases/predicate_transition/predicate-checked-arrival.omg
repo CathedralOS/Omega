@@ -1,0 +1,1 @@
+data B {bytes:[u8;2];} machine choose(index:u64)->u8{transition{index<2->read(index),_ ->0}machine read(index:u64)->u8 requires index<2 {let mutable b:B;b.bytes[1]=42;b.bytes[index]}}machine main()->u8{choose(1)}

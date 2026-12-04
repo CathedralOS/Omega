@@ -142,20 +142,20 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
     ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
-        if let Some((declared, formal_type, actual)) = self.structural.as_ref()
-            && *declared == subject.root()
+        if let Some((declared, formal_type, actual)) = self.structural.clone()
+            && declared == subject.root()
         {
             let translated = if subject.path().is_empty() {
                 Vec::new()
             } else {
-                let actual_type = self.storage.projection_type(actual, self.concerns).ok_or(
+                let actual_type = self.storage.projection_type(&actual, self.concerns).ok_or(
                     crate::Unbound::Unsupported(
                         "a contract projection has no corresponding field on the actual storage",
                     ),
                 )?;
                 terminal_semantics::call_projection::translate(
                     self.storage.types,
-                    *formal_type,
+                    formal_type,
                     actual_type,
                     subject.path(),
                 )
@@ -163,6 +163,45 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
                     "a contract projection has no corresponding field on the actual storage",
                 ))?
             };
+            let projected = extended(actual.clone(), &translated)?;
+            let (block, up_to) = self
+                .storage
+                .graph
+                .locate(self.point)
+                .map_err(crate::Unbound::Refused)?;
+            let mut trace = self.storage.budget();
+            trace.observations = Observations::WholeInput;
+            match self.storage.reaching(
+                self.inputs.references(),
+                self.tables,
+                Asked::Contents(&projected),
+                (block, up_to),
+                &mut trace,
+                self.concerns,
+            ) {
+                Ok(Reached::Input(origin)) => {
+                    return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                        origin,
+                        Vec::new(),
+                    ));
+                }
+                Ok(Reached::InputProjection(exact)) => {
+                    let origin = lineage(self.storage.machine, &self.tables.places, exact)
+                        .map_err(crate::Unbound::Refused)?;
+                    if let Some(path) = origin
+                        .segments
+                        .iter()
+                        .map(super::call_observations::canonical_segment)
+                        .collect::<Option<Vec<_>>>()
+                    {
+                        return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                            origin.root,
+                            path,
+                        ));
+                    }
+                }
+                _ => {}
+            }
             return Ok(semantic_vocabulary::StructuralCaseSubject::new(
                 self.whole_input(subject.root())?,
                 translated,
@@ -170,6 +209,23 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         }
         self.formal_access(subject.root())?;
         self.inputs.identity_input(subject)
+    }
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        if self
+            .structural
+            .as_ref()
+            .is_some_and(|(result, _, _)| *result == subject.root)
+        {
+            let fixed = subject.static_subject().ok_or(crate::Unbound::Unproved(
+                "no indexed correspondence on the returned storage",
+            ))?;
+            return self.identity_input(&fixed).map(Into::into);
+        }
+        self.formal_access(subject.root)?;
+        self.inputs.projected_identity(subject)
     }
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
         if let Some((declared, _, actual)) = self.structural.clone()
@@ -497,46 +553,42 @@ impl<'a> Storage<'a> {
         };
         const MAX_INLINE_RECORD_DEPTH: usize = 4;
         let mut work = Vec::new();
-        match &declaration.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar_type) => {
-                collect_leaf(Vec::new(), Vec::new(), *scalar_type, references, &mut facts)?;
-            }
-            StructuralTypeShape::Record { fields, .. }
-            | StructuralTypeShape::Mixed { fields, .. } => {
-                work.push((Vec::new(), Vec::new(), fields.as_slice(), 0usize));
-            }
-            StructuralTypeShape::Sum { cases } if allow_sum_case => {
-                let root = Lineage {
-                    root: returned,
-                    segments: Vec::new(),
+        if let StructuralTypeShape::PrimitiveScalar(scalar_type) = &declaration.shape {
+            collect_leaf(Vec::new(), Vec::new(), *scalar_type, references, &mut facts)?;
+        }
+        if let Some(fields) = declaration.shape.direct_fields() {
+            work.push((Vec::new(), Vec::new(), fields, 0usize));
+        }
+        if allow_sum_case && let Some(cases) = declaration.shape.sum_cases() {
+            let root = Lineage {
+                root: returned,
+                segments: Vec::new(),
+            };
+            let mut budget = self.snapshot_budget();
+            if let Reached::Case(case_id) = self.reaching(
+                references,
+                tables,
+                Asked::Case(&root, None),
+                (block, up_to),
+                &mut budget,
+                concerns,
+            )? && let Some(case) = cases.iter().find(|case| case.id == case_id)
+            {
+                let membership = Proposition::StructuralCaseMembership {
+                    subject: semantic_vocabulary::StructuralCaseSubject::new(
+                        declared_place,
+                        Vec::new(),
+                    ),
+                    case: case_id,
                 };
-                let mut budget = self.snapshot_budget();
-                if let Reached::Case(case_id) = self.reaching(
-                    references,
-                    tables,
-                    Asked::Case(&root, None),
-                    (block, up_to),
-                    &mut budget,
-                    concerns,
-                )? && let Some(case) = cases.iter().find(|case| case.id == case_id)
-                {
-                    let membership = Proposition::StructuralCaseMembership {
-                        subject: semantic_vocabulary::StructuralCaseSubject::new(
-                            declared_place,
-                            Vec::new(),
-                        ),
-                        case: case_id,
-                    };
-                    facts.push(membership);
-                    work.push((
-                        vec![Segment::Case(case_id)],
-                        vec![CanonicalStructuralPathSegment::Case(case_id)],
-                        case.fields.as_slice(),
-                        0usize,
-                    ));
-                }
+                facts.push(membership);
+                work.push((
+                    vec![Segment::Case(case_id)],
+                    vec![CanonicalStructuralPathSegment::Case(case_id)],
+                    case.fields.as_slice(),
+                    0usize,
+                ));
             }
-            _ => {}
         }
         while let Some((storage_prefix, canonical_prefix, fields, depth)) = work.pop() {
             for field in fields {
@@ -553,12 +605,9 @@ impl<'a> Storage<'a> {
                     && let terminal_psi::StructuralFieldType::Structural(nested_type) =
                         field.field_type
                     && let Ok(nested) = self.declaration(nested_type, concerns)
-                    && let StructuralTypeShape::Record {
-                        fields: nested_fields,
-                        ..
-                    } = &nested.shape
+                    && let Some(nested_fields) = nested.shape.direct_fields()
                 {
-                    work.push((segments, path, nested_fields.as_slice(), depth + 1));
+                    work.push((segments, path, nested_fields, depth + 1));
                 }
             }
         }

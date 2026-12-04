@@ -4,17 +4,17 @@
 //   Phase 0: Outer framing (identity, reserved bytes, high bits, subtractive extents, exact end)
 //   Phase 1: Capacities (request_staging_bytes=65536, subject_bytes, invocation_bytes)
 //   Phase 2: Subject field/tag shape and structured source-lineage wire syntax
-//   Phase 3: PackageKeyIdentity SHA-256 recomputation and strict unsigned byte ordering
-//   Phase 4: Dependency graph (root index & role, edge bounds & canonical order, acyclicity, reachability)
+//   Phase 3: PackageKeyIdentity BLAKE3 recomputation and strict unsigned byte ordering
+//   Phase 4: Dependency graph (root index & role, edge bounds & sorted order, acyclicity, reachability)
 //   Phase 5: Snapshots (non-empty raw paths, strict raw-path order, parent directory closure)
 //   Phase 6: Invocation field/tag shape (product 1..4, target_profile, admissions, 32B commitment)
 //   Phase 7: Admissions (empty in V1)
-//   Phase 8: Subject commitment (`SHA-256("omega.ocreq.subject.sha256.v1\0" || subject_bytes)`)
+//   Phase 8: Subject commitment (`BLAKE3("omega.ocreq.subject.blake3.v1\0" || subject_bytes)`)
 //   Phase 9-12: Product lowering & emission (`check` = 1, `terminal_artifact` = 2 -> `PSITERM\0`;
 //               `native_artifact` = 3 and `alpha_bootstrap_tape` = 4 -> provision 25)
 
 use {wire}/codec.omg;
-use sha256.omg as sha;
+use {omega}/language/core/blake3/blake3.omg as blake3;
 use emit_psi.omg as emit;
 use request.omg as input;
 use outcome.omg as results;
@@ -614,20 +614,20 @@ terminates?
     }
 }
 
-// --- Phase 3: PackageKeyIdentity SHA-256 recomputation & strict unsigned ordering ---
+// --- Phase 3: PackageKeyIdentity BLAKE3 recomputation & strict unsigned ordering ---
 
 // Unsigned lexicographic comparison of two 32-byte digests: 0 eq, 1 a<b, 2 a>b.
-machine digest_cmp(a: |sha|::Digest32, b: |sha|::Digest32) -> u8
+machine digest_cmp(a: |blake3|::Digest32, b: |blake3|::Digest32) -> u8
 terminates?
 {
     walk(a, b, 0)
-    machine walk(a: |sha|::Digest32, b: |sha|::Digest32, i: u64) -> u8 terminates? {
+    machine walk(a: |blake3|::Digest32, b: |blake3|::Digest32, i: u64) -> u8 terminates? {
         transition i < 32 {
             true -> step(a, b, i),
             _ -> 0
         }
     }
-    machine step(a: |sha|::Digest32, b: |sha|::Digest32, i: u64) -> u8
+    machine step(a: |blake3|::Digest32, b: |blake3|::Digest32, i: u64) -> u8
     requires i < 32
     terminates? {
         transition {
@@ -638,12 +638,12 @@ terminates?
     }
 }
 
-machine hash_port_u16_decimal(ctx: @mutable |sha|::Sha256Ctx, port: u16)
+machine hash_port_u16_decimal(ctx: @mutable |blake3|::Hasher, port: u16)
 terminates?
 {
     let mutable tmp: [u8; 5];
     let len: u64 = fmt_u16(port, @mutable tmp);
-    |sha|::sha256_update_u64_be(ctx, len);
+    |blake3|::update_u64_be(ctx, len);
     emit(ctx, @tmp, len, 0);
 
     machine fmt_u16(v: u16, buf: @mutable [u8; 5]) -> u64 terminates? {
@@ -682,35 +682,34 @@ terminates?
             transition { _ -> flip(buf, lo + 1, n) }
         }
     }
-    machine emit(ctx: @mutable |sha|::Sha256Ctx, buf: @[u8; 5], len: u64, i: u64) terminates? {
+    machine emit(ctx: @mutable |blake3|::Hasher, buf: @[u8; 5], len: u64, i: u64) terminates? {
         transition i < len && i < 5 {
             true -> step_e(ctx, buf, len, i),
             _ -> {}
         }
     }
-    machine step_e(ctx: @mutable |sha|::Sha256Ctx, buf: @[u8; 5], len: u64, i: u64)
+    machine step_e(ctx: @mutable |blake3|::Hasher, buf: @[u8; 5], len: u64, i: u64)
     requires i < 5
     terminates? {
-        |sha|::sha256_update_byte(ctx, buf[i]);
+        |blake3|::update_byte(ctx, buf[i]);
         transition { _ -> emit(ctx, buf, len, i + 1) }
     }
 }
 
-// Recompute SHA-256 PackageKeyIdentity from a Phase-2-validated package row's name & lineage spans.
+// Recompute BLAKE3 PackageKeyIdentity from a Phase-2-validated package row's name & lineage spans.
 machine compute_row_pkg_key(
     req: @|input|::Request,
     name_start: u64,
     name_len: u64,
     lin_start: u64,
     lin_len: u64
-) -> |sha|::Digest32
+) -> |blake3|::Digest32
 terminates?
 {
-    let mutable ctx: |sha|::Sha256Ctx;
+    let mutable ctx: |blake3|::Hasher = |blake3|::init();
     let prefix: [u8; 29] = "omega-package-key-identity-v1";
-    |sha|::sha256_init(@mutable ctx);
-    |sha|::sha256_update_field(@mutable ctx, @prefix[..]);
-    |sha|::sha256_update_field_span(@mutable ctx, @req.bytes[..], name_start, name_len);
+    |blake3|::update_field(@mutable ctx, @prefix[..]);
+    |blake3|::update_field_span(@mutable ctx, @req.bytes[..], name_start, name_len);
 
     let fam: u8 = |input|::request_byte(req, lin_start);
     let mutable r: SectionReader;
@@ -724,41 +723,41 @@ terminates?
     match fam {
         0 -> {
             let f_gh: [u8; 6] = "github";
-            |sha|::sha256_update_field(@mutable ctx, @f_gh[..]);
+            |blake3|::update_field(@mutable ctx, @f_gh[..]);
             let owner: Span = sr_take_bytes(@mutable r, req);
             let repo: Span  = sr_take_bytes(@mutable r, req);
-            |sha|::sha256_update_field_span(@mutable ctx, @req.bytes[..], owner.start, owner.len);
-            |sha|::sha256_update_field_span(@mutable ctx, @req.bytes[..], repo.start, repo.len);
+            |blake3|::update_field_span(@mutable ctx, @req.bytes[..], owner.start, owner.len);
+            |blake3|::update_field_span(@mutable ctx, @req.bytes[..], repo.start, repo.len);
         },
         1 -> {
             let f_gl: [u8; 6] = "gitlab";
-            |sha|::sha256_update_field(@mutable ctx, @f_gl[..]);
+            |blake3|::update_field(@mutable ctx, @f_gl[..]);
             let repo: Span = sr_take_bytes(@mutable r, req);
-            |sha|::sha256_update_field_span(@mutable ctx, @req.bytes[..], repo.start, repo.len);
+            |blake3|::update_field_span(@mutable ctx, @req.bytes[..], repo.start, repo.len);
         },
         2 -> {
             let f_git: [u8; 3] = "git";
             let t_https: [u8; 5] = "https";
             let t_ssh: [u8; 7]   = "ssh-url";
             let t_scp: [u8; 8]   = "scp-like";
-            |sha|::sha256_update_field(@mutable ctx, @f_git[..]);
+            |blake3|::update_field(@mutable ctx, @f_git[..]);
             let tr: u8 = sr_take_octet(@mutable r, req, 2);
             match tr {
-                0 -> |sha|::sha256_update_field(@mutable ctx, @t_https[..]),
-                1 -> |sha|::sha256_update_field(@mutable ctx, @t_ssh[..]),
-                _ -> |sha|::sha256_update_field(@mutable ctx, @t_scp[..])
+                0 -> |blake3|::update_field(@mutable ctx, @t_https[..]),
+                1 -> |blake3|::update_field(@mutable ctx, @t_ssh[..]),
+                _ -> |blake3|::update_field(@mutable ctx, @t_scp[..])
             };
             let has_user: u8 = sr_take_octet(@mutable r, req, 1);
             match has_user == 1 {
                 true -> {
-                    |sha|::sha256_update_byte(@mutable ctx, 1);
+                    |blake3|::update_byte(@mutable ctx, 1);
                     let user: Span = sr_take_bytes(@mutable r, req);
-                    |sha|::sha256_update_field_span(@mutable ctx, @req.bytes[..], user.start, user.len);
+                    |blake3|::update_field_span(@mutable ctx, @req.bytes[..], user.start, user.len);
                 },
-                _ -> |sha|::sha256_update_byte(@mutable ctx, 0)
+                _ -> |blake3|::update_byte(@mutable ctx, 0)
             };
             let host: Span = sr_take_bytes(@mutable r, req);
-            |sha|::sha256_update_field_span(@mutable ctx, @req.bytes[..], host.start, host.len);
+            |blake3|::update_field_span(@mutable ctx, @req.bytes[..], host.start, host.len);
             let has_port: u8 = sr_take_octet(@mutable r, req, 1);
             match has_port == 1 {
                 true -> {
@@ -770,40 +769,40 @@ terminates?
                     };
                     let port: u16 = lo | (hi << 8);
                     sr_advance(@mutable r, 2);
-                    |sha|::sha256_update_byte(@mutable ctx, 1);
+                    |blake3|::update_byte(@mutable ctx, 1);
                     hash_port_u16_decimal(@mutable ctx, port);
                 },
-                _ -> |sha|::sha256_update_byte(@mutable ctx, 0)
+                _ -> |blake3|::update_byte(@mutable ctx, 0)
             };
             let repo: Span = sr_take_bytes(@mutable r, req);
-            |sha|::sha256_update_field_span(@mutable ctx, @req.bytes[..], repo.start, repo.len);
+            |blake3|::update_field_span(@mutable ctx, @req.bytes[..], repo.start, repo.len);
         },
         _ -> {
             let f_ws: [u8; 9]  = "workspace";
             let f_ex: [u8; 14] = "external-local";
             let f_bu: [u8; 7]  = "bundled";
             match fam {
-                3 -> |sha|::sha256_update_field(@mutable ctx, @f_ws[..]),
-                4 -> |sha|::sha256_update_field(@mutable ctx, @f_ex[..]),
-                _ -> |sha|::sha256_update_field(@mutable ctx, @f_bu[..])
+                3 -> |blake3|::update_field(@mutable ctx, @f_ws[..]),
+                4 -> |blake3|::update_field(@mutable ctx, @f_ex[..]),
+                _ -> |blake3|::update_field(@mutable ctx, @f_bu[..])
             };
             let dig_off: u64 = r.cursor;
             sr_advance(@mutable r, 32);
             let path: Span = sr_take_bytes(@mutable r, req);
-            |sha|::sha256_update_field_span(@mutable ctx, @req.bytes[..], dig_off, 32);
-            |sha|::sha256_update_field_span(@mutable ctx, @req.bytes[..], path.start, path.len);
+            |blake3|::update_field_span(@mutable ctx, @req.bytes[..], dig_off, 32);
+            |blake3|::update_field_span(@mutable ctx, @req.bytes[..], path.start, path.len);
         }
     };
-    |sha|::sha256_final(@mutable ctx)
+    |blake3|::finalize_digest(@ctx)
 }
 
 machine validate_phase3_pkg_keys(req: @|input|::Request, p: @ParsedRequest) -> |results|::Outcome
 terminates?
 {
-    let mutable zero_prev: |sha|::Digest32;
+    let mutable zero_prev: |blake3|::Digest32;
     walk(req, p, 0, zero_prev)
 
-    machine walk(req: @|input|::Request, p: @ParsedRequest, i: u64, prev: |sha|::Digest32) -> |results|::Outcome
+    machine walk(req: @|input|::Request, p: @ParsedRequest, i: u64, prev: |blake3|::Digest32) -> |results|::Outcome
     terminates? {
         transition i < p.pkg_count && i < 16 {
             true -> step(req, p, i, prev),
@@ -811,7 +810,7 @@ terminates?
         }
     }
 
-    machine step(req: @|input|::Request, p: @ParsedRequest, i: u64, prev: |sha|::Digest32) -> |results|::Outcome
+    machine step(req: @|input|::Request, p: @ParsedRequest, i: u64, prev: |blake3|::Digest32) -> |results|::Outcome
     requires i < 16
     terminates? {
         let name_len: u64 = p.pkg_name_len[i];
@@ -821,10 +820,10 @@ terminates?
         }
     }
 
-    machine hash_and_order(req: @|input|::Request, p: @ParsedRequest, i: u64, prev: |sha|::Digest32) -> |results|::Outcome
+    machine hash_and_order(req: @|input|::Request, p: @ParsedRequest, i: u64, prev: |blake3|::Digest32) -> |results|::Outcome
     requires i < 16
     terminates? {
-        let cur: |sha|::Digest32 = compute_row_pkg_key(
+        let cur: |blake3|::Digest32 = compute_row_pkg_key(
             req,
             p.pkg_name_start[i],
             p.pkg_name_len[i],
@@ -842,7 +841,7 @@ terminates?
     }
 }
 
-// --- Phase 4: Dependency graph (root, roles, edge bounds, canonical edge order, acyclicity, reachability) ---
+// --- Phase 4: Dependency graph (root, roles, edge bounds, sorted edge order, acyclicity, reachability) ---
 
 machine validate_phase4_graph(req: @|input|::Request, p: @ParsedRequest) -> |results|::Outcome
 terminates?
@@ -882,7 +881,7 @@ terminates?
         }
     }
 
-    // Strict canonical edge order: requester, then alias bytes, then scope.
+    // Strict sorted edge order: requester, then alias bytes, then scope.
     machine check_edge_order(req: @|input|::Request, p: @ParsedRequest, e: u64, prev: u64) -> |results|::Outcome
     requires e < 32, prev < 32
     terminates? {
@@ -1294,14 +1293,14 @@ terminates?
     }
 
     machine one_adm(req: @|input|::Request, r: @mutable SectionReader, count: u64, i: u64) terminates? {
-        // No admission kind is assigned in V1, so any row rejects at its kind tag.
+        // V1 defines no admission kinds, so any row rejects at its kind tag.
         let _k: u64 = sr_take_tag(r, req, 1, 0);
         let _d: Span = sr_take_bytes(r, req);
         transition { _ -> walk_adm(req, r, count, i + 1) }
     }
 }
 
-// --- Phase 8: Subject commitment (`SHA-256("omega.ocreq.subject.sha256.v1\0" || subject_bytes)`) ---
+// --- Phase 8: Subject commitment (`BLAKE3("omega.ocreq.subject.blake3.v1\0" || subject_bytes)`) ---
 
 machine validate_phase8_commitment(
     req: @|input|::Request,
@@ -1310,30 +1309,29 @@ machine validate_phase8_commitment(
 ) -> |results|::Outcome
 terminates?
 {
-    let mutable ctx: |sha|::Sha256Ctx;
-    let dom: [u8; 29] = "omega.ocreq.subject.sha256.v1";
-    |sha|::sha256_init(@mutable ctx);
-    |sha|::sha256_update_bytes(@mutable ctx, @dom[..]);
-    |sha|::sha256_update_byte(@mutable ctx, 0);
+    let mutable ctx: |blake3|::Hasher = |blake3|::init();
+    let dom: [u8; 29] = "omega.ocreq.subject.blake3.v1";
+    |blake3|::update_slice(@mutable ctx, @dom[..]);
+    |blake3|::update_byte(@mutable ctx, 0);
     let subj_len: u64 = match sections.subject_end >= sections.subject_start {
         true -> sections.subject_end - sections.subject_start,
         _ -> 0
     };
-    |sha|::sha256_update_span(@mutable ctx, @req.bytes[..], sections.subject_start, subj_len);
-    let expected: |sha|::Digest32 = |sha|::sha256_final(@mutable ctx);
+    |blake3|::update_span(@mutable ctx, @req.bytes[..], sections.subject_start, subj_len);
+    let expected: |blake3|::Digest32 = |blake3|::finalize_digest(@ctx);
     transition matches_commit(req, expected, commit_off, 0) {
         true -> |results|::outcome_complete(),
         _ -> |results|::malformed_request(commit_off)
     }
 
-    machine matches_commit(req: @|input|::Request, d: |sha|::Digest32, off: u64, i: u64) -> bool terminates? {
+    machine matches_commit(req: @|input|::Request, d: |blake3|::Digest32, off: u64, i: u64) -> bool terminates? {
         transition i < 32 {
             true -> step_c(req, d, off, i),
             _ -> true
         }
     }
 
-    machine step_c(req: @|input|::Request, d: |sha|::Digest32, off: u64, i: u64) -> bool
+    machine step_c(req: @|input|::Request, d: |blake3|::Digest32, off: u64, i: u64) -> bool
     requires i < 32
     terminates? {
         let got: u8 = match off <= 65504 {
@@ -1391,8 +1389,8 @@ terminates?
     }
 }
 
-// Run all OCREQ V1 phases in contract order.
-// On Complete (tag 0), `out_buf` holds the unwrapped requested artifact bytes.
+// Run all OCREQ V1 phases in spec order.
+// On Complete (tag 0), `out_buf` holds the requested output bytes.
 // On any failure (tag 1/2/3), `out_buf.len` is 0 and the returned Outcome
 // encodes the closed OCOUT V1 failure frame.
 public machine compile_request(

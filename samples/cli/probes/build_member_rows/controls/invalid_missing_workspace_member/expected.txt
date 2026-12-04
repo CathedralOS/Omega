@@ -1,2 +1,2 @@
 workspace member `dependency`
-is not a directory
+checking a workspace member requires its complete directory

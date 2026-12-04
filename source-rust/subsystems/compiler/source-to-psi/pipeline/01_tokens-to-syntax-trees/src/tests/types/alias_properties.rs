@@ -41,11 +41,11 @@ fn an_alias_with_a_carry_list_or_a_cleanup_is_refused() {
     for (source, rule) in [
         (
             "data Held [carry(suspension: forbidden, cpu: same, thread: any, address: stable)] = u8;",
-            "`carry(...)` is not a type property",
+            "`carry(...)` is not a valid type property",
         ),
         (
             "data Held [linear, carry(suspension: forbidden, cpu: same, thread: any, address: stable)] = u8;",
-            "`carry(...)` is not a type property",
+            "`carry(...)` is not a valid type property",
         ),
         (
             "data Held dropped by finish = Lease;",

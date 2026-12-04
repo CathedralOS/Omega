@@ -184,7 +184,7 @@ fn omega_command(directory: &TemporaryDirectory, root: &std::path::Path) -> Comm
         )
         .env("TMPDIR", directory.path())
         .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-        .env_remove("OMEGA_HOST_PACKAGE_LOCK_SHA256")
+        .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
         .stdin(std::process::Stdio::null());
     command
 }
@@ -391,15 +391,16 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     let lock = directory.path().join("approved.lock");
     std::fs::rename(root.join("omega.lock"), &lock).unwrap();
     let approval = {
-        use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(std::fs::read(&lock).unwrap()))
+        blake3::hash(&std::fs::read(&lock).unwrap())
+            .to_hex()
+            .to_string()
     };
     let unavailable = directory.path().join("unavailable-source");
     std::fs::rename(&root, &unavailable).unwrap();
     let replay = omega_command(&directory, &consumer)
         .env("OMEGA_LIBRARY_ROOT", consumer.join("absent-sdk"))
         .env("OMEGA_HOST_PACKAGE_LOCK", &lock)
-        .env("OMEGA_HOST_PACKAGE_LOCK_SHA256", approval)
+        .env("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", approval)
         .args([
             "--trusted-artifact",
             &manifest,
@@ -498,4 +499,355 @@ machine build<'selection>(builder: @mutable BuildPlan) {
             "{diagnostic}"
         );
     }
+}
+
+/// Startup-supplied function table at a foreign export forwarded through a
+/// helper, admitted both from source and from saved Psi, with negative twins
+/// for lookalike tables, bad field signatures, missing operation authority, and
+/// tables with no admitting entry/export.
+#[test]
+fn entry_supplied_function_table_forwards_through_helper_and_survives_saved_psi() {
+    let directory = TemporaryDirectory::create("entry-table-provenance", false).unwrap();
+    let root = directory.path().join("source");
+    std::fs::create_dir(&root).unwrap();
+    let target = target::TargetProfile::host().target_name();
+
+    let program = r"
+use {omega}/language/core/access/access.omg as policy;
+use {omega}/language/core/c_layout.omg as abi;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflection;
+
+public boundary trait TableService {}
+
+public data ProtocolFields { marker: u8; apply: address; }
+public data Protocol = |abi|::CLayout<ProtocolFields>;
+public domain ProtocolFields::Initialized access ProtocolIssuance;
+ProtocolIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        |policy|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
+    }
+}
+
+public boundary trait Operation {
+    machine apply(value: i32, table: @Protocol in ProtocolFields::Initialized) -> i32
+        reaches TableService;
+}
+
+machine forward_to_table(value: i32, table: @Protocol in ProtocolFields::Initialized) -> i32
+    reaches TableService + Operation
+    invokes Operation
+{
+    Operation::apply(value, table)
+}
+
+public machine plugin_apply(value: i32, table: @Protocol in ProtocolFields::Initialized) -> i32
+    reaches TableService + Operation
+    invokes Operation
+{
+    forward_to_table(value, table)
+}
+";
+    let build = format!(
+        r#"use main.omg as app;
+use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/reflect/reflect.omg as reflection;
+
+machine build<'selection>(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::SharedLibrary {{ name: "entry_table_plugin" }};
+    let binding: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {{
+        table: |reflection|::parameter(|app|::Operation::apply::table),
+        field: |reflection|::field(|app|::ProtocolFields::apply),
+    }};
+    Build::bind_native::<|app|::Operation::apply>(builder, {target}, binding);
+    Build::export_native::<|app|::plugin_apply>(
+        builder,
+        {target},
+        |native|::ForeignExport::ElfVersioned {{
+            symbol: "plugin_apply",
+            version: "",
+            section: "",
+        }},
+    );
+}}
+"#
+    );
+    std::fs::write(root.join("main.omg"), program).unwrap();
+    std::fs::write(root.join("build.omg"), &build).unwrap();
+
+    // 1. Positive: compile to a real native Linux shared library and invoke
+    //    `plugin_apply` from a C host passing two distinct function tables.
+    let compiled_dir = directory.path().join("compiled");
+    compile(
+        omega_command(&directory, &root)
+            .args(["build", "--build-dir"])
+            .arg(&compiled_dir)
+            .arg("build.omg"),
+    );
+    let shared_lib = compiled_dir.join("libentry_table_plugin.so");
+    assert!(shared_lib.is_file(), "expected {shared_lib:?}");
+
+    let host_c = directory.path().join("host.c");
+    let host_bin = directory.path().join("host");
+    std::fs::write(
+        &host_c,
+        r#"
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdio.h>
+
+struct protocol;
+typedef int32_t (*operation)(int32_t, const struct protocol *);
+struct protocol { uint8_t marker; operation apply; };
+typedef int32_t (*plugin_fn)(int32_t, const struct protocol *);
+
+static int32_t add(int32_t value, const struct protocol *p) { return value + (int32_t)p->marker; }
+static int32_t sub(int32_t value, const struct protocol *p) { return value - (int32_t)p->marker; }
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    void *handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    if (!handle) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 3; }
+    plugin_fn fn = (plugin_fn)dlsym(handle, "plugin_apply");
+    if (!fn) { fprintf(stderr, "dlsym: %s\n", dlerror()); return 4; }
+    struct protocol left = { 7, add };
+    struct protocol right = { 3, sub };
+    int32_t first = fn(25, &left);
+    int32_t second = fn(25, &right);
+    if (first != 32 || second != 22) {
+        fprintf(stderr, "unexpected results: %d, %d\n", first, second);
+        return 5;
+    }
+    dlclose(handle);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    compile(
+        Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+            .arg(&host_c)
+            .arg("-o")
+            .arg(&host_bin)
+            .arg("-ldl"),
+    );
+    compile(Command::new(&host_bin).arg(&shared_lib));
+
+    // 2. Positive (saved Psi): emit canonical `.psi` and a reviewed host lock,
+    //    move the source tree away, reload from wire bytes, and verify native
+    //    admission and realization produce a working shared library from saved Psi alone.
+    let saved_bytes = publish_psi(&directory, &root);
+    let review = omega_command(&directory, &root)
+        .args([
+            "packages",
+            "update",
+            "--project",
+            ".",
+            "--offline",
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "--dangerously-accept-all",
+        ])
+        .output()
+        .unwrap();
+    assert!(review.status.success(), "{review:?}");
+    let lock = directory.path().join("approved.lock");
+    std::fs::rename(root.join("omega.lock"), &lock).unwrap();
+    let approval = {
+        blake3::hash(&std::fs::read(&lock).unwrap())
+            .to_hex()
+            .to_string()
+    };
+    let unavailable = directory.path().join("unavailable-source");
+    std::fs::rename(&root, &unavailable).unwrap();
+    let reloaded = terminal_codec::CanonicalTerminalArtifact::from_bytes(&saved_bytes).unwrap();
+    let trust = psi_authorization::HostProducerTrust::accept("entry table provenance test host");
+    let authorized =
+        psi_authorization::authorize_terminal_artifact(std::sync::Arc::new(reloaded), Some(&trust))
+            .unwrap();
+    let host_profile = target::TargetProfile::host();
+    let reviewed = package_manager::operations::ReviewedHostPackages::open(&lock, &approval)
+        .expect("open reviewed host package lock");
+    let admitted = psi_authorization::AdmittedTerminalArtifact::from(authorized.clone());
+    let installation = reviewed
+        .providers(host_profile)
+        .expect("host providers for target")
+        .for_program(&admitted);
+    let saved_out = directory.path().join("reopened");
+    std::fs::create_dir(&saved_out).unwrap();
+    let mut app_meta = host_profile.standalone_application_metadata();
+    app_meta.name = Some("entry_table_plugin".into());
+    app_meta.foreign_shared_library = Some(target::ForeignSharedLibraryRequest {
+        library_name: b"libentry_table_plugin.so".to_vec(),
+        file_name: "libentry_table_plugin.so".into(),
+        exports: vec![target::ForeignSharedLibraryExportRequest {
+            declaration_path: "|app|::plugin_apply".into(),
+            target: target::ForeignSharedLibraryExportTarget::Unresolved,
+            export_name: b"plugin_apply".to_vec(),
+            ordinal: None,
+            section: Vec::new(),
+        }],
+    });
+    let saved_native = match compiler::compile(
+        compiler::CompileRequest::Native {
+            program: compiler::Program::Psi {
+                program: authorized,
+                target: compiler::NativeTarget {
+                    profile: host_profile,
+                    installation,
+                    requested_boundaries: Vec::new(),
+                    application: app_meta,
+                    optimizations: &Default::default(),
+                    behavior_exclusions: &[],
+                    x86_scalar_fma_provider: None,
+                },
+            },
+            entry_memory: &[],
+        },
+        Default::default(),
+    )
+    .expect("saved Psi shared library with entry-supplied function table must compile")
+    .artifact
+    {
+        compiler::Artifact::Native(report) => report,
+        _ => panic!("expected native artifact from saved Psi"),
+    };
+    let saved_published = saved_native
+        .publish(&saved_out.join("program.psi"), &saved_out)
+        .expect("publish shared library from saved Psi");
+    let saved_so = saved_published
+        .checked_native_executable_path()
+        .expect("saved Psi shared library path");
+    compile(Command::new(&host_bin).arg(saved_so));
+    std::fs::rename(&unavailable, &root).unwrap();
+
+    // 3. Negative twin A: lookalike table constructed inside the exported entry
+    //    (both raw pass and attempted `as +ProtocolFields::Initialized` cast).
+    let ordinary = program.replace("|abi|::CLayout<ProtocolFields>", "ProtocolFields");
+    let lookalike_raw = ordinary.replace(
+        "forward_to_table(value, table)",
+        "let marker: u64 = 42u64;\n    let fake: Protocol = ProtocolFields { marker: 7u8, apply: address_of(@marker) };\n    forward_to_table(value, @fake)",
+    );
+    let lookalike_cast = ordinary.replace(
+        "forward_to_table(value, table)",
+        "let marker: u64 = 42u64;\n    let fake: Protocol = ProtocolFields { marker: 7u8, apply: address_of(@marker) };\n    let forged: Protocol in ProtocolFields::Initialized = fake as +ProtocolFields::Initialized;\n    forward_to_table(value, @forged)",
+    );
+    for (source, reason) in [
+        (lookalike_raw, "carries no domain"),
+        (lookalike_cast, "establishment routes"),
+    ] {
+        std::fs::write(root.join("main.omg"), source).unwrap();
+        let outcome = omega_command(&directory, &root)
+            .args(["--target", target, "--emit-psi", "refused.psi", "build.omg"])
+            .output()
+            .unwrap();
+        let diagnostic = String::from_utf8_lossy(&outcome.stderr);
+        assert!(
+            !outcome.status.success() && diagnostic.contains(reason),
+            "{diagnostic}"
+        );
+    }
+
+    // 4. Negative twin B: erasing the domain requirement from Operation::apply
+    //    must be rejected by native provenance verification.
+    let raw_operation = program.replace(
+        "table: @Protocol in ProtocolFields::Initialized",
+        "table: @Protocol",
+    );
+    std::fs::write(root.join("main.omg"), raw_operation).unwrap();
+    let unchecked = omega_command(&directory, &root)
+        .args(["build", "--build-dir"])
+        .arg(directory.path().join("unchecked"))
+        .arg("build.omg")
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&unchecked.stderr);
+    assert!(
+        !unchecked.status.success()
+            && diagnostic.contains("native function table needs provenance"),
+        "{diagnostic}"
+    );
+
+    // 5. Negative twin C: field without the promised signature (non-address field).
+    let wrong_field_type = program.replace("apply: address;", "apply: u64;");
+    std::fs::write(root.join("main.omg"), wrong_field_type).unwrap();
+    let bad_field = omega_command(&directory, &root)
+        .args(["build", "--build-dir"])
+        .arg(directory.path().join("bad-field"))
+        .arg("build.omg")
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&bad_field.stderr);
+    assert!(
+        !bad_field.status.success() && diagnostic.contains("address"),
+        "{diagnostic}"
+    );
+
+    // 6. Negative twin D: call missing the operation's declared authority (`TableService`).
+    let missing_authority = program.replace(
+        "machine forward_to_table(value: i32, table: @Protocol in ProtocolFields::Initialized) -> i32\n    reaches TableService + Operation",
+        "machine forward_to_table(value: i32, table: @Protocol in ProtocolFields::Initialized) -> i32\n    reaches Operation",
+    );
+    std::fs::write(root.join("main.omg"), missing_authority).unwrap();
+    let bad_auth = omega_command(&directory, &root)
+        .args([
+            "--target",
+            target,
+            "--emit-psi",
+            "bad_auth.psi",
+            "build.omg",
+        ])
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&bad_auth.stderr);
+    assert!(
+        !bad_auth.status.success() && diagnostic.contains("TableService"),
+        "{diagnostic}"
+    );
+
+    // 7. Negative twin E: an unrestricted predicate domain (`requires true`,
+    //    no `AccessPolicy` issuer restriction) allows constructing a lookalike
+    //    table in source, so native provenance verification must reject it.
+    let fake_predicate_program = r#"use {omega}/language/core/c_layout.omg as abi;
+
+public boundary trait TableService {}
+
+public data ProtocolFields { marker: u8; apply: address; }
+public data Protocol = ProtocolFields;
+public domain ProtocolFields::FakePredicate requires true;
+
+public boundary trait Operation {
+    machine apply(value: i32, table: @Protocol in ProtocolFields::FakePredicate) -> i32
+        reaches TableService;
+}
+
+public machine plugin_apply(value: i32) -> i32
+    reaches TableService + Operation
+    invokes Operation
+{
+    let marker: u64 = 42u64;
+    let fake: Protocol = ProtocolFields { marker: 7u8, apply: address_of(@marker) };
+    let forged: Protocol in ProtocolFields::FakePredicate = fake as +ProtocolFields::FakePredicate;
+    Operation::apply(value, @forged)
+}
+"#;
+    std::fs::write(root.join("main.omg"), fake_predicate_program).unwrap();
+    std::fs::write(root.join("build.omg"), &build).unwrap();
+    let unguarded = omega_command(&directory, &root)
+        .args(["build", "--build-dir"])
+        .arg(directory.path().join("unguarded-predicate"))
+        .arg("build.omg")
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&unguarded.stderr);
+    assert!(
+        !unguarded.status.success()
+            && diagnostic.contains("native function table needs provenance"),
+        "{diagnostic}"
+    );
 }

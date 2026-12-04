@@ -463,16 +463,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .ok_or("descriptor backing has no captured value")?;
         let resolution = self
             .replay
-            .captured_value_storage(
-                machine,
-                state,
-                location,
-                &values,
-                &depth,
-                None,
-                BTreeMap::new(),
-                None,
-            )
+            .descriptor_backing_storage(machine, state, location, &values, &depth)
             .ok_or("descriptor backing has missing or unresolved captured storage")?;
         self.replay
             .checked_storage_family(machine, state, resolution)
@@ -601,6 +592,22 @@ impl<'a> DescriptorAnalysis<'a> {
         let mut published = frame.to_vec();
         normalize_write_targets(&mut published);
         Ok(Some(published))
+    }
+
+    /// Return the internal transitive write frame without coarsening
+    /// sum-case payload paths to field-only prefixes.
+    pub(crate) fn precise_write_frame(
+        &mut self,
+        identity: MachineId,
+    ) -> Result<Option<Vec<StorageWriteTarget>>, &'static str> {
+        self.replay.prepare_precise_write_frame(identity)?;
+        Ok(self
+            .replay
+            .summaries
+            .get(&identity)
+            .and_then(Option::as_ref)
+            .and_then(|summary| summary.storage_frame.writes.as_ref())
+            .and_then(|writes| writes.as_ref().clone()))
     }
 
     pub(crate) fn direct_write_frame_dependency(

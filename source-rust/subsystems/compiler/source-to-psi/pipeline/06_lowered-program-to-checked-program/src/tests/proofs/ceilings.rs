@@ -616,7 +616,7 @@ fn a_supplied_callable_outside_the_required_ceiling_is_refused() {
     let refused = refine("reaches none invokes Handler", inside).unwrap_err();
     assert_eq!(
         refused.detail,
-        "supplied callable reaches a service outside the required ceiling"
+        "supplied callable accesses a service outside the allowed set"
     );
     let refused = refine("reaches Output", inside).unwrap_err();
     assert_eq!(
@@ -891,7 +891,7 @@ machine entry<const Callback: CallbackFn>() -> u32
     let refused = crate::ceilings::judge(&unknown).unwrap_err();
     assert_eq!(
         refused.detail,
-        "abstract callable has no closed suspension, blocking or progress envelope"
+        "abstract callable must declare a closed suspension, blocking, or progress signature"
     );
 }
 

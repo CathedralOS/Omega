@@ -8,9 +8,7 @@ use application_identity::const_value::{DecodedCanonicalConstValue, decode_decla
 use checked_program_to_psi::AcceptedTerminalSource;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use language_core::core_vocabulary::CoreVocabulary;
-use layout_plans::{
-    IntegerInterpretation, LayoutPlacementReport, LayoutTargetFacts, StorageGeometry,
-};
+use layout_plans::{LayoutPlacementReport, LayoutTargetFacts, StorageGeometry};
 use lowered_source_publication::source_roster::{
     PreparedExportedDataObject, PreparedExportedDataRelocation,
 };
@@ -73,12 +71,12 @@ pub(crate) fn validate_exported_data_const(
         || typed.stored_value_multiplicity(carrier) != language_core::Multiplicity::Unrestricted
     {
         return Err(refuse(format!(
-            "native data export `{path}` must have an unrestricted immutable storage carrier"
+            "native data export `{path}` must have an unrestricted immutable storage type"
         )));
     }
     let underlying = typed.unwrapped_type_reference(carrier).ok_or_else(|| {
         refuse(format!(
-            "native data export `{path}` has no resolved carrier type"
+            "native data export `{path}` has no resolved underlying type"
         ))
     })?;
     let Some(storage) = typed.layout_storage_arguments(underlying) else {
@@ -103,13 +101,13 @@ pub(crate) fn validate_exported_data_const(
 /// Whether `slot` names a target `ProgramEntry` root slot rather than a
 /// `PrivateCallbackSlot` declaration.
 pub(crate) fn is_program_entry_slot(slot: &str, targets: &[SourceTarget]) -> bool {
-    let Some((owner, name)) = slot.rsplit_once("::") else {
+    let Some((_, name)) = slot.rsplit_once("::") else {
         return false;
     };
     name == "ProgramEntry"
         || targets
             .iter()
-            .any(|target| target.entry.owner == owner && target.entry.slot_name == name)
+            .any(|target| target.entry_slot_for_binding(slot).is_some())
 }
 
 /// Partition `Build::bind` requests into target `ProgramEntry` root bindings
@@ -516,7 +514,7 @@ fn check_foreign_callable_contract(
 ) -> Result<(), Diagnostic> {
     let Some(machine_id) = accepted.machine_of(symbol) else {
         return Err(Diagnostic::error(format!(
-            "{role} `{label}` was not lowered into the checked Terminal program"
+            "internal compiler error: {role} `{label}` is missing from the lowered Psi program"
         ))
         .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
         .with_source_span(source_span));
@@ -627,7 +625,7 @@ fn encode_exported_constant(
     };
     let decoded = decode_declaration_value(encoding).ok_or_else(|| {
         refuse(format!(
-            "native export constant `{declaration_path}` has an unreadable canonical value"
+            "native export constant `{declaration_path}` has an unreadable constant value"
         ))
     })?;
     let underlying = typed
@@ -661,13 +659,13 @@ fn encode_exported_constant(
     let size = target_layout
         .geometry
         .validated_layout
-        .size
+        .extent()
         .ok_or_else(|| {
             refuse(format!(
                 "native export constant `{declaration_path}` has a dynamic layout size; exported shared-library data requires a fixed size"
             ))
         })?;
-    let byte_len = usize::try_from(size).map_err(|_| {
+    let byte_len = usize::try_from(size.byte_size).map_err(|_| {
         refuse(format!(
             "native export constant `{declaration_path}` size overflows host address space"
         ))
@@ -677,7 +675,7 @@ fn encode_exported_constant(
             "native export constant `{declaration_path}` has zero size and cannot be exported as a shared-library data symbol"
         )));
     }
-    let align = target_layout.geometry.validated_layout.align.max(1);
+    let align = size.byte_alignment;
     let mut bytes = vec![0u8; byte_len];
     let mut relocations = Vec::new();
     let mut encoder = LayoutByteEncoder {
@@ -811,7 +809,10 @@ impl LayoutByteEncoder<'_> {
                     self.target_name
                 )
             })?;
-        let layout = &geometry.validated_layout;
+        if let typed_trees::FixedStoragePlan::Tagged(sum) = &geometry.validated_layout {
+            return self.encode_data(base_offset, data, value, depth, Some(sum));
+        }
+        let layout = geometry.validated_layout.record()?;
         let size = layout
             .size
             .ok_or("exported layout storage has no fixed extent")?;
@@ -862,16 +863,6 @@ impl LayoutByteEncoder<'_> {
                         field_value,
                         depth + 1,
                     )?;
-                }
-                LayoutPlacementReport::IntegerAt {
-                    offset,
-                    stored_width,
-                    interpretation,
-                } => {
-                    let field_offset = base_offset
-                        .checked_add(offset)
-                        .ok_or("exported integer field offset overflows")?;
-                    self.write_integer_at(field_offset, stored_width, interpretation, field_value)?;
                 }
                 LayoutPlacementReport::Bits {
                     container,
@@ -932,14 +923,14 @@ impl LayoutByteEncoder<'_> {
                 (None, Some(provider_machine)) => provider_machine,
                 (None, None) => {
                     return Err(format!(
-                        "exported layout `{}` requires `PrivateCallbackSlot` `{slot_name}` (requirement `{}`), which is not bound by `Build::bind` or `Build::select_provider`",
+                        "exported layout `{}` requires `PrivateCallbackSlot` `{slot_name}` (`{}`), which is not bound by `Build::bind` or `Build::select_provider`",
                         self.declaration_path, demand.callback_requirement_identity
                     ));
                 }
             };
             let [LayoutPlacementReport::At { offset }] = demand.placements.as_slice() else {
                 return Err(format!(
-                    "exported layout `{}` places `PrivateCallbackSlot` `{slot_name}` with a split bit-fragment or non-pointer placement; shared-library base relocations require a single 8-byte `FieldPlan::At` pointer slot",
+                    "exported layout `{}` splits or misplaces `PrivateCallbackSlot` `{slot_name}`; shared-library relocations require one 8-byte `FieldPlan::At` pointer slot",
                     self.declaration_path
                 ));
             };
@@ -1034,18 +1025,19 @@ impl LayoutByteEncoder<'_> {
                 if data.quotient.is_some() {
                     return Err("exported field needs its selected quotient representation".into());
                 }
-                self.encode_conventional_data(offset, data, value, depth + 1)
+                self.encode_data(offset, data, value, depth + 1, None)
             }
             _ => Err("exported field type has no fixed constant byte representation".into()),
         }
     }
 
-    fn encode_conventional_data(
+    fn encode_data(
         &mut self,
         base_offset: u64,
         data: &typed_trees::source_state::data::DataDefinition,
         value: &DecodedCanonicalConstValue,
         depth: usize,
+        tagged: Option<&layout_plans::tagged::TaggedSumLayout>,
     ) -> Result<(), String> {
         let mut common_fields = Vec::new();
         let mut variants = Vec::new();
@@ -1090,29 +1082,40 @@ impl LayoutByteEncoder<'_> {
             else {
                 return Err("exported sum field is not a variant constant".into());
             };
-            let common_geometries = common_fields
-                .iter()
-                .map(|field| self.value_geometry(field.type_reference, depth))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut case_geometries = Vec::with_capacity(variants.len());
-            for variant in &variants {
-                let mut payload_geoms = Vec::new();
-                for field in self.typed.data_payload_fields(variant) {
-                    if !field.relevance.is_erased() {
-                        payload_geoms.push(self.value_geometry(field.type_reference, depth)?);
-                    }
+            let sum_geometry = if let Some(placement) = tagged {
+                if placement.common.len() != common_fields.len()
+                    || placement.cases.len() != variants.len()
+                {
+                    return Err(
+                        "exported tagged sum geometry differs from its semantic declaration".into(),
+                    );
                 }
-                case_geometries.push(payload_geoms);
-            }
-            let sum_geometry = layout_plans::packing::conventional_sum_geometry(
-                StorageGeometry {
-                    byte_size: self.target_facts.case_tag_size,
-                    byte_alignment: self.target_facts.case_tag_alignment,
-                },
-                common_geometries,
-                case_geometries,
-            )
-            .map_err(|error| format!("conventional sum geometry: {error:?}"))?;
+                placement.sum_geometry()
+            } else {
+                let common_geometries = common_fields
+                    .iter()
+                    .map(|field| self.value_geometry(field.type_reference, depth))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut case_geometries = Vec::with_capacity(variants.len());
+                for variant in &variants {
+                    let mut payload_geoms = Vec::new();
+                    for field in self.typed.data_payload_fields(variant) {
+                        if !field.relevance.is_erased() {
+                            payload_geoms.push(self.value_geometry(field.type_reference, depth)?);
+                        }
+                    }
+                    case_geometries.push(payload_geoms);
+                }
+                layout_plans::packing::conventional_sum_geometry(
+                    StorageGeometry {
+                        byte_size: self.target_facts.case_tag_size,
+                        byte_alignment: self.target_facts.case_tag_alignment,
+                    },
+                    common_geometries,
+                    case_geometries,
+                )
+                .map_err(|error| format!("conventional sum geometry: {error:?}"))?
+            };
             let (case_index, variant) = variants
                 .iter()
                 .enumerate()
@@ -1128,7 +1131,11 @@ impl LayoutByteEncoder<'_> {
                     self.write_unsigned(
                         tag_offset,
                         sum_geometry.tag.byte_size,
-                        u128::try_from(case_index).map_err(|_| "variant tag overflows")?,
+                        u128::from(
+                            sum_geometry
+                                .tag_for_case(case_index)
+                                .ok_or("case has no represented tag")?,
+                        ),
                     )?;
                 }
                 layout_plans::SumDiscriminantEncoding::ZeroSentinel => {
@@ -1158,6 +1165,9 @@ impl LayoutByteEncoder<'_> {
                 .iter()
                 .filter(|field| !field.relevance.is_erased())
                 .collect::<Vec<_>>();
+            if payload_fields.len() != sum_geometry.case_field_offsets[case_index].len() {
+                return Err("exported case payload differs from its selected layout".into());
+            }
             for (field, rel_offset) in payload_fields
                 .iter()
                 .zip(&sum_geometry.case_field_offsets[case_index])
@@ -1192,7 +1202,7 @@ impl LayoutByteEncoder<'_> {
             return match primitive {
                 PrimitiveType::Integer(carrier) => {
                     let integer = semantic_vocabulary::ClosedIntegerType::from_fixed(carrier)
-                        .ok_or("exported integer has no fixed native carrier")?;
+                        .ok_or("exported integer must have a fixed-width native type")?;
                     layout_planning::field_integer_geometry(integer.bits()).ok_or_else(|| {
                         "exported integer has no established storage geometry".into()
                     })
@@ -1226,16 +1236,12 @@ impl LayoutByteEncoder<'_> {
             .unwrapped_type_reference(reference)
             .ok_or("exported field lost its carrier type")?;
         if let Some(plan) = self.typed.plan_laid_layout_for_type(underlying) {
-            let layout = &plan
+            return plan
                 .geometry_for_target(self.typed, Some(self.target_name))
                 .ok_or("nested layout is unavailable for this exact target")?
-                .validated_layout;
-            return Ok(StorageGeometry {
-                byte_size: layout
-                    .size
-                    .ok_or("dynamic nested layout has no fixed extent")?,
-                byte_alignment: layout.align,
-            });
+                .validated_layout
+                .extent()
+                .ok_or_else(|| "dynamic nested layout has no fixed extent".into());
         }
         match self.typed.type_reference_table.type_reference(underlying) {
             TypeReferenceNode::Unit => Ok(StorageGeometry {
@@ -1354,74 +1360,31 @@ impl LayoutByteEncoder<'_> {
                 DecodedCanonicalConstValue::Integer { value, .. },
             ) => {
                 let integer = semantic_vocabulary::ClosedIntegerType::from_fixed(carrier)
-                    .ok_or("exported integer has no fixed native carrier")?;
+                    .ok_or("exported integer must have a fixed-width native type")?;
                 let bits = u64::from(integer.bits());
-                let interpretation = if integer.sign() == semantic_vocabulary::IntegerSign::Signed {
-                    IntegerInterpretation::Signed
+                if !matches!(bits, 8 | 16 | 32 | 64 | 128) {
+                    return Err(format!(
+                        "exported integer width {bits} is not byte-addressable"
+                    ));
+                }
+                if !carrier.admits(value) {
+                    return Err(format!(
+                        "exported integer {value} falls outside {carrier} range"
+                    ));
+                }
+                let raw = if carrier.is_signed() {
+                    value
+                        .to_i128()
+                        .ok_or("exported signed integer overflows i128")?
+                        as u128
                 } else {
-                    IntegerInterpretation::Unsigned
+                    value
+                        .to_u128()
+                        .ok_or("exported unsigned integer overflows u128")?
                 };
-                self.write_integer_value(offset, bits, interpretation, value)
+                self.write_unsigned(offset, bits / 8, raw)
             }
             _ => Err("exported primitive constant disagrees with its field type".into()),
-        }
-    }
-
-    fn write_integer_at(
-        &mut self,
-        offset: u64,
-        stored_width: u64,
-        interpretation: IntegerInterpretation,
-        value: &DecodedCanonicalConstValue,
-    ) -> Result<(), String> {
-        let DecodedCanonicalConstValue::Integer { value, .. } = value else {
-            return Err("exported integer field value is not an integer constant".into());
-        };
-        self.write_integer_value(offset, stored_width, interpretation, value)
-    }
-
-    fn write_integer_value(
-        &mut self,
-        offset: u64,
-        stored_width: u64,
-        interpretation: IntegerInterpretation,
-        value: &bignum::BigInt,
-    ) -> Result<(), String> {
-        if !matches!(stored_width, 8 | 16 | 32 | 64 | 128) {
-            return Err(format!(
-                "exported integer width {stored_width} is not byte-addressable"
-            ));
-        }
-        let byte_width = stored_width / 8;
-        match interpretation {
-            IntegerInterpretation::Signed => {
-                let signed = value
-                    .to_i128()
-                    .ok_or("exported signed integer overflows i128")?;
-                if stored_width < 128 {
-                    let (lo, hi) = interpretation.stored_bounds(stored_width);
-                    if signed < lo || signed > hi {
-                        return Err(format!(
-                            "exported signed integer {signed} falls outside {stored_width}-bit range"
-                        ));
-                    }
-                }
-                self.write_unsigned(offset, byte_width, signed as u128)
-            }
-            IntegerInterpretation::Unsigned => {
-                let unsigned = value
-                    .to_u128()
-                    .ok_or("exported unsigned integer is negative or overflows u128")?;
-                if stored_width < 128 {
-                    let max = (1u128 << stored_width) - 1;
-                    if unsigned > max {
-                        return Err(format!(
-                            "exported unsigned integer {unsigned} falls outside {stored_width}-bit range"
-                        ));
-                    }
-                }
-                self.write_unsigned(offset, byte_width, unsigned)
-            }
         }
     }
 
@@ -1537,8 +1500,10 @@ mod tests {
     }
 
     #[test]
-    fn integer_at_uses_bit_width_respects_endianness_and_checks_range() {
+    fn exported_integers_use_the_declared_width_order_and_range() {
         let typed = TypedTrees::default();
+        let primitive =
+            |name| PrimitiveType::from_landed_integer(LandedIntegerType::from_name(name).unwrap());
         let le_facts = make_facts(true);
         let mut bytes = [0xeeu8; 16];
         let mut relocations = Vec::new();
@@ -1556,32 +1521,27 @@ mod tests {
                 relocations: &mut relocations,
                 callback_roots: &mut callback_roots,
             };
-            // 8-bit IntegerAt writes exactly 1 byte and must not clobber adjacent bytes.
+            // u8 field writes exactly 1 byte and must not clobber adjacent bytes.
             encoder
-                .write_integer_at(0, 8, IntegerInterpretation::Unsigned, &int_const(0x5a))
-                .expect("8-bit unsigned IntegerAt");
-            // 32-bit unsigned IntegerAt writes 4 little-endian bytes.
+                .write_primitive(0, primitive("u8"), &int_const(0x5a))
+                .expect("8-bit unsigned field");
+            // 32-bit unsigned field writes 4 little-endian bytes.
             encoder
-                .write_integer_at(
-                    4,
-                    32,
-                    IntegerInterpretation::Unsigned,
-                    &int_const(0x1234_5678),
-                )
-                .expect("32-bit unsigned IntegerAt");
-            // 16-bit signed negative IntegerAt writes two's-complement bytes.
+                .write_primitive(4, primitive("u32"), &int_const(0x1234_5678))
+                .expect("32-bit unsigned field");
+            // 16-bit signed negative field writes two's-complement bytes.
             encoder
-                .write_integer_at(8, 16, IntegerInterpretation::Signed, &int_const(-2))
-                .expect("16-bit signed IntegerAt");
+                .write_primitive(8, primitive("i16"), &int_const(-2))
+                .expect("16-bit signed field");
             // Out-of-range values must be refused rather than truncated.
             assert!(
                 encoder
-                    .write_integer_at(0, 8, IntegerInterpretation::Unsigned, &int_const(256))
+                    .write_primitive(0, primitive("u8"), &int_const(256))
                     .is_err()
             );
             assert!(
                 encoder
-                    .write_integer_at(0, 8, IntegerInterpretation::Signed, &int_const(-129))
+                    .write_primitive(0, primitive("i8"), &int_const(-129))
                     .is_err()
             );
             // Bitfield extraction into an existing container preserves unrelated bits.
@@ -1590,7 +1550,7 @@ mod tests {
                 .expect("bitfield write");
         }
         assert_eq!(bytes[0], 0x5a);
-        assert_eq!(bytes[1], 0xee, "8-bit IntegerAt must not clobber byte 1");
+        assert_eq!(bytes[1], 0xee, "u8 field must not clobber byte 1");
         assert_eq!(&bytes[4..8], &0x1234_5678u32.to_le_bytes());
         assert_eq!(&bytes[8..10], &(-2i16).to_le_bytes());
         assert_eq!(
@@ -1598,7 +1558,7 @@ mod tests {
             0x0000_abc0
         );
 
-        // Verify big-endian byte ordering for 32-bit IntegerAt.
+        // Verify big-endian byte ordering for u32 field.
         let be_facts = make_facts(false);
         let mut be_bytes = [0u8; 8];
         let mut encoder = LayoutByteEncoder {
@@ -1614,13 +1574,8 @@ mod tests {
             callback_roots: &mut callback_roots,
         };
         encoder
-            .write_integer_at(
-                0,
-                32,
-                IntegerInterpretation::Unsigned,
-                &int_const(0x1122_3344),
-            )
-            .expect("big-endian 32-bit IntegerAt");
+            .write_primitive(0, primitive("u32"), &int_const(0x1122_3344))
+            .expect("big-endian u32 field");
         assert_eq!(&be_bytes[0..4], &[0x11, 0x22, 0x33, 0x44]);
     }
 }

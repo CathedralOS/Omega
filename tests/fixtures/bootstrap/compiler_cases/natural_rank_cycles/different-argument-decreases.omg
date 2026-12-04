@@ -1,0 +1,5 @@
+
+machine count(remaining:u64,other:u64)->u8 terminates by other {
+    transition remaining > 0 { true -> count(remaining - 1,other), _ -> 42 }
+}
+machine main()->u8 { count(250,0) }

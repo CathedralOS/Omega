@@ -41,13 +41,13 @@ machine round_away(value: f64) -> i32 in |numeric_policy|::Wrapping {
     }
 }
 
-machine ratio(table: @Table, index: i32 in |numeric_policy|::Wrapping) -> f64
+machine ratio(table: @Table, index: i32) -> f64
 requires index >= 0 && index < 2
 {
     table.moment[index] / table.area[index]
 }
 
-machine arm(application: @mutable Main, index: i32 in |numeric_policy|::Wrapping)
+machine arm(application: @mutable Main, index: i32)
 requires index >= 0 && index < 2
 {
     application.slots[index].ready = true;
@@ -55,6 +55,7 @@ requires index >= 0 && index < 2
 
 public machine main(application: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 invokes |console|::Console
+terminates?
 {
     arm(application, 0);
     arm(application, 1);
@@ -67,7 +68,7 @@ invokes |console|::Console
         Reading::Value { amount } -> observe(application, amount),
         _ -> mismatch(application)
     }
-    machine observe(application: @mutable Main, amount: f64) {
+    machine observe(application: @mutable Main, amount: f64) terminates? {
         let zero: i32 in |numeric_policy|::Wrapping = round_away(amount);
         let negative: i32 in |numeric_policy|::Wrapping = round_away(ratio(@application.table, 0));
         let positive: i32 in |numeric_policy|::Wrapping = round_away(ratio(@application.table, 1));
@@ -76,24 +77,34 @@ invokes |console|::Console
             false -> mismatch(application)
         }
     }
-    machine second(application: @mutable Main) {
+    machine second(application: @mutable Main) terminates? {
         transition application.slots[1].reading {
             Reading::Value { amount } -> second_amount(application, amount),
             _ -> mismatch(application)
         }
     }
-    machine second_amount(application: @mutable Main, amount: f64) {
-        transition round_away(amount) == 0 {
+    machine second_amount(application: @mutable Main, amount: f64) terminates? {
+        let rounded: i32 in |numeric_policy|::Wrapping = round_away(amount);
+        transition rounded == 0 {
             true -> report(application),
             false -> mismatch(application)
         }
     }
-    machine report(application: @mutable Main) {
+    machine report(application: @mutable Main) terminates? {
         |console|::Console::write_line("zero float case rounds -1 and 1");
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine mismatch(application: @mutable Main) {
+    machine mismatch(application: @mutable Main) terminates? {
         |console|::Console::write_line("zero float case mismatch");
         |process_exit|::ProcessExit::exit_process(2);
     }
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+invokes |console|::Console
+terminates?
+{
+    let mutable entry_storage: Main;
+    main(@mutable entry_storage);
 }

@@ -80,7 +80,10 @@ impl Program<'_> {
         if !expression.is_valid() {
             return Ok(None);
         }
-        let (root, base, record, symbol) = match self.typed.expression_table.expression(expression)
+        let (root, base, record, regions, symbol) = match self
+            .typed
+            .expression_table
+            .expression(expression)
         {
             ExpressionNode::Name(path) => {
                 if path.static_application.is_valid() {
@@ -160,10 +163,15 @@ impl Program<'_> {
                 let Some(record) = self.opened(id, Some(subject.value_type), Access::Read)? else {
                     return Ok(None);
                 };
+                let regions = match subject.value_type {
+                    ValueType::Record(_, _, regions) => regions,
+                    _ => crate::body::Regions::NONE,
+                };
                 (
                     subject.root,
                     subject.path.iter().copied().map(Into::into).collect(),
                     record,
+                    regions,
                     path.symbol,
                 )
             }
@@ -186,8 +194,13 @@ impl Program<'_> {
                 let Some(record) = self.opened(id, Some(receiver), Access::Read)? else {
                     return Err(not_data());
                 };
-                let record = self.through_shared_referent(id, &mut base, record)?;
-                (root, base, record, member.selection.field_symbol())
+                let regions = match receiver {
+                    ValueType::Record(_, _, regions) => regions,
+                    _ => crate::body::Regions::NONE,
+                };
+                let (record, regions) =
+                    self.through_shared_referent(id, &mut base, record, regions)?;
+                (root, base, record, regions, member.selection.field_symbol())
             }
             ExpressionNode::Indexed(indexed) => {
                 let unavailable = |what| refuse_at(id, Unserved::Contract(what));
@@ -199,7 +212,11 @@ impl Program<'_> {
                 let Some(array) = self.opened(id, Some(receiver), Access::Read)? else {
                     return Err(unavailable("index of something that is not an array"));
                 };
-                let array = self.through_shared_referent(id, &mut path, array)?;
+                let regions = match receiver {
+                    ValueType::Record(_, _, regions) => regions,
+                    _ => crate::body::Regions::NONE,
+                };
+                let (array, _) = self.through_shared_referent(id, &mut path, array, regions)?;
                 let (value_type, extent) = if self.is_readable_byte_view(id, array.record())? {
                     let element = self.byte_view_element_type(id, array.record())?;
                     (
@@ -356,23 +373,42 @@ impl Program<'_> {
                 path.push(CanonicalStructuralPathSegment::Case(data.cases()[case].id).into());
             }
             path.push(CanonicalStructuralPathSegment::Field(erased.id).into());
-            erased.value_type
+            let declared = erased.value_type;
+            let substitution = self.field_regions(id, record.record(), regions)?;
+            self.substitute(declared, &substitution)
         } else {
             match self.member_of(id, record, symbol)? {
                 Member::Field(field) => {
                     path.push(
                         CanonicalStructuralPathSegment::Field(data.fields()[field].id).into(),
                     );
-                    data.fields()[field].value_type
+                    self.field_type(id, record, regions, field)?
                 }
                 Member::Payload { case, field } => {
                     let owner = &data.cases()[case];
                     path.push(CanonicalStructuralPathSegment::Case(owner.id).into());
                     path.push(CanonicalStructuralPathSegment::Field(owner.fields[field].id).into());
-                    owner.fields[field].value_type
+                    self.payload_type(id, record, regions, case, field)?
                 }
             }
         };
+        // An atomic cell is concurrently mutable storage, not a scalar a
+        // predicate can name (data_and_literals.md; concurrency.md, "Atomic
+        // operations"). Its standing bounds belong on its resident type.
+        if location_query.is_none()
+            && let ValueType::Record(cell, _, _) = value_type
+            && matches!(
+                self.data_type(id, cell)?.shape,
+                StorageShape::AtomicCell(..)
+            )
+        {
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(self.typed.expression_table.source_span(expression)),
+                "a predicate cannot read an atomic cell as a scalar; put the cell's standing \
+                 bound on its resident type, as in `Atomic<u32 in D>`",
+            ));
+        }
         Ok(Some((root, path, value_type)))
     }
 
@@ -384,25 +420,45 @@ impl Program<'_> {
     /// an exclusive reference can be written through it, so a clause there is
     /// refused by name. Anything that is not a reference is `record` itself.
     pub(super) fn through_shared_referent(
-        &self,
+        &mut self,
         id: MachineId,
         path: &mut Vec<ScalarReadProjection>,
         record: crate::read::authority::Opened,
-    ) -> Checked<crate::read::authority::Opened> {
+        regions: crate::body::Regions,
+    ) -> Checked<(crate::read::authority::Opened, crate::body::Regions)> {
         match self.data_type(id, record.record())?.shape {
             StorageShape::Reference {
                 referent,
                 access: terminal_psi::StructuralAccess::SharedBorrow,
             } => {
                 path.push(ScalarReadProjection::Referent);
-                self.opened(id, Some(ValueType::record(referent)), Access::Read)?
-                    .ok_or_else(|| refuse_at(id, Unserved::Contract("referent that is not data")))
+                let nested = self
+                    .region_tuple(regions)
+                    .split_first()
+                    .map(|(_, nested)| nested.to_vec());
+                let inner_regions = nested
+                    .map(|nested| self.intern_regions(nested))
+                    .unwrap_or(crate::body::Regions::NONE);
+                let opened = self
+                    .opened(
+                        id,
+                        Some(ValueType::Record(
+                            referent,
+                            Qualification::NONE,
+                            inner_regions,
+                        )),
+                        Access::Read,
+                    )?
+                    .ok_or_else(|| {
+                        refuse_at(id, Unserved::Contract("referent that is not data"))
+                    })?;
+                Ok((opened, inner_regions))
             }
             StorageShape::Reference { .. } => Err(refuse_at(
                 id,
                 Unserved::Contract("clause through an exclusive stored reference"),
             )),
-            _ => Ok(record),
+            _ => Ok((record, regions)),
         }
     }
 }
@@ -430,12 +486,6 @@ pub(in crate::read) fn static_read_path(
     path: &[ScalarReadProjection],
 ) -> Option<Vec<CanonicalStructuralPathSegment>> {
     path.iter()
-        .map(|step| match step {
-            ScalarReadProjection::Referent => Some(CanonicalStructuralPathSegment::Referent),
-            ScalarReadProjection::Static(segment) => Some(*segment),
-            ScalarReadProjection::Index(_)
-            | ScalarReadProjection::Extent
-            | ScalarReadProjection::Alignment => None,
-        })
+        .map(ScalarReadProjection::static_segment)
         .collect()
 }

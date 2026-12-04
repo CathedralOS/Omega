@@ -144,6 +144,7 @@ pub(super) fn branch_origins(
                 row.branch.as_deref().map(|branch| FrameBranchOrigin {
                     instruction: row.instruction,
                     branch: branch.clone(),
+                    elided: row.bytes.is_empty(),
                 })
             })
             .collect(),

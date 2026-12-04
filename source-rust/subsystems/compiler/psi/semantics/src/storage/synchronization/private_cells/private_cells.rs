@@ -12,13 +12,15 @@ mod effects;
 pub use effects::NormalEffects;
 pub(super) use effects::{guard_locks, normal_effects};
 mod opaque_calls;
+mod operands;
+mod owned_steps;
 mod readiness;
 pub use readiness::{PausedCall, ProgressStart};
 mod storage;
 mod successor;
 mod wait;
 
-use super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope, entry_scalars};
+use super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope};
 use super::selected::{SelectedCall, Summaries};
 use super::spin::{
     has_atomic_dependent_same_arg_cycle, may_any_machine_spin, may_spin, spin_observation,
@@ -89,12 +91,9 @@ pub fn private_wait_failure<'a>(
             Err(failure) => return Some(failure),
         }
     } else {
-        let mut root_bindings = Bindings {
-            values: entry_scalars(selected_entry),
-            ..Bindings::new(module, selected_entry)
-        };
+        let mut root_bindings = Bindings::entry(module, selected_entry);
         if crate::inhabitation::predicates_are_false_with(&selected_entry.requires, |value| {
-            root_bindings.values.get(&value)?.known_integer()
+            root_bindings.fact(&value)?.known_integer()
         }) {
             return None;
         }
@@ -139,6 +138,20 @@ pub fn private_wait_failure<'a>(
     let mut summaries = Summaries::default();
     let computed = computed::Invocations::new(selected_entry.id);
     let mut unproved = None;
+    // A complete synchronous traversal has already checked each worker with the
+    // storage left by the preceding step. A scheduled task can overlap a step.
+    let mut serial = scope == ProgressScope::Executable
+        && paused.is_none()
+        && !module
+            .execution
+            .task_activation_demands
+            .iter()
+            .any(|demand| {
+                matches!(
+                    demand.origin,
+                    terminal_psi::TerminalActivationOrigin::TaskRuntime(_)
+                )
+            });
     let mut bailed_out = false;
     let mut bailed_spin_site = None;
     let record_unmodeled_spin = |stack: &[Rc<Frame<'_>>],
@@ -172,6 +185,7 @@ pub fn private_wait_failure<'a>(
             &mut summaries,
             &computed,
             &mut path,
+            &mut serial,
             requirements,
             scope,
             paused.is_some(),
@@ -179,12 +193,14 @@ pub fn private_wait_failure<'a>(
             Some(Advance::Continue) => {
                 let stack = path.stack.clone();
                 if !paths.queue(path) {
+                    serial = false;
                     record_unmodeled_spin(&stack, &mut bailed_spin_site);
                 }
             }
             Some(Advance::Fork(arms)) => path.fork(&arms, |arm| {
                 let stack = arm.stack.clone();
                 if !paths.queue(arm) {
+                    serial = false;
                     record_unmodeled_spin(&stack, &mut bailed_spin_site);
                 }
             }),
@@ -196,12 +212,15 @@ pub fn private_wait_failure<'a>(
             }
             Some(Advance::Terminated) => {}
             outcome @ (Some(Advance::OpaqueReturn) | None) => {
+                if !path.stack.is_empty() {
+                    serial = false;
+                }
                 let opaque_return = matches!(outcome, Some(Advance::OpaqueReturn));
                 if !opaque_return && !path.stack.is_empty() {
                     bailed_out = true;
                     record_unmodeled_spin(&path.stack, &mut bailed_spin_site);
                 }
-                if !opaque_return && !imported_obligations && paused.is_none() {
+                if path.stack.is_empty() {
                     continue;
                 }
                 if let Some(failure) = continuation::unproved(
@@ -210,7 +229,6 @@ pub fn private_wait_failure<'a>(
                     &boundary,
                     &computed,
                     &mut summaries,
-                    opaque_return || paused.is_some(),
                     imported_obligations,
                     paused.is_some(),
                 ) {
@@ -220,11 +238,12 @@ pub fn private_wait_failure<'a>(
         }
     }
     if unproved.is_none() {
-        if let Some(failure) = super::lock_order::check_lock_order(
+        if let Some(failure) = super::lock_order::check_execution_order(
             module,
             entry,
             &boundary,
             bailed_out || paused.is_some(),
+            serial,
         ) {
             return Some(failure);
         }
@@ -259,12 +278,7 @@ fn entry_wait(
         bindings,
         memory,
         &arguments,
-        |index| {
-            bindings
-                .values
-                .get(&machine.parameters.get(index)?.id)
-                .copied()
-        },
+        |index| Some(machine.parameters.get(index)?.id),
         requirements,
         scope,
     )
@@ -284,6 +298,7 @@ fn advance<'m>(
     summaries: &mut Summaries,
     computed: &computed::Invocations,
     path: &mut Execution<'m>,
+    serial: &mut bool,
     requirements: &[semantic_vocabulary::Proposition],
     scope: ProgressScope,
     from_readiness: bool,
@@ -313,6 +328,43 @@ fn advance<'m>(
             return Some(blocked(frame.machine.id, *operation, cause));
         }
         if let Some(op) = frame.block.operations.get(frame.position) {
+            if let Some(call) = op.declared_invocation()
+                && let terminal_psi::TargetMachineCallable::Boundary(boundary) = call.callee
+                && let Some(row) = module.boundary_machine(boundary)
+                && let Some(transfer) = owned_steps::transfer(module, row, &call, op, frame, memory)
+            {
+                match transfer {
+                    Ok(owned_steps::Transfer::Enter(child)) => {
+                        if stack
+                            .iter()
+                            .any(|active| active.machine.id == child.machine.id)
+                        {
+                            return Some(blocked(
+                                child.machine.id,
+                                op.id,
+                                ProgressFailure::Unproved,
+                            ));
+                        }
+                        stack.push(child);
+                    }
+                    Ok(owned_steps::Transfer::Continue) => {}
+                    Ok(owned_steps::Transfer::Split) => {
+                        return Some(Advance::Fork(std::borrow::Cow::Borrowed(&[0, 1])));
+                    }
+                    Err(cause) => return Some(blocked(frame.machine.id, op.id, cause)),
+                }
+                return Some(Advance::Continue);
+            }
+            // A call through an unmodeled boundary can hand off execution.
+            // Keep the cross-worker checks whenever its behavior is unresolved.
+            if op.declared_invocation().is_some_and(|call| {
+                matches!(
+                    call.callee,
+                    terminal_psi::TargetMachineCallable::Boundary(_)
+                )
+            }) {
+                *serial = false;
+            }
             let (selected, arguments, structural_arguments) =
                 if let Some(call) = op.declared_invocation() {
                     (
@@ -346,7 +398,7 @@ fn advance<'m>(
                     &frame.bindings,
                     memory,
                     structural_arguments,
-                    |index| frame.bindings.values.get(arguments.get(index)?).copied(),
+                    |index| arguments.get(index).copied(),
                     requirements,
                     scope,
                 )
@@ -380,7 +432,7 @@ fn advance<'m>(
                         memory,
                         &frame.bindings,
                         structural_arguments,
-                        |index| frame.bindings.values.get(arguments.get(index)?).copied(),
+                        |index| arguments.get(index).copied(),
                         requirements,
                         scope,
                     );
@@ -408,7 +460,7 @@ fn advance<'m>(
                             let value = returned
                                 .filter(|fact| fact.ty() == dest.scalar_type)
                                 .unwrap_or_else(|| memory.observation(dest.scalar_type, false));
-                            frame.bindings.values.insert(dest.id, value);
+                            frame.bindings.bind_fact(dest.id, value);
                         }
                     })
                 }
@@ -437,14 +489,38 @@ fn advance<'m>(
                             return Some(Advance::OpaqueReturn);
                         }
                         None => return None,
-                        Some(false) => path.coverage = control::Coverage::Partial,
-                        Some(true) => {}
+                        Some(opaque_calls::NormalReturn::UnknownServiceEffects) => {
+                            if scope != ProgressScope::Executable {
+                                return None;
+                            }
+                            if from_readiness {
+                                return Some(Advance::OpaqueReturn);
+                            }
+                            // The provider may have reached storage through another service.
+                            // Only newly established storage can prove a wait after it returns.
+                            for active in stack.iter_mut() {
+                                Rc::make_mut(active).forget_storage();
+                            }
+                            memory.forget_storage();
+                            path.coverage = control::Coverage::Partial;
+                        }
+                        Some(opaque_calls::NormalReturn::MayBlock) => {
+                            path.coverage = control::Coverage::Partial
+                        }
+                        Some(opaque_calls::NormalReturn::Guaranteed) => {}
                     }
+                    let frame = Rc::make_mut(stack.last_mut()?);
                     if let Some(result) = op.result.as_scalar() {
                         frame
                             .bindings
-                            .values
-                            .insert(result.id, memory.observation(result.scalar_type, pending));
+                            .bind_fact(result.id, memory.observation(result.scalar_type, pending));
+                    } else if let Some(result) = op.result.structural() {
+                        // The caller receives a fresh value. Its tag and fields
+                        // are unknown, and its checked type carries no borrowed storage.
+                        frame
+                            .bindings
+                            .places
+                            .insert(result.place, memory.allocate(storage::Stored::Unknown));
                     }
                     return Some(Advance::Continue);
                 }
@@ -455,21 +531,49 @@ fn advance<'m>(
                 Some(SelectedCall::UnresolvedImport) => Err(ProgressFailure::UnprovedImport),
             };
             if let Err(cause) = progress {
+                if cause == ProgressFailure::Unproved
+                    && memory.after_opaque_return
+                    && structural_arguments.iter().any(|arg| {
+                        memory
+                            .locate(&frame.bindings, arg.place, &arg.path)
+                            .is_none()
+                    })
+                {
+                    return Some(Advance::OpaqueReturn);
+                }
                 return Some(blocked(frame.machine.id, op.id, cause));
             }
             frame.position += 1;
             continue;
         }
-        if from_readiness
+        if let Some(call) = frame.block.terminator.module_invocation() {
+            let callee = module.machine(call.callee)?;
+            let arguments = frame.bindings.arguments(
+                memory,
+                &callee.parameters,
+                &callee.structural_parameters,
+                ScalarArguments::Values(call.arguments),
+                call.structural_arguments,
+            )?;
+            let child = Frame::enter(callee, arguments, Destination::NoReturn)?;
+            if stack.iter().any(|active| active.machine.id == callee.id) {
+                return None;
+            }
+            // This terminator has no normal continuation in the caller.
+            stack.push(Rc::new(child));
+            continue;
+        }
+        if matches!(
+            frame.block.terminator,
+            Terminator::Crash { .. } | Terminator::EliminateEmpty { .. }
+        ) || (from_readiness
             && matches!(
                 frame.block.terminator,
-                Terminator::Crash { .. }
-                    | Terminator::EliminateEmpty { .. }
-                    | Terminator::ExternalCompletion {
-                        kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-                        ..
-                    }
-            )
+                Terminator::ExternalCompletion {
+                    kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                    ..
+                }
+            ))
         {
             return Some(Advance::Terminated);
         }
@@ -502,10 +606,39 @@ fn advance<'m>(
         let frame = stack.pop()?;
         if let Some(caller) = stack.last_mut() {
             match (frame.return_to, &frame.block.terminator) {
+                (
+                    Destination::Step {
+                        place,
+                        returned,
+                        value,
+                    },
+                    term,
+                ) => {
+                    let output = match term {
+                        Terminator::ReturnUnit { .. } => storage::Stored::Unknown,
+                        Terminator::Return { value, .. } => frame.bindings.contents(value),
+                        Terminator::ReturnStructural { source, .. } => {
+                            memory.get(frame.bindings.places.get(source)?)
+                        }
+                        _ => return None,
+                    };
+                    let root = caller.bindings.places.get(&place)?;
+                    let field = memory.project(
+                        root.clone(),
+                        &[
+                            terminal_psi::StructuralPathSegment::Case(returned),
+                            terminal_psi::StructuralPathSegment::Field(value),
+                        ],
+                    )?;
+                    memory.set(&field, output);
+                }
                 (Destination::Unit, Terminator::ReturnUnit { .. }) => {}
                 (Destination::Scalar(dest), Terminator::Return { value, .. }) => {
                     if let Some(value) = frame.bindings.values.get(value) {
-                        Rc::make_mut(caller).bindings.values.insert(dest, *value);
+                        Rc::make_mut(caller)
+                            .bindings
+                            .values
+                            .insert(dest, value.clone());
                     }
                 }
                 (Destination::Structural(dest), Terminator::ReturnStructural { source, .. }) => {

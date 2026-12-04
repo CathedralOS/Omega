@@ -22,6 +22,9 @@ Allocates zero heap memory and tiny fixed-size local range arrays (< 512 B).
 */
 
 use {compiler_source_to_psi}/check.omg as chk;
+use verify_install.omg as vinst;
+use verify_provider.omg as vprov;
+use verify_corresp.omg as vcorr;
 
 const OV_MAX_IMG: u64 = 1000000000;
 
@@ -447,44 +450,45 @@ public machine verify_macho64_image(img: @[u8], img_len: u64) -> ObjVerifyResult
         let ncmds: u32 = ov_u32_le(img, lim, 16);
         let szcmds: u32 = ov_u32_le(img, lim, 20);
         let ft_ok: bool = filetype == 2 || filetype == 6;
-        transition magic == 4277009103u32 && cputype == 16777228u32 && ft_ok && ncmds >= 1 && ncmds <= 32 && (szcmds as u64) <= lim - 32 {
-            true -> scan_cmds(img, lim, filetype, ncmds as u64, 32 + (szcmds as u64)),
+        let cpu_ok: bool = cputype == 16777228u32 || cputype == 16777223u32;
+        transition magic == 4277009103u32 && cpu_ok && ft_ok && ncmds >= 1 && ncmds <= 32 && (szcmds as u64) <= lim - 32 {
+            true -> scan_cmds(img, lim, cputype, filetype, ncmds as u64, 32 + (szcmds as u64)),
             _ -> ov_fail(|chk|::CHK_OBJ_HEADER)
         }
     }
 
-    machine scan_cmds(img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64) -> ObjVerifyResult
+    machine scan_cmds(img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG, ncmds <= 32, cmd_end <= lim terminates? {
         let mutable rt: RangeTable;
-        walk_cmd(img, lim, ftype, ncmds, cmd_end, 0, 32, false, 0, false, false, 0, 0, @mutable rt)
+        walk_cmd(img, lim, cputype, ftype, ncmds, cmd_end, 0, 32, false, 0, false, false, 0, 0, @mutable rt)
     }
 
     machine walk_cmd(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64,
         has_main: bool, entry_off: u64, has_sig: bool, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
     ) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG, ncmds <= 32, cmd_end <= lim terminates? {
         transition i < ncmds && i < 32 {
-            true -> chk_pos(img, lim, ftype, ncmds, cmd_end, i, pos, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
-            _ -> finish_macho(img, lim, ftype, ncmds, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz)
+            true -> chk_pos(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
+            _ -> finish_macho(img, lim, cputype, ftype, ncmds, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz)
         }
     }
 
     machine chk_pos(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64,
         has_main: bool, entry_off: u64, has_sig: bool, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
     ) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG, ncmds <= 32, cmd_end <= lim, i < 32 terminates? {
         transition pos <= OV_MAX_IMG && pos + 8 <= cmd_end {
-            true -> step_cmd(img, lim, ftype, ncmds, cmd_end, i, pos, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
+            true -> step_cmd(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
             _ -> ov_fail(|chk|::CHK_OBJ_HEADER)
         }
     }
 
     machine step_cmd(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64,
         has_main: bool, entry_off: u64, has_sig: bool, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
     ) -> ObjVerifyResult
@@ -492,30 +496,30 @@ public machine verify_macho64_image(img: @[u8], img_len: u64) -> ObjVerifyResult
         let cmd: u32 = ov_u32_le(img, lim, pos);
         let csz: u64 = ov_u32_le(img, lim, pos + 4) as u64;
         transition csz >= 8 && csz <= cmd_end - pos {
-            true -> dispatch_cmd(img, lim, ftype, ncmds, cmd_end, i, pos, csz, cmd, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
+            true -> dispatch_cmd(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, csz, cmd, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
             _ -> ov_fail(|chk|::CHK_OBJ_HEADER)
         }
     }
 
     machine dispatch_cmd(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64, cmd: u32,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64, cmd: u32,
         has_main: bool, entry_off: u64, has_sig: bool, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
     ) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG, ncmds <= 32, cmd_end <= lim, pos <= cmd_end, csz <= cmd_end - pos, i < 32 terminates? {
         transition cmd {
-            25         -> do_seg64(img, lim, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
-            13         -> walk_cmd(img, lim, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, has_sig, true, text_foff, text_fsz, rt),
-            2147483688 -> do_main(img, lim, ftype, ncmds, cmd_end, i, pos, csz, has_sig, has_id_dylib, text_foff, text_fsz, rt),
-            2147483699 -> do_linkedit_blob(img, lim, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
-            2147483700 -> do_linkedit_blob(img, lim, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
-            29         -> do_codesig(img, lim, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_id_dylib, text_foff, text_fsz, rt),
-            _          -> walk_cmd(img, lim, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt)
+            25         -> do_seg64(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
+            13         -> walk_cmd(img, lim, cputype, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, has_sig, true, text_foff, text_fsz, rt),
+            2147483688 -> do_main(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, csz, has_sig, has_id_dylib, text_foff, text_fsz, rt),
+            2147483699 -> do_linkedit_blob(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
+            2147483700 -> do_linkedit_blob(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
+            29         -> do_codesig(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_id_dylib, text_foff, text_fsz, rt),
+            _          -> walk_cmd(img, lim, cputype, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt)
         }
     }
 
     machine do_linkedit_blob(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
         has_main: bool, entry_off: u64, has_sig: bool, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
     ) -> ObjVerifyResult
@@ -523,25 +527,25 @@ public machine verify_macho64_image(img: @[u8], img_len: u64) -> ObjVerifyResult
         let doff: u64 = match csz >= 16 { true -> ov_u32_le(img, lim, pos + 8) as u64, _ -> lim };
         let dsz: u64  = match csz >= 16 { true -> ov_u32_le(img, lim, pos + 12) as u64, _ -> 0 };
         transition csz >= 16 && doff <= lim && dsz <= lim - doff {
-            true -> walk_cmd(img, lim, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
+            true -> walk_cmd(img, lim, cputype, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
             _ -> ov_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC)
         }
     }
 
     machine do_seg64(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
         has_main: bool, entry_off: u64, has_sig: bool, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
     ) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG, ncmds <= 32, cmd_end <= lim, pos <= cmd_end, csz <= cmd_end - pos, i < 32 terminates? {
         transition csz >= 72 {
-            true -> chk_seg64(img, lim, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
+            true -> chk_seg64(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_sig, has_id_dylib, text_foff, text_fsz, rt),
             _ -> ov_fail(|chk|::CHK_OBJ_HEADER)
         }
     }
 
     machine chk_seg64(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
         has_main: bool, entry_off: u64, has_sig: bool, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
     ) -> ObjVerifyResult
@@ -560,36 +564,36 @@ public machine verify_macho64_image(img: @[u8], img_len: u64) -> ObjVerifyResult
             is_w && is_x -> ov_fail(|chk|::CHK_OBJ_WX_VIOLATION),
             !f_ok -> ov_fail(|chk|::CHK_OBJ_SECTION_OVERLAP),
             !check_and_add_range(rt, vmaddr, vmsize, foff, fsz) -> ov_fail(|chk|::CHK_OBJ_SECTION_OVERLAP),
-            _ -> walk_cmd(img, lim, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, has_sig, has_id_dylib, n_tfoff, n_tfsz, rt)
+            _ -> walk_cmd(img, lim, cputype, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, has_sig, has_id_dylib, n_tfoff, n_tfsz, rt)
         }
     }
 
     machine do_main(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
         has_sig: bool, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
     ) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG, ncmds <= 32, cmd_end <= lim, pos <= cmd_end, csz <= cmd_end - pos, i < 32 terminates? {
         transition csz >= 24 {
-            true -> walk_cmd(img, lim, ftype, ncmds, cmd_end, i + 1, pos + csz, true, ov_u64_le(img, lim, pos + 8), has_sig, has_id_dylib, text_foff, text_fsz, rt),
+            true -> walk_cmd(img, lim, cputype, ftype, ncmds, cmd_end, i + 1, pos + csz, true, ov_u64_le(img, lim, pos + 8), has_sig, has_id_dylib, text_foff, text_fsz, rt),
             _ -> ov_fail(|chk|::CHK_OBJ_HEADER)
         }
     }
 
     machine do_codesig(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
         has_main: bool, entry_off: u64, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
     ) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG, ncmds <= 32, cmd_end <= lim, pos <= cmd_end, csz <= cmd_end - pos, i < 32 terminates? {
         transition csz >= 16 {
-            true -> chk_sig(img, lim, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_id_dylib, text_foff, text_fsz, rt),
+            true -> chk_sig(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, csz, has_main, entry_off, has_id_dylib, text_foff, text_fsz, rt),
             _ -> ov_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC)
         }
     }
 
     machine chk_sig(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
         has_main: bool, entry_off: u64, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
     ) -> ObjVerifyResult
@@ -597,13 +601,13 @@ public machine verify_macho64_image(img: @[u8], img_len: u64) -> ObjVerifyResult
         let doff: u64 = ov_u32_le(img, lim, pos + 8) as u64;
         let dsz: u64  = ov_u32_le(img, lim, pos + 12) as u64;
         transition dsz >= 24 && doff <= lim && dsz <= lim - doff {
-            true -> chk_sig_blobs(img, lim, ftype, ncmds, cmd_end, i, pos, csz, doff, dsz, has_main, entry_off, has_id_dylib, text_foff, text_fsz, rt),
+            true -> chk_sig_blobs(img, lim, cputype, ftype, ncmds, cmd_end, i, pos, csz, doff, dsz, has_main, entry_off, has_id_dylib, text_foff, text_fsz, rt),
             _ -> ov_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC)
         }
     }
 
     machine chk_sig_blobs(
-        img: @[u8], lim: u64, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
+        img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, cmd_end: u64, i: u64, pos: u64, csz: u64,
         doff: u64, dsz: u64,
         has_main: bool, entry_off: u64, has_id_dylib: bool, text_foff: u64, text_fsz: u64,
         rt: @mutable RangeTable
@@ -614,12 +618,12 @@ public machine verify_macho64_image(img: @[u8], img_len: u64) -> ObjVerifyResult
         let cd_pos: u64 = match cd_off <= dsz - 4 { true -> (doff + cd_off), _ -> 0 };
         let cd_ok: bool = sb_ok && cd_off >= 20 && cd_off <= dsz - 4 && ov_u32_be(img, lim, cd_pos) == 4208856066u32;
         transition cd_ok {
-            true -> walk_cmd(img, lim, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, true, has_id_dylib, text_foff, text_fsz, rt),
+            true -> walk_cmd(img, lim, cputype, ftype, ncmds, cmd_end, i + 1, pos + csz, has_main, entry_off, true, has_id_dylib, text_foff, text_fsz, rt),
             _ -> ov_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC)
         }
     }
 
-    machine finish_macho(img: @[u8], lim: u64, ftype: u32, ncmds: u64, has_main: bool, entry_off: u64, has_sig: bool, has_id_dylib: bool, text_foff: u64, text_fsz: u64) -> ObjVerifyResult
+    machine finish_macho(img: @[u8], lim: u64, cputype: u32, ftype: u32, ncmds: u64, has_main: bool, entry_off: u64, has_sig: bool, has_id_dylib: bool, text_foff: u64, text_fsz: u64) -> ObjVerifyResult
     requires lim >= 32, lim <= OV_MAX_IMG terminates? {
         let delta: u64 = match entry_off >= text_foff { true -> (entry_off - text_foff), _ -> 0 };
         let dylib_ok: bool = ftype == 6 && has_id_dylib && has_sig && !has_main;
@@ -629,9 +633,247 @@ public machine verify_macho64_image(img: @[u8], img_len: u64) -> ObjVerifyResult
             && delta <= text_fsz - 4
             && entry_off <= lim - 4
             && ov_u32_le(img, lim, entry_off) != 0;
+        let arch16: u16 = match cputype == 16777223u32 { true -> 7, _ -> 12 };
         transition dylib_ok || exec_ok {
-            true -> ov_ok(12, (ncmds & 65535) as u16, match ftype == 6 { true -> 0, _ -> entry_off }),
+            true -> ov_ok(arch16, (ncmds & 65535) as u16, match ftype == 6 { true -> 0, _ -> entry_off }),
             _ -> ov_fail(|chk|::CHK_OBJ_ENTRY_OR_RELOC)
+        }
+    }
+}
+
+// --- 4. Unified Backend Validator Hook (`--validator <ExactName>` / `--every-validator`) ---
+
+// Hosted target IDs matching `cli.omg`:
+public const OV_TGT_LINUX_X86_64: u8   = 1;
+public const OV_TGT_LINUX_ARM64: u8    = 2;
+public const OV_TGT_MACOS_ARM64: u8    = 3;
+public const OV_TGT_WINDOWS_X86_64: u8 = 4;
+public const OV_TGT_WINDOWS_ARM64: u8  = 5;
+public const OV_TGT_MACOS_X86_64: u8   = 6;
+
+// Validator selection bitmask:
+public const VAL_PUBLISHED_OBJECT: u64             = 1;   // bit 0: PublishedObject / published-object
+public const VAL_INSTALLATION_ADMISSION: u64       = 2;   // bit 1: InstallationAdmission / installation-admission
+public const VAL_PROVIDER_ADMISSION: u64           = 4;   // bit 2: ProviderAdmission / provider-admission
+public const VAL_PROVIDER_CORRESPONDENCE: u64      = 8;   // bit 3: ProviderCorrespondence / provider-correspondence
+public const VAL_TARGET_OP_CORRESPONDENCE: u64     = 16;  // bit 4: TargetOperationCorrespondence
+public const VAL_FIXED_FRAME_CORRESPONDENCE: u64   = 32;  // bit 5: FixedFrameCorrespondence
+public const VAL_SELECTED_INST_REWRITE_REPLAY: u64 = 64;  // bit 6: SelectedInstructionRewriteReplay
+public const VAL_STAGE_ROSTER_ALL: u64             = 112; // Bits 4..=6 (`--every-validator` stage roster)
+public const VAL_ALL_BACKEND: u64                  = 127; // Bits 0..=6 (all backend validators)
+
+public data BackendValidateReport [copy] {
+    ok: bool;
+    err_code: u8;
+    passed_mask: u64;
+    failed_mask: u64;
+    inapplicable_mask: u64;
+}
+
+machine val_span_eq(buf: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
+    transition len == lit.length && start <= buf.length && len <= buf.length - start {
+        true -> walk(buf, start, len, lit, 0),
+        _ -> false
+    }
+    machine walk(buf: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
+    requires start <= buf.length, len <= buf.length - start, len == lit.length terminates? {
+        transition i < len {
+            true -> step(buf, start, len, lit, i),
+            _ -> true
+        }
+    }
+    machine step(buf: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
+    requires start <= buf.length, len <= buf.length - start, len == lit.length, i < len terminates? {
+        transition buf[start + i] == lit[i] {
+            true -> walk(buf, start, len, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine parse_validator_name_span(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
+    let v0a: [u8; 15] = "PublishedObject";
+    let v0b: [u8; 16] = "published-object";
+    let v1a: [u8; 21] = "InstallationAdmission";
+    let v1b: [u8; 22] = "installation-admission";
+    let v2a: [u8; 17] = "ProviderAdmission";
+    let v2b: [u8; 18] = "provider-admission";
+    let v3a: [u8; 22] = "ProviderCorrespondence";
+    let v3b: [u8; 23] = "provider-correspondence";
+    let v4: [u8; 29]  = "TargetOperationCorrespondence";
+    let v5: [u8; 24]  = "FixedFrameCorrespondence";
+    let v6: [u8; 32]  = "SelectedInstructionRewriteReplay";
+    transition {
+        val_span_eq(buf, start, len, @v0a[..]) || val_span_eq(buf, start, len, @v0b[..]) -> VAL_PUBLISHED_OBJECT,
+        val_span_eq(buf, start, len, @v1a[..]) || val_span_eq(buf, start, len, @v1b[..]) -> VAL_INSTALLATION_ADMISSION,
+        val_span_eq(buf, start, len, @v2a[..]) || val_span_eq(buf, start, len, @v2b[..]) -> VAL_PROVIDER_ADMISSION,
+        val_span_eq(buf, start, len, @v3a[..]) || val_span_eq(buf, start, len, @v3b[..]) -> VAL_PROVIDER_CORRESPONDENCE,
+        val_span_eq(buf, start, len, @v4[..])  -> VAL_TARGET_OP_CORRESPONDENCE,
+        val_span_eq(buf, start, len, @v5[..])  -> VAL_FIXED_FRAME_CORRESPONDENCE,
+        val_span_eq(buf, start, len, @v6[..])  -> VAL_SELECTED_INST_REWRITE_REPLAY,
+        _ -> 0
+    }
+}
+
+public machine parse_validator_name(name: @[u8]) -> u64 terminates? {
+    parse_validator_name_span(name, 0, name.length)
+}
+
+public machine verify_object_for_target(target: u8, img: @[u8], img_len: u64) -> ObjVerifyResult terminates? {
+    let expected_arch: u16 = match target {
+        1 -> 62,     // ELF EM_X86_64
+        2 -> 183,    // ELF EM_AARCH64
+        3 -> 12,     // Mach-O CPU_TYPE_ARM64 (low 16)
+        4 -> 34404,  // PE IMAGE_FILE_MACHINE_AMD64 (0x8664)
+        5 -> 43620,  // PE IMAGE_FILE_MACHINE_ARM64 (0xAA64)
+        6 -> 7,      // Mach-O CPU_TYPE_X86_64 (low 16)
+        _ -> 0
+    };
+    transition expected_arch == 0 {
+        true -> ov_fail(|chk|::CHK_OBJ_HEADER),
+        _ -> dispatch(target, expected_arch, img, img_len)
+    }
+    machine dispatch(target: u8, expected_arch: u16, img: @[u8], img_len: u64) -> ObjVerifyResult terminates? {
+        let r: ObjVerifyResult = match target {
+            1 -> verify_elf64_image(img, img_len),
+            2 -> verify_elf64_image(img, img_len),
+            3 -> verify_macho64_image(img, img_len),
+            4 -> verify_pe64_image(img, img_len),
+            5 -> verify_pe64_image(img, img_len),
+            6 -> verify_macho64_image(img, img_len),
+            _ -> ov_fail(|chk|::CHK_OBJ_HEADER)
+        };
+        transition r.ok && r.machine_arch != expected_arch {
+            true -> ov_fail(|chk|::CHK_OBJ_HEADER),
+            _ -> r
+        }
+    }
+}
+
+public machine run_backend_validators(target: u8, image_bytes: @[u8], mask: u64) -> u8 terminates? {
+    let unknown_bits: u64 = mask & (~VAL_ALL_BACKEND);
+    let obj_bits: u64 = mask & (VAL_PUBLISHED_OBJECT | VAL_STAGE_ROSTER_ALL);
+    transition {
+        mask == 0 -> |chk|::CHK_OK,
+        unknown_bits != 0 -> |chk|::CHK_OBJ_HEADER,
+        obj_bits != 0 -> verify_object_for_target(target, image_bytes, image_bytes.length).err_code,
+        _ -> |chk|::CHK_OK
+    }
+}
+
+public machine run_backend_validators_full(
+    target: u8,
+    image_bytes: @[u8],
+    image_len: u64,
+    has_install: bool,
+    install_tbl: @|vinst|::InstallHandlerTable,
+    has_provider: bool,
+    provider_req: @|vprov|::ProviderAdmissionReq,
+    has_corresp: bool,
+    corresp_tbl: @|vcorr|::CorrespTable,
+    mask: u64
+) -> BackendValidateReport terminates? {
+    let unknown_bits: u64 = mask & (~VAL_ALL_BACKEND);
+    transition unknown_bits != 0 {
+        true -> BackendValidateReport {
+            ok: false,
+            err_code: |chk|::CHK_OBJ_HEADER,
+            passed_mask: 0,
+            failed_mask: unknown_bits,
+            inapplicable_mask: 0
+        },
+        _ -> run_all(target, image_bytes, image_len, has_install, install_tbl, has_provider, provider_req, has_corresp, corresp_tbl, mask)
+    }
+
+    machine run_all(
+        target: u8,
+        image_bytes: @[u8],
+        image_len: u64,
+        has_install: bool,
+        install_tbl: @|vinst|::InstallHandlerTable,
+        has_provider: bool,
+        provider_req: @|vprov|::ProviderAdmissionReq,
+        has_corresp: bool,
+        corresp_tbl: @|vcorr|::CorrespTable,
+        mask: u64
+    ) -> BackendValidateReport terminates? {
+        let mutable passed: u64 = 0;
+        let mutable failed: u64 = 0;
+        let mutable inapp: u64 = 0;
+        let mutable first_err: u8 = |chk|::CHK_OK;
+
+        let obj_req: u64 = mask & (VAL_PUBLISHED_OBJECT | VAL_STAGE_ROSTER_ALL);
+        match obj_req != 0 {
+            true -> {
+                let ov: ObjVerifyResult = verify_object_for_target(target, image_bytes, image_len);
+                match ov.ok {
+                    true -> { passed = passed | obj_req; },
+                    _ -> {
+                        failed = failed | obj_req;
+                        first_err = match first_err == |chk|::CHK_OK { true -> ov.err_code, _ -> first_err };
+                    }
+                };
+            },
+            _ -> {}
+        };
+
+        match (mask & VAL_INSTALLATION_ADMISSION) != 0 {
+            true -> match has_install {
+                true -> {
+                    let rc: u8 = |vinst|::verify_installation_admission_code(install_tbl);
+                    match rc == |chk|::CHK_OK {
+                        true -> { passed = passed | VAL_INSTALLATION_ADMISSION; },
+                        _ -> {
+                            failed = failed | VAL_INSTALLATION_ADMISSION;
+                            first_err = match first_err == |chk|::CHK_OK { true -> rc, _ -> first_err };
+                        }
+                    };
+                },
+                _ -> { inapp = inapp | VAL_INSTALLATION_ADMISSION; }
+            },
+            _ -> {}
+        };
+
+        match (mask & VAL_PROVIDER_ADMISSION) != 0 {
+            true -> match has_provider {
+                true -> {
+                    let rc: u8 = |vprov|::verify_provider_admission_code(provider_req);
+                    match rc == |chk|::CHK_OK {
+                        true -> { passed = passed | VAL_PROVIDER_ADMISSION; },
+                        _ -> {
+                            failed = failed | VAL_PROVIDER_ADMISSION;
+                            first_err = match first_err == |chk|::CHK_OK { true -> rc, _ -> first_err };
+                        }
+                    };
+                },
+                _ -> { inapp = inapp | VAL_PROVIDER_ADMISSION; }
+            },
+            _ -> {}
+        };
+
+        match (mask & VAL_PROVIDER_CORRESPONDENCE) != 0 {
+            true -> match has_corresp {
+                true -> {
+                    let rc: u8 = |vcorr|::verify_provider_correspondence_code(corresp_tbl);
+                    match rc == |chk|::CHK_OK {
+                        true -> { passed = passed | VAL_PROVIDER_CORRESPONDENCE; },
+                        _ -> {
+                            failed = failed | VAL_PROVIDER_CORRESPONDENCE;
+                            first_err = match first_err == |chk|::CHK_OK { true -> rc, _ -> first_err };
+                        }
+                    };
+                },
+                _ -> { inapp = inapp | VAL_PROVIDER_CORRESPONDENCE; }
+            },
+            _ -> {}
+        };
+
+        BackendValidateReport {
+            ok: failed == 0,
+            err_code: first_err,
+            passed_mask: passed,
+            failed_mask: failed,
+            inapplicable_mask: inapp
         }
     }
 }

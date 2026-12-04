@@ -163,6 +163,29 @@ requires index < left.length, index < right.length
     }
 }
 
+/// An array literal stores every element in one operation. Reading the
+/// element a run-time index selects needs each of those stores, so a store
+/// proved to miss one index must not hide the stores before it.
+#[test]
+fn a_run_time_index_reads_an_element_of_an_array_literal() {
+    let program = |index: &str| {
+        format!(
+            r#"
+machine build_entry() -> u64 {{
+    let other: u64 = {index};
+    let items: [u64; 4] = [4u64, 7u64, 8u64, 9u64];
+    items[other]
+}}
+"#
+        )
+    };
+    for index in ["0u64", "1u64", "2u64", "3u64"] {
+        assert_eq!(verdict(&program(index)), "accepted", "index {index}");
+    }
+    let rejected = verdict(&program("4u64"));
+    assert!(rejected.starts_with("rejected"), "{rejected}");
+}
+
 fn verdict_with_wire(build: &str) -> String {
     match judge_build(build) {
         Err(crate::CompilationRefusal::Elaboration(refusal))

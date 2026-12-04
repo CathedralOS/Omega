@@ -5,3 +5,8 @@ use {e}/main.omg as e;
 machine entry() -> i64 {
     |a|::a_value() + |c|::c_value() + |e|::e_value()
 }
+
+// An application binds its program entry on every deployment target.
+machine main() {
+    _ = entry();
+}

@@ -1,0 +1,1 @@
+machine main()->u8 {work(2);42 machine work(v:u64) requires v<2 {}}

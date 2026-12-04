@@ -1,6 +1,6 @@
-//! Prepare the complete Terminal checking input while typed source is available.
-//! Generic dependency discovery, selected witnesses and source correspondence
-//! belong here; the next stage only judges the modules and relationships emitted.
+//! Build the complete checking input while typed source is still available.
+//! Generic dependency discovery, conformance proofs, and source mapping happen
+//! here; stage 06 only checks the emitted modules and relationships.
 
 mod source_roster;
 
@@ -43,8 +43,8 @@ pub struct RosterLowering {
     pub roster: SourceCompilationRoster,
 }
 
-/// Lower only the closure of a Product roster so provider settlement can
-/// inspect it before deciding whether to complete or retry.
+/// Lower only a Product roster's closure so provider resolution can inspect
+/// it before deciding whether to complete or retry.
 pub struct RosterClosureLowering<'source> {
     pub owner: &'source PreparedTypedTrees,
     pub roster: SourceCompilationRoster,
@@ -92,8 +92,8 @@ type WitnessRow<'source> = (
     Option<&'source crate::source_state::signature::StateSignature>,
 );
 
-/// The driver keeps source publication custody while passing only `program`
-/// into checking. Both were minted from the same source owner and traversal.
+/// Keeps source publication ownership in the driver while passing only `program`
+/// into checking. Both come from the same source owner and traversal.
 pub struct LoweredCompilationWithSource {
     pub program: TerminalCompilation,
     pub source: crate::SourceCorrespondence,
@@ -119,8 +119,7 @@ pub(super) fn bind_source(
     )
 }
 
-/// Lower the compilation from stage 04's completed output without binding
-/// publication custody (exposed for unit and integration tests).
+/// Lower stage 04's output without binding publication ownership (for tests).
 pub fn prepare_compilation(
     typed: &PreparedTypedTrees,
     compilation: Compilation<'_>,
@@ -129,17 +128,14 @@ pub fn prepare_compilation(
     Ok(prepare_closure(typed, compilation, publication)?.complete(RootPurpose::Execution, false))
 }
 
-/// One compilation lowered as far as its closure: the closure is read,
-/// specialized and finished, its generic forms are prepared, and the
-/// conformance rows it owes are listed. A Product's provider settlement reads
-/// only the closure, and a settlement that asks for other providers or
-/// layouts discards it, so the conformance witnesses and the mathematical
-/// signature are prepared by `complete`, for the compilation that is judged.
-/// `complete` yields exactly what preparing everything in one pass yields.
+/// A compilation lowered through its closure: generic forms are prepared and
+/// required conformance rows are listed. Provider resolution inspects only the
+/// closure and may discard it, so `complete` builds conformance proofs and the
+/// mathematical signature only for the final compilation.
 pub(crate) struct PreparedClosure<'source> {
     typed: &'source TypedTrees,
-    /// The compilation's subjects and purpose. The mathematical signature
-    /// is read for them, and each witness reports its outcome to them.
+    /// Compilation subjects and dependency scope used for mathematical reading
+    /// and conformance proof reporting.
     roots: (
         Vec<Option<semantic_vocabulary::PackageKeyIdentity>>,
         source_provenance::DependencyScope,
@@ -148,7 +144,7 @@ pub(crate) struct PreparedClosure<'source> {
 }
 
 enum ClosureReading<'source> {
-    /// The bound callable shapes refused before any closure was read.
+    /// Bound callable shapes failed before reading any closure.
     Unformed(TerminalCompilation),
     Read(Box<ReadClosure<'source>>),
 }
@@ -158,9 +154,8 @@ fn collect_callee_summaries(
     summaries: &mut crate::CalleeSummaries,
     root: bool,
 ) {
-    // A conformance witness checks the actual bodies of every selected
-    // destructor and its callees to establish that automatic cleanup returns.
-    // An ordinary call summary carries no such evidence.
+    // Conformance proofs check full destructor and callee bodies to prove
+    // automatic cleanup returns; ordinary call summaries do not carry that proof.
     let module = &prepared.program.module;
     let mut pending: Vec<_> = module
         .types
@@ -186,10 +181,9 @@ fn collect_callee_summaries(
     if prepared.has_type_alternative {
         return;
     }
-    // Scalar facts inferred from a private helper's returns are available
-    // to exact calls in the same package. The operational summary carries
-    // only effects and termination, so a witness must read that helper's
-    // body to obtain and check the same result facts.
+    // Private helpers can supply inferred scalar return facts to calls in the
+    // same package. Call summaries only record effects and termination, so
+    // conformance proofs must read the helper body directly.
     for &id in &prepared.program.local_results {
         if prepared
             .outcomes
@@ -223,8 +217,8 @@ fn collect_callee_summaries(
         summaries.insert(
             symbol,
             crate::CalleeSummary {
-                // A body checked with inferred arrival conditions cannot implement
-                // an unrestricted header. Keep any narrower field frame on its body.
+                // A body checked under inferred entry conditions cannot satisfy an
+                // unrestricted header; keep any narrower write frame on its body.
                 fixed_inputs_and_full_write_ceiling: root
                     && inferred_inputs.binary_search(&id).is_err()
                     && module.machine(id).is_some_and(|body| {
@@ -286,8 +280,7 @@ struct ReadClosure<'source> {
 }
 
 impl<'source> PreparedClosure<'source> {
-    /// The lowered closure, when the bound shapes formed and reading it
-    /// refused nothing.
+    /// Returns the lowered closure if bound shapes succeeded and reading passed.
     pub(crate) fn closure(&self) -> Option<&crate::Elaboration> {
         match &self.reading {
             ClosureReading::Read(read) => read.closure.as_ref().ok(),
@@ -295,9 +288,8 @@ impl<'source> PreparedClosure<'source> {
         }
     }
 
-    /// Prepare the mathematical signature and every conformance witness the
-    /// closure and its generic forms owe, including the rows those witnesses
-    /// discover in turn.
+    /// Builds the mathematical signature and all conformance proofs required by
+    /// the closure, generic forms, and any transitive rows they discover.
     pub(crate) fn complete(
         self,
         root_purpose: RootPurpose,
@@ -330,8 +322,7 @@ impl<'source> PreparedClosure<'source> {
         callee_summaries.mutable_stubs = allow_mutable_stubs.then(Default::default);
         let typed = self.typed;
         let (subjects, purpose) = &self.roots;
-        // The declarations over data that contains itself are read apart from
-        // the closure: they become one kernel signature and no operations.
+        // Read recursive data declarations separately into a single kernel signature.
         let (mathematics_result, mut witnesses) = if worker_budget::current_workers() > 1 {
             rayon::join(
                 || crate::mathematics::read(typed, &self.roots, captures.clone()),
@@ -519,8 +510,8 @@ pub(crate) fn prepare_closure<'source>(
         } else {
             (build_arrivals(), elaborate_primary())
         };
-    // Every refusal reading met is reported: the first as the closure's
-    // verdict, the rest beside it (`PreparedCompilation::further`).
+    // Report every read refusal: the first as the closure verdict, the rest in
+    // `PreparedCompilation::further`.
     let mut further = Vec::new();
     let mut callee_summaries = crate::CalleeSummaries::default();
     let (
@@ -580,21 +571,23 @@ pub(crate) fn prepare_closure<'source>(
         );
         for (_, symbol) in closure.machines.iter() {
             let template = crate::template_of(typed, *symbol);
-            // A closed invocation still owes the generic source declaration's
-            // universal check, even when no whole-package subject was requested.
-            if let Some(template) = template
-                && indexed_templates.insert(template, ()).is_none()
+            // Even a closed invocation requires universal checking of its generic
+            // template (and any parent template it was generated from).
+            let mut next = template;
+            while let Some(current) = next
+                && indexed_templates.insert(current, ()).is_none()
                 && typed
-                    .machine_by_symbol(template)
+                    .machine_by_symbol(current)
                     .is_some_and(|machine| crate::is_generic_template(typed, machine))
             {
-                templates.push(template);
+                templates.push(current);
+                next = crate::template_of(typed, current);
             }
             specializations.push(template);
         }
     }
-    // Template proof forms retain both the checked source context and the
-    // actual publication mode of the invocation using their captures.
+    // Generic proof forms keep both the checked source context and the caller's
+    // publication mode.
     let (mut forms, form_summaries, template_contracts) = if let Ok(closure_ref) = &closure {
         let mut resolve_selections = || {
             for (selection, selected) in closure_ref.selections.iter().enumerate() {
@@ -631,10 +624,9 @@ pub(crate) fn prepare_closure<'source>(
                     *implementation,
                     Some(signature),
                 );
-                // A conformance row of the same implementation, read without the
-                // selected header, already owes the witness this call would. The
-                // call shares it when its header passes the row's checks and
-                // supplies no contract of its own; otherwise it is proved alone.
+                // Reuse an existing conformance row for the same implementation when this
+                // call's header passes its checks and adds no extra contract; otherwise
+                // prove it separately.
                 let position = rows
                     .iter()
                     .position(|known| *known == row)
@@ -710,8 +702,7 @@ pub(crate) fn prepare_closure<'source>(
     if let Some(reason) = selected_failure {
         closure = Err(reason);
     }
-    // Policies discovered inside a check form owe their own conformance
-    // witnesses too. Move those exact source rows into the existing worklist.
+    // Policies found inside a check form also need conformance proofs; queue them.
     for generic in &mut forms {
         for form in generic.forms.iter_mut().flatten() {
             for witness in std::mem::take(&mut form.conformance_witnesses) {
@@ -741,8 +732,8 @@ pub(crate) fn prepare_closure<'source>(
                 crate::Unserved::Declaration(reason),
             )
         })?;
-        // Proof scope retains the completed callable headers for later
-        // admission. Capture commitments are part of those headers.
+        // Retain completed callable headers (including capture commitments) for
+        // later acceptance checks.
         crate::publication::finalize_source(
             typed,
             &mut elaboration,
@@ -778,9 +769,8 @@ pub(crate) fn prepare_closure<'source>(
     })
 }
 
-/// Prepare the conformance witness of every row in order, and of every row
-/// those witnesses owe in turn, appending each one's source form to `source`.
-/// Each wave of newly discovered rows is prepared on the invocation's workers.
+/// Prepares conformance proofs for every row and any rows they discover, in
+/// parallel waves, appending each source form to `source`.
 fn prepare_witnesses<'source>(
     typed: &'source TypedTrees,
     rows: &mut Vec<WitnessRow<'source>>,
@@ -818,9 +808,7 @@ fn prepare_witnesses<'source>(
                         parallel_machines: false,
                     },
                 )?;
-                // A witness can use the same generic declaration as the selected
-                // closure. Its universal form receives a separate verdict in this
-                // compilation. Leave any unprepared declaration outstanding.
+                // Skip templates already queued for universal checking in this compilation.
                 prepared
                     .program
                     .generic_templates
@@ -912,9 +900,8 @@ type SelectedSignatureKey = (
     semantic_vocabulary::ContractId,
     semantic_vocabulary::MachineId,
 );
-/// A borrowed view of the call already joined to its emitted operation. It
-/// stays inside source preparation and is discarded before Terminal checking.
-/// It describes the chosen contract; no call or witness is accepted by it.
+/// Links a source call to its emitted operation during preparation, then drops
+/// it before checking. Records the chosen contract without accepting any call.
 pub(crate) struct SelectedSourceCall<'source> {
     pub key: SelectedSignatureKey,
     pub signature: &'source crate::source_state::signature::StateSignature,
@@ -935,9 +922,8 @@ fn selected_signature_key(
     Ok((selected.caller, required, selected.implementation))
 }
 
-/// Several public contracts can select the same body. Join each source call
-/// to its exact emitted site once, then reuse that applied signature for the
-/// independent witnesses. A body's identity cannot choose its public contract.
+/// Joins each source call to its emitted site once so independent conformance
+/// proofs can reuse its applied signature when multiple contracts pick one body.
 pub(crate) fn prepare_selected_signatures<'source>(
     typed: &'source TypedTrees,
     closure: &crate::Elaboration,
@@ -1097,9 +1083,8 @@ pub(crate) fn prepare_selected_signatures<'source>(
             ));
         }
     }
-    // Equal signatures can originate in different supplying scopes. Keep
-    // every occurrence for declaration-authority requests, while witnesses
-    // reuse any matching signature only after full equality was checked.
+    // Keep every call occurrence for declaration checks even when signatures match;
+    // conformance proofs reuse matching signatures only after equality is verified.
     for (caller, required, body) in demanded {
         if signatures
             .binary_search_by_key(&(caller, required, body), |row| row.key)
@@ -1167,8 +1152,8 @@ fn prepare_generic_forms(
                     .map(prepare_one)
                     .collect()
             };
-        // Every specialization needs the exact contract of its template,
-        // including a helper whose body is checked inside its lexical owner.
+        // Every specialization needs its template's exact contract, including helpers
+        // checked inside their enclosing owner.
         for (template, _, result) in &wave_results {
             let commitment = match result {
                 Ok(forms) => crate::declare::template_commitment_for(
@@ -1179,10 +1164,9 @@ fn prepare_generic_forms(
             };
             bases.insert(*template, commitment);
         }
-        // An inherited helper is checked at its actual arrivals in the
-        // universal form of its lexical owner. Rooting it again with arbitrary
-        // runtime arguments would discard precisely the private entry facts
-        // proved there. Unreached helpers still owe their standalone check.
+        // Inherited helpers are checked at their call sites inside their lexical owner;
+        // re-rooting them with arbitrary arguments would drop private entry facts.
+        // Unreached helpers still get a standalone check.
         if next == 0 {
             let mut covered = arena::HandleKeyMap::default();
             for (owner, _, result) in &wave_results {
@@ -1246,6 +1230,22 @@ fn prepare_generic_forms(
                 for discovered in std::mem::take(&mut form.program.generic_templates) {
                     if !templates.contains(&discovered) {
                         templates.push(discovered);
+                    }
+                }
+                // A check form can close a generic machine the root closure
+                // never reached, such as a policy operator a library body
+                // applies. That closed copy needs its template's contract
+                // as much as one in the root closure does.
+                for (_, symbol) in form.program.machines.iter() {
+                    let mut next = crate::template_of(typed, *symbol);
+                    while let Some(current) = next
+                        && !templates.contains(&current)
+                        && typed
+                            .machine_by_symbol(current)
+                            .is_some_and(|machine| crate::is_generic_template(typed, machine))
+                    {
+                        templates.push(current);
+                        next = crate::template_of(typed, current);
                     }
                 }
             }

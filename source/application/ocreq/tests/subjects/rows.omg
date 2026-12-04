@@ -1,0 +1,93 @@
+use {omega}/language/core/process_authority.omg as process;
+use {system}/console.omg;
+
+public machine word(value: u64) reaches |process|::StandardOutput {
+    |console|::Console::write_byte((value % 256) as i32);
+    |console|::Console::write_byte(((value / 256) % 256) as i32);
+    |console|::Console::write_byte(((value / 65536) % 256) as i32);
+    |console|::Console::write_byte(((value / 16777216) % 256) as i32);
+}
+
+machine field(bytes: @[u8]) reaches |process|::StandardOutput {
+    word(bytes.length);
+    |console|::Console::write(bytes);
+}
+
+public machine file(path: @[u8], source: @[u8]) reaches |process|::StandardOutput {
+    word(2);
+    field(path);
+    word(0);
+    field(source);
+}
+
+public machine directory(path: @[u8]) reaches |process|::StandardOutput {
+    word(1);
+    field(path);
+}
+
+public machine edge(requester: u64, alias: @[u8], target: u64) reaches |process|::StandardOutput {
+    word(requester);
+    word(1);
+    field(alias);
+    word(target);
+}
+
+machine resolution(role: u64, files: u64) reaches |process|::StandardOutput {
+    // Empty revision, tree, content identity and member projection.
+    word(0);
+    word(0);
+    word(0);
+    word(0);
+    word(role);
+    word(files);
+}
+
+public machine workspace(name: @[u8; 3], role: u64, files: u64) reaches |process|::StandardOutput {
+    // BLAKE3("ocreq-app-ws"), fixed so the two reference package keys stay stable.
+    let digest: [u8; 32] = [
+        94, 25, 185, 82, 232, 246, 186, 146, 13, 51, 84, 104, 21, 81, 149, 99,
+        135, 247, 142, 174, 158, 30, 57, 85, 231, 240, 6, 181, 121, 168, 154, 118
+    ];
+    field(name[..]);
+    word(1 + digest.length + 4 + name.length);
+    |console|::Console::write_byte(3);
+    |console|::Console::write(@digest[..]);
+    field(name[..]);
+    resolution(role, files);
+}
+
+// compiler_request.md pins the GitHub package key before the SSH package key.
+public machine github() reaches |process|::StandardOutput {
+    field("program");
+    let owner: [u8; 7] = "example";
+    let repository: [u8; 3] = "pkg";
+    word(1 + 4 + owner.length + 4 + repository.length);
+    |console|::Console::write_byte(0);
+    field(@owner[..]);
+    field(@repository[..]);
+    resolution(2, 1);
+}
+
+public machine ssh() reaches |process|::StandardOutput {
+    field("program");
+    let user_name: [u8; 3] = "git";
+    let host: [u8; 11] = "git.example";
+    let repository: [u8; 7] = "org/pkg";
+    word(3 + 4 + user_name.length + 4 + host.length + 1 + 2 + 4 + repository.length);
+    |console|::Console::write_byte(2);
+    |console|::Console::write_byte(1);
+    |console|::Console::write_byte(1);
+    field(@user_name[..]);
+    field(@host[..]);
+    |console|::Console::write_byte(1);
+    // Little-endian port 2222.
+    |console|::Console::write_byte(174);
+    |console|::Console::write_byte(8);
+    field(@repository[..]);
+    resolution(1, 1);
+}
+
+public machine root(index: u64, role: u64) reaches |process|::StandardOutput {
+    word(index);
+    word(role);
+}

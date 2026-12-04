@@ -82,6 +82,8 @@ enum_values.delta
 
 enum_control.delta
 
+binding_writes.delta
+
 storage_places.delta
 
 storage_text.delta

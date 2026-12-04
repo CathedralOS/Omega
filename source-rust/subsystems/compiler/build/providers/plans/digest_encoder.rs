@@ -1,12 +1,10 @@
 //! Write the same canonical plan and service-schema bytes for hashing and retention.
 
 use crate::plans::{ProviderBinding, ProviderIdentityTable};
-use sha2::Digest;
-use sha2::Sha256;
 
-pub(super) const PROVIDER_PLAN_DOMAIN: &[u8] = b"omega.provider-plan.sha256.v8\0";
+pub(super) const PROVIDER_PLAN_DOMAIN: &[u8] = b"omega.provider-plan.blake3.v8\0";
 
-pub(crate) struct ProviderPlanDigestEncoder(Sha256, Option<Vec<u8>>);
+pub(crate) struct ProviderPlanDigestEncoder(blake3::Hasher, Option<Vec<u8>>);
 
 impl ProviderPlanDigestEncoder {
     pub(super) fn byte(&mut self, value: u8) {
@@ -54,13 +52,13 @@ impl service_surface::ServiceContractSink for ProviderPlanDigestEncoder {
 
 impl ProviderPlanDigestEncoder {
     pub(crate) fn for_provider_plan() -> Self {
-        let mut digest = Sha256::new();
+        let mut digest = blake3::Hasher::new();
         digest.update(PROVIDER_PLAN_DOMAIN);
         Self(digest, None)
     }
 
     pub(crate) fn for_provider_plan_preimage() -> Self {
-        let mut encoder = Self(Sha256::new(), Some(Vec::new()));
+        let mut encoder = Self(blake3::Hasher::new(), Some(Vec::new()));
         encoder.raw(PROVIDER_PLAN_DOMAIN);
         encoder
     }
@@ -70,15 +68,15 @@ impl ProviderPlanDigestEncoder {
     }
 
     pub(crate) fn for_service_schema() -> Self {
-        let mut digest = Sha256::new();
-        digest.update(b"omega.service-schema.sha256.v10\0");
+        let mut digest = blake3::Hasher::new();
+        digest.update(b"omega.service-schema.blake3.v10\0");
         Self(digest, None)
     }
 
     #[cfg(test)]
     pub(crate) fn for_service_schema_preimage() -> Self {
         let mut encoder = Self::for_service_schema();
-        encoder.1 = Some(b"omega.service-schema.sha256.v10\0".to_vec());
+        encoder.1 = Some(b"omega.service-schema.blake3.v10\0".to_vec());
         encoder
     }
 

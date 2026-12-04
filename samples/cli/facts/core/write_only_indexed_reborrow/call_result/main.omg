@@ -15,7 +15,7 @@ machine verify(storage: @Storage) crashes? Trap {
         _ -> failure()
     }
 }
-machine relay(cells: @write [Cell; 2]) -> @write [Cell; 2] { @write cells }
+machine relay(cells: @write [Cell; 2]) -> @write [Cell; 2] { cells }
 machine main() crashes? Trap {
     let mutable storage: Storage;
     storage.cells[0].padding = 11;
@@ -24,7 +24,7 @@ machine main() crashes? Trap {
     storage.cells[1].value = 29;
     storage.position = 1;
     let parent: @write [Cell; 2] = @write storage.cells;
-    let child: @write [Cell; 2] = relay(@write parent);
+    let child: @write [Cell; 2] = relay(parent);
     replace(@write child[storage.position], 7);
     replace(@write child[storage.position], 9);
     storage.position = 0;

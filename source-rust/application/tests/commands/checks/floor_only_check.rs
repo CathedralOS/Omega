@@ -233,3 +233,27 @@ public machine main() terminates? {
     assert_eq!(default_out.status.code(), Some(1), "{default_console}");
     assert_eq!(floor_out.status.code(), Some(1), "{floor_console}");
 }
+
+#[test]
+fn wide_signed_division_rejects_only_the_overflowing_dividend() {
+    let successor =
+        "-115792089237316195423570985008687907853269984665640564039457584007913129639935i257";
+    let minimum =
+        "-115792089237316195423570985008687907853269984665640564039457584007913129639936i257";
+    let program = |dividend| {
+        format!(
+            "machine divide(x: i257) -> i257 {{ x / -1i257 }}\nmachine main() {{ _ = divide({dividend}); }}"
+        )
+    };
+    let dir = write_project("wide-signed-division", &program(successor));
+    let (valid, valid_console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
+    std::fs::write(dir.join("main.omg"), program(minimum)).unwrap();
+    let (invalid, invalid_console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(valid.status.success(), "{valid_console}");
+    assert_eq!(invalid.status.code(), Some(1), "{invalid_console}");
+    assert!(
+        invalid_console.contains("partial exact division in machine `divide`"),
+        "{invalid_console}"
+    );
+}

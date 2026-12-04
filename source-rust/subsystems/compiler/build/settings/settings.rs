@@ -25,7 +25,7 @@ pub fn extract(
         fields: initial_fields,
     } = &machine.initial_build
     else {
-        return Err("admitted Build input is not a record".to_owned());
+        return Err("Build input must be a record".to_owned());
     };
     let parameter = machine.receiver_for(instance.program().module())?;
     let declaration = instance
@@ -58,8 +58,7 @@ pub fn extract(
                 return Err(format!("Build backing has ambiguous `{name}` fields"));
             }
         }
-        let field =
-            selected.ok_or_else(|| format!("Build backing has no admitted `{name}` field"))?;
+        let field = selected.ok_or_else(|| format!("Build record has no `{name}` field"))?;
         let mut path = vec![Path::Field(field.id)];
         let value = read_field(instance, &mut path, field, Some(template))?;
         values.push((name.clone(), value));
@@ -132,7 +131,7 @@ fn read_structural(
             let case = cases
                 .iter()
                 .find(|case| case.id == selected)
-                .ok_or_else(|| "Build result case is outside its nominal declaration".to_owned())?;
+                .ok_or_else(|| "Build result variant is not part of its declared type".to_owned())?;
             path.push(Path::Case(selected));
             let payload = read_fields(instance, path, &case.fields, &[]);
             path.pop();
@@ -165,7 +164,7 @@ fn read_structural(
             Ok(BuildTimeValue::Array(elements))
         }
         _ => Err(
-            "Build setting has no plain result representation; references and host facets cannot be published as settings"
+            "Build setting must be a plain value; references and host facets cannot be exported as settings"
                 .to_owned(),
         ),
     }

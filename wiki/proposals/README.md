@@ -1,42 +1,41 @@
 # Proposals
 
-Concrete proposed changes belong here, separate from the current specification.
-State the problem, proposed behavior, useful alternatives, and open questions.
-Acceptance updates the specification; this directory does not define current rules.
+Concrete proposed changes live here, separate from the ratified specification.
+Each states the problem, proposed behavior, alternatives, and open questions.
+Accepted proposals move into the spec; this directory never defines active
+rules.
 
 ## Naming and lifecycle
 
-Use `NNNN_short_descriptive_name.md`, beginning with `0000`. The number is a
-proposal ID, not priority or acceptance order. Pre-release cleanup may compact
-IDs when every repository reference is updated in the same sweep.
-The next available ID is **0003**; advance this counter when adding a proposal.
+Name files `NNNN_short_descriptive_name.md`, starting at `0000`. The ID is an
+identifier, not priority or acceptance order; pre-release cleanup may renumber
+IDs if all links update together. The next available ID is **0003**; increment
+it when adding a proposal.
 
-Each proposal names its status, affected spec owners, concrete problem, proposed
-behavior, viable and rejected alternatives, unresolved questions, and acceptance
-evidence. Code examples in a proposal are candidates, not language documentation.
-Keep uncertainty explicit; a detailed design or simple syntax is not acceptance.
-Use [OWNER_QUESTIONS.md](../../OWNER_QUESTIONS.md) for questions requiring an owner
-decision, linking back to the proposal rather than duplicating its design.
+Each proposal lists its status, affected spec sections, concrete problem,
+proposed behavior, considered alternatives, open questions, and acceptance
+criteria. Code snippets are candidates, not documentation — keep uncertainty
+explicit, since a detailed design or neat syntax is not approval. File owner
+decisions in [OWNER_QUESTIONS.md](../../OWNER_QUESTIONS.md) linking back here
+rather than duplicating the design.
 
-Acceptance requires an explicit owner decision. In the same sweep, update specs
-and the guide, add bounded implementation tasks, update links, and remove the
-superseded proposal. Git retains its history. Revoked acceptance returns to a
-proposal and removes normative examples and implementation mandates; no subset
-remains accepted without an explicit decision. Unaccepted proposals are not
-execution-board prerequisites. Keep this process in this repository, without a
-separate review system or historical decision ledger.
+Acceptance requires an explicit owner ruling. In the same sweep, update the
+spec and guide, add scoped implementation tasks, update links, and delete the
+proposal (Git keeps history). If acceptance is revoked, move it back here and
+strip ratified examples and implementation mandates; no subset stays accepted
+without an explicit ruling. Unaccepted proposals never block the task board.
+Keep this process in-repo without a separate review tool or decision ledger.
 
 ## Open proposals
 
 - [0000: Anonymous machines and captured environments](0000_anonymous_machines.md):
-  compare simple capture-free/explicit-capture lambdas against full generic,
-  stateful, contract-bearing anonymous machines; draft, not accepted.
+  compares simple explicit-capture lambdas against full generic, stateful,
+  contract-bearing anonymous machines (draft, unaccepted).
 - [0001: Initializer-based local type inference](0001_initializer_local_type_inference.md):
-  infer a local's already-determined initializer type without numeric defaults,
-  later-use inference or implicit mutable borrowing; draft, not accepted.
+  infers local types already fixed by their initializer without numeric
+  defaults, lookahead inference, or implicit mutable borrows (draft, unaccepted).
 - [0002: Checked process-lifetime mutable static storage](0002_checked_static_mutable_storage.md):
-  compare keeping mutable globals forbidden against `reaches`-gated static
-  service providers and strictly checked `static mutable` declarations; draft,
-  not accepted.
+  compares keeping mutable globals banned against `reaches`-gated static
+  providers and checked `static mutable` declarations (draft, unaccepted).
 
 Temporary working notes belong in [drafts/](../drafts/README.md).

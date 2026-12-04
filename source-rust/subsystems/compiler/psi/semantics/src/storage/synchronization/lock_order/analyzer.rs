@@ -20,6 +20,7 @@ impl MaskState {
 
 #[derive(Clone)]
 pub(super) struct PreparedWorker {
+    pub(super) preparation: (MachineId, OperationId),
     pub(super) entry_machine: MachineId,
     pub(super) arguments: Vec<Option<LockBinding>>,
     pub(super) initial_stores: Vec<(LockResource, Scalar)>,
@@ -36,12 +37,12 @@ pub(super) struct BodyAnalysis {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum LockBinding {
     /// Direct storage (a formal parameter or local allocation).
-    Resource(LockResource),
+    Resource(LockTargets),
     /// A reference/borrow pointing to `LockResource` (dereferenced via `Segment::Referent`).
-    Reference(LockResource),
+    Reference(LockTargets),
     /// A struct/record holding field-level reference bindings and optional guard cleanup.
     Record {
-        fields: Vec<(Vec<StructuralPathSegment>, LockResource)>,
+        fields: Vec<(Vec<StructuralPathSegment>, LockTargets)>,
         guard: Option<GuardBinding>,
     },
 }
@@ -49,7 +50,7 @@ pub(super) enum LockBinding {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct GuardBinding {
     pub(super) cleanup: MachineId,
-    pub(super) cleanup_stores: Vec<(LockResource, Scalar)>,
+    pub(super) cleanup_stores: Vec<(LockTargets, Scalar)>,
 }
 
 pub(super) struct Analyzer<'m, 'b, B> {
@@ -196,6 +197,47 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         }
         let entry_idx = *block_indices.get(&machine.entry)?;
 
+        // All three graph walks must agree on which lock operations can execute.
+        let scalar_index = std::cell::OnceCell::new();
+        let conditions: Vec<_> = machine
+            .blocks
+            .iter()
+            .map(|block| {
+                let Terminator::Conditional { condition, .. } = block.terminator else {
+                    return None;
+                };
+                let index = scalar_index.get_or_init(|| crate::MachineScalarIndex::new(machine));
+                match index.constant_value(condition)? {
+                    (
+                        semantic_vocabulary::ScalarType::Boolean,
+                        semantic_vocabulary::IntegerValue::Unsigned(0),
+                    ) => Some(false),
+                    (
+                        semantic_vocabulary::ScalarType::Boolean,
+                        semantic_vocabulary::IntegerValue::Unsigned(1),
+                    ) => Some(true),
+                    _ => None,
+                }
+            })
+            .collect();
+
+        let rpo_order = rpo_reachable_blocks(machine, entry_idx, &conditions, &block_indices);
+        let mut visit_order = vec![0; block_count];
+        for (position, &block) in rpo_order.iter().enumerate() {
+            visit_order[block] = position;
+        }
+
+        let mut loop_headers = vec![false; block_count];
+        for &i in &rpo_order {
+            for edge in crate::control_graph::feasible_bindings(&machine.blocks[i], conditions[i]) {
+                if let Some(&target) = block_indices.get(&edge.target)
+                    && visit_order[target] <= visit_order[i]
+                {
+                    loop_headers[target] = true;
+                }
+            }
+        }
+        let mut incoming_edges = vec![Vec::new(); block_count];
         // Allocate stable local IDs per (block_idx, op_idx) so revisiting a block
         // in the fixed-point worklist always produces the exact same LockResource ID.
         let mut next_alloc_base = vec![0usize; block_count];
@@ -210,7 +252,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         for (param_idx, formal) in machine.structural_parameters.iter().enumerate() {
             entry_places.insert(
                 formal.place,
-                LockBinding::Resource(LockResource::formal(param_idx, Vec::new())),
+                LockBinding::Resource(LockTargets::One(LockResource::formal(
+                    param_idx,
+                    Vec::new(),
+                ))),
             );
         }
 
@@ -239,14 +284,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
+        let mut unresolved_binding = None;
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
-        let mut prepared_workers: Vec<PreparedWorker> = Vec::new();
-        let mut returned_place: Option<LockBinding> = None;
+        let mut block_workers = vec![Vec::new(); block_count];
         let mut block_may_crash = vec![false; block_count];
 
         while let Some(b_idx) = worklist.pop() {
             in_queue[b_idx] = false;
             let block = &machine.blocks[b_idx];
+            let prepared_workers = &mut block_workers[b_idx];
+            prepared_workers.clear();
             let mut held = block_held[b_idx].clone();
             let mut def_stores = block_stores[b_idx].clone().unwrap_or_default();
             let mut mask = block_mask[b_idx].unwrap_or(entry_mask);
@@ -281,7 +328,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut events,
                         &mut unknown_while_holding,
                         &mut unknown_call,
-                        &mut prepared_workers,
+                        &mut unresolved_binding,
+                        prepared_workers,
                     );
                     if may_have_crashed {
                         for ev in &mut events[prev_len..] {
@@ -315,7 +363,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 let mut arm_stores = def_stores.clone();
                                 let mut arm_mask = mask;
                                 let prev_len = events.len();
-                                apply_callee_summary(
+                                if let Err(failure) = apply_callee_summary(
                                     &callee.summary,
                                     call.structural_arguments,
                                     &places,
@@ -329,7 +377,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     &mut all_constraints,
                                     &mut all_unmasked,
                                     &mut events,
-                                );
+                                ) {
+                                    unresolved_binding.get_or_insert(failure);
+                                }
                                 // Indirect call targets are conditional, so never promote
                                 // their WriteSignal events to unconditional enablers, while
                                 // preserving them as may-writes for reset detection.
@@ -407,10 +457,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if let Some(res) = op.result.structural() {
                             places.insert(
                                 res.place,
-                                LockBinding::Resource(LockResource::local(
+                                LockBinding::Resource(LockTargets::One(LockResource::local(
                                     alloc_base + op_idx,
                                     Vec::new(),
-                                )),
+                                ))),
                             );
                         }
                     }
@@ -436,9 +486,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         &init.value
                                         && let Some(field_decl) =
                                             terminal_psi::live_field_by_id(direct, init.field)
-                                        && let Some(target) = resolve_reference_or_resource(
-                                            &places, src.place, &src.path,
-                                        )
+                                        && let Some(target) =
+                                            resolve_resource(&places, src.place, &src.path)
                                     {
                                         field_refs.push((
                                             vec![StructuralPathSegment::Field(field_decl.identity)],
@@ -486,33 +535,37 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             full_path.push(StructuralPathSegment::Field(decl.identity));
                         }
                         if full_path.is_empty() {
-                            if value.path.is_empty()
-                                && let Some(binding) = places.get(&value.place).cloned()
-                            {
+                            if let Some(binding) = capture_argument_binding(&places, value) {
                                 places.insert(*destination, binding);
+                            } else {
+                                places.remove(destination);
                             }
-                        } else if let Some(target) =
-                            resolve_reference_or_resource(&places, value.place, &value.path)
-                        {
-                            match places.get_mut(destination) {
-                                Some(LockBinding::Record { fields, .. }) => {
-                                    if let Some(entry) =
-                                        fields.iter_mut().find(|(p, _)| *p == full_path)
-                                    {
-                                        entry.1 = target;
-                                    } else {
-                                        fields.push((full_path, target));
-                                    }
+                        } else {
+                            // Replacing a field invalidates its previous backing, including
+                            // a cleanup derived from the old reference. Siblings stay known.
+                            let target = resolve_resource(&places, value.place, &value.path);
+                            if let Some(LockBinding::Record { fields, guard }) =
+                                places.get_mut(destination)
+                            {
+                                fields.retain(|(path, _)| {
+                                    !path.starts_with(&full_path) && !full_path.starts_with(path)
+                                });
+                                *guard = None;
+                                if let Some(target) = target {
+                                    fields.push((full_path, target));
                                 }
-                                _ => {
-                                    places.insert(
-                                        *destination,
-                                        LockBinding::Record {
-                                            fields: vec![(full_path, target)],
-                                            guard: None,
-                                        },
-                                    );
-                                }
+                            } else {
+                                let fields = target
+                                    .into_iter()
+                                    .map(|target| (full_path.clone(), target))
+                                    .collect();
+                                places.insert(
+                                    *destination,
+                                    LockBinding::Record {
+                                        fields,
+                                        guard: None,
+                                    },
+                                );
                             }
                         }
                     }
@@ -534,40 +587,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             {
                                 full_path.push(StructuralPathSegment::Field(decl.identity));
                             }
-                            if let Some(target) =
-                                resolve_reference_or_resource(&places, *source, &full_path)
-                            {
+                            if let Some(target) = resolve_resource(&places, *source, &full_path) {
                                 places.insert(res.place, LockBinding::Reference(target));
                             }
                         }
                     }
                     OperationKind::StructuralLeafCopy { source, path } => {
                         if let Some(res) = op.result.structural()
-                            && let Some(target) =
-                                resolve_reference_or_resource(&places, *source, path)
+                            && let Some(target) = resolve_resource(&places, *source, path)
                         {
                             places.insert(res.place, LockBinding::Reference(target));
-                        }
-                    }
-                    OperationKind::AtomicAccess {
-                        place,
-                        path,
-                        event: AtomicAccessEvent::Store { value, .. },
-                        resident_obligation: None,
-                    } => {
-                        if let Some(target) = resolve_resource(&places, *place, path) {
-                            if let Some(&scalar) = scalars.get(value) {
-                                apply_atomic_store(&target, scalar, &mut held, &mut def_stores);
-                                events.push(ProtocolEvent::WriteSignal {
-                                    subject: target,
-                                    value: scalar,
-                                    guaranteed: !may_have_crashed,
-                                });
-                            } else {
-                                // Non-literal store: could write any value (including a signal's
-                                // wait value), so mark the target as potentially resettable.
-                                events.push(ProtocolEvent::MayResetSignal { subject: target });
-                            }
                         }
                     }
                     OperationKind::AtomicAccess {
@@ -577,7 +606,31 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         resident_obligation: None,
                     } if !matches!(event, AtomicAccessEvent::Load { .. }) => {
                         if let Some(target) = resolve_resource(&places, *place, path) {
-                            events.push(ProtocolEvent::MayResetSignal { subject: target });
+                            if let AtomicAccessEvent::Store { value, .. } = event
+                                && let Some(&scalar) = scalars.get(value)
+                            {
+                                apply_store_to_targets(&target, scalar, &mut held, &mut def_stores);
+                                for lock in target.resources() {
+                                    events.push(ProtocolEvent::WriteSignal {
+                                        subject: lock.clone(),
+                                        value: scalar,
+                                        guaranteed: !may_have_crashed && target.exact().is_some(),
+                                    });
+                                }
+                            } else {
+                                def_stores.retain(|(lock, _)| !target.resources().contains(lock));
+                                for lock in target.resources() {
+                                    events.push(ProtocolEvent::MayResetSignal {
+                                        subject: lock.clone(),
+                                    });
+                                }
+                            }
+                        } else {
+                            unresolved_binding.get_or_insert(PrivateWaitFailure {
+                                machine: machine.id,
+                                operation: op.id,
+                                cause: ProgressFailure::Unproved,
+                            });
                         }
                     }
                     _ => {}
@@ -589,13 +642,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             match &block.terminator {
                 Terminator::ReturnUnit {
                     cleanup_actions, ..
-                } => {
-                    self.apply_cleanups(cleanup_actions, &places, &mut held, &mut def_stores);
-                    union_held(&mut exit_held, &held);
-                    intersect_stores(&mut exit_stores, &def_stores);
-                    exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
                 }
-                Terminator::Return {
+                | Terminator::Return {
+                    cleanup_actions, ..
+                }
+                | Terminator::ReturnStructural {
                     cleanup_actions, ..
                 } => {
                     self.apply_cleanups(cleanup_actions, &places, &mut held, &mut def_stores);
@@ -603,69 +654,47 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     intersect_stores(&mut exit_stores, &def_stores);
                     exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
                 }
-                Terminator::ReturnStructural {
-                    source,
-                    cleanup_actions,
-                    ..
-                } => {
-                    if let Some(binding) = places.get(source).cloned() {
-                        returned_place = Some(binding);
-                    }
-                    self.apply_cleanups(cleanup_actions, &places, &mut held, &mut def_stores);
-                    union_held(&mut exit_held, &held);
-                    intersect_stores(&mut exit_stores, &def_stores);
-                    exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
-                }
-                Terminator::Jump {
-                    target,
-                    structural_arguments,
-                    cleanup_actions,
-                    ..
-                } => {
-                    let mut edge_held = held;
-                    let mut edge_stores = def_stores;
-                    self.apply_cleanups(cleanup_actions, &places, &mut edge_held, &mut edge_stores);
-                    propagate_edge(
-                        machine,
-                        *target,
-                        structural_arguments,
-                        &places,
-                        &edge_held,
-                        &edge_stores,
-                        mask,
-                        &block_indices,
-                        &mut reachable,
-                        &mut block_held,
-                        &mut block_stores,
-                        &mut block_mask,
-                        &mut block_places,
-                        &mut worklist,
-                        &mut in_queue,
-                    );
-                }
-                Terminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => {
-                    for edge in [when_true, when_false] {
-                        let mut edge_held = held.clone();
-                        let mut edge_stores = def_stores.clone();
-                        self.apply_cleanups(
-                            &edge.cleanup_actions,
-                            &places,
-                            &mut edge_held,
-                            &mut edge_stores,
-                        );
+                Terminator::Jump { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. } => {
+                    for (arm, edge) in
+                        crate::control_graph::feasible_bindings(block, conditions[b_idx])
+                            .enumerate()
+                    {
+                        let (mut cleaned_held, mut cleaned_stores);
+                        let (edge_held, edge_stores) = if edge.cleanup_actions.is_empty() {
+                            (&held, &def_stores)
+                        } else {
+                            cleaned_held = held.clone();
+                            cleaned_stores = def_stores.clone();
+                            self.apply_cleanups(
+                                edge.cleanup_actions,
+                                &places,
+                                &mut cleaned_held,
+                                &mut cleaned_stores,
+                            );
+                            (&cleaned_held, &cleaned_stores)
+                        };
+                        let Some(&successor) = block_indices.get(&edge.target) else {
+                            continue;
+                        };
+                        let incoming = (b_idx, arm);
+                        let join = JoinEdge {
+                            block: (machine.id, edge.target),
+                            previous: &incoming_edges[successor],
+                            incoming,
+                            loop_header: loop_headers[successor],
+                            back_edge: visit_order[successor] <= visit_order[b_idx],
+                        };
                         propagate_edge(
-                            machine,
-                            edge.target,
-                            &edge.structural_arguments,
+                            &machine.blocks[successor],
+                            successor,
+                            &join,
+                            edge.structural_arguments,
                             &places,
-                            &edge_held,
-                            &edge_stores,
+                            edge_held,
+                            edge_stores,
                             mask,
-                            &block_indices,
                             &mut reachable,
                             &mut block_held,
                             &mut block_stores,
@@ -674,35 +703,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &mut worklist,
                             &mut in_queue,
                         );
-                    }
-                }
-                Terminator::StructuralCase { cases, .. } => {
-                    for edge in cases {
-                        let mut edge_held = held.clone();
-                        let mut edge_stores = def_stores.clone();
-                        self.apply_cleanups(
-                            &edge.cleanup_actions,
-                            &places,
-                            &mut edge_held,
-                            &mut edge_stores,
-                        );
-                        propagate_edge(
-                            machine,
-                            edge.target,
-                            &edge.structural_arguments,
-                            &places,
-                            &edge_held,
-                            &edge_stores,
-                            mask,
-                            &block_indices,
-                            &mut reachable,
-                            &mut block_held,
-                            &mut block_stores,
-                            &mut block_mask,
-                            &mut block_places,
-                            &mut worklist,
-                            &mut in_queue,
-                        );
+                        if !incoming_edges[successor].contains(&incoming) {
+                            incoming_edges[successor].push(incoming);
+                        }
                     }
                 }
                 Terminator::Crash { .. }
@@ -713,7 +716,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         }
 
         // Check if this machine constructs an owned guard whose cleanup releases formal locks.
-        let returned_guard = self.extract_returned_guard(machine, returned_place.as_ref());
+        let returned_guard = self.extract_returned_guard(machine);
 
         // Project formal-only facts into the published LockOrderSummary.
         let mut formal_acquires: Vec<LockSubject> = all_acquires
@@ -758,9 +761,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             entry_idx,
             &reachable,
             &block_may_crash,
+            &conditions,
             &block_indices,
         );
-        let rpo_order = rpo_reachable_blocks(machine, entry_idx, &block_indices);
         let formal_protocol_events: Vec<ProtocolEvent<LockSubject>> = rpo_order
             .into_iter()
             .filter(|&idx| reachable[idx])
@@ -823,12 +826,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 enables_interrupts,
                 masks_on_return: exit_mask == Some(MaskState::Masked),
                 returned_guard,
+                returned_references: self.returned_references(machine),
                 protocol_events: formal_protocol_events,
                 unknown_while_holding,
                 unknown_call,
+                unresolved_binding,
             },
             all_constraints,
-            prepared_workers,
+            prepared_workers: block_workers.into_iter().flatten().collect(),
         })
     }
 
@@ -849,6 +854,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         events: &mut Vec<ProtocolEvent<LockResource>>,
         unknown_while_holding: &mut Option<(MachineId, OperationId)>,
         unknown_call: &mut Option<(MachineId, OperationId)>,
+        unresolved_binding: &mut Option<PrivateWaitFailure>,
         prepared_workers: &mut Vec<PreparedWorker>,
     ) {
         if let TargetMachineCallable::Boundary(slot) = call.callee {
@@ -860,6 +866,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     .map(|arg| capture_argument_binding(places, arg))
                     .collect();
                 prepared_workers.push(PreparedWorker {
+                    preparation: (machine.id, op.id),
                     entry_machine: worker_entry,
                     arguments,
                     initial_stores: def_stores.clone(),
@@ -879,7 +886,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if let Some(res) = op.result.structural() {
                     places.insert(
                         res.place,
-                        LockBinding::Reference(LockResource::formal(0, Vec::new())),
+                        LockBinding::Reference(LockTargets::One(LockResource::formal(
+                            0,
+                            Vec::new(),
+                        ))),
                     );
                 }
                 return;
@@ -890,7 +900,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         match resolved {
             Some(SelectedCall::Local(callee_id)) => {
                 if let Some(callee) = self.summarize_machine(callee_id, *mask) {
-                    apply_callee_summary(
+                    if let Err(failure) = apply_callee_summary(
                         &callee.summary,
                         call.structural_arguments,
                         places,
@@ -904,11 +914,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         all_constraints,
                         all_unmasked,
                         events,
-                    );
+                    ) {
+                        unresolved_binding.get_or_insert(failure);
+                    }
                     if callee.summary.unknown_call.is_some() {
                         unknown_call.get_or_insert((machine.id, op.id));
                     }
-                    bind_returned_guard(&callee.summary, op, call.structural_arguments, places);
+                    bind_returned_value(&callee.summary, op, call.structural_arguments, places);
                     if !callee.prepared_workers.is_empty() {
                         let caller_args: Vec<Option<LockBinding>> = call
                             .structural_arguments
@@ -930,6 +942,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     && let Some(mapped) =
                                         substitute_in_bindings(formal, &caller_args)
                                 {
+                                    let Some(mapped_lock) = mapped.exact() else {
+                                        remapped_stores.retain(|(resource, _)| {
+                                            !mapped.resources().contains(resource)
+                                        });
+                                        continue;
+                                    };
+                                    let mapped = mapped_lock.clone();
                                     if let Some(existing) =
                                         remapped_stores.iter_mut().find(|(r, _)| r == &mapped)
                                     {
@@ -940,6 +959,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 }
                             }
                             prepared_workers.push(PreparedWorker {
+                                preparation: worker.preparation,
                                 entry_machine: worker.entry_machine,
                                 arguments: remapped,
                                 initial_stores: remapped_stores,
@@ -963,7 +983,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }],
                         ..LockOrderSummary::default()
                     };
-                    apply_callee_summary(
+                    if let Err(failure) = apply_callee_summary(
                         &summary,
                         call.structural_arguments,
                         places,
@@ -977,7 +997,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         all_constraints,
                         all_unmasked,
                         events,
-                    );
+                    ) {
+                        unresolved_binding.get_or_insert(failure);
+                    }
                 } else if let Some((subject, while_value)) = signal_wait(&wait) {
                     let summary = LockOrderSummary {
                         protocol_events: vec![ProtocolEvent::WaitSignal {
@@ -989,7 +1011,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }],
                         ..LockOrderSummary::default()
                     };
-                    apply_callee_summary(
+                    if let Err(failure) = apply_callee_summary(
                         &summary,
                         call.structural_arguments,
                         places,
@@ -1003,12 +1025,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         all_constraints,
                         all_unmasked,
                         events,
-                    );
+                    ) {
+                        unresolved_binding.get_or_insert(failure);
+                    }
                 }
             }
             Some(SelectedCall::ImportedLockOrder(summary))
             | Some(SelectedCall::ImportedEffects(_, Some(summary))) => {
-                apply_callee_summary(
+                if let Err(failure) = apply_callee_summary(
                     &summary,
                     call.structural_arguments,
                     places,
@@ -1022,16 +1046,37 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     all_constraints,
                     all_unmasked,
                     events,
-                );
+                ) {
+                    unresolved_binding.get_or_insert(failure);
+                }
                 if summary.unknown_call.is_some() {
                     unknown_call.get_or_insert((machine.id, op.id));
                 }
-                bind_returned_guard(&summary, op, call.structural_arguments, places);
+                bind_returned_value(&summary, op, call.structural_arguments, places);
             }
             Some(SelectedCall::ImportedEffects(_, None)) => {
                 // Imported NormalEffects without lock-order or protocol events.
             }
-            Some(SelectedCall::PendingProvider) => {}
+            Some(SelectedCall::PendingProvider) => {
+                // Only declared result borrows depend on the future selection.
+                // The lifetime group identifies the field but cannot name its backing lock.
+                if let TargetMachineCallable::Boundary(slot) = call.callee
+                    && let Some(row) = self.module.boundary_machine(slot)
+                    && row
+                        .declaration
+                        .as_ref()
+                        .is_some_and(|decl| decl.execution == CheckedBoundaryExecution::Provider)
+                    && let Some(groups) = &row.result_lifetimes
+                {
+                    super::transfer::bind_pending_result(
+                        machine.id,
+                        op,
+                        call.structural_arguments,
+                        groups,
+                        places,
+                    );
+                }
+            }
             Some(SelectedCall::UnresolvedImport) | None => {
                 if !held.is_empty() {
                     // Ignore inert boundary calls that cannot touch any lock.
@@ -1073,7 +1118,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 && guard.cleanup == invocation.cleanup_machine
             {
                 for (resource, scalar) in &guard.cleanup_stores {
-                    apply_atomic_store(resource, *scalar, held, def_stores);
+                    apply_store_to_targets(resource, *scalar, held, def_stores);
                 }
             } else if let LockBinding::Record {
                 fields,
@@ -1086,17 +1131,40 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if store_subj.parameter == 0
                         && let Some(target) = match_record_field(fields, &store_subj.path)
                     {
-                        apply_atomic_store(&target, *scalar, held, def_stores);
+                        apply_store_to_targets(&target, *scalar, held, def_stores);
                     }
                 }
             }
         }
     }
 
+    fn returned_references(&self, machine: &TerminalMachine) -> Vec<ReturnedLockReference> {
+        let Some(result) = machine.result.structural() else {
+            return Vec::new();
+        };
+        result
+            .reference_sources
+            .iter()
+            .map(|field| {
+                let sources = field
+                    .sources
+                    .iter()
+                    .map(|origin| {
+                        LockSubject::from_returned_source(self.module, machine, origin.parameter()?)
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default();
+                ReturnedLockReference {
+                    field: field.path.clone(),
+                    sources,
+                }
+            })
+            .collect()
+    }
+
     pub(super) fn extract_returned_guard(
         &mut self,
         machine: &TerminalMachine,
-        returned: Option<&LockBinding>,
     ) -> Option<ReturnedGuardLock> {
         let guard =
             super::super::private_cells::guard_locks(self.module, machine.id, self.boundary)?;
@@ -1112,21 +1180,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         if cleanup_stores.is_empty() {
             return None;
         }
-        let references = match returned {
-            Some(LockBinding::Record { fields, .. }) => fields
-                .iter()
-                .filter_map(|(field_path, target)| {
-                    Some(ReturnedGuardReference {
-                        field: field_path.clone(),
-                        source: target.as_formal()?.clone(),
-                    })
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
         Some(ReturnedGuardLock {
             cleanup: guard.cleanup,
-            references,
             cleanup_stores,
         })
     }

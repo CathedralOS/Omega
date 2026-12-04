@@ -1,0 +1,15 @@
+byte-update	exit	42
+copy-before-indexed-write	exit	42
+same-index-read	exit	42
+same-literal-index	exit	42
+named-high-word	exit	42
+immutable-addend	exit	42
+mutable-backing-during-store	refuse	2
+intervening-write	refuse	2
+different-index	refuse	2
+different-literal-index	refuse	2
+different-field	refuse	2
+too-large-endpoint	refuse	2
+mutated-addend	refuse	2
+same-low-wide-addend	refuse	2
+other-backing	refuse	2

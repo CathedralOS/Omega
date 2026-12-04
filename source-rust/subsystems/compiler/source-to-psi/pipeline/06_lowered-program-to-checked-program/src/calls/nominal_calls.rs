@@ -71,7 +71,7 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                 RefusalReason::ForeignIdentity,
                 *owner,
                 Construct::Machine,
-                "nominal type roster names no const-dependent parameter or result",
+                "internal compiler error: named type table has no const-dependent parameter or result",
             ));
         }
     }

@@ -984,6 +984,57 @@ fn result_domain_families_use_the_complete_receiving_set_and_cast_input() {
     );
 }
 
+/// numeric_values.md, "Literal landing and destinations": "Anonymous numeric
+/// arguments land at the selected explicit parameter". A result-domain family
+/// whose members share one parameter list selects by its receiving result even
+/// when the argument is an unsuffixed literal; a typed argument, including an
+/// operator expression typed by its selected operator, selects the same member. Two parameter lists that both admit the literal stay open.
+#[test]
+fn anonymous_literal_arguments_select_result_domain_overloads() {
+    let library = r#"
+            use {omega}/language/core/numeric_policy/numeric_policy.omg;
+            public machine convert(value: f64) -> u8 { 0u8 }
+            public machine convert(value: f64) -> u8 in |numeric_policy|::Trapping { 0u8 as + |numeric_policy|::Trapping }
+            public machine widen(value: u8) -> u32 { 0u32 }
+            public machine widen(value: u16) -> u32 { 1u32 }
+        "#;
+    let client = r#"
+            machine decimal() { let selected: u8 in |numeric_policy|::Trapping = convert(200.9); }
+            machine integral() { let selected: u8 in |numeric_policy|::Trapping = convert(200); }
+            machine typed(value: f64) { let selected: u8 in |numeric_policy|::Trapping = convert(value); }
+            machine plain() { let selected: u8 = convert(2.5); }
+            machine arithmetic(value: f64) { let selected: u8 in |numeric_policy|::Trapping = convert(value - 1.0); }
+            machine open() -> u32 { widen(7) }
+        "#;
+    let unit = format!("{library}\n{client}");
+    let program = checked(&[("kit/literals.omg", &unit)])
+        .expect("retain source selections without claiming their body proofs");
+    const TRAPPING_U8: &str = "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(numeric_policy::Trapping\\)\\)),named(name(u8)))";
+    for (owner, expected) in [
+        ("decimal", TRAPPING_U8),
+        ("integral", TRAPPING_U8),
+        ("typed", TRAPPING_U8),
+        ("plain", ""),
+        ("arithmetic", TRAPPING_U8),
+    ] {
+        let (target, _) = owned_call(&program, owner);
+        let machine = program
+            .machine_by_own_or_state_symbol(target)
+            .unwrap_or_else(|| panic!("{owner} selects one member"));
+        assert_eq!(
+            program
+                .normalized_result_dispatch_set(program.machine_states(machine)[0].return_type)
+                .identity(),
+            expected,
+            "{owner}"
+        );
+    }
+    assert!(
+        !owned_call(&program, "open").0.is_valid(),
+        "two parameter carriers admitting one literal leave the family open"
+    );
+}
+
 #[test]
 fn file_qualified_calls_select_ordinary_machines_and_refuse_data_ownership() {
     let program = checked(&[
@@ -1375,4 +1426,22 @@ fn predicate_result_overloads_are_distinct_stable_across_operators_and_reject_al
         Some(diagnostics::TypingRefusalKind::DuplicateCallableOverload.into()),
         "{error:?}"
     );
+}
+
+/// A constructor of lifetime-bearing data does not name its type without
+/// its lifetime tuple, so the generic payload around it takes its argument
+/// from the destination instead of a bare `Decoded`.
+#[test]
+fn a_lifetime_bearing_payload_does_not_infer_a_bare_type_argument() {
+    checked(&[(
+        "main.omg",
+        r#"
+            data Wrap<T> { value: T; }
+            data Decoded<'backing> { value: @'backing u64; }
+            machine decode<'backing>(backing: @'backing u64) -> Wrap<Decoded<'backing>> {
+                Wrap { value: Decoded { value: backing } }
+            }
+        "#,
+    )])
+    .unwrap();
 }

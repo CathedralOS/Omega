@@ -1,9 +1,9 @@
-//! Content-addressed behavior-exclusion receipts, independent saved-publication
-//! verification, and installation/replacement envelope checks.
+//! Content-addressed behavior-exclusion receipts, saved-publication checks,
+//! and replacement-envelope checks.
 //!
-//! Checking always re-establishes exclusion absence from the actual saved Psi
-//! module, execution scope, selected provider closure, and reviewed physical
-//! mechanisms; a producer claim or stale receipt is never trusted on its own.
+//! Verification always re-checks the saved Psi module, execution scope,
+//! provider closure, and reviewed mechanisms from scratch rather than trusting
+//! a producer claim or cached receipt.
 
 use crate::closure::VerifiedComponentBoundaryExclusion;
 use crate::{BehaviorExclusion, BehaviorExclusions};
@@ -21,9 +21,8 @@ pub const BEHAVIOR_EXCLUSION_SCHEMA_V1: u32 = 1;
 
 const RECEIPT_DIGEST_DOMAIN: &[u8] = b"omega.behavior-exclusion-receipt.v1";
 
-/// Canonical, sorted, deduplicated exclusion policy using portable hermetic
-/// service identities so independent consumers and replacements can compare
-/// policies across independently loaded artifacts.
+/// Sorted, deduplicated exclusion policy using portable service identities so
+/// separate artifacts and replacements can compare policies directly.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CanonicalBehaviorExclusionSet {
     crash_causes: Vec<CrashCause>,
@@ -152,11 +151,9 @@ impl CanonicalBehaviorExclusionSet {
         Self::from_parts(crash_causes, service_identities, physical_authority_classes)
     }
 
-    /// Resolve this canonical exclusion set in `module`. When `allow_absent_services`
-    /// is false, every excluded service must have one exact declaration in `module`.
-    /// When true (for an independent component or replacement candidate that does not
-    /// depend on an excluded service at all), a service with zero declarations in
-    /// `module` is retained as verified-absent while ambiguous declarations still reject.
+    /// Resolves this policy against `module`. When `allow_absent_services` is
+    /// false, every excluded service must match one declaration; when true,
+    /// missing services are kept as verified-absent while ambiguous ones fail.
     pub fn resolve_in_module(
         &self,
         module: &TerminalModule,
@@ -199,9 +196,9 @@ impl CanonicalBehaviorExclusionSet {
     }
 }
 
-/// Content-addressed verification receipt binding the verified exclusion set to
-/// the exact artifact, semantic subject, execution scope, provider closure,
-/// physical authority closure review, and optional native realization.
+/// Content-addressed receipt binding a verified exclusion policy to the exact
+/// artifact, Psi module, scope, provider closure, authority review, and
+/// optional native build identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BehaviorExclusionReceipt {
     schema: u32,
@@ -304,7 +301,7 @@ impl BehaviorExclusionReceipt {
         &self.evidence_digest
     }
 
-    /// Bind this verified receipt to a specific native realization identity.
+    /// Re-seals this receipt with a specific native build identity.
     pub fn with_realization_identity(self, realization_identity: [u8; 32]) -> Self {
         Self::seal(
             self.artifact_identity,
@@ -404,8 +401,8 @@ fn compute_receipt_digest(
     digest.finish()
 }
 
-/// Complete inputs required to verify behavior exclusions against one exact
-/// artifact, scope, provider closure, and reviewed physical mechanism closure.
+/// Inputs needed to check behavior exclusions against one artifact, scope,
+/// provider closure, and authority closure review.
 pub struct BehaviorExclusionVerificationInputs<'a> {
     pub artifact: &'a CanonicalTerminalArtifact,
     pub entry: MachineId,
@@ -417,9 +414,8 @@ pub struct BehaviorExclusionVerificationInputs<'a> {
     pub realization_identity: Option<[u8; 32]>,
 }
 
-/// Single authoritative verification entry point: verifies semantic exclusions,
-/// physical authority exclusions, and closure-review custody, returning a sealed
-/// receipt bound to every input identity.
+/// Main entry point: checks semantic exclusions, physical authority exclusions,
+/// and review ownership, then returns a sealed receipt bound to all inputs.
 pub fn verify_behavior_exclusions(
     inputs: &BehaviorExclusionVerificationInputs<'_>,
     exclusions: &BehaviorExclusions,
@@ -470,10 +466,8 @@ pub fn verify_behavior_exclusions(
     ))
 }
 
-/// Independently check a saved publication before accepting its claimed
-/// behavior exclusions. Refuses any stale subject, scope, entry, provider
-/// closure, physical review, realization, weaker policy, or tampered receipt,
-/// and re-verifies the actual saved artifact from scratch.
+/// Re-checks a saved publication from scratch before accepting its claimed
+/// exclusion receipt, rejecting stale inputs, weaker policies, or tampering.
 pub fn verify_saved_publication_exclusions(
     inputs: &BehaviorExclusionVerificationInputs<'_>,
     claimed: &BehaviorExclusionReceipt,
@@ -550,9 +544,8 @@ pub fn verify_saved_publication_exclusions(
     verify_behavior_exclusions(inputs, &resolved)
 }
 
-/// Verify a replacement candidate against an accepted installation's exclusion
-/// envelope. Refuses target switches, weakened policies, stale candidate
-/// receipts, or any candidate that introduces a previously excluded behavior.
+/// Checks a replacement candidate against an accepted installation's receipt,
+/// rejecting target changes, weaker policies, stale receipts, or violations.
 pub fn verify_replacement_under_envelope(
     accepted_envelope: &BehaviorExclusionReceipt,
     candidate: &BehaviorExclusionVerificationInputs<'_>,
@@ -769,7 +762,7 @@ mod tests {
                 .contains("artifact identity differs")
         );
 
-        // Even a freshly forged receipt pointing at the violating artifact is caught by independent re-verification.
+        // Independent re-verification catches even a forged receipt for a violating artifact.
         let forged_for_violating = BehaviorExclusionReceipt::seal(
             *violating.manifest().identity().as_bytes(),
             violating.manifest().semantic(),
@@ -792,7 +785,7 @@ mod tests {
                 .contains("behavior exclusion violated: crash cause Trap is reachable")
         );
 
-        // Weaker policy receipt (Trap only) rejects when consumer requires Trap + Abort.
+        // Weaker receipt (Trap only) rejects when the consumer requires Trap + Abort.
         let stricter = CanonicalBehaviorExclusionSet::from_parts(
             vec![CrashCause::Trap, CrashCause::Abort],
             vec![],

@@ -9,7 +9,8 @@ use semantic_vocabulary::{BoundaryMachineId, EdgeId, MachineId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedLayoutRequirements {
-    pub machine: std::sync::Arc<post_allocation_machine::PostAllocationMachinePlan>,
+    pub machine: post_allocation_machine::PostAllocationMachinePlanHandle,
+    pub selected: selected_instructions::SelectedInstructionPlanHandle,
     pub target: target::NativeTarget,
     pub functions: Vec<EncodedLayoutFunction>,
     pub alternatives: Vec<EncodedFunctionAlternatives>,

@@ -1,0 +1,1 @@
+public boundary trait Device {} public machine start()->u8 reaches Device {helper() machine helper()->u8 reaches Device {42}}

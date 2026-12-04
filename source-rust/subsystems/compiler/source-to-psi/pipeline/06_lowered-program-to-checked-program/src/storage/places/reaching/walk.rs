@@ -404,6 +404,7 @@ impl<'a> Storage<'a> {
             | Stored::ErasedScalar(_)
             | Stored::Zeroed
             | Stored::Established
+            | Stored::IdentityTransfer(_)
             | Stored::Case(_) => Ok(true),
             Stored::Moved(source) => {
                 let before = (row.block, row.position - 1);
@@ -538,14 +539,14 @@ impl<'a> Storage<'a> {
                         budget.scanned_rows += 1;
                     }
                     let effective = asked.observed_storage(budget.initialization);
-                    let ended = effective.ended_by(resolved, row, &budget.crossed_entries)
+                    let ended = effective.ended_by(self, resolved, row, &budget.crossed_entries)
                         || matches!(
                             effective,
                             Asked::Window { by, .. }
                                 if !matches!(
                                     row.stored,
                                     Stored::Vacated
-                                        | Stored::MayChange { .. }
+                                        | Stored::MayChange(_)
                                         | Stored::ViewPayload
                                         | Stored::UnknownPayloadWrite { .. }
                                 ) && self.row_covers_window_at(

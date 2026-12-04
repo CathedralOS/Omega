@@ -92,8 +92,7 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                 | LegalizedScalarInstructionKind::GlobalDescriptorTable { source, .. }
                 | LegalizedScalarInstructionKind::PrimitiveScalarRead { source, .. }
                 | LegalizedScalarInstructionKind::StructuralCaseMembership { source, .. }
-                | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. }
-                | LegalizedScalarInstructionKind::ByteSequenceRead { source, .. } => {
+                | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. } => {
                     *source == place
                 }
                 LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. } => {
@@ -108,9 +107,16 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                 }
                 LegalizedScalarInstructionKind::EstablishElementView { source, .. }
                 | LegalizedScalarInstructionKind::ElementViewRead { source, .. }
-                | LegalizedScalarInstructionKind::ElementViewLength { source, .. } => {
-                    source.place == place
+                | LegalizedScalarInstructionKind::ElementViewWrite {
+                    destination: source,
+                    ..
                 }
+                | LegalizedScalarInstructionKind::ElementViewLength { source, .. }
+                | LegalizedScalarInstructionKind::ByteSequenceRead { source, .. }
+                | LegalizedScalarInstructionKind::ByteSequenceWrite {
+                    destination: source,
+                    ..
+                } => source.place == place,
                 LegalizedScalarInstructionKind::Call(call) => call_uses_referent(call, place),
                 LegalizedScalarInstructionKind::NormalizedForeignCall(call) => call
                     .structural_arguments

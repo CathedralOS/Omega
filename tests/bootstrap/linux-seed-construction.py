@@ -93,9 +93,9 @@ def check_old_pairs(work, compiler):
     assert (result.returncode, result.stdout, result.stderr) == (0, b"*", b""), result
 
 
-def check_pair_capacity(work, compiler, compiler_source):
-    # Four pairs per young area, sixteen allocations in total. Hold the entire
-    # list live so every collection must preserve all of its previous nodes.
+def check_pair_capacity(work, compiler, compiler_source, live_pairs):
+    # Four nursery slots, sixteen physical slots. The old banks in the live
+    # profile each hold six slots. Holding a list forces promotion across refills.
     for original, reduced in (
         (b"(def n_young_size () Int 8388608)", b"(def n_young_size () Int 128)"),
         (b"(def e_pair_heap_end () Int 137438953472)", b"(def e_pair_heap_end () Int 805306880)"),
@@ -108,18 +108,32 @@ def check_pair_capacity(work, compiler, compiler_source):
 (def fill ((n Int) (tail Int)) Int (if n (fill (- n 1) (pair n tail)) tail))
 (def sum ((n Int) (p Int)) Int (if n (+ (first p) (sum (- n 1) (second p))) 0))
 (def main () Int
-  (let ((n Int (read 0)) (out Int (write (sum n (fill n 0))))) (pair 0 1)))
+  (let ((prefix Int (write 42)) (n Int (read 0)) (out Int (write (sum n (fill n 0))))) (pair 0 1)))
 """
     for producer, source, destination in ((compiler, compiler_source, small), (small, program, guest)):
         made = invoke([producer], source)
         assert made.returncode == 0 and not made.stderr, made
         destination.write_bytes(made.stdout)
         destination.chmod(0o700)
-    # Publishing the application status requires one additional pair.
-    for n in (0, 4, 5, 14, 15, 16, 17):
+    # The reference profile charges the application result as the last pair.
+    # In the live profile the ninth list node triggers a full scan of eight
+    # retained nodes into a bank with room for six. A failure discards the prefix.
+    for n in (0, 4, 5, 7, 8, 9, 14, 15, 16, 17):
         result = invoke([guest], bytes([n]))
-        expected = (0, bytes([n * (n + 1) // 2]), b"") if n < 16 else (252, b"", b"")
+        fits = n < (9 if live_pairs else 16)
+        expected = (0, bytes([42, n * (n + 1) // 2]), b"") if fits else (252, b"", b"")
         assert (result.returncode, result.stdout, result.stderr) == expected, (n, result)
+
+    churn = b"""(def $application () Int 1)
+(def loop ((n Int) (p Int)) Int (if n (loop (- n 1) (pair (first p) n)) (first p)))
+(def main () Int (let out Int (write (loop 10000 (pair 42 0))) (pair 0 1)))
+"""
+    made = invoke([small], churn)
+    assert (made.returncode, made.stderr) == (0, b""), made
+    guest.write_bytes(made.stdout)
+    result = invoke([guest])
+    expected = (0, b"*", b"") if live_pairs else (252, b"", b"")
+    assert (result.returncode, result.stdout, result.stderr) == expected, result
 
 
 def check_source_producer(work, source, compiler=None, *, alpha=False):
@@ -242,7 +256,7 @@ def check_manifest_edits(work):
         assert b"Delta compiler source" in error and not (out / "program.gamma").exists(), (text, error)
 
 
-def check_delta(work, source, alpha):
+def check_delta(work, source, alpha, live_pairs):
     check_manifest_edits(work)
     expected = bytearray((ROOT / ENTRY).read_bytes())
     for path, data in checked_members(MANIFEST):
@@ -256,8 +270,10 @@ def check_delta(work, source, alpha):
     request = work / "double.dcreq"
     request.write_bytes(b"DCREQ\x01\x00\x00" + struct.pack("<II", 1, len(customer)) + customer + support)
     out = work / "delta"
-    command = [BOOTSTRAP, "--alpha"] if alpha else [BOOTSTRAP]
-    result = invoke([*command, "--delta", source, out, request])
+    options = ["--alpha"] if alpha else []
+    if live_pairs:
+        options.append("--live-pairs")
+    result = invoke([BOOTSTRAP, *options, "--delta", source, out, request])
     assert (result.returncode, result.stdout, result.stderr) == (0, b"", b""), result
     assert (out / "program.gamma").read_bytes() == expected
     direct = invoke([out / "gamma-compiler"], expected)
@@ -270,16 +286,17 @@ def check_delta(work, source, alpha):
         assert (observed.returncode, observed.stdout, observed.stderr) == (0, payload * 2, b"")
 
 
-def check(work, alpha, delta):
+def check(work, alpha, delta, live_pairs):
     source = work / "source"
-    compiler_files = [*COMPILER, ALPHA if alpha else NATIVE]
+    policy = NATIVE.parent / "pairs" / ("live.gamma" if live_pairs else "cumulative.gamma")
+    compiler_files = [*COMPILER, ALPHA] if alpha else [*COMPILER, NATIVE, policy]
     for name in (BETA, GAMMA, *compiler_files):
         dest = source / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, dest)
 
     if delta:
-        check_delta(work, source, alpha)
+        check_delta(work, source, alpha, live_pairs)
         return
     if alpha:
         check_source_producer(work, source, alpha=True)
@@ -287,7 +304,8 @@ def check(work, alpha, delta):
     out = work / "built"
     caller_source = work / "customer input.gamma"
     caller_source.write_bytes(b"(def main () Int (+ (read 0) 7))")
-    run = invoke([BOOTSTRAP, source, out, caller_source])
+    options = ["--live-pairs"] if live_pairs else []
+    run = invoke([BOOTSTRAP, *options, source, out, caller_source])
     assert (run.returncode, run.stdout, run.stderr) == (0, b"", b""), run
     beta = (ROOT / BETA.with_name("beta_compiler_bytecode.tape")).read_bytes()
     gamma = (ROOT / GAMMA.with_name("gamma_evaluator_bytecode.tape")).read_bytes()
@@ -330,7 +348,9 @@ def check(work, alpha, delta):
     assert (invalid.returncode, invalid.stdout) == (249, b""), invalid
     check_pair_lifetimes(work, compiler)
     check_old_pairs(work, compiler)
-    check_pair_capacity(work, compiler, (out / "compiler.gamma").read_bytes())
+    check_pair_capacity(work, compiler, (out / "compiler.gamma").read_bytes(), live_pairs)
+    if live_pairs:
+        return
     check_source_producer(work, source, compiler)
 
     bad_customer = work / "invalid-customer"
@@ -358,9 +378,11 @@ def check(work, alpha, delta):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--alpha", action="store_true", help="exercise the Alpha tape target")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--live-pairs", action="store_true", help="exercise the native live-storage target")
+    target.add_argument("--alpha", action="store_true", help="exercise the Alpha tape target")
     parser.add_argument("--delta", action="store_true", help="build Delta from the canonical source tree")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
-        check(Path(directory), args.alpha, args.delta)
+        check(Path(directory), args.alpha, args.delta, args.live_pairs)
     print("Cold Linux construction, changed programs and refusals passed")

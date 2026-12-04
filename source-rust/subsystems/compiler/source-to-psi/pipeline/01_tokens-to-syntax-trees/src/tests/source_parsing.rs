@@ -502,3 +502,39 @@ fn product_operand_nested_type_arguments_keep_product_file_qualifier_role() {
         "{qualifiers:?}"
     );
 }
+
+#[test]
+fn applied_reflection_records_each_file_qualified_type_in_its_operand() {
+    use syntax_trees::item::{FileQualifierRole, Item, UseItem};
+    let parsed = crate::tests::parse_source(
+        r#"
+        use {omega}/language/core/reflect/reflect.omg as reflection;
+        use {api}/types.omg as model;
+        machine inspect(input: |model|::Visible) -> |reflection|::FieldInfo {
+            |reflection|::field(|model|::Outcome::<[|model|::Visible; 2]>::Ready::value)
+        }
+    "#,
+    );
+    let roles = parsed
+        .root_items()
+        .find_map(|item| match item {
+            Item::Use(UseItem {
+                alias, qualifiers, ..
+            }) if alias.as_str(&parsed) == "model" => Some(
+                qualifiers
+                    .iter()
+                    .map(|qualifier| qualifier.role)
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .expect("the model file import");
+    assert_eq!(
+        roles,
+        [
+            FileQualifierRole::Code,
+            FileQualifierRole::Description,
+            FileQualifierRole::Description
+        ]
+    );
+}

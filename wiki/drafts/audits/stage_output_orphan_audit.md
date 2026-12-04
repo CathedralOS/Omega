@@ -1,20 +1,19 @@
 # Stage-output orphan audit
 
-This audit asks whether every designed accessor channel on a stage product has
-an external reader. Delete this audit once the zero-reader accessors are pruned
-or kept by a representation-contract ruling.
+Checks whether every public accessor on each compiler stage's output has an
+external caller. Delete this audit once zero-reader accessors are removed or
+explicitly kept by a representation-contract ruling.
 
 ## Accessor-reader catalog
 
-Mechanical sweep of every `omega-rust/{psi,omega}/pipeline/*` crate's stage
-output at `9e1ff76efc`: for each stage entrance's return type, enumerate its
-`public` self-receiver accessors and resolve every external reader —
-`value.accessor(...)`/`value.field` call and read sites plus path-qualified
-`Type::accessor` forms — across `omega-rust`, `tests`, and `tools`. An orphan
-output is a designed read/construction channel on a stage product with no
-consumer outside its own crate; internally-routed and test-only channels are
-cataloged, not flagged. The counts are as measured at `9e1ff76efc`; the table
-lists only output types that still exist, at their current crates.
+Mechanical sweep of every `omega-rust/{psi,omega}/pipeline/*` stage output at
+`9e1ff76efc`: for each stage's return type, list its `public` `&self` accessors
+and find every external reader (`value.accessor(...)`, `value.field`, and
+`Type::accessor`) across `omega-rust`, `tests`, and `tools`. An orphan is a
+public read or constructor on a stage output with zero callers outside its own
+crate; in-crate and test-only accessors are listed separately, not flagged.
+Counts reflect `9e1ff76efc`, showing only output types that still exist at
+their current paths.
 
 ## Catalog
 
@@ -39,57 +38,49 @@ lists only output types that still exist, at their current crates.
 | `CanonicalTerminalArtifact` | psi/compilation/representations/terminal-psi/codec | 8 | 8 | 0 | 0 |
 | `CompileReport` | omega/compilation/products | 37 | 30 | 4 | 2 |
 
-Two outputs (`AbstractOperationPlan`, `TargetOperationPlan`) are consumed
-whole — passed by value into the next stage or destructured into owned parts —
-and expose no accessor channel to audit.
+Two types (`AbstractOperationPlan`, `TargetOperationPlan`) are moved whole into
+the next stage or destructured directly, so they expose no accessors to audit.
 
 ## True orphan outputs (zero readers anywhere)
 
-- `CompileReport::package_publication` — the accessor in
-  `products/src/compilation_products.rs` has no caller; the package
-  publication channel is assembled but never read.
-- `SyntaxTrees::snapshot_json_pretty` — the pretty-printed variant of the
-  test-consumed `snapshot_json` inspection channel.
-- `SymbolResolvedTrees::machine_ranking_view` — one same-crate reader feeds
-  the test-only `snapshot_json` surface; nothing external ranks machines.
-- `ConstInitializerSelection::initializer_dependencies` — read only inside
-  its defining crate.
+- `CompileReport::package_publication` — defined in
+  `products/src/compilation_products.rs` with no callers; built but never read.
+- `SyntaxTrees::snapshot_json_pretty` — pretty-printed sibling of test-only
+  `snapshot_json`.
+- `SymbolResolvedTrees::machine_ranking_view` — read only in-crate by test-only
+  `snapshot_json`; nothing outside ranks machines.
+- `ConstInitializerSelection::initializer_dependencies` — read only inside its
+  own crate.
 
 ## Internally-routed channels (not orphans)
 
-- `TypedTrees::{wire_field_fixed_array, wire_field_slice_element}` — private
-  plumbing inside `wire_schema_queries`; the consuming query is
-  `wire_members`-adjacent, in-crate.
-- `TypedTrees::closed_integer_expression_value_in` — exactly one in-crate
-  caller.
-- `SelectedInstructionOptimizationOutput` — one accessor internally routed;
-  the two consumed channels carry the product forward.
+- `TypedTrees::{wire_field_fixed_array, wire_field_slice_element}` — internal
+  helpers for `wire_schema_queries` beside `wire_members`.
+- `TypedTrees::closed_integer_expression_value_in` — one in-crate caller.
+- `SelectedInstructionOptimizationOutput` — one internal accessor; the other
+  two pass the output downstream.
 
 ## Deliberate test-only surface (not orphans)
 
-`{SyntaxTrees, SymbolResolvedTrees, TypedTrees}::snapshot_json`,
-`*_for_test` constructors/mutators, `TypedTrees::machine_states_mut`, and
+`{SyntaxTrees, SymbolResolvedTrees, TypedTrees}::snapshot_json`, `*_for_test`
+helpers, `TypedTrees::machine_states_mut`, and
 `AdmittedNativeArtifact::{into_optimization_artifact,
-try_into_native_input}` are inspection/custody adapters maintained for
-compiler tests, not orphaned product.
+try_into_native_input}` exist deliberately for compiler tests, not as dead
+outputs.
 
 ## Disposition
 
-The zero-reader set is dominated by `public` representation API
-(`typed-trees`, `syntax-trees`, the compile report) whose pruning is a
-representation-contract call owned by the REPRESENTATION-OWNERSHIP /
-PIPELINE-OWNER-CONSOLIDATION cluster, not an audit-side repair.
+Most zero-reader methods live on `public` representation types (`typed-trees`,
+`syntax-trees`, compile report). Deciding whether to prune them belongs to the
+REPRESENTATION-OWNERSHIP / PIPELINE-OWNER-CONSOLIDATION cluster, not this audit.
 
 ## Residual risk
 
-- `name(...)` greps do not observe destructuring (`let Foo { field } = out`)
-  or reads routed through a re-exporting wrapper type; flagged names were
-  cross-checked with `Type::name` UFCS patterns before listing.
-- Accessor names shared across impls in different crates attribute by
-  receiver type only in the per-impl sweep; a same-named method on another
-  type can mask a dead channel (spot-checked on the flagged set — no mask
-  found).
-- The sweep covers accessor *methods* and `public` fields on the return type; it
-  does not measure whether a consumed field's *contents* are themselves read
-  downstream (data-depth orphans), which needs per-field provenance tracing
-  beyond this audit's call-site method.
+- Searching `name(...)` misses struct destructuring (`let Foo { field } = out`)
+  and wrapper re-exports; flagged names were cross-checked against `Type::name`
+  calls.
+- Same-named methods on unrelated types in other crates can hide a dead method
+  in a grep sweep (spot-checked flagged entries; none masked).
+- This sweep checks accessor *methods* and `public` fields only, not whether
+  downstream stages actually read *inside* a returned field — finding those
+  data-depth orphans needs per-field tracing.

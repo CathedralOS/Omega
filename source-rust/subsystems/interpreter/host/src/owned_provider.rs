@@ -302,7 +302,7 @@ impl OwnedPsiProvider {
                     )
             });
             let (Some(receiving), None) = (receiving.next(), receiving.next()) else {
-                return Err("receiver has no unique published requirement for the export".into());
+                return Err("internal compiler error: receiver has no unique exported requirement for this export".into());
             };
             // Check the dependent callable contract between the two artifacts,
             // including loans and evidence, exactly as for a static component.
@@ -482,7 +482,7 @@ impl OwnedPsiProvider {
         receiver: &AuthorizedTerminalArtifact,
     ) -> Result<PsiProviderRecord<'_>, String> {
         if receiver.artifact().view().identity() != self.receiver {
-            return Err("receiver artifact differs from the admitted provider installation".into());
+            return Err("receiver artifact does not match the installed provider".into());
         }
         Ok(PsiProviderRecord { owner: self })
     }
