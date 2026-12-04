@@ -210,8 +210,10 @@ fn prepare(
 ) -> Result<CheckedPublicationModule, PublicationError> {
     validate(elaboration)?;
     let lowered_instructions = elaboration.lowered_instruction_count();
-    let module = terminal_codec::ClosedTerminalModule::new(elaboration.module.clone())
-        .map_err(PublicationError::Seals)?;
+    let mut module = elaboration.module.clone();
+    withhold_unpublishable_guarantees(&mut module);
+    let module =
+        terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
     let seals = terminal_codec::EvidenceSeals {
         module: module.identity(),
         seals: seals.to_vec(),
@@ -222,6 +224,40 @@ fn prepare(
         optimization: optimization.cloned(),
         lowered_instructions,
     })
+}
+
+/// A guarantee that equates a call with a value built from earlier values,
+/// such as `Identity(decode(frame), Ok { value: pair })`, was checked in this
+/// program, and its callers here used it. A Psi module never publishes a
+/// built value (`ClauseOperand::Construction`), so the published header keeps
+/// the rest of the contract without it: dropping a guarantee only publishes
+/// less. An entry requirement is never dropped, because a consumer must still
+/// establish it.
+fn withhold_unpublishable_guarantees(module: &mut terminal_psi::TerminalModule) {
+    fn publishable(proposition: &semantic_vocabulary::Proposition) -> bool {
+        use semantic_vocabulary::Proposition;
+        match proposition {
+            Proposition::DeclarationIdentity(identity) => identity.is_portable(),
+            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                parts.iter().all(publishable)
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => publishable(premise) && publishable(conclusion),
+            _ => true,
+        }
+    }
+    let contracts = module
+        .machines
+        .iter_mut()
+        .map(|machine| &mut machine.contract)
+        .chain(module.execution.declaration_contracts.iter_mut());
+    for contract in contracts {
+        contract
+            .ensures
+            .retain(|clause| publishable(&clause.proposition));
+    }
 }
 
 fn validate(elaboration: &Elaboration) -> Result<(), PublicationError> {

@@ -14,10 +14,11 @@ lands in, and a call's argument text, so a callee clause is stated over the
 caller's actuals. Without that table (bodies
 lowered without typed trees) a statement names the identities only.
 
-A statement says what was not proved, never that it is false
+A statement says what was not proved, never inferring that it is false
 (`wiki/spec/build/compiler_request.md`, "Outcomes": "Failure to find a proof
 is not proof of falsehood"). An unproved condition is not described as
-"provably zero" or "structurally false": neither follows from failed search.
+"provably zero" or "structurally false" merely from failed search. A detail may
+report a closed comparison as false when the kernel proves its opposite.
 */
 
 use semantic_vocabulary::{

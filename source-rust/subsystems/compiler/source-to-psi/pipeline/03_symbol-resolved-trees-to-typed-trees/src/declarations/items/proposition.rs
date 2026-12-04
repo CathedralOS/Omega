@@ -3,7 +3,6 @@ use crate::lowerer::Lowerer;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::tables::resolved_expressions;
-use crate::types::type_reference::lower_type_reference_into_table;
 use diagnostics::Diagnostic;
 
 use crate::expressions::proposition::{is_proposition_call_target, lower_proposition_application};
@@ -71,11 +70,6 @@ pub(crate) fn lower_proposition_definition(
     typed_proposition.body = match &proposition.body {
         resolved::proposition::PropositionBody::Primitive => {
             typed::proposition::PropositionBody::Primitive
-        }
-        resolved::proposition::PropositionBody::Witness { evidence } => {
-            typed::proposition::PropositionBody::Witness {
-                evidence: lower_type_reference_into_table(lowerer, evidence)?,
-            }
         }
         resolved::proposition::PropositionBody::Transparent { proposition } => {
             let formula = if let resolved::expression::ExpressionNode::Call(call) =

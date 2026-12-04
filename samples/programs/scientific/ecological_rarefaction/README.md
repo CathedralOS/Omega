@@ -42,17 +42,15 @@ cover returned, forwarded, generic and shared row loans and reject access
 escalation, escaped local backing, overlap and unproved bounds. Working state is
 zero-initialized by the application entry, and the kernel runs once per record.
 
-From the repository root, using an optimized compiler of recorded provenance:
+From the repository root, build a native executable or run the frozen
+inputs through Psi on Linux x86-64:
 
 ```sh
-omega packages update --project samples/cli/scientific/ecological_rarefaction --target linux_x86_64
-omega run --keep samples/cli/scientific/ecological_rarefaction/main.omg < samples/cli/scientific/ecological_rarefaction/input.txt
+sample=samples/programs/scientific/ecological_rarefaction
+omega --target linux_x86_64 --build-dir build/rarefaction-native "$sample/build.omg" < /dev/null
+build/rarefaction-native/omega-program < "$sample/input.txt"
+omega run --target linux_x86_64 --inputs "$sample/data" --outputs build/rarefaction-psi "$sample/build.omg" < /dev/null
 ```
-
-Use the actual target for package preparation on macOS or Windows; Build binds
-all three hosted entries. The acceptance runner's native build targets Linux,
-the qualified host. The portable `python` spelling works in PowerShell, with
-stdin piped from `Get-Content -Raw` for interactive CLI use.
 
 Tiny fixtures enumerate independent subsets of labeled individuals. Larger
 distributions use inclusion/exclusion on species subsets. Exact inclusion
@@ -62,15 +60,8 @@ zero/full depth, singleton communities, unequal abundance, absent species,
 permutation, repeated queries, total and simultaneous species/query capacity,
 EOF, whitespace, and line-length limits.
 
-The runner validates the actual native output and the Terminal reference's
-`<case>.terminal.stdout` and `<case>.terminal.stderr` against all frozen
-counts and moment pairs. It checks normalization and moments exactly,
-plus their numerical values within 1e-10. Exit agreement alone is insufficient.
-Raw streams and command exits remain under ignored `build/validation`.
-`controls/richness_bound` must be refused for indexing bin 13 of a 13-bin array;
-a parse failure or unrelated rejection does not satisfy this control.
-
-`--route terminal` replays every fixture with one compilation through
-`omega run --inputs data`, which runs each case natively and through
-the Terminal reference and writes both engines' streams; both must satisfy the
-frozen oracle.
+The [numerical verifier](https://github.com/CathedralOS/Omega/blob/63d9f24b24780f4b9868b39c718bd2ec5da194b5/samples/cli/scientific/ecological_rarefaction/validate.py)
+checks each output against the frozen bin counts, denominator and moment
+pairs. It checks normalization and moments exactly and checks their
+numerical values within 1e-10. The [richness bound control](controls/richness_bound/main.omg)
+must reject index 13 into a 13-element array.

@@ -373,6 +373,7 @@ pub fn verify_bounded_theorem(
         assumptions,
         semantic_axioms,
         &machine_parameters,
+        false,
     )?;
     let (mut selected, mut carrier_bounds) =
         prepare_subjects(&mut elaboration.denotation, subjects)?;

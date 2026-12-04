@@ -60,31 +60,21 @@ through scripted task variants; `algorithms/maze_flood` computes BFS distances;
 `algorithms/bubble_sort` sorts a fixed array. None has resource-capacity placement,
 precedence-constrained optimal search or independent optimum verification.
 
-From the repository root, using a compiler built from the same source tree:
+To run the diamond request on Linux x86-64, use the package Build from the repository root.
 
-```text
-mbx build -p omega
-export OMEGA_LIBRARY_ROOT="$PWD/source/library"
-OMEGA=target/debug/omega
-$OMEGA update --project samples/cli/scientific/resource_scheduler --target linux_x86_64
-# Read the emitted review, accept the existing system entry/console requirements,
-# and use update --resume if the update requests that review.
-$OMEGA --check --target linux_x86_64 samples/cli/scientific/resource_scheduler/main.omg
-$OMEGA run --keep samples/cli/scientific/resource_scheduler/main.omg < samples/cli/scientific/resource_scheduler/data/diamond.input
+```sh
+sample=samples/programs/scientific/resource_scheduler
+out=$(mktemp -d)
+omega --target linux_x86_64 --build-dir "$out/native" "$sample/build.omg"
+"$out/native/omega-program" < "$sample/input.txt" > "$out/diamond.native"
+omega run --target linux_x86_64 --input "$sample/data/diamond.input" --outputs "$out/psi" "$sample/build.omg"
+cmp "$sample/expected_stdout.txt" "$out/diamond.native"
+cmp "$out/diamond.native" "$out/psi/diamond.stdout"
+cat "$out/psi/results.tsv"
 ```
 
-Use the actual target directory if the build system selects another location.
-The build binds the ordinary system program entry for Linux x86-64/arm64, macOS
-x86-64/arm64 and Windows x86-64. This task validates Linux x86-64; other hosts
-need their own executions. The commands above use a POSIX shell; on Windows
-use the equivalent environment assignment and input redirection.
-
-The top-level `input.txt` and exact stdout/stderr/exit files describe the diamond
-request. The sample sweep feeds `input.txt` and scores those files; the main
-header separately pins the correct `INVALID` / exit 2 response to an empty
-manual request. The negative
-control uses `invalid.omg` so ordinary sample discovery does not mistake it for
-a passing `main.omg` project.
+The diamond schedule finishes at tick 6 and exits 0. An empty request prints
+`INVALID` and exits 2. The Build binds all six hosted targets.
 
 Input storage belongs to the private named `Input` record; state edges use
 ordinary record loans. `validation/reproduction` retains the independently
@@ -97,31 +87,15 @@ sharing, deterministic ties, three-way capacity contention, zero-resource preced
 horizon, zero demands/capacities, zero tasks, cycles, excess demand, 24 deterministic variants and
 invalid inputs.
 
-The recorded comparison checked termination, stdout and stderr between engines. To capture Psi output
-separately,
-`validation/observe.rs` consumes the same public package/native-product and
-Terminal runtime APIs as the shipped CLI.
+To replay the full corpus with Psi, pass each `data/*.input` as a separate
+`--input`, use a fresh `--outputs` directory, and set
+`--psi-work-budget 10000000`. Compare each case’s captured stdout and exit
+with `data/expected.json` and check that stderr is empty.
 
-```text
-/tmp/ind02-observer-target/debug/ind02-observe samples/cli/independent/resource_scheduler/main.omg samples/cli/independent/resource_scheduler/data samples/cli/independent/resource_scheduler/build/observations
-$OMEGA --check --target linux_x86_64 samples/cli/independent/resource_scheduler/intended_invalid/invalid.omg
+The source-invalid control passes 21 where `validate_start` requires
+`0 <= start <= 20`. Check its Build so the program receives its declared
+system dependency and the checker reaches the call.
+
+```sh
+omega --check --target linux_x86_64 "$sample/intended_invalid/build.omg"
 ```
-
-The last command must reject the complete intended-invalid program: its constant
-21 exceeds the required `0..=20` start contract. Runtime input rejection is
-verified separately and cannot substitute for this source rejection. Observation
-output includes native/Terminal `.stdout`, `.stderr`, `.exit`, a retained native
-product, its path, and `validation.json`. Build products and acceptance state
-are local, ignored artifacts. Run one Rust build and one Omega execution at a
-time; this validation consumer also executes every input sequentially. Any
-custody failure caused by a synthetic sandbox root must be retried through the
-approved per-command execution context, without changing ownership or guards.
-
-## Review checkpoint
-
-All 53 native/Terminal cases pass the frozen independent oracle, and the distinct
-complete intended-invalid source rejects for its declared range. The bounded
-compiler repair preserves reused integer inputs across fixed-register divisions.
-The review bundle contains exact commands, source/binary hashes and observed
-artifacts. Independent review found no blocking correctness findings. The final
-handoff records the integrated validation and main-only publication status.

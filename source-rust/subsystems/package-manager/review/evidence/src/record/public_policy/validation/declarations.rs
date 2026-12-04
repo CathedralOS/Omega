@@ -277,10 +277,7 @@ fn domain_access_caller_rule(rule: &PackageReviewDomainAccessCallerRule) -> Resu
     Ok(())
 }
 
-pub(super) fn proposition(
-    value: &PackageReviewPropositionShape,
-    api: &PackagePolicyPublicApi,
-) -> Result {
+pub(super) fn proposition(value: &PackageReviewPropositionShape) -> Result {
     let scope = Scope {
         proposition_binders: &value.binders,
         parameters: value.parameter_types.len(),
@@ -297,9 +294,6 @@ pub(super) fn proposition(
     }
     match &value.body {
         PackageReviewPublicPropositionBody::Primitive => Ok(()),
-        PackageReviewPublicPropositionBody::Witness(interface) => {
-            evidence(interface, &scope, api, &value.identity.owner)
-        }
         PackageReviewPublicPropositionBody::Transparent(fact) => contracts::fact(fact, &scope, 0),
     }
 }

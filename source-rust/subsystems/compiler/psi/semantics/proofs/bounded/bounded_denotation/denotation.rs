@@ -16,7 +16,7 @@ impl<K: Ord> PositionRoster<K> for BTreeMap<K, u32> {
         self.insert(k, p);
     }
 }
-impl<K: Eq + std::hash::Hash> PositionRoster<K> for HashMap<K, u32> {
+impl<K: Eq + std::hash::Hash, S: std::hash::BuildHasher> PositionRoster<K> for HashMap<K, u32, S> {
     fn roster_position(&self, k: &K) -> Option<u32> {
         self.get(k).copied()
     }
@@ -27,31 +27,31 @@ impl<K: Eq + std::hash::Hash> PositionRoster<K> for HashMap<K, u32> {
 
 #[derive(Default)]
 pub(super) struct DenotationTables {
-    pub(super) atoms: BTreeMap<Proposition, u32>,
-    pub(super) carriers: BTreeMap<ScalarType, u32>,
-    pub(super) terms: BTreeMap<ScalarTerm, u32>,
-    pub(super) content_carriers: BTreeMap<ContentAlgebra, TermHandle>,
+    pub(super) atoms: HandleKeyMap<Proposition, u32>,
+    pub(super) carriers: HandleKeyMap<ScalarType, u32>,
+    pub(super) terms: HandleKeyMap<ScalarTerm, u32>,
+    pub(super) content_carriers: HandleKeyMap<ContentAlgebra, TermHandle>,
     pub(super) content_families: [Option<u32>; 2],
-    pub(super) content_parameters: BTreeMap<String, u32>,
-    pub(super) content_terms: BTreeMap<(ContentAlgebra, ContentTerm), u32>,
+    pub(super) content_parameters: HandleKeyMap<String, u32>,
+    pub(super) content_terms: HandleKeyMap<(ContentAlgebra, ContentTerm), u32>,
     pub(super) integer: Option<u32>,
     pub(super) integer_less_than: Option<u32>,
     pub(super) integer_less_or_equal: Option<u32>,
     pub(super) binary_ops: [Option<u32>; 3],
     pub(super) numeral_zero: Option<u32>,
     pub(super) numeral_ctors: [Option<u32>; 3],
-    pub(super) numeral_prefixes: BTreeMap<(NumeralCtor, u32), u32>,
-    pub(super) laws: BTreeMap<CoreLaw, u32>,
-    pub(super) numeral_equations: BTreeMap<(BinaryOp, BigInt, BigInt, BigInt), u32>,
+    pub(super) numeral_prefixes: HandleKeyMap<(NumeralCtor, u32), u32>,
+    pub(super) laws: HandleKeyMap<CoreLaw, u32>,
+    pub(super) numeral_equations: HandleKeyMap<(BinaryOp, BigInt, BigInt, BigInt), u32>,
     pub(super) numeral_quotients:
-        BTreeMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>,
-    pub(super) math_terms: BTreeMap<MathTermKey, u32>,
+        HandleKeyMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>,
+    pub(super) math_terms: HandleKeyMap<MathTermKey, u32>,
     pub(super) closed_math_values: Vec<Option<BigInt>>,
-    pub(super) scalar_integer_terms: BTreeMap<ScalarTerm, u32>,
-    pub(super) integer_operations: BTreeMap<IntegerOperation, u32>,
+    pub(super) scalar_integer_terms: HandleKeyMap<ScalarTerm, u32>,
+    pub(super) integer_operations: HandleKeyMap<IntegerOperation, u32>,
 
-    pub(super) carrier_bounds: BTreeMap<(ScalarTerm, bool), u32>,
-    pub(super) rule_axioms: BTreeMap<(Vec<Proposition>, Proposition), u32>,
+    pub(super) carrier_bounds: HandleKeyMap<(ScalarTerm, bool), u32>,
+    pub(super) rule_axioms: HandleKeyMap<(Vec<Proposition>, Proposition), u32>,
     pub(super) constants: Vec<Option<TermHandle>>,
 }
 
@@ -63,7 +63,7 @@ pub(super) struct Denotation {
     pub(super) two_one: TermHandle,
     pub(super) boolean_equality: TermHandle,
     pub(super) declarations: Vec<Declaration>,
-    pub(super) decisions: HashMap<TermHandle, u32>,
+    pub(super) decisions: HandleKeyMap<TermHandle, u32>,
     pub(super) tables: DenotationTables,
     pub(super) denotations: logical::LogicalTable,
     pub(super) data: data_subjects::DataSubjectTables,
@@ -87,7 +87,7 @@ impl Denotation {
             two_one,
             boolean_equality: TermHandle::invalid(),
             declarations,
-            decisions: HashMap::new(),
+            decisions: HandleKeyMap::default(),
             tables: DenotationTables::default(),
             denotations: logical::LogicalTable::default(),
             data: data_subjects::DataSubjectTables::default(),

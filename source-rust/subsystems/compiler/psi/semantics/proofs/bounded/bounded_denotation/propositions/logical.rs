@@ -1,9 +1,9 @@
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct SyntaxKey(usize);
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum LogicalSyntax {
     Conjunction(Vec<SyntaxKey>),
     Disjunction(Vec<SyntaxKey>),
@@ -12,8 +12,8 @@ enum LogicalSyntax {
 
 #[derive(Default)]
 pub(super) struct LogicalTable {
-    atoms: BTreeMap<Proposition, SyntaxKey>,
-    logical: BTreeMap<LogicalSyntax, SyntaxKey>,
+    atoms: HandleKeyMap<Proposition, SyntaxKey>,
+    logical: HandleKeyMap<LogicalSyntax, SyntaxKey>,
     terms: Vec<Option<TermHandle>>,
 }
 
@@ -131,7 +131,16 @@ pub(super) fn denote(
     d: &mut Denotation,
     prop: &Proposition,
 ) -> Result<TermHandle, BoundedDenotationError> {
-    if let Some(term) = d.denotations.interned_atom(prop) {
+    if !matches!(
+        prop,
+        Proposition::Conjunction(_) | Proposition::Disjunction(_) | Proposition::Implication { .. }
+    ) {
+        if let Some(term) = d.denotations.interned_atom(prop) {
+            return Ok(term);
+        }
+        let key = d.denotations.intern_atom(prop);
+        let term = d.denote_leaf(prop)?;
+        d.denotations.publish(Some(key), term);
         return Ok(term);
     }
     let (nodes, root) = prepare(&mut d.denotations, prop);

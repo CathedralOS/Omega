@@ -84,7 +84,9 @@ fn laws_over_named_members_follow_from_their_bodies() {
 }
 
 /// The encoder swaps the two fields, so decoding no longer returns the
-/// value encoded. Only the round trip fails.
+/// value encoded. Only the round trip fails. Its law is stated twice, with
+/// the decoder's call unfolded to its body and as written over the call,
+/// and the written clause stands or falls with the unfolded one.
 #[test]
 fn a_round_trip_through_a_swapping_encoder_is_unproved() {
     let swapped = AGREEMENT.replace(
@@ -93,7 +95,11 @@ fn a_round_trip_through_a_swapping_encoder_is_unproved() {
     );
     assert_ne!(swapped, AGREEMENT);
     let rejection = program(&swapped).judged(|_| ()).rejected();
-    assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
+    assert_eq!(rejection.unproved.len(), 2, "{rejection:?}");
+    assert_eq!(
+        rejection.unproved_details[0], rejection.unproved_details[1],
+        "{rejection:?}"
+    );
 }
 
 /// The decoder accepts a malformed frame, so the rejection law, which

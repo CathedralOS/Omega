@@ -5,6 +5,19 @@ Run these checks with a Rust-built Omega CLI and an Omega-written CLI for the cu
 ```sh
 python3 source/application/tests/domain_carriers.py /path/to/rust-cli /path/to/omega-written-cli
 python3 source/application/tests/private_atomic_retry.py /path/to/rust-cli /path/to/omega-written-cli
+python3 source/application/tests/spec_parity.py /path/to/rust-cli /path/to/omega-written-cli --mode full --json-out parity.json --md-out parity.md
 ```
 
+`spec_parity.py` compares the Rust CLI and the Omega-written CLI across the `samples/spec/` corpus, checking verdict agreement, oracle expectations, native vs. Psi agreement, and failure clusters ranked by sample yield. Pass `--mode check` for fast front-end iteration, `--track {A,B,C,D}` or `--filter <pattern>` to focus on a subset, `--rust-only` to run only the Rust reference baseline, or `--build-omega` to compile `source/application/build.omg` into a temporary build directory automatically.
+
 The domain checks combine the shared facts samples with the authored scalar, record and array programs in `tests/fixtures/domains/`. The atomic checks use the shared synchronization samples, the observable cell reads in `tests/fixtures/synchronization/run/observed_private_atomic_cells/`, and the Omega project in `tests/fixtures/synchronization/authoring/private_atomic_retry/`. That project writes the programs with repeated borrows, nested calls and different release sites in one Psi batch. The host runs each resulting source file through both compilers and checks their diagnostics and execution outcomes.
+
+Run the Linux x86-64 publication checks from the repository root with a Rust CLI built from the same checkout.
+
+```sh
+/path/to/rust-cli build --target linux_x86_64 source/application/build.omg
+python3 source/application/tests/executable_output.py source/application/build/omega-program
+python3 source/application/tests/stream_capacity.py /path/to/rust-cli --selfhost source/application/build/omega-program
+```
+
+The publisher check launches a fresh Linux executable. The capacity check compares every byte of a 10 MiB image, exercises the full relocation table and checks relocations that cross a file window. The Omega-written CLI builds and launches a near-limit project and preserves its executable when an additional module exceeds the limit.

@@ -630,6 +630,7 @@ pub(crate) mod fixture {
                 .expression_table
                 .insert_expression_handles(arguments);
             self.expression(ExpressionNode::Call(TableCallExpression {
+                authored_operator: None,
                 runtime_call: None,
                 authored_call_selection: None,
                 authored_call_binding: None,

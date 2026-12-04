@@ -1,0 +1,5 @@
+{
+  "role": "check-only",
+  "package_workflow": "staged",
+  "cli_args": ["--floor-only"]
+}
