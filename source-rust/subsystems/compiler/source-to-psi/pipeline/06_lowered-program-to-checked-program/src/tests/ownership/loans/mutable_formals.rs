@@ -358,7 +358,7 @@ fn a_bare_reference_parameter_cannot_replace_its_referent() {
     };
     assert_eq!(
         violation.statement,
-        "this reference binding is immutable; use `$` to write its referent while reading the body of `replace`"
+        "this reference binding is immutable. A store through a writable reference uses `$` while reading the body of `replace`"
     );
     let start = source.find("owner = replacement;").unwrap();
     assert_eq!(

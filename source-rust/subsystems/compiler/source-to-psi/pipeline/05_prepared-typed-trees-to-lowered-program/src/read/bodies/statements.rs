@@ -262,7 +262,7 @@ impl Program<'_> {
                     return Err(reject(
                         id,
                         source,
-                        "this reference binding is immutable; use `$` to write its referent",
+                        "this reference binding is immutable. A store through a writable reference uses `$`",
                     ));
                 }
                 if !slots[slot].assignable {
