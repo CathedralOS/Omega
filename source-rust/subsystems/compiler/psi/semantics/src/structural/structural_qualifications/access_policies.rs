@@ -48,9 +48,12 @@ pub fn validate_access_policy(
             "domain access schema describes another subject declaration or application",
         ));
     }
-    let mut cases = carrier
-        .shape
-        .cases()
+    // A boundary-opaque subject publishes no storage. Its module carrier has
+    // the shape of whichever representation the Build selected, which no
+    // access rule may name, so the policy governs the whole subject only.
+    let opaque = plan.schema.declaration().supply == "BoundaryOpaque";
+    let source_cases: &[_] = if opaque { &[] } else { carrier.shape.cases() };
+    let mut cases = source_cases
         .iter()
         .map(|case| {
             let identity = module
@@ -91,6 +94,7 @@ pub fn validate_access_policy(
     let mut fields = carrier
         .shape
         .fields_with_case()
+        .filter(|_| !opaque)
         .map(|(case, field)| {
             let name = module
                 .identities
