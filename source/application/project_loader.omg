@@ -5019,7 +5019,7 @@ public machine stream_link_disabled(link: @mutable StreamLinkView) terminates? {
 
 public machine stream_link_init(link: @mutable StreamLinkView, file: |fs|::File) terminates? {
     link.file = file;
-    link.out_view = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, STREAM_CODE_CAP, STREAM_MAX_FIXUPS, 1);
+    link.out_view = |slab|::out_view_init(|slab|::SLAB_MODE_FILE, STREAM_CODE_CAP, STREAM_MAX_FIXUPS, 0);
     link.enabled = true;
     link.sym_count = 0;
     link.main_sym_id = 0;

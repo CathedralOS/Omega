@@ -50,9 +50,51 @@ def expected_image():
     return image
 
 
+def check_large_project(root, selfhost):
+    # Each module emits about 325 KiB. The first build fits in the 10 MiB
+    # code limit and the second adds one module to the same output path.
+    project = root / "large"
+    project.mkdir()
+    (project / "source").symlink_to(SOURCE, target_is_directory=True)
+    sample = SOURCE.parent / "samples/cli/arithmetic/led_mixer/build.omg"
+    shutil.copyfile(sample, project / "build.omg")
+    statements = "".join(f"    value = value ^ {n};\n" for n in range(1, 225))
+    for unit in range(33):
+        (project / f"unit{unit}.omg").write_text("".join(
+            f"public machine value_{unit}_{n}(seed: u64) -> u64 {{\n"
+            f"    let mutable value: u64 = seed;\n{statements}    value\n}}\n"
+            for n in range(128)
+        ))
+
+    output = project / "large.elf"
+    for units in (32, 33):
+        imports = "".join(f"use unit{i}.omg as unit_{i};\n" for i in range(units))
+        calls = "".join(f"    _ = |unit_{i}|::value_{i}_0(7);\n" for i in range(units))
+        (project / "main.omg").write_text(
+            "use {omega}/language/core/process_exit.omg;\n" + imports
+            + "machine entry_start() reaches |process_exit|::ProcessExit {\n" + calls
+            + "    |process_exit|::ProcessExit::exit_process(23);\n}\n"
+        )
+        result = subprocess.run(
+            [selfhost, "build", "--disable-optimization", "--timings", "--target",
+             "linux_x86_64", "-o", output.name, "build.omg"],
+            cwd=project, capture_output=True, timeout=120,
+        )
+        if units == 32:
+            assert result.returncode == 0 and b"mode=stream" in result.stderr, result.stderr
+            original = output.read_bytes()
+            assert 9 * 1024 * 1024 < len(original) <= 10 * 1024 * 1024 + 4096
+            assert subprocess.run([output], cwd=project, timeout=30).returncode == 23
+        else:
+            assert result.returncode == 1 and b"capacity exceeded" in result.stderr, result.stderr
+            assert output.read_bytes() == original
+        assert not list(project.glob(".omega-native-*"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
+    parser.add_argument("--selfhost", type=Path, help="also build and launch a generated near-limit project")
     args = parser.parse_args()
     compiler = args.compiler.resolve(strict=True)
     with tempfile.TemporaryDirectory() as temporary:
@@ -63,6 +105,9 @@ def main():
         subprocess.run([driver], cwd=output, check=True, timeout=60)
         assert {entry.name for entry in output.iterdir()} == {"final.bin"}
         assert (output / "final.bin").read_bytes() == expected_image()
+        if args.selfhost:
+            selfhost = args.selfhost.resolve(strict=True)
+            check_large_project(root, selfhost)
 
 
 if __name__ == "__main__":

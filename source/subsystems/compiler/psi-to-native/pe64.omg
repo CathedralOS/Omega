@@ -2456,8 +2456,15 @@ public machine patch_import_site(lay: @Pe64LinkedLayout, imp_map: @[u8; 32],
                         let slot: u64 = imp_map[target] as u64;
                         match slot < PE_MAX_IMPORTS {
                             true -> {
+                                let dest: u64 = lay.thunk_rvas[slot] as u64;
+                                let next: u64 = rva + 5;
+                                let rel: u32 = match (dest >= next && dest <= PE_MAX_LINKED_RVA)
+                                    || (next > dest && next <= PE_MAX_LINKED_RVA) {
+                                    true -> displacement(dest, next),
+                                    _ -> 0
+                                };
                                 site[0] = 232;
-                                write_site_word(site, 1, displacement(lay.thunk_rvas[slot] as u64, rva + 5))
+                                write_site_word(site, 1, rel)
                             },
                             _ -> false
                         }

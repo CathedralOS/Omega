@@ -30,6 +30,7 @@ use program.omg as arena;
 
 public const SLAB_MODE_STACK: u8  = 1;
 public const SLAB_MODE_EXTENT: u8 = 2;
+public const SLAB_MODE_FILE: u8   = 3; // Streamed bytes live in the open scratch file.
 
 public const SLAB_ERR_NONE: u8         = 0;
 public const SLAB_ERR_CAPACITY: u8     = 1;

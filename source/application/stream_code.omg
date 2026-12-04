@@ -26,12 +26,12 @@ blocks? reaches |auth|::FilesystemContentWrite terminates? {
 
 public machine read_at(file: |fs|::File, at: u64, dst: @mutable [u8]) -> bool
 blocks? reaches |auth|::FilesystemContentRead terminates? {
-    transition at <= 1073741824 && dst.length <= 65536 {
+    transition at <= |slab|::SLAB_MAX_IMAGE_BYTES && dst.length <= 65536 {
         true -> blocks? transfer(file, at, dst, 0),
         _ -> false
     }
     machine transfer(file: |fs|::File, at: u64, dst: @mutable [u8], done: u64) -> bool
-    requires at <= 1073741824, dst.length <= 65536, done <= dst.length
+    requires at <= |slab|::SLAB_MAX_IMAGE_BYTES, dst.length <= 65536, done <= dst.length
     blocks? reaches |auth|::FilesystemContentRead terminates? {
         transition done < dst.length {
             true -> {
@@ -51,12 +51,12 @@ blocks? reaches |auth|::FilesystemContentRead terminates? {
 
 machine write_at(file: |fs|::File, at: u64, src: @[u8]) -> bool
 blocks? reaches |auth|::FilesystemContentWrite terminates? {
-    transition at <= 1073741824 && src.length <= 65536 {
+    transition at <= |slab|::SLAB_MAX_IMAGE_BYTES && src.length <= 65536 {
         true -> blocks? transfer(file, at, src, 0),
         _ -> false
     }
     machine transfer(file: |fs|::File, at: u64, src: @[u8], done: u64) -> bool
-    requires at <= 1073741824, src.length <= 65536, done <= src.length
+    requires at <= |slab|::SLAB_MAX_IMAGE_BYTES, src.length <= 65536, done <= src.length
     blocks? reaches |auth|::FilesystemContentWrite terminates? {
         transition done < src.length {
             true -> {
