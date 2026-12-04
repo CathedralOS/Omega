@@ -1253,6 +1253,22 @@ fn prepare_generic_forms(
                         templates.push(discovered);
                     }
                 }
+                // A check form can close a generic machine the root closure
+                // never reached, such as a policy operator a library body
+                // applies. That closed copy needs its template's contract
+                // as much as one in the root closure does.
+                for (_, symbol) in form.program.machines.iter() {
+                    let mut next = crate::template_of(typed, *symbol);
+                    while let Some(current) = next
+                        && !templates.contains(&current)
+                        && typed
+                            .machine_by_symbol(current)
+                            .is_some_and(|machine| crate::is_generic_template(typed, machine))
+                    {
+                        templates.push(current);
+                        next = crate::template_of(typed, current);
+                    }
+                }
             }
             prepared.push(PreparedGeneric {
                 template,
