@@ -318,7 +318,7 @@ pub(super) fn publish(
                 .declaring_scope(typed, row.declaring_trait)
                 .ok_or("selected map row lost its applied declaring scope")?;
             let applied = typed
-                .applied_callable_signature(&declaring_scope, required.symbol)
+                .conformance_requirement_header(&declaring_scope, required.symbol)
                 .or_else(|| {
                     (declaring.type_parameters.is_empty()
                         && declaring.lifetime_parameters.is_empty())
