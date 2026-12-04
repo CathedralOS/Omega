@@ -1,4 +1,4 @@
-machine may_diverge(x: u32) -> u32 requires x <= 42 terminates? {
+public machine may_diverge(x: u32) -> u32 requires x <= 42 terminates? {
     x + 1
 }
 machine caller(x: u32) -> u32 requires x <= 42 { may_diverge(x) }
