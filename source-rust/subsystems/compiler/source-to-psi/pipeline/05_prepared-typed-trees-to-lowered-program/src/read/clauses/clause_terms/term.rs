@@ -1656,6 +1656,9 @@ impl Program<'_> {
         let operands = match &mut usage {
             ClauseUse::Operand(expected, values) => Some((Some(*expected), &mut **values)),
             ClauseUse::Value(_) if reading_scalar => Some((None, &mut inferred)),
+            ClauseUse::InferredOperand(values) if abstract_application => {
+                Some((None, &mut **values))
+            }
             _ => None,
         };
         if let Some((mut expected, values)) = operands {
@@ -2069,9 +2072,18 @@ impl Program<'_> {
                         Some(*signature)
                     } else if let Some(supplier) = supplier {
                         let lexical = typed.symbols.get(supplier).parent;
+                        // A law cited through a record of the citing
+                        // machine (`Agreement::encode_valid` with `Encode`
+                        // for its binder) reads that machine's record in the
+                        // machine's own scope.
+                        let record_scope = if lexical != owner && self.clause_supplier.is_some() {
+                            lexical
+                        } else {
+                            owner
+                        };
                         if receiver.is_some()
                             && typed
-                                .static_record_parameter_schema(owner, supplier)
+                                .static_record_parameter_schema(record_scope, supplier)
                                 .map_err(|_| {
                                     unavailable("clause application uses a foreign record")
                                 })?

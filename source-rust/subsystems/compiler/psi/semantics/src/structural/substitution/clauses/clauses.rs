@@ -525,7 +525,8 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
                     // Arguments name earlier values, each substituted here.
                     semantic_vocabulary::ClauseOperand::Application { .. }
                     | semantic_vocabulary::ClauseOperand::MathematicalApplication { .. }
-                    | semantic_vocabulary::ClauseOperand::Construction { .. } => {}
+                    | semantic_vocabulary::ClauseOperand::Construction { .. }
+                    | semantic_vocabulary::ClauseOperand::CaseTest { .. } => {}
                     semantic_vocabulary::ClauseOperand::FloatMeaning(_) => {
                         return Err(Error::from(
                             "a float meaning outside a FloatMeaning Identity",
