@@ -1,3 +1,4 @@
+// Expected exit: 0
 data Ordered [copy] requires self.lo <= self.hi {
     lo: u32;
     hi: u32;
