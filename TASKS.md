@@ -44,10 +44,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **GENERIC-LET-CONTRACTS.** Read a parameterized `let` predicate with type or const parameters inside a contract ([mathematical bindings](wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)).
   - Stage 05 refuses `requires terminal_relation_alias::<i32, 7>(7i32)` over `let terminal_relation_alias<T, const Limit: u32>(value: T)` ("non-builtin mathematical formal" for `T`, and "a static scalar requires its canonical closed value" when the alias forwards `Limit`). The `proposition_surface` probe uses value parameters until this works.
 
-- **BUILD-SERVICE-PRODUCT-OPERAND.** Implement the ratified [product-reference selection](wiki/spec/build/scoped_execution.md#selecting-product-declarations-without-executing-them) and [dependency reach](wiki/spec/packages/staged_inputs.md#dependency-reach) rule giving `Build::service` a designated product operand.
-  - Carry `Build::service::<S>(builder)` unresolved until product dependencies are admitted (alongside `select_representation`, `exclude_service`, and `audit_service`) in `language-core` and Build evaluation so one Build can register a dependency and list that dependency's own boundary service in `max_reach`.
-  - Update the 40 `opaque_closed_carrier_exchange` programs to name `|producer|::AddressParts` in `producer`'s `max_reach` ceiling.
-
 - **ASM-LOOP-RANKING.** Implement the ratified [assembly loop ranking](wiki/spec/language/assembly.md#contracts-and-clobbers) and [ranking scope](wiki/spec/language/termination.md#ranking) rule placing `terminates by` on cyclic nested `asm machine` blocks (never on enclosing Omega machine headers).
   - Support `terminates by <register> -> <View>` on nested `asm machine` blocks across parsing, Stage 05 lowering, and Stage 06 backedge descent checking, keeping enclosing ordinary Omega machine headers free of assembly registers.
   - Move `terminates by` onto `asm machine loop` in `checked_asm_rank_decrease`, and add `terminates by` clauses on `asm machine loop` in `checked_asm_countdown` and `checked_asm_zero_branch`.

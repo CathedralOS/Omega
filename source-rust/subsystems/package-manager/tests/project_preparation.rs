@@ -616,10 +616,10 @@ public machine free() {}"#,
     write_package(
         &root,
         r#"use {omega}/build/dependency.omg as dep;
-use {policy}/main.omg as policy;
+use {library}/main.omg as supplier;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "client" };
-    let app: BoundaryServiceReference = Build::service::<|policy|::Sensor<17u32>>(builder);
+    let app: BoundaryServiceReference = Build::service::<|supplier|::Sensor<17u32>>(builder);
     let description: DependencyDescription = |dep|::from_source(Source::Path { location: "library" });
     let services: [BoundaryServiceReference; 2] = [app, app];
     _ = |dep|::add(builder, description, @services[..]);
@@ -628,14 +628,7 @@ machine build(builder: @mutable BuildPlan) {
     );
     let target = TargetProfile::host_if_supported().unwrap();
     let products = open_products(
-        ProjectInput::WithBuildLibraries {
-            file: &root.join("build.omg"),
-            libraries: &[BuildLibraryRequest {
-                max_reach: Default::default(),
-                alias: ProjectName::parse("policy").unwrap(),
-                source: BuildDependencySource::Path("library".into()),
-            }],
-        },
+        ProjectInput::Staged(&root.join("build.omg")),
         &[target],
         true,
         false,
@@ -718,11 +711,6 @@ fn product_checks_the_invoked_export_and_exact_service_application_on_its_edge()
 public machine charged() reaches Sensor<17u32> {}
 public machine free() {}"#,
     );
-    let libraries = [BuildLibraryRequest {
-        max_reach: Default::default(),
-        alias: ProjectName::parse("policy").unwrap(),
-        source: BuildDependencySource::Path("library".into()),
-    }];
     for (export, allowed_channel, succeeds) in [
         ("free", None, true),
         ("charged", None, false),
@@ -732,7 +720,7 @@ public machine free() {}"#,
         let registration = match allowed_channel {
             None => "_ = |dep|::add(builder, dependency);".to_owned(),
             Some(channel) => format!(
-                "let allowed: [BoundaryServiceReference; 1] = [Build::service::<|policy|::Sensor<{channel}u32>>(builder)];
+                "let allowed: [BoundaryServiceReference; 1] = [Build::service::<|supplier|::Sensor<{channel}u32>>(builder)];
     _ = |dep|::add(builder, dependency, @allowed[..]);"
             ),
         };
@@ -740,7 +728,7 @@ public machine free() {}"#,
             &root,
             &format!(
                 r#"use {{omega}}/build/dependency.omg as dep;
-use {{policy}}/main.omg as policy;
+use {{library}}/main.omg as supplier;
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "client" }};
@@ -755,10 +743,7 @@ machine build(builder: @mutable BuildPlan) {{
             ),
         );
         let opened = open_products(
-            ProjectInput::WithBuildLibraries {
-                file: &root.join("build.omg"),
-                libraries: &libraries,
-            },
+            ProjectInput::Staged(&root.join("build.omg")),
             &[target],
             true,
             false,
@@ -805,7 +790,7 @@ public machine relay() reaches Meter { charge(); }"#,
     );
     let build = format!(
         r#"use {{omega}}/build/dependency.omg as dep;
-use {{policy}}/main.omg as policy;
+use {{wide}}/main.omg as wide;
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "client" }};
@@ -814,17 +799,12 @@ machine build(builder: @mutable BuildPlan) {{
     _ = |dep|::add(builder, limited);
     let mutable enabled: DependencyDescription = |dep|::from_source(Source::Path {{ location: "library" }});
     |dep|::with_alias(@mutable enabled, "wide");
-    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|policy|::Meter>(builder)];
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|wide|::Meter>(builder)];
     _ = |dep|::add(builder, enabled, @allowed[..]);
     Build::bind(builder, {}::{}, |app|::entry);
 }}"#,
         contract.owner, contract.slot_name
     );
-    let libraries = [BuildLibraryRequest {
-        max_reach: Default::default(),
-        alias: ProjectName::parse("policy").unwrap(),
-        source: BuildDependencySource::Path("library".into()),
-    }];
     for (alias, export, permit) in [
         ("wide", "charge", true),
         ("narrow", "charge", false),
@@ -840,10 +820,7 @@ machine build(builder: @mutable BuildPlan) {{
             ),
         );
         let products = open_products(
-            ProjectInput::WithBuildLibraries {
-                file: &root.join("build.omg"),
-                libraries: &libraries,
-            },
+            ProjectInput::Staged(&root.join("build.omg")),
             &[target],
             true,
             false,
@@ -869,4 +846,55 @@ machine build(builder: @mutable BuildPlan) {{
             );
         }
     }
+}
+
+#[test]
+fn build_service_refuses_build_only_alias_absent_from_product_dependencies() {
+    configure();
+    let temp = TemporaryDirectory::create("build-service-product-scope", false).unwrap();
+    let root = temp.path().join("client");
+    write_package(
+        &root.join("library"),
+        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "library" }; }"#,
+        r#"public boundary trait Meter {}
+public machine free() {}"#,
+    );
+    write_package(
+        &root,
+        r#"use {omega}/build/dependency.omg as dep;
+use {policy}/main.omg as policy;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "client" };
+    let description: DependencyDescription = |dep|::from_source(Source::Path { location: "library" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|policy|::Meter>(builder)];
+    _ = |dep|::add(builder, description, @allowed[..]);
+}"#,
+        "public machine free() {}",
+    );
+    let target = TargetProfile::host_if_supported().unwrap();
+    let Err(errors) = open_products(
+        ProjectInput::WithBuildLibraries {
+            file: &root.join("build.omg"),
+            libraries: &[BuildLibraryRequest {
+                max_reach: Default::default(),
+                alias: ProjectName::parse("policy").unwrap(),
+                source: BuildDependencySource::Path("library".into()),
+            }],
+        },
+        &[target],
+        true,
+        false,
+        &temp.path().join("out"),
+        Default::default(),
+    ) else {
+        panic!(
+            "Build::service must not resolve a Build-only alias absent from Product dependencies"
+        );
+    };
+    assert!(
+        errors.iter().any(|row| row
+            .message
+            .contains("Build::service operand `|policy|::Meter`")),
+        "{errors:#?}"
+    );
 }

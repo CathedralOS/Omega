@@ -82,6 +82,7 @@ pub(in super::super) fn admit_product_policy(
             matches!(
                 request.operation,
                 BuildOperation::NativeBinding
+                    | BuildOperation::ServiceDescription
                     | BuildOperation::ServiceAudit
                     | BuildOperation::TestGroupRegistration
             ) || provider_requests::has_product_application(request)
@@ -92,14 +93,21 @@ pub(in super::super) fn admit_product_policy(
         typed,
         &formations,
         request.executed,
-        |operation| operation == BuildOperation::TestGroupRegistration,
+        |operation| {
+            matches!(
+                operation,
+                BuildOperation::TestGroupRegistration | BuildOperation::ServiceDescription
+            )
+        },
     )?;
     let declaration_formations = formations
         .iter()
         .filter(|(request, _)| {
             matches!(
                 request.operation,
-                BuildOperation::ServiceAudit | BuildOperation::TestGroupRegistration
+                BuildOperation::ServiceDescription
+                    | BuildOperation::ServiceAudit
+                    | BuildOperation::TestGroupRegistration
             )
         })
         .cloned()

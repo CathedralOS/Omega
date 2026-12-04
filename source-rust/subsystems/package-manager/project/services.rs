@@ -281,6 +281,7 @@ impl SourceHost<'_, '_> {
         let declared = child.declare_build(stage.returned())?;
         declared.require_dependency()?;
         let resolved = self.join(child.clone(), stage)?;
+        let declared = child.declare_build(resolved.root.returned())?;
         let settled = resolved.root.settle_dependency(resolved.inputs)?;
         self.session
             .record_source_completion(settled.evaluated().source_completion_accounting.clone());

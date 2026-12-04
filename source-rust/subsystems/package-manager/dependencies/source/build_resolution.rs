@@ -292,6 +292,53 @@ impl ResolvedBuildSources {
         Ok(inputs)
     }
 
+    pub fn product_query_dependencies(
+        &self,
+        root: PackageKeyIdentity,
+    ) -> Result<Vec<package_compilation::source_imports::ProductQueryDependency>, String> {
+        let custody = self
+            .closure
+            .custodies()
+            .iter()
+            .find(|custody| custody.key().identity() == root)
+            .ok_or("requested package does not belong to the resolved Build source graph")?;
+        let node = self
+            .closure
+            .graph()
+            .package(custody.key())
+            .ok_or("resolved source has no graph node")?;
+        let mut dependencies = Vec::new();
+        for edge in node
+            .dependencies()
+            .iter()
+            .filter(|edge| edge.purpose().is_product())
+        {
+            let inputs = self.compilation_inputs(edge.target().identity())?;
+            dependencies.push(
+                package_compilation::source_imports::ProductQueryDependency {
+                    max_reach: Default::default(),
+                    alias: edge.alias().as_str().to_owned(),
+                    inputs,
+                    child_build_source: None,
+                    generated: None,
+                },
+            );
+        }
+        Ok(dependencies)
+    }
+
+    pub fn settle_root_dependency_reaches<'request>(
+        &mut self,
+        root: PackageKeyIdentity,
+        requests: impl Iterator<Item = &'request build_declarations::BuildRequest>,
+    ) -> Result<(), String> {
+        let updated =
+            crate::declarations::dependencies::read::DependencyProjections::from_executed_requests(
+                requests,
+            )?;
+        Arc::make_mut(&mut self.closure).settle_custody_dependency_reaches(root, updated)
+    }
+
     pub fn compilation_inputs(
         &self,
         root: PackageKeyIdentity,

@@ -597,15 +597,17 @@ impl TerminalBuildBindingAdapter {
             return Ok(result);
         }
         if let (
-            BuildSelectionRequest::Service {
-                requirement,
-                operation: BuildServiceOperation::Describe,
-                ..
-            },
+            BuildSelectionRequest::Declaration(request),
             TerminalBuildBindingOperation::DescribeService,
             [],
         ) = (&call.request, call.action, values)
+            && request.operation == BuildOperation::ServiceDescription
         {
+            if call.request.requires_lexical_subject() && call.selecting_machine.is_none() {
+                return Err(refuse(
+                    "Build service reflection lost its authored machine coordinate",
+                ));
+            }
             let TerminalEffect::BoundaryCall {
                 result: terminal_psi::BoundaryMachineResult::Structural(result),
                 ..
@@ -614,7 +616,14 @@ impl TerminalBuildBindingAdapter {
                 return Err(refuse("service reflection requires its opaque result"));
             };
             let marker = self.host.reflected_services.issue(
-                requirement.application,
+                ExecutedProductSelection {
+                    test_group: None,
+                    static_environment: call.static_environment.clone(),
+                    request: Arc::clone(request),
+                    selecting_machine: call.selecting_machine,
+                    target: None,
+                    composition: None,
+                },
                 result.structural_type,
                 self.host.account.as_ref(),
             )?;

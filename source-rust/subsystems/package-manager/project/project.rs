@@ -301,7 +301,7 @@ impl SourceHost<'_, '_> {
         let mut next = declaration.clone().resolve()?;
         loop {
             let pending = match next {
-                ExecutedSourceResolution::Complete(graph) => {
+                ExecutedSourceResolution::Complete(mut graph) => {
                     for i in reused {
                         let settled = &self.settled[i];
                         let current = graph.compilation_inputs(settled.declaration.identity())?;
@@ -310,6 +310,15 @@ impl SourceHost<'_, '_> {
                                 .to_owned()
                                 .into());
                         }
+                    }
+                    if root.has_pending_dependency_reaches() {
+                        let preliminary = graph.compilation_inputs(root_identity)?;
+                        let dependencies = graph.product_query_dependencies(root_identity)?;
+                        root.resolve_dependency_reaches(&preliminary, dependencies)?;
+                        graph.settle_root_dependency_reaches(
+                            root_identity,
+                            root.returned().source_requests(),
+                        )?;
                     }
                     let inputs =
                         graph.join_source_result(root_identity, &mut root.source_result()?)?;

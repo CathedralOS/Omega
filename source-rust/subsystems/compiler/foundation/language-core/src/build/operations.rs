@@ -34,10 +34,7 @@ impl BuildOperation {
     }
     pub const fn has_designated_operands(self) -> bool {
         self.selects_product_declarations()
-            || matches!(
-                self,
-                Self::ProviderReadiness | Self::ServiceDescription | Self::EnableUnsafe
-            )
+            || matches!(self, Self::ProviderReadiness | Self::EnableUnsafe)
     }
     pub const fn selects_product_declarations(self) -> bool {
         matches!(
@@ -46,6 +43,7 @@ impl BuildOperation {
                 | Self::ProviderExport
                 | Self::NativeBinding
                 | Self::NativeExport
+                | Self::ServiceDescription
                 | Self::ServiceExclusion
                 | Self::ServiceAudit
                 | Self::BoundaryAcceptance
@@ -132,6 +130,7 @@ impl BuildOperation {
             (
                 Self::ProviderSelection
                 | Self::ProviderExport
+                | Self::ServiceDescription
                 | Self::ServiceExclusion
                 | Self::ServiceAudit,
                 0,
@@ -186,6 +185,7 @@ impl BuildOperation {
             Self::ParameterDescription => Some((Protocol::DescribeParameter, 0)),
             Self::FieldDescription => Some((Protocol::DescribeField, 0)),
             Self::CaseDescription => Some((Protocol::DescribeCase, 0)),
+            Self::ServiceDescription => Some((Protocol::DescribeService, 1)),
             Self::ProviderSelection => Some((Protocol::SelectProvider, 3)),
             operation if operation.selects_product_declarations() => Some((Protocol::Select, 1)),
             _ => None,

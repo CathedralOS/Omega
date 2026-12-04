@@ -197,6 +197,7 @@ pub(in super::super) fn has_product_application(request: &ProductDeclarationRequ
         request.operation,
         BuildOperation::ProviderSelection
             | BuildOperation::BoundaryAcceptance
+            | BuildOperation::ServiceDescription
             | BuildOperation::TestGroupRegistration
     ) && request
         .operands

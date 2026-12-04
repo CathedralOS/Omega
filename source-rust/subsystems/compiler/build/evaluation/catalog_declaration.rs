@@ -61,6 +61,23 @@ impl PreparedBuildEvaluation {
         })
     }
 
+    pub fn selected_build_declaration(
+        &self,
+    ) -> Result<source_admission::RetainedDeclaration, CompileFailure> {
+        self.execution
+            .selected_build_declaration()
+            .map_err(|reason| {
+                CompileFailure::source_completion(
+                    vec![
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
+                        ),
+                    ],
+                    self.source_completion_accounting.clone(),
+                )
+            })
+    }
+
     /// Finish the activation and its output obligations before issuing a workspace member roster.
     pub fn settle_workspace_declaration(
         self,

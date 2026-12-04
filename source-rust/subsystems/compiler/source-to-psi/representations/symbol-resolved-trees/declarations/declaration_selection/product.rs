@@ -1,11 +1,10 @@
-use super::{BuildOperation, ProductOperandRole};
+use super::ProductOperandRole;
 use semantic_vocabulary::source_selections::{
     CompositionMode, NativeBindingProducer, ProductTarget,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum BuildServiceOperation {
-    Describe,
     EnableUnsafe(language_core::core_vocabulary::UnsafeAtom),
 }
 
@@ -49,19 +48,7 @@ impl<Requirement> BuildSelectionRequest<Requirement> {
     pub fn requires_lexical_subject(&self) -> bool {
         match self {
             Self::Exclusion(_) => true,
-            Self::Declaration(request) => matches!(
-                request.operation,
-                BuildOperation::ProviderSelection
-                    | BuildOperation::ProviderExport
-                    | BuildOperation::RepresentationSelection
-                    | BuildOperation::NativeBinding
-                    | BuildOperation::NativeExport
-                    | BuildOperation::ServiceExclusion
-                    | BuildOperation::BoundaryAcceptance
-                    | BuildOperation::ServiceAudit
-                    | BuildOperation::WireCompatibilityRequest
-                    | BuildOperation::TestGroupRegistration
-            ),
+            Self::Declaration(request) => request.operation.selects_product_declarations(),
             Self::Entry(_) | Self::ProviderReadiness(_) | Self::Service { .. } => false,
         }
     }
@@ -443,6 +430,7 @@ impl NativeBindingFormation {
 
 #[cfg(test)]
 mod native_formation_tests {
+    use super::super::BuildOperation;
     use super::*;
     #[test]
     fn native_output_never_crosses_checked_package_scope() {

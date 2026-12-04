@@ -54,6 +54,7 @@ pub fn admit(
         ]);
     }
     let formations = AuthoredFormations::new(typed, formations)?;
+    validate_service_descriptions(typed, &formations)?;
     let service_audits = admit_service_audits(typed, activation, executed, &formations)?;
     let test_groups = admit_test_groups(typed, activation, executed, &formations)?;
     Ok(AdmittedProductDeclarations {
@@ -65,7 +66,9 @@ pub fn admit(
 fn admitted_here(operation: BuildOperation) -> bool {
     matches!(
         operation,
-        BuildOperation::ServiceAudit | BuildOperation::TestGroupRegistration
+        BuildOperation::ServiceDescription
+            | BuildOperation::ServiceAudit
+            | BuildOperation::TestGroupRegistration
     )
 }
 
@@ -179,6 +182,231 @@ impl<'request> AuthoredFormations<'request> {
                 )
             })
     }
+}
+
+fn validate_service_descriptions(
+    typed: &TypedTrees,
+    formations: &AuthoredFormations<'_>,
+) -> Result<(), Vec<Diagnostic>> {
+    if formations
+        .of(BuildOperation::ServiceDescription)
+        .next()
+        .is_none()
+    {
+        return Ok(());
+    }
+    let declarations = ProductDeclarationLookup::new(typed, &[ProductOperandRole::BoundarySubject]);
+    for formation in formations.of(BuildOperation::ServiceDescription) {
+        describe_boundary_service_identities(
+            typed,
+            &declarations,
+            formation.request,
+            formation.author,
+            None,
+            false,
+        )?;
+    }
+    Ok(())
+}
+
+/// Resolve each executed `Build::service::<S>(builder)` selection against the
+/// Product's typed declarations, returning the canonical boundary service
+/// identity and its transitive boundary parents for each selection.
+pub(crate) fn describe_boundary_services(
+    typed: &mut TypedTrees,
+    activation: Option<SymbolHandle>,
+    events: &[ExecutedProductSelection],
+) -> Result<Vec<semantic_vocabulary::dependency_reach::DependencyReach>, Vec<Diagnostic>> {
+    if events.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut declared = Vec::new();
+    for event in events {
+        if event.request.operation != BuildOperation::ServiceDescription {
+            return Err(refuse(
+                &event.request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "dependency reach requires a Build::service selection",
+            ));
+        }
+        if event.target.is_some() || event.composition.is_some() {
+            return Err(refuse(
+                &event.request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "Build::service does not accept target or composition arguments",
+            ));
+        }
+        if !declared.contains(&event.request) {
+            declared.push(Arc::clone(&event.request));
+        }
+    }
+    let formations = super::super::providers::provider_requests::product_formation_authors(
+        typed,
+        &declared,
+        |request| request.operation == BuildOperation::ServiceDescription,
+    )?;
+    super::super::providers::provider_requests::prepare_product_applications(
+        typed,
+        &formations,
+        events,
+        |operation| operation == BuildOperation::ServiceDescription,
+    )?;
+    let authored = AuthoredFormations::new(typed, &formations)?;
+    let declarations = ProductDeclarationLookup::new(typed, &[ProductOperandRole::BoundarySubject]);
+    let authors = ProductRequestAuthors::new(typed);
+    let mut reaches = Vec::with_capacity(events.len());
+    for event in events {
+        let formation = authored.executed(typed, &authors, activation, event, "Build::service")?;
+        let services = describe_boundary_service_identities(
+            typed,
+            &declarations,
+            formation.request,
+            formation.author,
+            event.static_environment.as_deref(),
+            true,
+        )?
+        .ok_or_else(|| {
+            refuse(
+                formation.request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "executed Build::service lost its complete boundary application",
+            )
+        })?;
+        reaches.push(
+            semantic_vocabulary::dependency_reach::DependencyReach::from_checked_services(services),
+        );
+    }
+    Ok(reaches)
+}
+
+fn describe_boundary_service_identities(
+    typed: &TypedTrees,
+    declarations: &ProductDeclarationLookup<'_>,
+    request: &ProductDeclarationRequest,
+    author: SymbolHandle,
+    environment: Option<&crate::declaration_selection::product_operands::ProductStaticEnvironment>,
+    require_complete_application: bool,
+) -> Result<Option<Vec<String>>, Vec<Diagnostic>> {
+    request.validate_shape().map_err(|reason| {
+        refuse(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            reason,
+        )
+    })?;
+    let [operand] = request.operands.as_ref() else {
+        return Err(refuse(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            "Build::service requires one boundary service operand",
+        ));
+    };
+    let role = ProductOperandRole::BoundarySubject;
+    let declaration = declarations
+        .resolve(&operand.path, operand.source_span, role)
+        .filter(|symbol| {
+            typed
+                .trait_definition_by_symbol(*symbol)
+                .is_some_and(|definition| definition.is_boundary)
+        })
+        .ok_or_else(|| {
+            refuse(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                format!(
+                    "Build::service operand `{}` must name one visible boundary trait declaration",
+                    operand.path
+                ),
+            )
+        })?;
+    let scope = if operand.application.is_some() {
+        let Some(handle) = typed.prepared_product_operand(operand, environment, author, role)
+        else {
+            return if !require_complete_application {
+                Ok(None)
+            } else {
+                Err(refuse(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    "executed Build::service lost its complete boundary application",
+                ))
+            };
+        };
+        let prepared = typed.product_operand_applications.get(handle);
+        if prepared.argument.symbol != declaration {
+            return Err(refuse(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "Build::service application belongs to another declaration",
+            ));
+        }
+        let scope = prepared.scope.scope(typed).ok_or_else(|| {
+            refuse(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "Build::service application lost its checked boundary trait",
+            )
+        })?;
+        if !scope.declaration.is_boundary {
+            return Err(refuse(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                format!(
+                    "Build::service operand `{}` must name one visible boundary trait declaration",
+                    operand.path
+                ),
+            ));
+        }
+        scope
+    } else {
+        let trait_def = typed
+            .trait_definition_by_symbol(declaration)
+            .filter(|definition| {
+                definition.is_boundary
+                    && definition.lifetime_parameters.is_empty()
+                    && typed.trait_type_parameters(definition).is_empty()
+            })
+            .ok_or_else(|| {
+                refuse(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    format!(
+                        "Build::service operand `{}` requires concrete arguments for its boundary trait",
+                        operand.path
+                    ),
+                )
+            })?;
+        crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(trait_def)
+    };
+    let mut work = vec![scope];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(current) = work.pop() {
+        let identity = current
+            .portable_application_identity(typed)
+            .and_then(|identity| typed.type_identity_text(identity))
+            .filter(|identity| !identity.is_empty())
+            .ok_or_else(|| {
+                refuse(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    "Build::service operand has no complete exact application identity",
+                )
+            })?;
+        if seen.insert(identity) {
+            for parent in current.parent_scopes(typed).map_err(|reason| {
+                refuse(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    reason,
+                )
+            })? {
+                if parent.declaration.is_boundary {
+                    work.push(parent);
+                }
+            }
+        }
+    }
+    Ok(Some(seen.into_iter().collect()))
 }
 
 fn admit_service_audits(

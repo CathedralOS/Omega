@@ -1,25 +1,28 @@
 //! Issue and resolve this activation’s options for each dependency registration.
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
-use semantic_vocabulary::{StructuralTypeId, dependency_reach::DependencyReach};
-use std::collections::{BTreeMap, BTreeSet};
+use semantic_vocabulary::StructuralTypeId;
+use source_compiler::representations::declaration_selection::ExecutedProductSelection;
 use std::sync::{Arc, Mutex};
 use terminal_interpreter::{TerminalEffectRejection, TerminalStructuralValue};
-use terminal_psi::{TerminalIdentityIndex, TerminalModule};
 
 const SERVICE_BASE: u64 = 1 << 60;
 const SET_BASE: u64 = 1 << 61;
 
+struct IssuedService {
+    marker: TerminalStructuralValue,
+    selection: ExecutedProductSelection,
+    _storage: Option<EvaluationStorageLease>,
+}
+
 /// Only performed, source-designated reflection calls issue references in this activation.
 #[derive(Default)]
 pub(crate) struct ReflectedServices {
-    issued: Mutex<
-        BTreeMap<TerminalIdentityIndex, (TerminalStructuralValue, Option<EvaluationStorageLease>)>,
-    >,
+    issued: Mutex<Vec<IssuedService>>,
 }
 impl ReflectedServices {
     pub(crate) fn issue(
         &self,
-        application: TerminalIdentityIndex,
+        selection: ExecutedProductSelection,
         ty: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
@@ -27,31 +30,35 @@ impl ReflectedServices {
             .issued
             .lock()
             .map_err(|_| TerminalEffectRejection::new("Build service reflection lock poisoned"))?;
-        let marker = TerminalStructuralValue::minted(
-            SERVICE_BASE + u64::from(application.0),
-            ty,
-            Vec::new(),
-        );
-        if let std::collections::btree_map::Entry::Vacant(entry) = issued.entry(application) {
-            let lease = account
-                .map(|account| account.reserve_site(0, 1, 0))
-                .transpose()
-                .map_err(|error| {
-                    TerminalEffectRejection::new(format!(
-                        "Build service reflection storage: {error:?}"
-                    ))
-                })?;
-            entry.insert((marker.clone(), lease));
+        if let Some(existing) = issued.iter().find(|entry| entry.selection == selection) {
+            return Ok(existing.marker.clone());
         }
+        let index = u64::try_from(issued.len())
+            .ok()
+            .filter(|&index| index < SERVICE_BASE)
+            .ok_or_else(|| {
+                TerminalEffectRejection::new("Build service reflection markers exhausted")
+            })?;
+        let lease = account
+            .map(|account| account.reserve_site(0, 1, 0))
+            .transpose()
+            .map_err(|error| {
+                TerminalEffectRejection::new(format!("Build service reflection storage: {error:?}"))
+            })?;
+        let marker = TerminalStructuralValue::minted(SERVICE_BASE + index, ty, Vec::new());
+        issued
+            .try_reserve(1)
+            .map_err(|_| TerminalEffectRejection::new("cannot retain Build service reflection"))?;
+        issued.push(IssuedService {
+            marker: marker.clone(),
+            selection,
+            _storage: lease,
+        });
         Ok(marker)
     }
 }
-struct Service {
-    identity: String,
-    parents: Vec<TerminalIdentityIndex>,
-}
 enum EdgeOption {
-    Service(TerminalIdentityIndex),
+    Service(usize),
     Program(String),
     DirectoryRemap { from: String, to: String },
     Network,
@@ -65,7 +72,7 @@ struct IssuedSet {
 
 #[derive(Default)]
 pub(super) struct RegistrationOptions {
-    pub reach: DependencyReach,
+    pub pending_reach: Vec<ExecutedProductSelection>,
     pub programs: Vec<String>,
     pub directory_remaps: Vec<(String, String)>,
     pub inherit_network: bool,
@@ -74,47 +81,10 @@ pub(super) struct RegistrationOptions {
 #[derive(Default)]
 pub(super) struct IssuedDependencyOptions {
     pub(super) reflections: Arc<ReflectedServices>,
-    services: BTreeMap<TerminalIdentityIndex, Service>,
     sets: Mutex<Vec<IssuedSet>>,
 }
 
 impl IssuedDependencyOptions {
-    pub fn from_module(module: &TerminalModule, reflects: bool) -> Result<Self, String> {
-        let mut sets = Self::default();
-        if reflects {
-            let applications: BTreeMap<_, _> = module
-                .interfaces
-                .services
-                .iter()
-                .map(|row| (row.id, row.identity))
-                .collect();
-            for row in &module.interfaces.services {
-                let name = module
-                    .identities
-                    .text(row.identity)
-                    .ok_or("reflected service has no application identity")?;
-                let parents = row
-                    .parents
-                    .iter()
-                    .map(|id| {
-                        applications
-                            .get(id)
-                            .copied()
-                            .ok_or("reflected service has an unknown parent")
-                    })
-                    .collect::<Result<_, _>>()?;
-                sets.services.insert(
-                    row.identity,
-                    Service {
-                        identity: name.to_owned(),
-                        parents,
-                    },
-                );
-            }
-        }
-        Ok(sets)
-    }
-
     pub fn extend(
         &self,
         prior: &TerminalStructuralValue,
@@ -123,25 +93,24 @@ impl IssuedDependencyOptions {
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
         let refuse = TerminalEffectRejection::new;
-        let service = marker
+        let index = marker
             .opaque_identity
             .checked_sub(SERVICE_BASE)
-            .and_then(|offset| u32::try_from(offset).ok())
-            .map(TerminalIdentityIndex)
+            .and_then(|offset| usize::try_from(offset).ok())
             .ok_or_else(|| refuse("max_reach requires a service reference this Build issued"))?;
         let issued = self
             .reflections
             .issued
             .lock()
             .map_err(|_| refuse("Build service reflection lock poisoned"))?
-            .get(&service)
-            .is_some_and(|(issued, _)| issued == marker);
-        if !issued || !self.services.contains_key(&service) {
+            .get(index)
+            .is_some_and(|entry| &entry.marker == marker);
+        if !issued {
             return Err(refuse(
                 "reflected boundary service is absent from this Build",
             ));
         }
-        self.issue(Some(prior), EdgeOption::Service(service), ty, account)
+        self.issue(Some(prior), EdgeOption::Service(index), ty, account)
     }
 
     pub fn inherit_network(
@@ -246,13 +215,15 @@ impl IssuedDependencyOptions {
             .lock()
             .map_err(|_| refuse("Build dependency options lock poisoned"))?;
         let mut node = Self::issued(&sets, marker);
-        let mut applications = BTreeSet::new();
+        let mut service_indices = Vec::new();
         let mut options = RegistrationOptions::default();
         while let Some(index) = node {
             let row = &sets[index];
             match &row.option {
                 EdgeOption::Service(service) => {
-                    applications.insert(*service);
+                    if !service_indices.contains(service) {
+                        service_indices.push(*service);
+                    }
                 }
                 EdgeOption::Program(path) => {
                     if options.programs.contains(path) {
@@ -280,19 +251,20 @@ impl IssuedDependencyOptions {
         }
         options.programs.reverse();
         options.directory_remaps.reverse();
-        let mut work: Vec<_> = applications.into_iter().collect();
-        let mut services = BTreeSet::new();
-        while let Some(id) = work.pop() {
-            let row = self
-                .services
-                .get(&id)
-                .ok_or_else(|| refuse("reflected service has an unknown application"))?;
-            if services.insert(row.identity.as_str()) {
-                work.extend(row.parents.iter().copied());
+        service_indices.reverse();
+        if !service_indices.is_empty() {
+            let issued = self
+                .reflections
+                .issued
+                .lock()
+                .map_err(|_| refuse("Build service reflection lock poisoned"))?;
+            for index in service_indices {
+                let entry = issued
+                    .get(index)
+                    .ok_or_else(|| refuse("reflected service has an unknown application"))?;
+                options.pending_reach.push(entry.selection.clone());
             }
         }
-        options.reach =
-            DependencyReach::from_checked_services(services.into_iter().map(str::to_owned));
         Ok(options)
     }
 }

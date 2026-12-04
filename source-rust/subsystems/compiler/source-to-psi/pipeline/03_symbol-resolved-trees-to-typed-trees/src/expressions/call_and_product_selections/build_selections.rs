@@ -49,9 +49,6 @@ pub(crate) fn lower(
     use language_core::build_protocol::SelectionProtocolOperation as Protocol;
     let operation = match (&request, arguments.len()) {
         (BuildSelectionRequest::Service { operation, .. }, 1) => match operation {
-            crate::declaration_selection::BuildServiceOperation::Describe => {
-                Protocol::DescribeService
-            }
             crate::declaration_selection::BuildServiceOperation::EnableUnsafe(_) => {
                 Protocol::EnableUnsafe
             }

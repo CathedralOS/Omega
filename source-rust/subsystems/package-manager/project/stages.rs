@@ -134,8 +134,9 @@ impl SourceHost<'_, '_> {
                 });
             };
             self.acquisitions.admit_successor()?;
+            let mut stage = stage;
             let (libraries, inputs) =
-                self.successor_inputs(&receiving, stage.returned(), requests)?;
+                self.successor_inputs(&receiving, &next_entry, &mut stage, requests)?;
             preparations.push((next_entry, inputs));
             let successor = stage.finish_successor(libraries)?;
             receiving.follow_successor(&successor)?;

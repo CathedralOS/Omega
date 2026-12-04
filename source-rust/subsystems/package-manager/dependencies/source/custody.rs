@@ -182,6 +182,28 @@ impl PackageSourceCustody {
         &self.dependency_projections
     }
 
+    pub(crate) fn settle_dependency_reaches(
+        &mut self,
+        updated: DependencyProjections,
+    ) -> Result<(), String> {
+        for purpose in [DependencyPurpose::Product, DependencyPurpose::Build] {
+            let current = self.dependency_projections.requests(purpose);
+            let next = updated.requests(purpose);
+            if current.len() != next.len()
+                || current
+                    .iter()
+                    .zip(next.iter())
+                    .any(|(left, right)| left.source != right.source)
+            {
+                return Err(
+                    "settled dependency reaches changed the executed dependency requests".into(),
+                );
+            }
+        }
+        self.dependency_projections = updated;
+        Ok(())
+    }
+
     pub(crate) fn semantically_equivalent(&self, other: &Self) -> bool {
         self.key == other.key
             && self.role == other.role

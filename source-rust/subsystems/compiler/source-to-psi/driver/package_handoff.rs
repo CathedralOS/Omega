@@ -131,6 +131,38 @@ impl crate::ProductDeclarations {
             defaults: Vec::new(),
         })
     }
+
+    /// Resolve executed `Build::service::<S>(builder)` selections against the
+    /// Product's admitted dependencies and return each selection's normalized
+    /// boundary service reach (including transitive boundary parents).
+    pub fn describe_boundary_services(
+        &self,
+        events: &[declaration_selection::ExecutedProductSelection],
+        activation_owner: Option<semantic_vocabulary::PackageKeyIdentity>,
+        activation: Option<&source_admission::RetainedDeclaration>,
+        subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    ) -> Result<Vec<semantic_vocabulary::dependency_reach::DependencyReach>, Vec<Diagnostic>> {
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut typed = self.typed.as_ref().clone();
+        let activation = activation
+            .map(|declaration| {
+                crate::source_state::source_subjects::rejoin_build_activation(
+                    &typed,
+                    activation_owner.or(subject),
+                    declaration,
+                )
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+                    ]
+                })
+            })
+            .transpose()?;
+        crate::compile_product::describe_boundary_services(&mut typed, activation, events)
+    }
 }
 
 fn capture_providers<'a>(

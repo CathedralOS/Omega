@@ -26,6 +26,7 @@ pub(super) use entries::entry_roots::ProductRoots;
 use entries::{entry_contracts, entry_roots, entry_shapes};
 use judge_product_roster::{prepare_roster, product_provider_defaults, program_roots};
 pub(crate) use policy::declaration_lookup;
+pub(crate) use policy::declarations::describe_boundary_services;
 pub(crate) use policy::layout_scopes;
 pub(crate) use policy::product_policy::capture_package_native_bindings;
 use policy::product_policy::{self, AdmittedProductPolicy};

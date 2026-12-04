@@ -906,9 +906,7 @@ pub(in crate::names) fn assign_call_machine_argument_symbols(
     );
     for (index, argument) in machine_arguments.iter_mut().enumerate() {
         match operand_route {
-            Some(BuildOperation::ProviderReadiness | BuildOperation::ServiceDescription)
-                if index == 0 =>
-            {
+            Some(BuildOperation::ProviderReadiness) if index == 0 => {
                 let mut application = argument.application.take();
                 assign_provider_selection_argument_symbol(symbols, argument, true);
                 if let Some(application) = &mut application {

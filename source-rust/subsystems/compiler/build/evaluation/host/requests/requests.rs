@@ -113,6 +113,8 @@ impl ActivationHandles {
 
 pub struct IssuedBuildRequest {
     request: BuildRequest,
+    pending_reach:
+        Vec<source_compiler::representations::declaration_selection::ExecutedProductSelection>,
     backing: crate::DependencyBacking,
     _storage: Option<EvaluationStorageLease>,
 }
@@ -128,6 +130,29 @@ impl IssuedBuildRequest {
 
     pub fn request(&self) -> &BuildRequest {
         &self.request
+    }
+
+    pub fn pending_reach(
+        &self,
+    ) -> &[source_compiler::representations::declaration_selection::ExecutedProductSelection] {
+        &self.pending_reach
+    }
+
+    pub fn settle_reach(
+        &mut self,
+        reach: semantic_vocabulary::dependency_reach::DependencyReach,
+    ) -> Result<(), String> {
+        if let Some(binding) = self.backing.frozen.as_ref()
+            && !reach.is_subset_of(binding.library().max_reach())
+        {
+            return Err("forwarded dependency exceeds its incoming max_reach".into());
+        }
+        let BuildRequest::Dependency { max_reach, .. } = &mut self.request else {
+            return Err("pending dependency reach has no dependency request".into());
+        };
+        *max_reach = reach;
+        self.pending_reach.clear();
+        Ok(())
     }
 }
 
@@ -242,12 +267,7 @@ impl TerminalBuildRequestHost {
             handles,
             inputs: InputBindings::new(handles, libraries),
             workspace: Default::default(),
-            options: dependency_options::IssuedDependencyOptions::from_module(
-                artifact.module(),
-                calls
-                    .iter()
-                    .any(|call| call.action == Operation::ExtendReach),
-            )?,
+            options: dependency_options::IssuedDependencyOptions::default(),
             original,
             account: account.cloned(),
             requests: Mutex::new(Vec::new()),
@@ -984,7 +1004,8 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             ),
             _ => (Default::default(), None),
         };
-        let max_reach = options.reach;
+        let pending_reach = options.pending_reach;
+        let max_reach = semantic_vocabulary::dependency_reach::DependencyReach::default();
         let programs = self
             .host
             .programs
@@ -1020,7 +1041,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 ));
             }
             let binding = self.host.inputs.require(&structural_arguments[1])?;
-            if !max_reach.is_subset_of(binding.library().max_reach()) {
+            if pending_reach.is_empty() && !max_reach.is_subset_of(binding.library().max_reach()) {
                 return Err(refuse(
                     "forwarded dependency exceeds its incoming max_reach",
                 ));
@@ -1060,7 +1081,11 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             }
             _ => {}
         }
-        let mut retained_text: Vec<&str> = max_reach.services().collect();
+        let mut retained_text: Vec<&str> = pending_reach
+            .iter()
+            .flat_map(|selection| selection.request.operands.iter())
+            .map(|operand| operand.path.as_str())
+            .collect();
         if let Some(BuildRequest::Dependency { alias, source, .. }) = forwarded
             .as_ref()
             .map(|binding| binding.library().request())
@@ -1192,6 +1217,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         };
         requests.push(IssuedBuildRequest {
             request,
+            pending_reach,
             backing: crate::DependencyBacking {
                 frozen: forwarded,
                 programs,

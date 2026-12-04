@@ -181,6 +181,19 @@ impl ResolvedPackageSourceClosure {
             .map(|index| &self.custodies[*index])
     }
 
+    pub(crate) fn settle_custody_dependency_reaches(
+        &mut self,
+        root: semantic_vocabulary::PackageKeyIdentity,
+        updated: crate::declarations::dependencies::read::DependencyProjections,
+    ) -> Result<(), String> {
+        let custody = self
+            .custodies
+            .iter_mut()
+            .find(|custody| custody.key().identity() == root)
+            .ok_or("Build does not belong to this resolved source graph")?;
+        custody.settle_dependency_reaches(updated)
+    }
+
     pub fn source_root(&self, key: &PackageKey) -> Option<&Path> {
         self.custody(key).map(PackageSourceCustody::snapshot_root)
     }

@@ -357,6 +357,44 @@ impl ReturnedPlanningStage {
         self.evaluation.observe_source_declaration(&self.returned)
     }
 
+    pub fn has_pending_dependency_reaches(&self) -> bool {
+        self.returned.has_pending_dependency_reaches()
+    }
+
+    pub fn resolve_dependency_reaches(
+        &mut self,
+        named_source: &PackageCompilationInputs,
+        dependencies: Vec<package_compilation::source_imports::ProductQueryDependency>,
+    ) -> Result<(), CompileFailure> {
+        if !self.returned.has_pending_dependency_reaches() {
+            return Ok(());
+        }
+        let activation = self.evaluation.selected_build_declaration()?;
+        self.source.resolve_dependency_reaches(
+            named_source,
+            dependencies,
+            &activation,
+            &mut self.returned,
+        )
+    }
+
+    pub fn resolve_successor_dependency_reaches(
+        &mut self,
+        entry: &build_declarations::BuildEntryPath,
+        dependencies: Vec<package_compilation::source_imports::ProductQueryDependency>,
+    ) -> Result<(), CompileFailure> {
+        if !self.returned.has_pending_dependency_reaches() {
+            return Ok(());
+        }
+        let activation = self.evaluation.selected_build_declaration()?;
+        self.source.resolve_successor_dependency_reaches(
+            entry,
+            dependencies,
+            &activation,
+            &mut self.returned,
+        )
+    }
+
     pub fn settle_workspace_declaration(self) -> Result<SourceBuildDeclaration, CompileFailure> {
         self.evaluation.settle_workspace_declaration(self.returned)
     }

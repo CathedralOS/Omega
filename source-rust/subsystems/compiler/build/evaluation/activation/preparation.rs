@@ -181,7 +181,24 @@ impl PreparedBuildExecution {
         self.freeze(completed)
     }
 
+    pub(crate) fn selected_build_declaration(
+        &self,
+    ) -> Result<source_admission::RetainedDeclaration, String> {
+        let activation = source_compiler::representations::source_symbols::retain_declaration(
+            &self.accepted.source().symbols,
+            self.machine.symbol,
+        )?;
+        Ok(source_admission::RetainedDeclaration::from_retained_parts(
+            activation.source().clone(),
+            activation.span(),
+            activation.kind(),
+        )?)
+    }
+
     fn freeze(self, completed: ReturnedBuild) -> Result<ComputedBuildConfig, Vec<Diagnostic>> {
+        if completed.has_pending_dependency_reaches() {
+            return Err(self.refuse("Build dependency reach selections were not resolved"));
+        }
         let declaration = completed.declaration().cloned();
         if matches!(
             declaration,
@@ -240,18 +257,9 @@ impl PreparedBuildExecution {
             native_binding_evaluation,
             ..Default::default()
         };
-        let activation = source_compiler::representations::source_symbols::retain_declaration(
-            &self.accepted.source().symbols,
-            self.machine.symbol,
-        )
-        .map_err(|reason| self.refuse(reason))?;
-        let selected_build_declaration =
-            source_admission::RetainedDeclaration::from_retained_parts(
-                activation.source().clone(),
-                activation.span(),
-                activation.kind(),
-            )
-            .map_err(|reason| self.refuse(reason))?;
+        let selected_build_declaration = self
+            .selected_build_declaration()
+            .map_err(|reason| self.refuse(&reason))?;
         validate_native_exports(declaration.as_ref(), &completed.native_exports)
             .map_err(|reason| self.refuse(&reason))?;
         Ok(ComputedBuildConfig {

@@ -276,6 +276,16 @@ impl ReturnedBuild {
         &self.requests
     }
 
+    pub fn requests_mut(&mut self) -> &mut [IssuedBuildRequest] {
+        &mut self.requests
+    }
+
+    pub fn has_pending_dependency_reaches(&self) -> bool {
+        self.requests
+            .iter()
+            .any(|issued| !issued.pending_reach().is_empty())
+    }
+
     pub fn demanded_sources(&self) -> &[BuildDependencySelection] {
         &self.demanded_sources
     }
