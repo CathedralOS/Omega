@@ -338,7 +338,7 @@ impl<'a> Prover<'a> {
             }
         };
         Some(Bound {
-            literal: literal.into(),
+            literal,
             proof: node(conclusion, rule),
         })
     }
