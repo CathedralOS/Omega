@@ -78,6 +78,13 @@ def main():
         )
         psi = root / "program.psi"
         assert psi.read_bytes().startswith(b"PSITERM") and mode(psi) & 0o111 == 0
+        (root / "mini.omg").write_text("machine main() {}\n")
+        line = subprocess.run(
+            [compiler], input=b"build mini.omg line.exe\n", cwd=root,
+            check=True, capture_output=True, timeout=60,
+        )
+        assert b"OK build mini.omg" in line.stdout
+        assert (root / "line.exe").read_bytes().startswith(b"MZ") and mode(root / "line.exe") == 0o755
         for literal in ("ends-in-backslash" + chr(92), "x:"):
             subprocess.run(
                 [compiler, "build", "--target", "linux_x86_64", "-o", literal, "direct/build.omg"],
