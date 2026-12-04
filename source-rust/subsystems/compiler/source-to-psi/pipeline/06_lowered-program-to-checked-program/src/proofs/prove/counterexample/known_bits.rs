@@ -1,0 +1,613 @@
+//! Forward and backward known-bit propagation for refuting impossible bitwise
+//! equalities (such as `(snapshot & 2261) == 85` alongside
+//! `((snapshot ^ 1) & 2261) == 85`).
+//!
+//! Only fixed-width integers up to 128 bits are tracked. If premises themselves
+//! imply conflicting known bits on any value, the path is contradictory and
+//! refutation declines (`false`) so unreachable branches are never misclassified.
+
+use super::*;
+use semantic_vocabulary::{IntegerCarrier, IntegerSign};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KnownBits {
+    /// Bit positions whose value is proved (`1` = known, `0` = unknown).
+    mask: u128,
+    /// Proved bit values at known positions (`value & !mask == 0`).
+    value: u128,
+    /// Carrier bit width (`1..=128`).
+    width: u32,
+}
+
+fn all_bits(width: u32) -> u128 {
+    if width >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << width) - 1
+    }
+}
+
+fn fixed_width(integer: IntegerType) -> Option<u32> {
+    if integer.carrier() != IntegerCarrier::Fixed {
+        return None;
+    }
+    let bits = integer.bits()?;
+    (1..=128).contains(&bits).then_some(u32::from(bits))
+}
+
+impl KnownBits {
+    fn unknown(width: u32) -> Self {
+        Self {
+            mask: 0,
+            value: 0,
+            width,
+        }
+    }
+
+    fn constant(width: u32, raw: u128) -> Self {
+        let all = all_bits(width);
+        Self {
+            mask: all,
+            value: raw & all,
+            width,
+        }
+    }
+
+    fn known_zeros(self) -> u128 {
+        self.mask & !self.value
+    }
+
+    fn known_ones(self) -> u128 {
+        self.mask & self.value
+    }
+
+    fn conflicts_with(self, other: Self) -> bool {
+        let overlap = self.mask & other.mask;
+        (self.value & overlap) != (other.value & overlap)
+    }
+
+    fn merge(&mut self, incoming: Self) -> Result<bool, ()> {
+        let all = all_bits(self.width);
+        let mask = incoming.mask & all;
+        let value = incoming.value & mask;
+        let overlap = self.mask & mask;
+        if (self.value & overlap) != (value & overlap) {
+            return Err(());
+        }
+        let new_mask = self.mask | mask;
+        let new_value = self.value | value;
+        let changed = new_mask != self.mask || new_value != self.value;
+        self.mask = new_mask;
+        self.value = new_value;
+        Ok(changed)
+    }
+
+    fn bit_and(self, other: Self) -> Self {
+        let all = all_bits(self.width);
+        let zeros = (self.known_zeros() | other.known_zeros()) & all;
+        let ones = (self.known_ones() & other.known_ones()) & all;
+        Self {
+            mask: zeros | ones,
+            value: ones,
+            width: self.width,
+        }
+    }
+
+    fn bit_or(self, other: Self) -> Self {
+        let all = all_bits(self.width);
+        let ones = (self.known_ones() | other.known_ones()) & all;
+        let zeros = (self.known_zeros() & other.known_zeros()) & all;
+        Self {
+            mask: zeros | ones,
+            value: ones,
+            width: self.width,
+        }
+    }
+
+    fn bit_xor(self, other: Self) -> Self {
+        let all = all_bits(self.width);
+        let mask = self.mask & other.mask & all;
+        Self {
+            mask,
+            value: (self.value ^ other.value) & mask,
+            width: self.width,
+        }
+    }
+
+    fn bit_not(self) -> Self {
+        let all = all_bits(self.width);
+        let mask = self.mask & all;
+        Self {
+            mask,
+            value: (!self.value) & mask,
+            width: self.width,
+        }
+    }
+
+    fn shl(self, shift: u32) -> Self {
+        if shift >= self.width {
+            return Self::constant(self.width, 0);
+        }
+        let all = all_bits(self.width);
+        let low_zeros = all_bits(shift);
+        Self {
+            mask: ((self.mask << shift) | low_zeros) & all,
+            value: (self.value << shift) & all,
+            width: self.width,
+        }
+    }
+
+    fn shr(self, shift: u32, signed: bool) -> Self {
+        let all = all_bits(self.width);
+        if shift >= self.width {
+            return if !signed {
+                Self::constant(self.width, 0)
+            } else {
+                let sign_bit = 1u128 << (self.width - 1);
+                if self.mask & sign_bit != 0 {
+                    let fill = if self.value & sign_bit != 0 { all } else { 0 };
+                    Self::constant(self.width, fill)
+                } else {
+                    Self::unknown(self.width)
+                }
+            };
+        }
+        let high_mask = all & !all_bits(self.width - shift);
+        if !signed {
+            Self {
+                mask: ((self.mask >> shift) | high_mask) & all,
+                value: (self.value >> shift) & all,
+                width: self.width,
+            }
+        } else {
+            let sign_bit = 1u128 << (self.width - 1);
+            if self.mask & sign_bit != 0 {
+                let fill = if self.value & sign_bit != 0 {
+                    high_mask
+                } else {
+                    0
+                };
+                Self {
+                    mask: ((self.mask >> shift) | high_mask) & all,
+                    value: ((self.value >> shift) | fill) & all,
+                    width: self.width,
+                }
+            } else {
+                Self {
+                    mask: (self.mask >> shift) & all,
+                    value: (self.value >> shift) & all,
+                    width: self.width,
+                }
+            }
+        }
+    }
+}
+
+fn literal_bits(integer: IntegerType, value: IntegerValue) -> Option<KnownBits> {
+    let width = fixed_width(integer)?;
+    let raw = match value {
+        IntegerValue::Unsigned(v) => v,
+        IntegerValue::Signed(v) => v as u128,
+    };
+    Some(KnownBits::constant(width, raw))
+}
+
+/// Known-bit table indexed by atomic integer subject (`Value` or `IntegerField`).
+struct KnownBitTable {
+    values: ValueRows<Option<KnownBits>>,
+    fields: Vec<(ScalarTerm, KnownBits)>,
+}
+
+impl KnownBitTable {
+    fn new(values: ValueRows<Option<KnownBits>>) -> Self {
+        Self {
+            values,
+            fields: Vec::new(),
+        }
+    }
+
+    fn get_value(&self, id: ValueId) -> Option<KnownBits> {
+        self.values.get(id).and_then(|slot| *slot)
+    }
+
+    fn get_field(&self, term: &ScalarTerm) -> Option<KnownBits> {
+        self.fields
+            .iter()
+            .find(|(key, _)| key == term)
+            .map(|(_, bits)| *bits)
+    }
+
+    fn merge_value(&mut self, id: ValueId, width: u32, target: KnownBits) -> Result<bool, ()> {
+        let Some(slot) = self.values.get_mut(id) else {
+            return Ok(false);
+        };
+        let bits = slot.get_or_insert_with(|| KnownBits::unknown(width));
+        bits.merge(target)
+    }
+
+    fn merge_field(
+        &mut self,
+        term: &ScalarTerm,
+        width: u32,
+        target: KnownBits,
+    ) -> Result<bool, ()> {
+        if let Some((_, bits)) = self.fields.iter_mut().find(|(key, _)| key == term) {
+            return bits.merge(target);
+        }
+        let mut bits = KnownBits::unknown(width);
+        let changed = bits.merge(target)?;
+        self.fields.push((term.clone(), bits));
+        Ok(changed)
+    }
+}
+
+fn known_shift_count(term: &ScalarTerm, table: &KnownBitTable) -> Option<u32> {
+    let bits = eval_term_bits(term, table)?;
+    let all = all_bits(bits.width);
+    if bits.mask & all != all {
+        return None;
+    }
+    u32::try_from(bits.value).ok()
+}
+
+fn eval_term_bits(term: &ScalarTerm, table: &KnownBitTable) -> Option<KnownBits> {
+    if let Some((integer, value)) = term.integer_value() {
+        return literal_bits(integer, value);
+    }
+    match term {
+        ScalarTerm::Value {
+            id,
+            scalar_type: ScalarType::Integer(integer),
+        } => {
+            let width = fixed_width(*integer)?;
+            Some(
+                table
+                    .get_value(*id)
+                    .unwrap_or_else(|| KnownBits::unknown(width)),
+            )
+        }
+        ScalarTerm::IntegerField { scalar_type, .. } => {
+            let width = fixed_width(*scalar_type)?;
+            Some(
+                table
+                    .get_field(term)
+                    .unwrap_or_else(|| KnownBits::unknown(width)),
+            )
+        }
+        ScalarTerm::IntegerBitwiseAnd {
+            scalar_type,
+            left,
+            right,
+        } => {
+            let width = fixed_width(*scalar_type)?;
+            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            Some(l.bit_and(r))
+        }
+        ScalarTerm::IntegerBitwiseOr {
+            scalar_type,
+            left,
+            right,
+        } => {
+            let width = fixed_width(*scalar_type)?;
+            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            Some(l.bit_or(r))
+        }
+        ScalarTerm::IntegerBitwiseXor {
+            scalar_type,
+            left,
+            right,
+        } => {
+            let width = fixed_width(*scalar_type)?;
+            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            Some(l.bit_xor(r))
+        }
+        ScalarTerm::IntegerBitwiseNot {
+            scalar_type,
+            operand,
+        } => {
+            let width = fixed_width(*scalar_type)?;
+            let inner = eval_term_bits(operand, table).unwrap_or_else(|| KnownBits::unknown(width));
+            Some(inner.bit_not())
+        }
+        ScalarTerm::WrappingIntegerShiftLeft {
+            value_type,
+            value,
+            count,
+            ..
+        }
+        | ScalarTerm::ExactIntegerShiftLeft {
+            value_type,
+            value,
+            count,
+            ..
+        } => {
+            let width = fixed_width(*value_type)?;
+            let shift = known_shift_count(count, table)?;
+            if shift >= width {
+                return None;
+            }
+            let inner = eval_term_bits(value, table).unwrap_or_else(|| KnownBits::unknown(width));
+            Some(inner.shl(shift))
+        }
+        ScalarTerm::WrappingIntegerShiftRight {
+            value_type,
+            value,
+            count,
+            ..
+        }
+        | ScalarTerm::ExactIntegerShiftRight {
+            value_type,
+            value,
+            count,
+            ..
+        } => {
+            let width = fixed_width(*value_type)?;
+            let shift = known_shift_count(count, table)?;
+            if shift >= width {
+                return None;
+            }
+            let inner = eval_term_bits(value, table).unwrap_or_else(|| KnownBits::unknown(width));
+            Some(inner.shr(shift, value_type.sign() == IntegerSign::Signed))
+        }
+        _ => None,
+    }
+}
+
+fn constrain_term_bits(
+    term: &ScalarTerm,
+    target: KnownBits,
+    table: &mut KnownBitTable,
+) -> Result<bool, ()> {
+    if target.mask == 0 {
+        return Ok(false);
+    }
+    if let Some((integer, value)) = term.integer_value() {
+        if let Some(lit) = literal_bits(integer, value)
+            && lit.conflicts_with(target)
+        {
+            return Err(());
+        }
+        return Ok(false);
+    }
+    match term {
+        ScalarTerm::Value {
+            id,
+            scalar_type: ScalarType::Integer(integer),
+        } => {
+            let Some(width) = fixed_width(*integer) else {
+                return Ok(false);
+            };
+            table.merge_value(*id, width, target)
+        }
+        ScalarTerm::IntegerField { scalar_type, .. } => {
+            let Some(width) = fixed_width(*scalar_type) else {
+                return Ok(false);
+            };
+            table.merge_field(term, width, target)
+        }
+        ScalarTerm::IntegerBitwiseAnd {
+            scalar_type,
+            left,
+            right,
+        } => {
+            let Some(width) = fixed_width(*scalar_type) else {
+                return Ok(false);
+            };
+            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            // Where `target` is 1, both operands must be 1.
+            // Where one operand is known 1 and `target` is 0, the other must be 0.
+            let target_ones = target.known_ones();
+            let target_zeros = target.known_zeros();
+            let left_target = KnownBits {
+                mask: target_ones | (target_zeros & r.known_ones()),
+                value: target_ones,
+                width,
+            };
+            let right_target = KnownBits {
+                mask: target_ones | (target_zeros & l.known_ones()),
+                value: target_ones,
+                width,
+            };
+            let mut changed = false;
+            changed |= constrain_term_bits(left, left_target, table)?;
+            changed |= constrain_term_bits(right, right_target, table)?;
+            Ok(changed)
+        }
+        ScalarTerm::IntegerBitwiseOr {
+            scalar_type,
+            left,
+            right,
+        } => {
+            let Some(width) = fixed_width(*scalar_type) else {
+                return Ok(false);
+            };
+            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            // Where `target` is 0, both operands must be 0.
+            // Where one operand is known 0 and `target` is 1, the other must be 1.
+            let target_ones = target.known_ones();
+            let target_zeros = target.known_zeros();
+            let left_ones = target_ones & r.known_zeros();
+            let right_ones = target_ones & l.known_zeros();
+            let left_target = KnownBits {
+                mask: target_zeros | left_ones,
+                value: left_ones,
+                width,
+            };
+            let right_target = KnownBits {
+                mask: target_zeros | right_ones,
+                value: right_ones,
+                width,
+            };
+            let mut changed = false;
+            changed |= constrain_term_bits(left, left_target, table)?;
+            changed |= constrain_term_bits(right, right_target, table)?;
+            Ok(changed)
+        }
+        ScalarTerm::IntegerBitwiseXor {
+            scalar_type,
+            left,
+            right,
+        } => {
+            let Some(width) = fixed_width(*scalar_type) else {
+                return Ok(false);
+            };
+            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let left_target = target.bit_xor(r);
+            let right_target = target.bit_xor(l);
+            let mut changed = false;
+            changed |= constrain_term_bits(left, left_target, table)?;
+            changed |= constrain_term_bits(right, right_target, table)?;
+            Ok(changed)
+        }
+        ScalarTerm::IntegerBitwiseNot { operand, .. } => {
+            constrain_term_bits(operand, target.bit_not(), table)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn refutes_goal(goal: &Proposition, table: &KnownBitTable) -> bool {
+    match goal {
+        Proposition::Equal(left, right) => {
+            let (Some(lb), Some(rb)) = (eval_term_bits(left, table), eval_term_bits(right, table))
+            else {
+                return false;
+            };
+            lb.width == rb.width && lb.conflicts_with(rb)
+        }
+        Proposition::Conjunction(parts) => parts.iter().any(|part| refutes_goal(part, table)),
+        _ => false,
+    }
+}
+
+impl Prover<'_> {
+    /// Whether bit-level facts established by the current premises and bitwise
+    /// axioms prove that `goal` requires a bit value opposite to a proved bit.
+    pub(crate) fn refutes_by_known_bits(&self, goal: &Proposition) -> bool {
+        let mut equalities = Vec::new();
+        let mut pending: Vec<&Proposition> = self.facts.iter().map(|f| f.proposition()).collect();
+        while let Some(prop) = pending.pop() {
+            match prop {
+                Proposition::Conjunction(parts) => pending.extend(parts.iter()),
+                Proposition::Equal(left, right) => equalities.push((left, right)),
+                _ => {}
+            }
+        }
+        if equalities.is_empty() {
+            return false;
+        }
+        let mut table = KnownBitTable::new(self.definitions.like(None));
+        for _ in 0..32 {
+            let mut changed = false;
+            for &(left, right) in &equalities {
+                let lb = eval_term_bits(left, &table);
+                let rb = eval_term_bits(right, &table);
+                if let Some(rb) = rb {
+                    match constrain_term_bits(left, rb, &mut table) {
+                        Ok(c) => changed |= c,
+                        Err(()) => return false,
+                    }
+                }
+                if let Some(lb) = lb {
+                    match constrain_term_bits(right, lb, &mut table) {
+                        Ok(c) => changed |= c,
+                        Err(()) => return false,
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        refutes_goal(goal, &table)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arena::IdTable;
+    use semantic_vocabulary::{IntegerType, PropositionContext, ScalarType};
+    use terminal_check_tables::values::{ValueOrigin, ValueRow};
+
+    #[test]
+    fn known_bits_refutes_flipped_masked_bit_and_preserves_consistent_or_contradictory_paths() {
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let scalar = ScalarType::Integer(u64_ty);
+        let mut values = IdTable::default();
+        let snapshot = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::MachineParameter { position: 0 },
+            rigid: None,
+        });
+        let local = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::MachineParameter { position: 1 },
+            rigid: None,
+        });
+        let v = |id| ScalarTerm::value(id, scalar);
+        let lit = |n| ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(n)).unwrap();
+        let bit_and = |l, r| ScalarTerm::IntegerBitwiseAnd {
+            scalar_type: u64_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let bit_xor = |l, r| ScalarTerm::IntegerBitwiseXor {
+            scalar_type: u64_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let context = PropositionContext::from_value_types(
+            values.iter().map(|(id, row)| (id, row.scalar_type)),
+        )
+        .unwrap();
+        let mut activity = ProofSearchActivity::default();
+
+        // `(snapshot & 2261) == 85` and `local == snapshot ^ 1` refutes `(local & 2261) == 85`,
+        // does not refute `(local & 2261) == 84`, and does not refute flipping an unmasked bit (2).
+        let assumptions = [Proposition::Equal(bit_and(v(snapshot), lit(2261)), lit(85))];
+        let axioms = [Proposition::Equal(v(local), bit_xor(v(snapshot), lit(1)))];
+        let prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
+        assert!(
+            prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(local), lit(2261)), lit(85),))
+        );
+        assert!(
+            !prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(local), lit(2261)), lit(84),))
+        );
+        assert!(!prover.refutes_by_known_bits(&Proposition::Equal(
+            bit_and(bit_xor(v(snapshot), lit(2)), lit(2261)),
+            lit(85),
+        )));
+
+        // Direct compound expression `((snapshot ^ 64) & 64) == 64` under `(snapshot & 64) == 64`.
+        let flag_assumptions = [Proposition::Equal(bit_and(v(snapshot), lit(64)), lit(64))];
+        let flag_prover = Prover::new(&context, &flag_assumptions, &[], &values, &mut activity);
+        assert!(flag_prover.refutes_by_known_bits(&Proposition::Equal(
+            bit_and(bit_xor(v(snapshot), lit(64)), lit(64)),
+            lit(64),
+        )));
+        assert!(!flag_prover.refutes_by_known_bits(&Proposition::Equal(
+            bit_and(bit_xor(v(snapshot), lit(64)), lit(64)),
+            lit(0),
+        )));
+
+        // Contradictory premises decline refutation so unreachable paths are never misclassified.
+        let contradictory = [
+            Proposition::Equal(bit_and(v(snapshot), lit(1)), lit(1)),
+            Proposition::Equal(bit_and(v(snapshot), lit(1)), lit(0)),
+        ];
+        let contra_prover = Prover::new(&context, &contradictory, &[], &values, &mut activity);
+        assert!(
+            !contra_prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(snapshot), lit(1)), lit(1),))
+        );
+    }
+}

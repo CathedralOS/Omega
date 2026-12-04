@@ -1230,6 +1230,15 @@ pub(crate) fn search_certificate_with_witnesses(
                     .to_owned(),
             );
         }
+        if prover.refutes_by_known_bits(goal) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "a proved bit of one side contradicts the required bit of the other side"
+                    .to_owned(),
+            );
+        }
         if diagnose {
             if let Some(counterexample) = prover.order_counterexample(goal) {
                 let detail = match counterexamples {
