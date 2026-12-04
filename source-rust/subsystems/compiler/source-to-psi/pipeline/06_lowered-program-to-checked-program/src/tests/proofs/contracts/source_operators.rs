@@ -1133,6 +1133,52 @@ machine build_entry() -> bool {{
 }
 
 #[test]
+fn a_sibling_requirement_can_compare_its_closed_qualified_results() {
+    use crate::tests::build_purpose::roster;
+
+    let source = r#"
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        trait Reader {
+            machine read(offset: u32) -> u8 in |numeric_policy|::Saturating reaches none;
+            machine stable(offset: u32)
+                requires read(offset) == read(offset);
+        }
+        machine entry() {}
+    "#;
+    let lower = |source: &str| {
+        let typed = crate::tests::boundary_calls::try_typed(source).expect("type Reader");
+        let entry = crate::tests::boundary_calls::entry(&typed);
+        let subject = typed.symbols.symbol_package_identity(entry);
+        let prepared = crate::prepare_fixture(typed);
+        crate::lowering::prepare_compilation(
+            &prepared,
+            roster(
+                &[entry],
+                &[subject],
+                source_provenance::DependencyScope::Product,
+            ),
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .map(|_| ())
+        .map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|error| error.message)
+                .collect::<Vec<_>>()
+        })
+    };
+    lower(source).expect("compare u8 in Saturating using its concrete domain application");
+    let effectful = lower(&source.replace(" reaches none", ""))
+        .expect_err("a sibling without a pure reach declaration has no unconditional denotation");
+    assert!(
+        effectful
+            .iter()
+            .any(|error| error.contains("unconditional pure and total operation")),
+        "{effectful:?}"
+    );
+}
+
+#[test]
 fn policy_contract_diagnostics_keep_the_operator_and_substitute_the_actual() {
     let source = r#"
         use {omega}/language/core/numeric_policy/numeric_policy.omg;
