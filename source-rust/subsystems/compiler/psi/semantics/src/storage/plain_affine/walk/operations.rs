@@ -44,7 +44,16 @@ impl<'a> Analysis<'a> {
                     subject,
                     self.claim_flow.as_ref().is_some_and(|flow| flow.verifies()),
                 )
-                .map_err(Error::unsupported)?;
+                .map_err(|detail| {
+                    if std::ptr::eq(
+                        detail,
+                        crate::content_transformations::partition::UNCONSERVED_OPENING,
+                    ) {
+                        Error::Violation { detail, site: None }
+                    } else {
+                        Error::unsupported(detail)
+                    }
+                })?;
                 if entry
                     && self.claim_flow.is_some()
                     && !state.claims.original_content_at(machine, subject)

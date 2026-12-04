@@ -162,6 +162,12 @@ pub enum Error {
         detail: &'static str,
         site: Option<Site>,
     },
+    /// The program breaks a storage rule the walk decides, such as opening a
+    /// content-bearing input with no law accounting for its projection.
+    Violation {
+        detail: &'static str,
+        site: Option<Site>,
+    },
     Malformed {
         detail: &'static str,
         site: Option<Site>,
@@ -205,6 +211,10 @@ impl Error {
                 detail,
                 site: site.or(Some(at)),
             },
+            Self::Violation { detail, site } => Self::Violation {
+                detail,
+                site: site.or(Some(at)),
+            },
             Self::Malformed { detail, site } => Self::Malformed {
                 detail,
                 site: site.or(Some(at)),
@@ -219,6 +229,7 @@ impl Error {
             Self::Unconsumed { site, .. }
             | Self::MissingActiveCase { site, .. }
             | Self::Unsupported { site, .. }
+            | Self::Violation { site, .. }
             | Self::Malformed { site, .. } => *site,
         }
     }

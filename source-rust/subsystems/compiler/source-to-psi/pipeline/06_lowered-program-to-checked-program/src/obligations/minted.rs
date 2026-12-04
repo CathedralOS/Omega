@@ -979,6 +979,7 @@ pub(crate) fn affine_refusal(
             Error::missing_active_case_message(),
         ),
         Error::Unsupported { detail, .. } => (RefusalReason::Unsupported, detail),
+        Error::Violation { detail, .. } => (RefusalReason::Violation, detail),
         Error::Malformed { detail, .. } => (RefusalReason::ForeignIdentity, detail),
     };
     refusal(reason, machine, concerns, detail)
