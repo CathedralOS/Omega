@@ -571,6 +571,26 @@ fn a_split_may_bind_its_pieces_and_drop_the_consumed_input() {
 }
 
 #[test]
+fn a_split_reads_a_helper_endpoint_through_its_scalar_guarantee() {
+    let helper = AUTHORED_INTERVAL_LAWS
+        .replace(
+            "machine keep(region: Region in Owned)",
+            "machine boundary(base: u64, count: u64) -> u64\nrequires base <= 1000 && count <= 1000\nensures embed(result) == embed(base) + embed(count)\n{ base + count }\nmachine keep(region: Region in Owned)",
+        )
+        .replace(
+            "Region { base: whole.base + cut, length: whole.length - cut }",
+            "Region { base: boundary(whole.base, cut), length: whole.length - cut }",
+        );
+    let (accepted, report) = check_authored_law(&helper, "split");
+    assert!(accepted, "{report}");
+
+    // A helper that promises nothing about its result leaves the gap open.
+    let silent = helper.replace("ensures embed(result) == embed(base) + embed(count)\n", "");
+    let (accepted, report) = check_authored_law(&silent, "split");
+    assert!(!accepted, "{report}");
+}
+
+#[test]
 fn inputs_returned_whole_conserve_content_only_when_they_are_separate() {
     // Directly, in both arms of a match, and through a call with the same law.
     for machine in ["forward", "choose", "relay"] {

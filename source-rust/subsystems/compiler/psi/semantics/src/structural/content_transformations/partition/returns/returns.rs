@@ -390,6 +390,79 @@ impl Flow {
                 self.bounds.nonnegative(term.clone());
             }
             self.values.insert(result.id, term)?;
+            self.assume_scalar_guarantees(op, callee, &result)?;
+        }
+        Ok(())
+    }
+
+    /// A callee's scalar guarantees hold of its result at the call, with its
+    /// formals read as the actual arguments. A guarantee that names anything
+    /// else, such as a structural place, is left out.
+    fn assume_scalar_guarantees(
+        &mut self,
+        op: &Operation,
+        callee: &TerminalMachine,
+        result: &terminal_psi::ValueDeclaration,
+    ) -> Checked<()> {
+        let (Op::Call { arguments, .. }
+        | Op::CallStructuralScalar { arguments, .. }
+        | Op::CallStructuralWithScalarArguments { arguments, .. }) = &op.kind
+        else {
+            return Ok(());
+        };
+        let terminal_psi::TerminalMachineResult::Scalar(declared) = &callee.result else {
+            return Ok(());
+        };
+        if arguments.len() != callee.parameters.len() {
+            return Ok(());
+        }
+        let mut bindings = arguments
+            .iter()
+            .zip(&callee.parameters)
+            .map(|(actual, formal)| {
+                (
+                    formal.id,
+                    ScalarTerm::Value {
+                        id: *actual,
+                        scalar_type: formal.scalar_type,
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        bindings.insert(
+            declared.id,
+            ScalarTerm::Value {
+                id: result.id,
+                scalar_type: result.scalar_type,
+            },
+        );
+        // The guarantee names each argument by its value; relate that value
+        // to the term this flow already knows it by.
+        for (actual, formal) in arguments.iter().zip(&callee.parameters) {
+            let named = Term::embed(ScalarTerm::Value {
+                id: *actual,
+                scalar_type: formal.scalar_type,
+            });
+            if let (Some(named), Some(known)) = (named, self.values.get(actual).cloned()) {
+                self.bounds.order(named.clone(), known.clone());
+                self.bounds.order(known, named);
+            }
+        }
+        for clause in &callee.ensures {
+            let unbound = std::cell::Cell::new(false);
+            let guarantee = crate::substitution::substitute_proposition_values_with(
+                &clause.proposition,
+                &|value| {
+                    let term = bindings.get(&value);
+                    if term.is_none() {
+                        unbound.set(true);
+                    }
+                    term
+                },
+            );
+            if !unbound.get() {
+                self.assume_requirement(&guarantee)?;
+            }
         }
         Ok(())
     }
