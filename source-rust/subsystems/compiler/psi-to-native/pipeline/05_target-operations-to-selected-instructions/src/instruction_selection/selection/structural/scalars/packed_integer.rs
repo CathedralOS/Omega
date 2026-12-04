@@ -899,6 +899,13 @@ fn vec_u128_scalar_type() -> semantic_vocabulary::ScalarType {
     )
 }
 
+fn vec_u256_scalar_type() -> semantic_vocabulary::ScalarType {
+    semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 256)
+            .expect("u256 integer type"),
+    )
+}
+
 fn gpr_u64_scalar_type() -> semantic_vocabulary::ScalarType {
     semantic_vocabulary::ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 64)
@@ -1061,12 +1068,13 @@ fn emit_f32x8(
     let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
     let keys = builder.constraints.keys.clone();
     let vec_ty = vec_u128_scalar_type();
+    let vec256_ty = vec_u256_scalar_type();
 
     // x86-64 path: lower directly to 256-bit VECTOR256 AVX2/FMA register instructions.
     if let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) {
         let mut emit_load256 = |idx: usize| -> Result<VirtualRegisterId, SelectedInstructionError> {
             let (ptr, place, base_off, bytes) = input_ptrs[idx];
-            let v = push_typed_scratch(builder, load256, 1, vec_ty)?;
+            let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
             memory(builder, row, place, base_off, bytes, SelectedMemoryAccessRole::ReadPlace)?;
             builder.emit(
                 SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
@@ -1092,7 +1100,7 @@ fn emit_f32x8(
                     &[ptr, v_xmm],
                     provenance(row),
                 )?;
-                let v_ymm = push_typed_scratch(builder, splat_key, 1, vec_ty)?;
+                let v_ymm = push_typed_scratch(builder, splat_key, 1, vec256_ty)?;
                 builder.emit(
                     SelectedInstructionKind::PackedSplatF32x8Reg,
                     splat_key,
@@ -1147,7 +1155,7 @@ fn emit_f32x8(
                 };
                 let vl = emit_load256(0)?;
                 let vr = emit_load256(1)?;
-                let vout = push_typed_scratch(builder, reg_key, 2, vec_ty)?;
+                let vout = push_typed_scratch(builder, reg_key, 2, vec256_ty)?;
                 builder.emit(reg_kind, reg_key, &[vl, vr, vout], provenance(row))?;
                 memory(builder, row, result.place, 0, 32, SelectedMemoryAccessRole::WritePlace)?;
                 builder.emit(
@@ -1165,7 +1173,7 @@ fn emit_f32x8(
                 let vacc = emit_load256(0)?;
                 let va = emit_load256(1)?;
                 let vb = emit_load256(2)?;
-                let vout = push_typed_scratch(builder, fma_key, 3, vec_ty)?;
+                let vout = push_typed_scratch(builder, fma_key, 3, vec256_ty)?;
                 builder.emit(
                     SelectedInstructionKind::PackedFmaF32x8Reg,
                     fma_key,

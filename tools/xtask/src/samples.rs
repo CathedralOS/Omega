@@ -350,7 +350,11 @@ pub fn discover_samples(
                 .file_type()
                 .map_err(|error| format!("{}: {error}", entry.path().display()))?
                 .is_dir()
-                && !matches!(name.as_str(), "build" | ".git" | "target")
+                && !matches!(name.as_str(), ".git" | "target")
+                // A project writes its output into `build/` beside its own
+                // descriptor. Elsewhere `build` is an ordinary folder of
+                // samples, such as `samples/spec/build/`.
+                && !(has_descriptor && name == "build")
             {
                 subdirs.push(entry.path());
             }
@@ -2340,6 +2344,25 @@ mod result_file_tests {
         let discovered = discover_samples(&samples_dir, &root, &[], false).unwrap();
         let rel_paths: Vec<&str> = discovered.iter().map(|p| p.rel_path.as_str()).collect();
         assert_eq!(rel_paths, vec!["samples/cli/demo"]);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discover_samples_skips_only_a_projects_own_build_output() {
+        let root = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let samples_dir = root.join("samples");
+        // `samples/spec/build/` mirrors `wiki/spec/build/` and holds samples.
+        let spec_sample = samples_dir.join("spec/build/endpoint/local");
+        // A project's own `build/` holds its compiled output.
+        let output = spec_sample.join("build/stale");
+        fs::create_dir_all(&output).unwrap();
+        fs::write(spec_sample.join("build.omg"), "machine build() {}\n").unwrap();
+        fs::write(output.join("build.omg"), "machine build() {}\n").unwrap();
+
+        let discovered = discover_samples(&samples_dir, &root, &[], false).unwrap();
+        let rel_paths: Vec<&str> = discovered.iter().map(|p| p.rel_path.as_str()).collect();
+        assert_eq!(rel_paths, vec!["samples/spec/build/endpoint/local"]);
 
         fs::remove_dir_all(root).unwrap();
     }

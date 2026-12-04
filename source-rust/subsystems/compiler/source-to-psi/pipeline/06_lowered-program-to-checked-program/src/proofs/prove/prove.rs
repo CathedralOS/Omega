@@ -672,6 +672,9 @@ pub(crate) struct Prover<'a> {
     /// for a contradiction. Repeating that search for another conclusion adds
     /// no information and multiplies work by the order facts at each level.
     refuting: bool,
+    /// A product-slack step is already searching for its lower half;
+    /// nesting another multiplies work by the order facts at each level.
+    slack_search: bool,
     /// Steps this goal's search may still take (`PROOF_STEP_BUDGET`).
     /// Shared with each branch and returned after its search.
     remaining_steps: usize,
@@ -1266,6 +1269,7 @@ impl<'a> Prover<'a> {
             }),
             scoped_failed_goals: Vec::new(),
             refuting: false,
+            slack_search: false,
             remaining_steps: PROOF_STEP_BUDGET,
             steps_exhausted: false,
             branch: is_branch,

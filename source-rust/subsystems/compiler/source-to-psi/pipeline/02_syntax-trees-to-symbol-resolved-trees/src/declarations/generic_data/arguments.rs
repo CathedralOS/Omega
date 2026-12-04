@@ -869,6 +869,66 @@ pub(crate) fn normalize_domain_head_positions(
     }
 }
 
+/*
+    Machines join the same rewrite, open templates included. A signature
+    `value: u64::AtMost<N>`, a local of that type, or a `requires Length ==
+    u64::AtMost<Capacity>` equation is the constrained `u64 in AtMost<..>`
+    spelling. Rewriting the template once means every specialization copies
+    the canonical shape instead of a head no later stage reads as a domain.
+    generics.md, "Structural type equations and inference".
+*/
+pub(crate) fn normalize_machine_domain_heads(
+    syntax: &mut SyntaxTrees,
+    selection: &declaration_selection::ConstantSelection,
+) {
+    fn type_expressions(
+        syntax: &SyntaxTrees,
+        expression: syntax_trees::expression::ExpressionHandle,
+        positions: &mut Vec<TypeReferenceHandle>,
+    ) {
+        match syntax.expressions.expression(expression) {
+            ExpressionNode::TypeExpression(reference) => positions.push(*reference),
+            ExpressionNode::Binary(binary) => {
+                type_expressions(syntax, binary.left, positions);
+                type_expressions(syntax, binary.right, positions);
+            }
+            ExpressionNode::Unary(unary) => type_expressions(syntax, unary.operand, positions),
+            _ => {}
+        }
+    }
+    let mut positions = Vec::new();
+    let mut pending = syntax.root_item_handles().to_vec();
+    while let Some(declaration) = pending.pop() {
+        let Item::Machine(machine) = syntax.root_item(declaration) else {
+            continue;
+        };
+        pending.extend(
+            (0..machine.nested_machines.count())
+                .map(|offset| machine.nested_machines.handle_at(offset)),
+        );
+        for state in syntax.items.state_handles(machine.states) {
+            let state = syntax.items.state(*state);
+            positions.push(state.return_type);
+            for parameter in syntax.items.state_parameters(state.parameters) {
+                positions.push(syntax.items.state_parameter(*parameter).type_reference);
+            }
+            for statement in syntax.items.statements(state.statements) {
+                positions.extend(super::statement_type_inputs(syntax, *statement));
+            }
+        }
+        for fact in syntax.items.requirement_facts(machine.contracts) {
+            if let syntax_trees::item::ProofFact::Expression(expression) = fact {
+                type_expressions(syntax, expression, &mut positions);
+            }
+        }
+    }
+    for position in positions {
+        if position.is_valid() {
+            normalize_domain_head_node(syntax, Some(selection), position);
+        }
+    }
+}
+
 fn normalize_domain_head_node(
     syntax: &mut SyntaxTrees,
     selection: Option<&declaration_selection::ConstantSelection>,

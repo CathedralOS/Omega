@@ -177,13 +177,14 @@ pub(super) fn collect_victim_uses<'source>(
         ScalarType::Integer(integer) => match integer.bits() {
             Some(1..=64) => Some(SpillWidth::Word),
             Some(128) => Some(SpillWidth::Packed128),
+            Some(256) => Some(SpillWidth::Packed256),
             _ => None,
         },
     };
     let Some(width) = width else {
         return Err(RuntimeSpillError::UnsupportedValue);
     };
-    let packed = width == SpillWidth::Packed128;
+    let packed = width.is_packed();
     let integer_word_scratch = !packed && victim.scalar_type.as_integer().is_some();
     if (lineage == VictimLineage::Scratch && !packed && !integer_word_scratch)
         || (victim.entry_fixed_view.is_some() && !entry_boundary)
@@ -539,6 +540,7 @@ pub(super) fn collect_victim_uses<'source>(
                                             instruction.kind,
                                             SelectedInstructionKind::Store { .. }
                                                 | SelectedInstructionKind::ZeroBytes
+                                                | SelectedInstructionKind::PackedStore256 { .. }
                                                 | SelectedInstructionKind::PackedStore128 { .. }
                                                 | SelectedInstructionKind::PackedStore64 { .. }
                                                 | SelectedInstructionKind::PackedStore32 { .. }

@@ -222,10 +222,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,900,057 bytes with SHA-256
-`f1f05a0ef7200c4752cd1a6702d9208a28d6327601beba49dd8e28a8da7970f7`.
-The manifest itself is 12,306 bytes, SHA-256
-`fe7b57f8df658aff5a9097aa0413f52ca7205f38fb4c0a631aa99a6102c59d31`;
+The manifest materializes 1,913,570 bytes with SHA-256
+`4020a7cf6b31d80f797efe75c9abb9f4dbdcb575b9a64013b7a3aa1ba42cec7b`.
+The manifest itself is 12,486 bytes, SHA-256
+`dad96c2b027d16cb79630ce96866b9590c084828c664bcd05799e0e5a6f47020`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -370,6 +370,14 @@ private records. Every supplied declaration is checked, including unused
 units and bodies. Run `python3 tests/bootstrap/independent/directory_names.py CONSTRUCTOR`
 to check file selection, visibility, path validation and rejection of retired
 imports. Successful cases execute the emitted Alpha tape.
+
+The constructor checks each direct Product dependency's reach ceiling at the
+calls reachable from the selected entry. The Build reflects boundary services
+with `Build::service` and supplies a shared view of those identities to
+`|dependency|::add`. Omitting the view admits an empty set. Reflection
+currently accepts monomorphic services. The Product checker expands their
+boundary ancestors and checks each package crossing independently.
+[Dependency reach](construction/dependency_reach.epsilon)
 
 The ground Build evaluator resolves immutable locals within the declaring machine.
 A source value can pass through a dependency description before registration.
