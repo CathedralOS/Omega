@@ -1476,7 +1476,8 @@ machine lower_contract_cmp(
     transition {
         k0 == |lex|::TOK_BANG && i < 4094 -> do_bang(src, prog, ts, i + 1, pos0, base, subst_did, subst_ca, res_vid, ir),
         is_in_var -> do_in_variant(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, ir),
-        is_in_dom -> do_in_domain(src, prog, ts, i, pos0, base, ir),
+        is_in_dom && i < 4092 -> domain_membership(src, prog, ts, i, i + 3, pos0, base,
+            ctok_abs_start(ts, i + 2, base), ctok_len(ts, i + 2), subst_did, subst_ca, res_vid, ir),
         is_qual_pred -> do_qual_pred(ts, i + 6, pos0, ir),
         _ -> do_arith_cmp(src, prog, ts, i, base, subst_did, subst_ca, res_vid, ir)
     }
@@ -1491,16 +1492,31 @@ machine lower_contract_cmp(
             _ -> err_expr(ir, pos0)
         }
     }
-    machine do_in_domain(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos0: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
-    requires i < 4092 terminates? {
-        let dbit: u8 = |fir|::lookup_domain_bit(src, prog, 0, ctok_abs_start(ts, i + 2, base), ctok_len(ts, i + 2));
-        let vid: u64 = match dbit > 0 {
-            true -> emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos0, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: i + 3 },
-            _ -> err_expr(ir, pos0)
+    machine domain_membership(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, next_i: u64, pos: u64, base: u64, name_start: u64, name_len: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        let subject: ExprResult = lower_contract_leaf(src, prog, ts, i, base, |fir|::TY_NONE, subst_did, subst_ca, res_vid, ir);
+        let carrier: u16 = |fir|::strip_domains(prog, subject.type_id);
+        let bit: u8 = |fir|::lookup_domain_bit(src, prog, carrier, name_start, name_len);
+        transition subject.val_id > 0 && bit > 0 && bit < 64 {
+            true -> check_carrier(prog, carrier, bit, next_i, pos, ir),
+            _ -> err_expr(ir, pos)
+        }
+        machine check_carrier(prog: @|arena|::ProgramArena, carrier: u16, bit: u8, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+        requires bit < 64 terminates? {
+            // Name lookup can return a domain with another carrier for diagnostics.
+            let matches: bool = match bit == |arena|::DOM_BIT_FINITE {
+                true -> |fir|::is_float_type(carrier),
+                _ -> |fir|::domain_carrier_matches(prog, prog.domains[bit as u64].carrier_ty, carrier)
+            };
+            transition matches {
+                true -> {
+                    let vid: u64 = emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos, ir);
+                    ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: next_i }
+                },
+                _ -> {
+                    _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                    ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+                }
+            }
         }
     }
     machine do_qual_pred(ts: @|lex|::SmallTokenStream, arg_i: u64, pos0: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
@@ -1529,7 +1545,7 @@ machine lower_contract_cmp(
         let did: u64 = lookup_data_decl(src, prog, ctok_abs_start(ts, i + 2, base), ctok_len(ts, i + 2));
         transition did > 0 && did < 512 && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 {
             true -> resolve_sum(src, prog, ts, i, pos0, base, did, subst_did, subst_ca, res_vid, ir),
-            _ -> do_qual_dom_in(src, prog, ts, i, pos0, base, ir)
+            _ -> do_qual_dom_in(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, ir)
         }
         machine resolve_sum(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos: u64, base: u64, did: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
         requires i < 4090, did < 512 terminates? {
@@ -1592,19 +1608,14 @@ machine lower_contract_cmp(
                 match stored > 0 { true -> pid, false -> 0 }
             }
         }
-        machine do_qual_dom_in(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos0: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+        machine do_qual_dom_in(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos0: u64, base: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
         requires i < 4090 terminates? {
             let d_s: u64 = ctok_abs_start(ts, i + 2, base);
             let b_s: u64 = ctok_abs_start(ts, i + 4, base);
             let b_l: u64 = ctok_len(ts, i + 4);
             let d_e: u64 = match b_s < 1000000000 && b_l < 1000000000 { true -> b_s + b_l, _ -> 0 };
-            let dbit: u8 = match d_e >= d_s && d_e > 0 { true -> |fir|::lookup_domain_bit(src, prog, 0, d_s, d_e - d_s), _ -> 0 };
-            let vid: u64 = match dbit > 0 {
-                true -> emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos0, ir),
-                _ -> 0
-            };
-            transition vid > 0 {
-                true -> ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: i + 5 },
+            transition d_e >= d_s && d_e > 0 {
+                true -> domain_membership(src, prog, ts, i, i + 5, pos0, base, d_s, d_e - d_s, subst_did, subst_ca, res_vid, ir),
                 _ -> err_expr(ir, pos0)
             }
         }
