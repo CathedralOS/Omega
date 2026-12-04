@@ -407,6 +407,41 @@ machine build_entry(owner: @mutable Item, replacement: Item) {
 }
 
 #[test]
+fn an_uninitialized_linear_local_is_filled_not_replaced() {
+    // `let mutable receipt: Item;` holds no linear value until the first
+    // assignment establishes one, so that assignment discards nothing and the
+    // value it stores is passed on by the return.
+    let source = r#"
+data Item [linear] { value: u32; }
+machine build_entry() -> Item {
+    let mutable receipt: Item;
+    receipt = Item { value: 7 };
+    receipt
+}
+"#;
+    let verdict = crate::tests::build_purpose::judge_build(source).unwrap();
+    let RouteVerdict::Accepted(_) = verdict else {
+        panic!("the first assignment fills the vacant home: {verdict:?}");
+    };
+    // Returning the home before any assignment passes on no value, and a
+    // second assignment still has to dispose of the value the first stored.
+    for refused in [
+        source.replace("    receipt = Item { value: 7 };\n", ""),
+        source.replace(
+            "    receipt = Item { value: 7 };",
+            "    receipt = Item { value: 7 };\n    receipt = Item { value: 8 };",
+        ),
+    ] {
+        assert_ne!(refused, source);
+        let verdict = crate::tests::build_purpose::judge_build(&refused);
+        assert!(
+            !matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+            "{refused}: {verdict:?}"
+        );
+    }
+}
+
+#[test]
 fn a_whole_borrowed_record_replacement_conflicts_with_a_live_child_loan() {
     let source = borrowed_replacement_source()
         .replace(
