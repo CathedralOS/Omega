@@ -198,6 +198,15 @@ fn check_prepared_machine(
                     };
                     equal
                 }
+                places::IndexRelation::LessOrEqual => {
+                    let Some(a) = super::goals::captured_index_term(tables, graph, left)? else {
+                        return Ok(false);
+                    };
+                    let Some(b) = super::goals::captured_index_term(tables, graph, right)? else {
+                        return Ok(false);
+                    };
+                    Proposition::LessOrEqual(a, b)
+                }
             };
             super::goals::decide_storage_predicate(
                 context,

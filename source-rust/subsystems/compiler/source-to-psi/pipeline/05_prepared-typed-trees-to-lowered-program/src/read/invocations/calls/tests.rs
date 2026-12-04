@@ -218,6 +218,7 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
                 access: ReferenceAccess::Mutable,
                 place: Box::new(place),
                 home: None,
+                window: None,
             },
             result,
             source,
@@ -366,6 +367,7 @@ fn lent_storage_is_judged_by_field_path_and_access() {
             access,
             place: Box::new(place),
             home: None,
+            window: None,
         },
         source,
     };

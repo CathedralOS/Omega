@@ -371,11 +371,11 @@ impl Instantiation {
         if rigid == 0 {
             return Ok(found);
         }
-        // A private specialization may also carry the entry conditions
-        // inferred from its callers (`state_contracts.md`, "Private entry
-        // inference"). Those are further premises that every caller proves;
-        // each generic premise must still pair with one of its own, and the
-        // kernel checks every carried step against this machine's goals.
+        // A specialization may require more than its generic body, such as
+        // `raw == 41` when its only call passes a constant. Each requirement
+        // of the generic body must still pair with one of the
+        // specialization's; the extra ones only add hypotheses, and the
+        // kernel rechecks every carried proof under the specialization's own.
         if theirs.ensures.len() > mine.ensures.len() || theirs.requires.len() > mine.requires.len()
         {
             return refuse("the specialization's contract is not the generic body's");

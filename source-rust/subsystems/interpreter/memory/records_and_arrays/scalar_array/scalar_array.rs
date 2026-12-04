@@ -710,6 +710,43 @@ impl TerminalExecution<'_> {
                         let s = [p[0] + p[4], p[1] + p[5], p[2] + p[6], p[3] + p[7]];
                         vec![(s[0] + s[1]) + (s[2] + s[3])]
                     }
+                    PackedFloatBinaryOperation::StepUpF32x64 => {
+                        let refl = self.packed_input_f32_vec(left, 65, |ty| {
+                            terminal_semantics::packed_float_binary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        let order_u64 = self.packed_input_u64_vec(right, 1, |ty| {
+                            terminal_semantics::packed_float_binary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::SecondInput,
+                            )
+                        })?;
+                        let order = order_u64[0].min(64) as usize;
+                        let mut out_a = vec![0.0_f32; 65];
+                        out_a[0] = 1.0_f32;
+                        for m in 1..=order {
+                            let km = refl[m];
+                            let pairs = (m - 1) / 2;
+                            for j in 1..=pairs {
+                                let aj = out_a[j];
+                                let amj = out_a[m - j];
+                                out_a[j] = aj - km * amj;
+                                out_a[m - j] = amj - km * aj;
+                            }
+                            if m % 2 == 0 {
+                                let half = m / 2;
+                                out_a[half] = out_a[half] - km * out_a[half];
+                            }
+                            out_a[m] = km;
+                        }
+                        out_a
+                    }
                 }
             }
             OperationKind::PackedFloatUnary {

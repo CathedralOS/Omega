@@ -425,6 +425,34 @@ impl Program<'_> {
     /// Collects subject proof machines and recursive mathematical data types in
     /// declaration order; the ordinary reader skips these so each is either
     /// read or refused here.
+    /// Whether `symbol` declares an admission claim: a bodyless boundary
+    /// machine whose `ensures` is an axiom claim until admitted, not a
+    /// checked theorem (contracts.md, "Axioms and receiving policy").
+    pub(crate) fn is_admission_claim(&self, symbol: SymbolHandle) -> bool {
+        self.typed
+            .machine_by_own_or_state_symbol(symbol)
+            .is_some_and(|machine| {
+                machine.supply_mode == source_declarations::MachineSupplyMode::AdmissionClaim
+                    && !machine.body_is_present
+            })
+    }
+
+    /// A claim has no body to check or lower. Outside the mathematical
+    /// signature its declaration is read as the boundary its calls name.
+    /// Whether `symbol` is one.
+    pub(crate) fn admission_claim(
+        &mut self,
+        entry: MachineId,
+        symbol: SymbolHandle,
+    ) -> Checked<bool> {
+        if !self.is_admission_claim(symbol) {
+            return Ok(false);
+        }
+        self.read_boundary_declaration(entry, symbol)
+            .map_err(|refusal| self.read_failure_at(refusal, symbol, "the admission claim"))?;
+        Ok(true)
+    }
+
     pub(crate) fn mathematical_subjects(
         &self,
         entry: MachineId,
@@ -578,6 +606,16 @@ impl Program<'_> {
                 if self.select_native_provider(entry, machine.symbol)? {
                     return Ok(());
                 }
+                // A claim over runtime data is read as the boundary
+                // declaration it is; one over mathematical data is stated by
+                // the signature as an assumed law instead (`proof_machine`).
+                if self.admission_claim(entry, machine.symbol)? {
+                    return Ok(());
+                }
+                // A bodyless boundary machine's `ensures` is an axiom claim
+                // until admitted, not a checked theorem (contracts.md, "Axioms
+                // and receiving policy"). It has no body to check: its
+                // declaration is read as the boundary its citations name.
                 // Check generic machines (including implementation-only
                 // generics) once via `generic_templates`, not as closed bodies.
                 if !self.is_generic_template(machine) {

@@ -80,6 +80,7 @@ pub(in crate::read) struct UnfoldedCall {
     pub(in crate::read) formal_fields: bool,
     pub(in crate::read) requires: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) ensures: Vec<crate::source_state::expression::ExpressionHandle>,
+    pub(in crate::read) crash_guards: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) body: Option<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) result: ValueType,
 }
@@ -222,8 +223,127 @@ impl Program<'_> {
         arguments: &[crate::source_state::expression::ExpressionHandle],
         call: &TableCallExpression,
     ) -> Checked<UnfoldedCall> {
-        let machine = self.selected_clause_machine(id, call)?;
+        let machine = if call.target_symbol.is_valid() {
+            self.selected_clause_machine(id, Some(source), call)?
+        } else {
+            self.scoped_overload(id, scope, source, arguments, call)?
+        };
         self.unfold_machine(id, scope, source, arguments, call, machine)
+    }
+
+    /// A generic machine read at one type alternative (`T = f32`) may hold a
+    /// call typing could not select because its operand had the type `T`:
+    /// `to_bits(result)` in `infinity<T>`. Here that type is closed, so the
+    /// call names the one non-generic member of its visible family whose
+    /// formals have exactly the operands' types. Only operands whose types
+    /// the clause owner's header states are read: its formals and its
+    /// reserved `result`. Anything else stays unselected and is refused.
+    fn scoped_overload(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        source: source_text::SourceSpan,
+        arguments: &[crate::source_state::expression::ExpressionHandle],
+        call: &TableCallExpression,
+    ) -> Checked<SymbolHandle> {
+        let unselected = || {
+            refuse_at(
+                id,
+                Unserved::Contract("call in a clause without a resolved target"),
+            )
+        };
+        if call.receiver.is_valid()
+            || call.runtime_call.is_some()
+            || !call.machine_arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+            || call.target.as_str().contains("::")
+        {
+            return Err(unselected());
+        }
+        let typed = self.typed;
+        let table = &typed.expression_table;
+        let owner_state = typed
+            .state_by_symbol(scope.owner)
+            .ok_or_else(unselected)?
+            .clone();
+        let formals = typed
+            .state_parameters(&owner_state)
+            .iter()
+            .map(|formal| (formal.symbol, formal.type_reference))
+            .collect::<Vec<_>>();
+        let mut actuals = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            let crate::source_state::expression::ExpressionNode::Name(path) =
+                table.expression(*argument)
+            else {
+                return Err(unselected());
+            };
+            if table.name_path_members(path.members).len() != 1
+                || path.static_application.is_valid()
+            {
+                return Err(unselected());
+            }
+            let declared = if path.reserved_result_of.is_valid() {
+                owner_state.return_type
+            } else {
+                formals
+                    .iter()
+                    .find(|(symbol, _)| *symbol == path.symbol)
+                    .map(|(_, declared)| *declared)
+                    .ok_or_else(unselected)?
+            };
+            actuals.push(self.value_type(id, declared)?);
+        }
+        let owner_machine = typed.symbols.get(scope.owner).parent;
+        let kinds = [SymbolKind::Machine];
+        let mut candidates = typed.symbols.lexical_declaration_candidates(
+            owner_machine,
+            call.target.as_str(),
+            &kinds,
+        );
+        if candidates.is_empty() {
+            candidates = typed.symbols.top_level_candidates_from_source(
+                call.target.as_str(),
+                &kinds,
+                source,
+            );
+        }
+        let mut selected = None;
+        for candidate in candidates {
+            let Some(machine) = typed.machine_by_symbol(candidate) else {
+                continue;
+            };
+            if !typed.machine_type_parameters(machine).is_empty()
+                || machine.has_data_owner()
+                || typed.symbols.get(candidate).declaration_owner.is_valid()
+            {
+                continue;
+            }
+            let Some(state) = typed.machine_states(machine).first() else {
+                continue;
+            };
+            let parameters = typed
+                .state_parameters(state)
+                .iter()
+                .map(|formal| formal.type_reference)
+                .collect::<Vec<_>>();
+            if parameters.len() != actuals.len() {
+                continue;
+            }
+            let mut matches = true;
+            for (formal, actual) in parameters.iter().zip(&actuals) {
+                matches &= self.value_type(id, *formal)? == *actual;
+            }
+            if !matches {
+                continue;
+            }
+            if selected.replace(candidate).is_some() {
+                return Err(unselected());
+            }
+        }
+        let selected = selected.ok_or_else(unselected)?;
+        self.visible_to(id, selected)?;
+        Ok(selected)
     }
 
     /// Unfold `call` as a call of `machine`, which the caller has already
@@ -254,7 +374,7 @@ impl Program<'_> {
         {
             return unserved("recursive call in a clause");
         }
-        let has_crash_route = typed
+        let has_unguarded_crash_route = typed
             .machine_contracts(declaration)
             .iter()
             .chain(typed.state_contracts(state).iter())
@@ -262,7 +382,8 @@ impl Program<'_> {
                 matches!(
                     contract.kind,
                     crate::source_state::signature::SignatureContractKind::Crashes { .. }
-                )
+                ) && (contract.binding.is_some()
+                    || typed.proof_facts.span_or_empty(contract.facts).is_empty())
             });
         let has_service_reach = crate::publication::reach::authored_source_ceiling(
             typed,
@@ -271,7 +392,11 @@ impl Program<'_> {
             declaration.service_reach_row,
         )?
         .is_some_and(|services| !services.is_empty());
-        if declaration.suspends || declaration.blocks || has_service_reach || has_crash_route {
+        if declaration.suspends
+            || declaration.blocks
+            || has_service_reach
+            || has_unguarded_crash_route
+        {
             return Err(crate::reject(
                 id,
                 crate::SourceOrigin::of(source),
@@ -438,6 +563,7 @@ impl Program<'_> {
         }
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
+        let mut crash_guards = Vec::new();
         for contract in typed
             .machine_contracts(declaration)
             .iter()
@@ -450,6 +576,26 @@ impl Program<'_> {
                     if let Some(&expr) = fact.as_expression() {
                         ensures.push(expr);
                     }
+                }
+                continue;
+            }
+            if matches!(
+                contract.kind,
+                crate::source_state::signature::SignatureContractKind::Crashes { .. }
+            ) && contract.binding.is_none()
+            {
+                for fact in typed.proof_facts.span_or_empty(contract.facts) {
+                    let Some(&expr) = fact.as_expression() else {
+                        return Err(crate::reject(
+                            id,
+                            crate::SourceOrigin::of(source),
+                            format!(
+                                "call `{}` has no observation-free, reach-free, crash-free value denotation",
+                                typed.symbols.display_path(machine, "::")
+                            ),
+                        ));
+                    };
+                    crash_guards.push(expr);
                 }
                 continue;
             }
@@ -502,6 +648,7 @@ impl Program<'_> {
             formal_fields: has_place_param,
             requires,
             ensures,
+            crash_guards,
             body,
             result,
         })
@@ -908,12 +1055,14 @@ impl Program<'_> {
         let mut type_scope = Vec::new();
         let mut type_sources = Vec::new();
         if call.machine_arguments.is_empty() {
-            self.applies_nothing(
-                id,
-                call.target_symbol,
-                call.authored_machine_application,
-                &[],
-            )?;
+            // A call the template left open was selected by its operands'
+            // closed types; that selection is the callee.
+            let target = if call.target_symbol.is_valid() {
+                call.target_symbol
+            } else {
+                machine
+            };
+            self.applies_nothing(id, target, call.authored_machine_application, &[])?;
             return Ok(StaticClauseBindings {
                 bound,
                 type_scope,
@@ -1024,7 +1173,7 @@ impl Program<'_> {
         id: MachineId,
         call: &TableCallExpression,
     ) -> Checked<SymbolHandle> {
-        let machine = self.selected_clause_machine(id, call)?;
+        let machine = self.selected_clause_machine(id, None, call)?;
         self.applies_nothing(
             id,
             call.target_symbol,
@@ -1034,11 +1183,101 @@ impl Program<'_> {
         Ok(machine)
     }
 
+    /// Resolve a boundary-requirement call in a contract clause to its unique
+    /// Build-selected fused provider machine when the boundary requirement
+    /// itself guarantees observation-free, reach-free, crash-free termination.
+    pub(in crate::read) fn selected_boundary_provider_call(
+        &mut self,
+        id: MachineId,
+        source: Option<source_text::SourceSpan>,
+        call: &TableCallExpression,
+    ) -> Checked<Option<SymbolHandle>> {
+        if call.runtime_call.is_some()
+            || !call.machine_arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+            || call.requirement_application.is_valid()
+            || call.exact_coercion_target.is_valid()
+            || call.build_selection.is_valid()
+            || call.static_requirement_dispatch.is_some()
+            || call.quotient_operation.is_some()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.layout_query.is_some()
+            || call.native_code_layout.is_some()
+            || call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Ok(None);
+        }
+        let target = call.target_symbol;
+        if !target.is_valid() || !self.typed.symbols.symbols().nodes().is_valid(target) {
+            return Ok(None);
+        }
+        if call.receiver.is_valid() {
+            let Some(receiver) = self
+                .typed
+                .expression_table
+                .name_path_node(call.receiver)
+                .map(|name| name.symbol)
+            else {
+                return Ok(None);
+            };
+            if !self
+                .typed
+                .trait_definition_by_symbol(receiver)
+                .is_some_and(|trait_def| trait_def.is_boundary)
+            {
+                return Ok(None);
+            }
+        }
+        let Some(Some(provider_machine)) = self
+            .selected_boundary_providers
+            .get(&(target.arena_index(), target.generation()))
+            .copied()
+        else {
+            return Ok(None);
+        };
+        if let Some((owner, signature)) = self.typed.trait_machine_signature(target) {
+            if !owner.is_boundary {
+                return Ok(None);
+            }
+            let envelope = self.static_envelope(id, signature, false)?;
+            let pure_total = matches!(
+                envelope.service_reach,
+                crate::callables::static_contracts::SourceServiceCeiling::Closed(ref row)
+                    if row.is_empty()
+            ) && envelope.invocations.is_empty()
+                && !envelope.suspends
+                && !envelope.blocks
+                && signature.contract_axes.declares_no_crash_route()
+                && matches!(
+                    envelope.termination,
+                    terminal_psi::TerminalCallableTermination::Terminates { ref premises }
+                        if premises.is_empty()
+                );
+            if !pure_total {
+                return Err(crate::reject(
+                    id,
+                    source.map_or_else(|| self.declared_at(target), crate::SourceOrigin::of),
+                    format!(
+                        "call `{}` has no observation-free, reach-free, crash-free value denotation",
+                        self.typed.symbols.display_path(target, "::")
+                    ),
+                ));
+            }
+        }
+        Ok(Some(provider_machine))
+    }
+
     fn selected_clause_machine(
         &mut self,
         id: MachineId,
+        source: Option<source_text::SourceSpan>,
         call: &TableCallExpression,
     ) -> Checked<SymbolHandle> {
+        if let Some(provider_machine) = self.selected_boundary_provider_call(id, source, call)? {
+            return Ok(provider_machine);
+        }
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
         if call.receiver.is_valid()
             || call.runtime_call.is_some()
@@ -1474,5 +1713,184 @@ impl Program<'_> {
             }
         }
         crate::canonical::disjunction(alternatives, id)
+    }
+
+    /// Inspect a value-returning machine whose body is an exhaustive two-arm
+    /// Boolean transition. When the branch condition decides to a closed
+    /// Boolean under the caller's actual arguments, return the taken arm's
+    /// value expression and its branch premise.
+    pub(in crate::read) fn closed_value_dispatch(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
+    ) -> Checked<
+        Option<(
+            crate::source_state::expression::ExpressionHandle,
+            semantic_vocabulary::Proposition,
+        )>,
+    > {
+        Ok(match self.value_dispatch_arms(id, scope, machine, true)? {
+            Some(mut arms) if arms.len() == 1 => arms.pop(),
+            _ => None,
+        })
+    }
+
+    /// The arms of a value-returning machine whose body is an exhaustive
+    /// two-arm Boolean transition: each arm's value expression with its
+    /// branch premise. An arm the caller's actual arguments decide against
+    /// is left out. With `closed_only`, an undecided condition has no arms.
+    pub(in crate::read) fn value_dispatch_arms(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
+        closed_only: bool,
+    ) -> Checked<
+        Option<
+            Vec<(
+                crate::source_state::expression::ExpressionHandle,
+                semantic_vocabulary::Proposition,
+            )>,
+        >,
+    > {
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::statement::{StatementNode, TransitionExit, TransitionTargetNode};
+        use semantic_vocabulary::Proposition;
+
+        let unsupported = |reason| refuse_at(id, Unserved::Contract(reason));
+        let typed = self.typed;
+        let (decl, state) = self.declaration(id, machine)?;
+        if decl
+            .termination_plan
+            .interface
+            .published()
+            .is_some_and(|g| !g.promises_termination())
+        {
+            return Ok(None);
+        }
+        let statements = typed.statement_table.statements(state.statement_nodes);
+        let [
+            locals @ ..,
+            StatementNode::Transition(first),
+            StatementNode::Transition(second),
+        ] = statements
+        else {
+            return Ok(None);
+        };
+        let pattern = |arm: &crate::source_state::statement::TableTransition| {
+            let [p] = typed.statement_table.transition_patterns(arm.patterns) else {
+                return None;
+            };
+            if arm.exit != TransitionExit::Ordinary
+                || arm.has_row_guard
+                || arm.continuation.is_valid()
+                || !arm.proof_selectors.is_empty()
+                || p.is_structural
+                || !p.pattern.fields.is_empty()
+                || p.pattern.guard.is_valid()
+                || !p.pattern.proof_selectors.is_empty()
+                || p.pattern.head.is_valid()
+                || !p.pattern.condition.is_valid()
+                || p.pattern.application_type.is_valid()
+            {
+                return None;
+            }
+            let ExpressionNode::Binary(binary) =
+                typed.expression_table.expression(p.pattern.condition)
+            else {
+                return None;
+            };
+            let crate::source_state::statement::TransitionGuardNode::When(guard) = arm.guard else {
+                return None;
+            };
+            if binary.operator != crate::source_state::expression::BinaryOperator::Equal
+                || !typed
+                    .expression_table
+                    .expressions_structurally_equal(binary.left, p.subject)
+                || !typed
+                    .expression_table
+                    .expressions_structurally_equal(guard, p.pattern.condition)
+            {
+                return None;
+            }
+            match typed.expression_table.expression(binary.right) {
+                ExpressionNode::Boolean(b) => Some((p.subject, *b)),
+                _ => None,
+            }
+        };
+        let (Some((subject, positive)), Some((other, negative))) =
+            (pattern(first), pattern(second))
+        else {
+            return Ok(None);
+        };
+        if positive == negative
+            || !typed
+                .expression_table
+                .expressions_structurally_equal(subject, other)
+        {
+            return Ok(None);
+        }
+        let boolean = self
+            .operator_operand_reference(ValueType::plain(semantic_vocabulary::ScalarType::Boolean));
+        for arm in [first, second] {
+            let [pattern] = typed.statement_table.transition_patterns(arm.patterns) else {
+                unreachable!("checked above")
+            };
+            let crate::source_state::statement::TransitionGuardNode::When(guard) = arm.guard else {
+                unreachable!("checked above")
+            };
+            self.complete_contract_operator(id, scope, guard, [boolean; 2])?;
+            self.complete_contract_operator(id, scope, pattern.pattern.condition, [boolean; 2])?;
+        }
+        let mut subject = subject;
+        for statement in locals {
+            let StatementNode::LocalData(local) = statement else {
+                return Ok(None);
+            };
+            if local.is_mutable
+                || !local.role.has_ordinary_initializer()
+                || !local.initial_value.is_valid()
+            {
+                return Ok(None);
+            }
+            let expected_local = self.value_type(id, local.type_reference)?;
+            if matches!(
+                typed.expression_table.expression(subject),
+                ExpressionNode::Name(name) if name.symbol == local.symbol
+            ) && expected_local == ValueType::plain(semantic_vocabulary::ScalarType::Boolean)
+            {
+                subject = local.initial_value;
+                continue;
+            }
+            return Ok(None);
+        }
+        let condition = self.clause(id, scope, subject)?;
+        let decided = proof_admission::closed_guard(&condition, &mut Default::default())
+            .map_err(|_| unsupported("closed value guard exceeded the evaluation budget"))?;
+        if closed_only && decided.is_none() {
+            return Ok(None);
+        }
+        let mut arms = Vec::with_capacity(2);
+        for (arm, selected) in [(first, positive), (second, negative)] {
+            if decided.is_some_and(|taken| taken != selected) {
+                continue;
+            }
+            let premise = if selected {
+                condition.clone()
+            } else {
+                Proposition::Implication {
+                    premise: Box::new(condition.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                }
+            };
+            let TransitionTargetNode::Value(expr) =
+                typed.statement_table.transition_target(arm.target)
+            else {
+                return Ok(None);
+            };
+            arms.push((*expr, premise));
+        }
+        Ok(Some(arms))
     }
 }

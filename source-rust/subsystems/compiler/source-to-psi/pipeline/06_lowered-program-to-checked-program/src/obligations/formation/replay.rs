@@ -234,6 +234,16 @@ pub fn prepare_replay<'source>(
                         detail,
                     ));
                 }
+                // An issuer that never casts, or a machine that forges a routed
+                // result, breaks its own contract: a rejection of that body.
+                ScalarQualificationError::UnmetResultMembership { machine, detail } => {
+                    return Err(crate::refusal(
+                        RefusalReason::Violation,
+                        machine,
+                        Construct::Machine,
+                        &format!("domain guarantee on normal completion: {detail}"),
+                    ));
+                }
                 ScalarQualificationError::NormalResultMembership { machine, detail } => (
                     machine.unwrap_or_else(fallback),
                     format!("domain guarantee on normal completion: {detail}"),

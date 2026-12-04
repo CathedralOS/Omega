@@ -9,6 +9,9 @@ data GroundBuildValue {
     case Source(selection: GroundSource);
     case Description(selection: GroundSource);
     case Registration;
+    case Service(coordinate: i32);
+    case ServiceArray(first: i32, count: i32);
+    case SharedServices(first: i32, count: i32);
 }
 
 // One fully evaluated ground Build. Its Product operands keep their authored
@@ -22,6 +25,9 @@ data ConstructionBuildResult {
     is_application: i32;
     product_parse_failed: i32;
     registrations: [GroundSource; 256];
+    ceilings: [GroundServiceRange; 256];
+    services: [i32; 16384];
+    service_count: i32;
     // Indexed by parsed local declaration. Resolution searches only earlier
     // statements in this particular Build machine.
     locals: [GroundBuildValue; 16384];
@@ -342,6 +348,7 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
     self.build.is_application = application;
     self.build.product_parse_failed = 0;
     self.build.registration_count = 0;
+    self.build.service_count = 0;
     self.build.console_installed = 0;
     self.build.exit_service_granted = 0;
     self.build.name.end = 0;
@@ -423,6 +430,7 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
         }
     }
     machine validate(index: i32, entry: i32, name: OmegaRelativeSpan) {
+        self.build.service_count = 0;
         transition self.run_build_body(source, self.parser.sources.units[config].package, index, 0) {
             1 -> is_entry(index, entry, name)
             _ -> return 0
@@ -435,6 +443,7 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
         }
     }
     machine reset_choices(entry: i32, target: i32) {
+        self.build.service_count = 0;
         transition target < 7 { true -> reset(entry, target) _ -> activate(entry) }
     }
     machine reset(entry: i32, target: i32) {

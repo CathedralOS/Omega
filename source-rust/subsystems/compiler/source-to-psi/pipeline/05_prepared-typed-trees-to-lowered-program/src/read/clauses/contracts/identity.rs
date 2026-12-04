@@ -1,5 +1,10 @@
 use super::*;
 
+/// One arm of an unfolded clause operand: the premises under which the
+/// arm is taken, and its value table with the operand's root in it.
+pub(in crate::read) type OperandArm =
+    (Vec<Proposition>, Vec<semantic_vocabulary::ClauseValue>, u32);
+
 impl Program<'_> {
     /// Bind the fixed declaration, written type, and both subjects before
     /// selecting the corresponding identity in the proof vocabulary.
@@ -384,12 +389,7 @@ impl Program<'_> {
                 .ok_or_else(|| unavailable("Identity lost its applied type selection"))?;
             let (written, bindings) = specialized_type
                 .as_ref()
-                .map(|(authored, application)| {
-                    (
-                        *authored,
-                        expressions.static_machine_application_bindings(*application),
-                    )
-                })
+                .map(|(authored, bindings)| (*authored, bindings.as_slice()))
                 .unwrap_or((argument.type_reference, &[]));
             self.check_identity_type_application(
                 id,
@@ -444,6 +444,31 @@ impl Program<'_> {
             .with_source_span(origin.span()));
         }
         let carrier = self.value_type(id, call.machine_arguments[0].type_reference)?;
+        if !self.mathematical {
+            let left_arms = self.unfolded_operand_arms(id, scope, left, Some(carrier))?;
+            let right_arms = self.unfolded_operand_arms(id, scope, right, Some(carrier))?;
+            if left_arms.is_some() || right_arms.is_some() {
+                let mut sides = Vec::with_capacity(2);
+                for (arms, expression) in [(left_arms, left), (right_arms, right)] {
+                    sides.push(match arms {
+                        Some((_, arms)) => arms,
+                        None => {
+                            let mut values = Vec::new();
+                            let root = self
+                                .clause_term(
+                                    id,
+                                    scope,
+                                    expression,
+                                    ClauseUse::Operand(carrier, &mut values),
+                                )?
+                                .operand(id)?;
+                            vec![(Vec::new(), values, root)]
+                        }
+                    });
+                }
+                return self.identity_of_arms(id, &sides[0], &sides[1]);
+            }
+        }
         let (left_expression, right_expression) = (left, right);
         let mut values = Vec::new();
         let left = self
@@ -484,6 +509,241 @@ impl Program<'_> {
                 right,
             },
         ))
+    }
+
+    /// An Identity whose sides unfolded into arms: for each pair of arms,
+    /// both arms' premises and the Identity of their values. One arm on
+    /// each side with no premise is that Identity alone.
+    fn identity_of_arms(
+        &self,
+        id: MachineId,
+        left: &[OperandArm],
+        right: &[OperandArm],
+    ) -> Checked<Proposition> {
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let mut alternatives = Vec::with_capacity(left.len() * right.len());
+        for (left_premises, left_values, left_root) in left {
+            for (right_premises, right_values, right_root) in right {
+                let offset = u32::try_from(left_values.len())
+                    .map_err(|_| unserved("clause term table overflow"))?;
+                let mut values = left_values.clone();
+                values.extend(right_values.iter().cloned().map(|mut value| {
+                    if let semantic_vocabulary::ClauseOperand::Application { arguments, .. }
+                    | semantic_vocabulary::ClauseOperand::MathematicalApplication {
+                        arguments,
+                        ..
+                    }
+                    | semantic_vocabulary::ClauseOperand::Construction { arguments, .. } =
+                        &mut value.operand
+                    {
+                        for argument in arguments {
+                            *argument += offset;
+                        }
+                    }
+                    value
+                }));
+                let identity =
+                    self.field_identities(id, values, *left_root, right_root + offset)?;
+                let mut parts = left_premises.clone();
+                parts.extend(right_premises.iter().cloned());
+                parts.push(identity);
+                alternatives.push(match parts.len() {
+                    1 => parts.pop().expect("one part"),
+                    _ => crate::canonical::conjunction(parts, id)?,
+                });
+            }
+        }
+        match alternatives.len() {
+            1 => Ok(alternatives.pop().expect("one alternative")),
+            _ => crate::canonical::disjunction(alternatives, id),
+        }
+    }
+
+    /// A clause operand that calls a closed implementation's member a
+    /// requirement vouches for (`WriteFirst::try_from(value)` for a
+    /// `reaches none` requirement) is the value its body computes
+    /// (contracts.md, "admitted computation"; domains.md, "Eligible total,
+    /// pure machine calls may occur as denotational value terms inside
+    /// propositions"). A body that is one expression is one arm; an
+    /// exhaustive Boolean transition is one arm per branch, each under its
+    /// branch premise. The values name the caller's places. `None` when the
+    /// operand is no such call, or its result is a scalar, which the
+    /// ordinary operand reader already computes.
+    pub(in crate::read) fn unfolded_operand_arms(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+        carrier: Option<ValueType>,
+    ) -> Checked<Option<(ValueType, Vec<OperandArm>)>> {
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        if self.mathematical || carrier.is_some_and(|carrier| carrier.scalar().is_some()) {
+            return Ok(None);
+        }
+        let table = &self.typed.expression_table;
+        let ExpressionNode::Call(call) = table.expression(expression) else {
+            return Ok(None);
+        };
+        let call = call.clone();
+        let Some(member) = self.vouched_operand_member(id, &call)? else {
+            return Ok(None);
+        };
+        let source = table.source_span(expression);
+        let arguments = table.expression_handles(call.arguments).to_vec();
+        let unfolded = self.unfold_machine(id, scope, source, &arguments, &call, member)?;
+        if unfolded.result.scalar().is_some() {
+            return Ok(None);
+        }
+        let read = self.within_clause_call(
+            id,
+            source,
+            unfolded,
+            true,
+            |program, callee, body, expected, places| {
+                if carrier.is_some_and(|carrier| carrier != expected) {
+                    return Err(unserved(
+                        "unfolded call's result differs from its written carrier",
+                    ));
+                }
+                let branches = match body {
+                    Some(body) => vec![(body, None)],
+                    None => program
+                        .value_dispatch_arms(id, callee, callee.owner, false)?
+                        .ok_or_else(|| {
+                            unserved("called value machine in a clause is not one expression")
+                        })?
+                        .into_iter()
+                        .map(|(value, premise)| (value, Some(premise)))
+                        .collect(),
+                };
+                let mut arms = Vec::with_capacity(branches.len());
+                for (value, premise) in branches {
+                    let dispatching = premise.is_some();
+                    if let Some(premise) = &premise {
+                        program.enclosing_requires.push(premise.clone());
+                        program
+                            .unfolding_calls
+                            .last_mut()
+                            .expect("dispatch unfolds its owner")
+                            .reading_dispatch = true;
+                    }
+                    let mut values = Vec::new();
+                    let read = program
+                        .clause_term(id, callee, value, ClauseUse::Operand(expected, &mut values))
+                        .and_then(|term| term.operand(id));
+                    if dispatching {
+                        program
+                            .unfolding_calls
+                            .last_mut()
+                            .expect("dispatch unfolds its owner")
+                            .reading_dispatch = false;
+                        program.enclosing_requires.pop();
+                    }
+                    let root = read?;
+                    // The callee's formals name the caller's places.
+                    let Proposition::DeclarationIdentity(rebound) =
+                        &Self::rebind_clause_proposition(
+                            id,
+                            &Proposition::DeclarationIdentity(
+                                semantic_vocabulary::ClauseIdentity {
+                                    values,
+                                    left: root,
+                                    right: root,
+                                },
+                            ),
+                            places,
+                        )?
+                    else {
+                        return Err(unserved("unfolded call lost its value table"));
+                    };
+                    let premises = premise
+                        .map(|premise| Self::rebind_clause_proposition(id, &premise, places))
+                        .transpose()?
+                        .into_iter()
+                        .collect();
+                    arms.push((premises, rebound.values.clone(), root));
+                }
+                Ok((expected, arms))
+            },
+        )?;
+        self.record_realized_definition(id, member)?;
+        Ok(Some(read))
+    }
+
+    /// The member an operand's call computes with: one its requirement
+    /// vouches for, or one the call names explicitly through its closed
+    /// implementation (`WriteFirst::try_from(value)`), whose own
+    /// declaration is pure and total. A binder's copy names the binder,
+    /// never the record it selects, so it keeps the requirement's contract.
+    fn vouched_operand_member(
+        &mut self,
+        id: MachineId,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Checked<Option<SymbolHandle>> {
+        if let Some(member) = self.realized_requirement_member(id, call)? {
+            return Ok(Some(member));
+        }
+        let typed = self.typed;
+        if !call.receiver.is_valid() || call.static_requirement_dispatch.is_some() {
+            return Ok(None);
+        }
+        let Some(receiver) = typed
+            .expression_table
+            .name_path_node(call.receiver)
+            .map(|name| name.symbol)
+        else {
+            return Ok(None);
+        };
+        let Some(conformance) = typed.conformance_by_symbol(receiver) else {
+            return Ok(None);
+        };
+        let requirement = typed
+            .closed_requirement_application(call.target_symbol)
+            .map_or(call.target_symbol, |row| row.template);
+        let Some(row) = conformance
+            .rows
+            .iter()
+            .find(|row| row.requirement == requirement && row.source.owns_realization())
+        else {
+            return Ok(None);
+        };
+        let member = row.realization_machine;
+        if row.source == crate::source_state::trait_definition::ConformanceRowSource::Synthesized
+            || !conformance.type_parameters.is_empty()
+            || !conformance.lifetime_parameters.is_empty()
+            || !typed
+                .machine_by_symbol(member)
+                .is_some_and(|machine| machine.body_is_present)
+        {
+            return Ok(None);
+        }
+        let (declaration, state) = self.declaration(id, member)?;
+        let crashes = typed
+            .machine_contracts(declaration)
+            .iter()
+            .chain(typed.state_contracts(state).iter())
+            .any(|contract| {
+                matches!(
+                    contract.kind,
+                    crate::source_state::signature::SignatureContractKind::Crashes { .. }
+                )
+            });
+        let reaches = crate::publication::reach::authored_source_ceiling(
+            typed,
+            id,
+            declaration.symbol,
+            declaration.service_reach_row,
+        )?
+        .is_none_or(|services| !services.is_empty());
+        let terminates = declaration
+            .termination_plan
+            .interface
+            .published()
+            .is_none_or(|guarantee| guarantee.promises_termination());
+        Ok(
+            (!crashes && !reaches && terminates && !declaration.suspends && !declaration.blocks)
+                .then_some(member),
+        )
     }
 
     /// An Identity with a literal of data with storage on one side, as
@@ -648,10 +908,10 @@ impl Program<'_> {
                 },
             ));
         }
-        Ok(match parts.len() {
-            1 => parts.pop().expect("one part"),
-            _ => Proposition::Conjunction(parts),
-        })
+        match parts.len() {
+            1 => Ok(parts.pop().expect("one part")),
+            _ => crate::canonical::conjunction(parts, id),
+        }
     }
 
     /// Records what proves an Identity of two classes of an executable

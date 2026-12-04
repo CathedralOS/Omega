@@ -1617,6 +1617,9 @@ fn contribution(
             "open abstract call reach limit cannot establish a finite caller reach limit",
         ));
     }
+    // Premises reached through a callable parameter have no published
+    // subject at this call; only the callee's own premises do.
+    let forwarded_progress = reached.conditional_progress;
     context.operational(envelope, &mut reached)?;
     // A generic machine authoring `terminates` discharges silent static
     // callback calls and forwarded generic calls through its published binder
@@ -1645,7 +1648,19 @@ fn contribution(
             reached.may_diverge = false;
         }
     }
-    if reached.conditional_progress
+    // A declared machine's own progress premises are published on its
+    // contract, and the membership analysis covers each one at this call
+    // with the caller's premise on that exact subject or an issuer receipt
+    // (termination.md, "Opaque progress profiles").
+    let published_progress = required_contract.is_none()
+        && matches!(
+            callee,
+            Callee::Declared(TargetMachineCallable::Machine(callee_id))
+                if elaboration.module.machine(callee_id).is_some_and(|machine| {
+                    !machine.contract.termination_premises.is_empty()
+                })
+        );
+    if (forwarded_progress || (reached.conditional_progress && !published_progress))
         && matches!(
             ceiling.termination(),
             terminal_psi::TerminalCallableTermination::Terminates { .. }

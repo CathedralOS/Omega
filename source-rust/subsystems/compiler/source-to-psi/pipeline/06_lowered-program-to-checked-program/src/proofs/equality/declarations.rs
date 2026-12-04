@@ -33,6 +33,12 @@ pub(super) enum Named {
     Field(PlaceId, Vec<CanonicalStructuralPathSegment>),
     Scalar(ScalarTerm),
     Operation(ClauseDeclaration),
+    /// A case of a sum whose kernel type is opaque, as a function of its
+    /// payload fields: an uninterpreted constructor.
+    CaseConstruction(StructuralTypeId, semantic_vocabulary::StructuralCaseId),
+    /// Whether a value of a sum whose kernel type is opaque is in a case,
+    /// `S -> bool`: an uninterpreted test.
+    CaseTest(StructuralTypeId, semantic_vocabulary::StructuralCaseId),
     Law(MachineId, u32),
     /// Quotient soundness at the two representatives of one `QuotientSoundness` row.
     Soundness(usize),
@@ -1119,8 +1125,75 @@ impl<'a> Declarations<'a> {
                         .tuple(&components)
                         .ok_or("a construction of a record without fields")?
                 }
-                ClauseOperand::Construction { case: Some(_), .. } => {
-                    return Err("a case of data with storage has no kernel constructor");
+                // A payload sum has an opaque kernel type, so its case is an
+                // uninterpreted function of the payload: two equal payloads
+                // build equal values, and nothing else is assumed.
+                ClauseOperand::Construction {
+                    case: Some(case),
+                    arguments,
+                } => {
+                    let ClauseCarrier::Structural(record) = value.carrier else {
+                        return Err("a case construction of data that is not a sum");
+                    };
+                    // A payload-free sum is an inductive type with its own
+                    // constructors.
+                    if let Some(sum) = self.sums.iter().find(|known| known.record == record) {
+                        if !arguments.is_empty() {
+                            return Err("a payload-free case built with a payload");
+                        }
+                        let position = sum
+                            .cases
+                            .iter()
+                            .position(|known| known == case)
+                            .ok_or("a case outside its sum")?;
+                        let constructor = sum.reconstruction.constructor(position);
+                        terms.push(constructor);
+                        continue;
+                    }
+                    let mut function_type = ty;
+                    for &argument in arguments.iter().rev() {
+                        let domain = self.carrier(clause.values[argument as usize].carrier)?;
+                        function_type = self.arena.insert(Term::Pi {
+                            domain,
+                            codomain: function_type,
+                        });
+                    }
+                    let constructor =
+                        self.entry(Named::CaseConstruction(record, *case), function_type)?;
+                    let operands = arguments
+                        .iter()
+                        .map(|&argument| terms[argument as usize])
+                        .collect::<Vec<_>>();
+                    self.arena.apply_arguments(constructor, &operands)
+                }
+                ClauseOperand::CaseTest { case, subject } => {
+                    let ClauseCarrier::Structural(record) =
+                        clause.values[*subject as usize].carrier
+                    else {
+                        return Err("a case test of a value that is not a sum");
+                    };
+                    let domain = self.carrier(ClauseCarrier::Structural(record))?;
+                    // A payload-free sum's case test computes from its value.
+                    if let Some(sum) = self.sums.iter().find(|known| known.record == record) {
+                        let position = sum
+                            .cases
+                            .iter()
+                            .position(|known| known == case)
+                            .ok_or("a case outside its sum")?;
+                        let test = sum.reconstruction.tests[position];
+                        terms.push(
+                            self.arena
+                                .apply_arguments(test, &[terms[*subject as usize]]),
+                        );
+                        continue;
+                    }
+                    let function_type = self.arena.insert(Term::Pi {
+                        domain,
+                        codomain: ty,
+                    });
+                    let test = self.entry(Named::CaseTest(record, *case), function_type)?;
+                    self.arena
+                        .apply_arguments(test, &[terms[*subject as usize]])
                 }
                 ClauseOperand::Application {
                     declaration,
@@ -1177,11 +1250,27 @@ impl<'a> Declarations<'a> {
         let call_contracts::ScalarParameters::Values(scalars) = contract.scalar_parameters else {
             return Err("law has no declaration identities for its scalar inputs");
         };
+        // A law read inside a generic form also takes the form's const
+        // parameters after its own formals. The law quantifies only over the
+        // scalar formals its equality names, as its Identity table entry
+        // does (`identity_tables::law` in stage 05).
         let binders: Vec<_> = contract
             .structural_parameters
             .iter()
             .map(|formal| LawInput::Structural(formal.place))
-            .chain(scalars.iter().map(|formal| LawInput::Scalar(formal.id)))
+            .chain(
+                scalars
+                    .iter()
+                    .filter(|formal| {
+                        original.values.iter().any(|value| {
+                            matches!(
+                                &value.operand,
+                                ClauseOperand::Scalar(ScalarTerm::Value { id, .. }) if *id == formal.id
+                            )
+                        })
+                    })
+                    .map(|formal| LawInput::Scalar(formal.id)),
+            )
             .collect();
         let mut actuals = vec![None; binders.len()];
         for (formal, supplied) in original.values.iter().zip(&actual.values) {

@@ -984,24 +984,26 @@ fn publish_parents(
                         *step == terminal_check_tables::bindings::Segment::Referent
                     })
                 }) {
-                    let parent =
-                        terminal_semantics::descriptor_lifetimes::DescriptorLocation::captured(
-                            root,
-                            &segments[..crossing],
+                    // A reference loaded from `values[index]` has a parent
+                    // that ranges over every element the selector may
+                    // choose; the query keeps that range instead of one
+                    // static descriptor address.
+                    let parent = contents_query_from_segments(
+                        &module.types.structural_types,
+                        root,
+                        root_type,
+                        &segments[..crossing],
+                    )
+                    .ok_or_else(|| {
+                        unavailable(
+                            machine.id,
+                            "reference parent has no exact static descriptor path",
                         )
-                        .ok_or_else(|| {
-                            unavailable(
-                                machine.id,
-                                "reference parent has no exact static descriptor path",
-                            )
-                        })?;
+                    })?;
                     *children
                         .get_mut(id)
                         .ok_or_else(|| unavailable(machine.id, "parent child row disappeared"))? =
-                        Some((
-                            row.created_at,
-                            DescriptorContentsQuery::from_location(&parent),
-                        ));
+                        Some((row.created_at, parent));
                 } else if lender == Lender::Incoming {
                     // An invocation input's parent belongs to its caller. A
                     // block input or new edge reborrow can instead descend

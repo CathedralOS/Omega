@@ -50,9 +50,15 @@ machine build(builder: @mutable BuildPlan) {
         library: "omega_retention_fixture.dll", export: "retention_release",
     } });
     builder.product = BuildProduct::Application { name: "foreign_retained_shared_borrow" };
+    Build::accept_boundary::<|app|::TestBufferRoots>(builder);
+    Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, linux_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+    Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, linux_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, macos_arm64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, macos_x86_64);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+    Build::select_provider::<|app|::BufferRoots, |app|::TestBufferRoots>(builder, windows_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
 }

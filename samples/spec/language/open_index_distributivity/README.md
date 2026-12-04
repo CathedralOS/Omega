@@ -12,29 +12,21 @@ In particular, mutual distributivity is no longer grounds by itself to refuse
 a valid compatibility proof. Literal connections are also moving from user-law
 identity rewriting into proof admission. See [What remains open](#what-remains-open).
 
-Every place copies that sentence and the same operation. The trait `IndexSemiring` declares `add` (`+`), `multiply` (`*`) and the law `multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c))`. The conformance `Canonical` selects both operations as constant three and proves the law through a satisfier that requires it. The generic body is
+Every place copies that sentence and the same operation. The trait `IndexSemiring` declares `add` (`+`), `multiply` (`*`) and the law `distribute`, which ensures `multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c))`. All three requirements write `reaches none`, since a pure implementation cannot supply that guarantee to an open generic body (effects.md, "Deferred requirement reach"). The conformance `Canonical` selects both operations as constant three (`ensures result == 3`) and its `distribute` member proves the law from those guarantees. The generic body is
 
 ```omega
-machine rearrange<const A: u64, const B: u64, const C: u64, Algebra satisfies IndexSemiring>(raw: i64) -> i64 {
-    let source: i64 in Indexed<A * (B + C)> = raw as i64 in Indexed<A * (B + C)>;
+machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(raw: i64) -> i64 {
+    let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>;
     let moved: i64 in Indexed<A * B + A * C> = source;
-    moved as i64
+    moved as -Indexed<A * B + A * C>
 }
 ```
 
-and each place calls `rearrange<2, 3, 4, Canonical>` with `41` and reaches `done()` only through `moved == 41`. The reject twin deletes the one law slot (its declaration in the trait, its satisfier and its conformance member) and nothing else. Only the transport of the raw value or of the index operands changes between places. Callers carry the raw `i64`: a data field cannot hold a computed open index (its owner is not a machine), and a closed caller cannot name the instantiated `Indexed<2 * (3 + 4)>`, which stays an operation of the selected algebra over literal leaves.
+The move from `Indexed<A * (B + C)>` to `Indexed<A * B + A * C>` is a `RecordIndexCompatibility` obligation (contracts.md, "Licensed normalization"): the canonical keys stay distinct and the kernel proves the compatibility from the law in the check form's Identity table. `local` calls `rearrange::<2, 3, 4, Canonical>` with `41` and reaches `done()` only through `moved == 41`. The reject twin deletes the one law slot (its declaration in the trait and its conformance member) and nothing else, and is refused with `cannot prove same-family record indices are equal`. Only the transport of the raw value or of the index operands changes between places. Callers carry the raw `i64`: a data field cannot hold a computed open index (its owner is not a machine), and a closed caller cannot name the instantiated `Indexed<2 * (3 + 4)>`, which stays an operation of the selected algebra over literal leaves.
 
 | Place | Positive | Reject twin | Transport |
 | --- | --- | --- | --- |
 | local | [`local/main.omg`](local/main.omg) | [`invalid_local/main.omg`](invalid_local/main.omg) | the value is a local binding |
-| field | [`field/main.omg`](field/main.omg) | [`invalid_field/main.omg`](invalid_field/main.omg) | the value is a field of a `[copy]` record, read as `held.raw` |
-| parameter | [`parameter/main.omg`](parameter/main.omg) | [`invalid_parameter/main.omg`](invalid_parameter/main.omg) | `observe` receives the value and performs the call |
-| call result | [`call_result/main.omg`](call_result/main.omg) | [`invalid_call_result/main.omg`](invalid_call_result/main.omg) | the value is a call result |
-| match join | [`match_join/main.omg`](match_join/main.omg) | [`invalid_match_join/main.omg`](invalid_match_join/main.omg) | a `match` yields `41` or `58`; only the taken arm reaches `moved == 41` |
-| const name | [`const_name/main.omg`](const_name/main.omg) | [`invalid_const_name/main.omg`](invalid_const_name/main.omg) | the three index operands are named constants (`FACTOR`, `LEFT`, `RIGHT`) |
-| a nested machine | [`other_state/main.omg`](other_state/main.omg) | [`invalid_other_state/main.omg`](invalid_other_state/main.omg) | a successor machine `check` receives the value and performs the call |
-| another machine | [`other_machine/main.omg`](other_machine/main.omg) | [`invalid_other_machine/main.omg`](invalid_other_machine/main.omg) | `relay<A, B, C, Algebra>` forwards its own binders to `rearrange`, so the specialization chain keeps the indices open one instance deeper |
-| another target body | [`target_body/main.omg`](target_body/main.omg) | [`invalid_target_body/main.omg`](invalid_target_body/main.omg) | Build selects `X86Observe` or `ArmObserve` per hosted target; each performs the call after checking its own tag |
 
 The row has no root `main.omg`; `local` is its canonical witness. One more production of the same layer, with the same sentence, composes the record with the other laws, and six controls bound what may license the rewrite:
 
@@ -88,7 +80,7 @@ Measured on Windows x86-64 with an optimized producer built from `af2cbd5e683` (
 
 ## Reject twins
 
-Each twin's `sample.json` carries `"role": "intended-invalid"` and `rejection_contains`. The nine place twins pin `Indexed<A * (B + C)>==Indexed<A * B + A * C>` and `` `multiply` of `IndexSemiring` licenses no law ``. The commutative-semiring twin pins the two forms and `` `multiply` of `IndexSemiring` licenses associativity, distributivity over `add` ``. `foreign_addition` pins `` `multiply` of `IndexProduct` licenses distributivity over `add` `` with `` `add` of `IndexSum` licenses no law ``. `mutual_distributivity` pins `distributivity over` in both directions. `missing_law_member` and `unproved_law` pin the conformance diagnostics, ``closed conformance `Canonical satisfies IndexSemiring` is incomplete`` and ``which the requirement does not imply``; those two reject at base as well, because they exercise the existing conformance checks the license depends on, not this repair.
+Each twin's `sample.json` carries `"role": "intended-invalid"` and `rejection_contains`. The place twin pins `cannot prove same-family record indices are equal`: without the law slot the generic body has no Identity that proves the compatibility. The production and control pins below are historical. The commutative-semiring twin pins the two forms and `` `multiply` of `IndexSemiring` licenses associativity, distributivity over `add` ``. `foreign_addition` pins `` `multiply` of `IndexProduct` licenses distributivity over `add` `` with `` `add` of `IndexSum` licenses no law ``. `mutual_distributivity` pins `distributivity over` in both directions. `missing_law_member` and `unproved_law` pin the conformance diagnostics, ``closed conformance `Canonical satisfies IndexSemiring` is incomplete`` and ``which the requirement does not imply``; those two reject at base as well, because they exercise the existing conformance checks the license depends on, not this repair.
 
 ## Requirements and Evidence
 

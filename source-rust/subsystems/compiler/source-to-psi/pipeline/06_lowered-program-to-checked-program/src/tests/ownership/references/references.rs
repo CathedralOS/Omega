@@ -89,6 +89,7 @@ pub(in crate::tests) fn lower_lending(
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: machine.parameters,
@@ -140,6 +141,7 @@ pub(in crate::tests) fn lend(access: ReferenceAccess, place: Expression, home: b
             access,
             place: Box::new(place),
             home: home.then(|| String::from("u32")),
+            window: None,
         },
         result,
     )

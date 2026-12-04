@@ -512,6 +512,13 @@ impl<'a> Prover<'a> {
                 {
                     return Ok(proof);
                 }
+                if !self.floor_only()
+                    && let Some(proof) = self
+                        .summand_product_order(left, right)
+                        .or_else(|| self.product_premise_order(goal, left, right))
+                {
+                    return Ok(proof);
+                }
                 self.arithmetic(left, right).or_else(|detail| {
                     (!self.floor_only())
                         .then(|| self.linear_order(goal))

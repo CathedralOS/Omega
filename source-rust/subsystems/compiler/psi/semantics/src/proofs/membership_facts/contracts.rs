@@ -507,6 +507,55 @@ pub(super) fn call_contract(
     Ok(Some(header))
 }
 
+/// The callee's progress premises at one call, bound to its actual
+/// arguments (termination.md, "Opaque progress profiles"). A boundary
+/// declaration publishes none.
+pub(super) fn call_premises(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    declared: Option<terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>>,
+    callable: Option<terminal_psi::CallableInvocationInputs<'_>>,
+) -> Judged<Vec<Fact>> {
+    if let Some(call) = declared {
+        let TargetMachineCallable::Machine(callee) = call.callee else {
+            return Ok(Vec::new());
+        };
+        let header = module
+            .invocation_machine_contract(callee, call.required_contract)
+            .ok_or_else(|| {
+                unavailable(machine.id, "progress call lost its exact selected contract")
+            })?;
+        return inputs::premises_of_contract(
+            module,
+            header,
+            Some(inputs::Arguments {
+                machine,
+                values: call.arguments,
+                places: call.structural_arguments,
+            }),
+        );
+    }
+    if let Some(call) = callable {
+        let contract = module
+            .execution
+            .callables
+            .contract(call.contract)
+            .ok_or_else(|| {
+                unavailable(machine.id, "progress call lost its exact callable contract")
+            })?;
+        return inputs::premises_of_contract(
+            module,
+            &contract.proof,
+            Some(inputs::Arguments {
+                machine,
+                values: call.arguments,
+                places: call.structural_arguments,
+            }),
+        );
+    }
+    Ok(Vec::new())
+}
+
 pub(super) fn operation_call(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -538,6 +587,8 @@ pub(super) fn operation_call(
 #[derive(Default)]
 pub(super) struct Event {
     pub(super) required: Vec<(CallSite, Fact)>,
+    /// Progress premises the callee's termination promise depends on.
+    pub(super) premises: Vec<(CallSite, Fact)>,
     pub(super) produced: Vec<Fact>,
     pub(super) declared: Vec<Fact>,
 }
@@ -560,8 +611,18 @@ pub(super) fn operation_event(
         )?,
     };
     let (required, produced) = operation_call(module, machine, operation)?;
+    let premises = call_premises(
+        module,
+        machine,
+        operation.declared_invocation(),
+        operation.kind.callable_invocation(),
+    )?;
     Ok(Event {
         required: required
+            .into_iter()
+            .map(|fact| (CallSite::Operation(operation.id), fact))
+            .collect(),
+        premises: premises
             .into_iter()
             .map(|fact| (CallSite::Operation(operation.id), fact))
             .collect(),

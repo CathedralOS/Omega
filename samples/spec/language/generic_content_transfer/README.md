@@ -89,3 +89,7 @@ The allocator still requires actual-backed vacancy, initialization, placed read,
 retirement and exact backing return, then allocator coexistence, failure
 conservation and reset. This row does not establish those storage operations.
 The wider target-selection/native-binding migration also remains open.
+
+## Where the root comes from
+
+Every content-bearing domain is authority, so no cast can introduce its content. `exercise` takes its region from `RegionRoots::grant`, a boundary requirement that `Region::Owned` names as its only issuer, and the Build accepts and selects the provider `TestRegionRoots` on every bound target. The loss twin builds its 28-unit replacement through the same provider, so its refusal is the transfer's broken conservation law, not the root.

@@ -376,3 +376,9 @@ reaches none
 public machine hsum_f32x8<'input>(source: @'input [f32; 8]) -> [f32; 1]
 reaches none
 ;
+
+// Levinson-Durbin step-up from reflection coefficients refl[1..=min(order[0], 64)]
+// to LPC polynomial out[0..65] (out[0] = 1.0, separate mul/sub for bit-exactness).
+public machine vstepup_f32x64<'refl, 'order>(refl: @'refl [f32; 65], order: @'order [u64; 1]) -> [f32; 65]
+reaches none
+;

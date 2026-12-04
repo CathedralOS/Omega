@@ -256,6 +256,15 @@ pub(super) fn prove_law(
                 call: None,
             });
         }
+        // `judge` proves no admission claim: its statement is an assumption.
+        LawProof::Assumed => {
+            return Err(Failure {
+                case: None,
+                cause: UnprovedCause::KernelRefused,
+                detail: "admission claim read as a law to prove".to_owned(),
+                call: None,
+            });
+        }
         LawProof::Direct(direct) => proving.case(frame, direct, None)?,
         LawProof::UnderPremises { body, script } => proving.case(
             Frame {

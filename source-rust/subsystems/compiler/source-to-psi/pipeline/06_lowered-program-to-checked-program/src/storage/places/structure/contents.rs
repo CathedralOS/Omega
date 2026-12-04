@@ -220,6 +220,15 @@ impl<'a> Storage<'a> {
                     "an initial content value of storage that is no scalar leaf of a formal or declared call result"));
             }
             if let Some(block) = block_entry {
+                // A scalar behind a provider reference is fresh on every read:
+                // its permission names no address a later read could observe.
+                if let Some(at) = self.descriptor_position((block, 0))
+                    && self
+                        .provider_referent(references, &leaf, at, concerns)?
+                        .is_some()
+                {
+                    continue;
+                }
                 // A borrowed formal has the same backing as its incoming
                 // loan. Use that backing for reads and overlapping writes.
                 let backed = self.backing(references, &leaf, block, 0, concerns)?;

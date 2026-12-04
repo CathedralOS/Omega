@@ -55,6 +55,12 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 321 appends `termination_premises` to each machine contract, after
+`membership_ensures`, in the same counted membership encoding. Each row names
+a progress-profile subject the contract's termination promise depends on; it
+is not an entry precondition. Earlier markers reject before reading the
+payload.
+
 Marker 320 appends the selected storage plan (`1` Fixed, `2` Split) to
 `TaskRuntime` section 54 origins and a `may_suspend` boolean after `entry` in
 each section 54 frame row, so retained and execution demands derive directly
@@ -1279,7 +1285,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 145 | BorrowAt | address value id; affine shared or mutable reference result specifies referent type and access |
 | 146 | UpgradeMutability | structural argument selecting the input shared reference or typed view; the affine mutable result preserves its referent or exact view geometry, extent and lifetime |
 | 147 | FixedArrayLength | shared structural argument naming the fixed array |
-| 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4, 3 Dot1F32x8, 4 AddF32x8, 5 SubF32x8, 6 MulF32x8), left and right structural arguments |
+| 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4, 3 Dot1F32x8, 4 AddF32x8, 5 SubF32x8, 6 MulF32x8, 7 StepUpF32x64), left and right structural arguments |
 | 149 | PackedFloatTernary | selector byte (0 FmaF32x4, 1 Dot1F32x64, 2 Dot4F32x1024x2048, 3 FmaF32x8), a, b, and c structural arguments |
 | 150 | MachineAddress | machine id |
 | 151 | ByteSequenceRead | source place id + structural access + structural path + index value id + length value id + obligation id |
@@ -3611,7 +3617,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 320 | yes |
+| semantic module | `PSITERM\0` | 321 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

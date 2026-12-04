@@ -150,7 +150,8 @@ pub fn collection_view_region_geometry(
                 && matches!(
                     source.access,
                     StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
-                )))
+                ))
+            || activation_claim_bytes(source, declarations))
     {
         return None;
     }
@@ -432,4 +433,18 @@ pub fn whole_representation_length_scale(
         }
     }
     Some(source_layout.size / target_layout.size)
+}
+
+/// An owned activation claim is a linear borrowed byte view over activation
+/// storage; borrowing its bytes reads the stored descriptor without moving
+/// the claim.
+fn activation_claim_bytes(
+    source: &terminal_psi::StructuralParameterDeclaration,
+    declarations: &NativeGeometry<'_>,
+) -> bool {
+    source.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+        && source.access == terminal_psi::StructuralAccess::Owned
+        && find_structural_type(declarations, source.structural_type).is_some_and(|declaration| {
+            declaration.owns_linear_claim && declaration.shape.is_borrowed_byte_carrier()
+        })
 }
