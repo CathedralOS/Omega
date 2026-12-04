@@ -197,10 +197,8 @@ impl<'a> Prover<'a> {
         direction: Direction,
         preferred: Option<&IntegerMathTerm>,
     ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
-        let lifted = lift_exact_integer_order(&Proposition::LessOrEqual(
-            scalar.clone(),
-            scalar.clone(),
-        ));
+        let lifted =
+            lift_exact_integer_order(&Proposition::LessOrEqual(scalar.clone(), scalar.clone()));
         let Some(Proposition::IntegerMathLessOrEqual(expanded, _)) = &lifted else {
             return Err("embedded arithmetic is not exact integer arithmetic");
         };
