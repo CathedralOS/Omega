@@ -31,10 +31,8 @@ fn a_selected_loan_can_reach_either_of_two_distant_allocations() {
         .unwrap();
     }
     let program = |left, right, updates| {
-        selected(left, right, updates).replace(
-            "mutable right:",
-            &format!("{intervening} mutable right:"),
-        )
+        selected(left, right, updates)
+            .replace("mutable right:", &format!("{intervening} mutable right:"))
     };
     reject_deadlock(&program(1, 1, ""));
     expect_unproved_progress(&program(0, 1, ""));

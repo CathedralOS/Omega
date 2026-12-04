@@ -751,7 +751,10 @@ impl<'t> Program<'t> {
             _ => None,
         };
         if formal.is_mutable && !reference.is_some_and(|(_, access)| access.is_exclusive()) {
-            return Err(refuse_at(id, Unserved::Parameter("writable parameter binding")));
+            return Err(refuse_at(
+                id,
+                Unserved::Parameter("writable parameter binding"),
+            ));
         }
         let erased = match formal.relevance {
             language_core::BindingRelevance::Relevant => false,

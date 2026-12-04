@@ -1471,7 +1471,11 @@ fn writable_binding_syntax_is_local_and_contextual() {
         "machine f(mutable count: u8) {}",
         "data Callback = machine(mutable count: u8) reaches none;",
     ] {
-        assert!(crate::tests::parse_error(source).message.contains("writable local"));
+        assert!(
+            crate::tests::parse_error(source)
+                .message
+                .contains("writable local")
+        );
     }
 }
 

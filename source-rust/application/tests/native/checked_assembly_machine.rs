@@ -64,8 +64,7 @@ fn a_working_register_has_no_default_incoming_value() {
 
 #[test]
 fn inline_moves_can_only_read_registers_initialized_in_the_same_region() {
-    let source =
-        "machine main() { mutable result: u32 = 0; asm { mov eax, 37; mov result, eax } }";
+    let source = "machine main() { mutable result: u32 = 0; asm { mov eax, 37; mov result, eax } }";
     let (status, report) = check_x86_source(source);
     assert!(status.status.success(), "{report}");
     for moves in ["mov result, eax", "mov eax, 37 } asm { mov result, eax"] {

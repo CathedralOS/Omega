@@ -126,8 +126,7 @@ fn a_zeroed_record_owes_its_own_clauses_where_it_is_zeroed() {
         ]
     );
 
-    let plain =
-        Program::of("data Small { value: u8; } machine init() { mutable cell: Small; }");
+    let plain = Program::of("data Small { value: u8; } machine init() { mutable cell: Small; }");
     assert_eq!(owed(&plain.lower(), "init"), []);
 
     for (clause, owes) in [(" requires self.v > 0", true), ("", false)] {

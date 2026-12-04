@@ -241,8 +241,7 @@ fn mutable_view_inputs_can_be_retained_in_a_local_context() {
         assert_integer_result(*accepted, 1);
     }
     for competing in ["touch_bytes(bytes);", "touch_fields(fields);"] {
-        let constructor =
-            "mutable context: Context = Context { bytes: bytes, fields: fields };";
+        let constructor = "mutable context: Context = Context { bytes: bytes, fields: fields };";
         let conflicting = source.replace(constructor, &format!("{constructor} {competing}"));
         let negative = judge_build(&conflicting).unwrap();
         assert!(
