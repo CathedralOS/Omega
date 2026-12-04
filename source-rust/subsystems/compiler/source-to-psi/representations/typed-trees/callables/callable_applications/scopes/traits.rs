@@ -55,6 +55,34 @@ impl TypedTrees {
             .or_else(|| self.closed_requirement_in_scope(application, requirement))
     }
 
+    /// The header an implementation's own row is checked against. For a
+    /// trait over static record arguments it is the conformance's closed
+    /// header, which names the requirement as an explicit call does: the
+    /// applied header typing prepared for such a trait keeps the template's
+    /// source selections. Any other trait keeps its applied header.
+    pub fn conformance_requirement_header(
+        &self,
+        application: &AppliedTraitScope<'_>,
+        requirement: SymbolHandle,
+    ) -> Option<&signature::StateSignature> {
+        use crate::source_state::data::TypeParameterKind;
+        let over_records = self
+            .trait_type_parameters(application.declaration)
+            .iter()
+            .any(|parameter| {
+                matches!(
+                    parameter.kind,
+                    TypeParameterKind::Const { .. } | TypeParameterKind::Implementation
+                )
+            });
+        if over_records
+            && let Some(closed) = self.closed_requirement_in_scope(application, requirement)
+        {
+            return Some(closed);
+        }
+        self.applied_callable_signature(application, requirement)
+    }
+
     /// The already closed header of a requirement with no local arguments
     /// in this exact declaring trait application.
     pub fn closed_requirement_in_scope(
@@ -92,6 +120,44 @@ impl TypedTrees {
             .applied_requirement_scope(lexical_owner, application)
             .ok_or("applied callable lost its complete requirement application")?;
         let pending = self.applied_callable_signature_requests(vec![scope]);
+        pending.apply(self)
+    }
+
+    /// Prepare the applied signatures of each named implementation whose
+    /// trait takes a static record argument (`L satisfies Laws<Frame, V>`),
+    /// so a call that names the implementation (`L::rejects(frame)`)
+    /// selects its member. Such an application has an identity only once
+    /// its record arguments are typed, and it changes as they are closed, so
+    /// specialization prepares the one a call names again (`only`).
+    pub fn prepare_static_record_implementation_signatures(
+        &mut self,
+        only: Option<SymbolHandle>,
+    ) -> Result<(), &'static str> {
+        use crate::source_state::data::TypeParameterKind;
+        let roots = self
+            .conformances()
+            .iter()
+            .filter(|edge| only.is_none_or(|symbol| symbol == edge.symbol))
+            .filter(|edge| {
+                self.trait_definition_by_symbol(edge.trait_symbol)
+                    .is_some_and(|declaration| {
+                        self.trait_type_parameters(declaration)
+                            .iter()
+                            .any(|parameter| {
+                                matches!(
+                                    parameter.kind,
+                                    TypeParameterKind::Const { .. }
+                                        | TypeParameterKind::Implementation
+                                )
+                            })
+                    })
+            })
+            .filter_map(|edge| AppliedTraitScope::from_conformance(self, edge))
+            .collect::<Vec<_>>();
+        if roots.is_empty() {
+            return Ok(());
+        }
+        let pending = self.applied_callable_signature_requests(roots);
         pending.apply(self)
     }
 

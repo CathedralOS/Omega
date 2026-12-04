@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "cannot prove"
+    "local `observed`: cannot prove index is within length 4"
   ]
 }

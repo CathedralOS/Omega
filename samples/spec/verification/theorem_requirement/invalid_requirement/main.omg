@@ -1,8 +1,23 @@
-// Expected rejection: citing sum_nonneg_lemma with x = -1 violates requires x >= 0.
-machine sum_nonneg_lemma(x: i32)
-requires x >= 0, x <= 100
-ensures x + x >= 0
+data DoubleNonnegative = machine(value: i32)
+    requires value >= 0 && value <= 100
+    ensures value + value >= 0;
+
+machine sum_nonneg_lemma(value: i32)
+requires value >= 0 && value <= 100
+ensures value + value >= 0
 {}
-machine main() {
-    sum_nonneg_lemma(-1);
+
+machine checked_double<Lemma: DoubleNonnegative>(value: i32) -> i32
+requires value >= 0 && value <= 100
+ensures result >= 0
+{
+    Lemma(-1);
+    value + value
+}
+
+machine main() crashes? Trap {
+    let doubled: i32 = checked_double::<sum_nonneg_lemma>(21);
+    transition doubled == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
 }

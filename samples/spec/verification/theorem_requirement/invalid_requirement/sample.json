@@ -1,1 +1,5 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["requires"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": ["premise 1 of the supplied theorem"]
+}
