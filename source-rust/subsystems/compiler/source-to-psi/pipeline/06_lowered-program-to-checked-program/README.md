@@ -995,6 +995,12 @@ lies in, stated on the read's fresh value and justified by the read
   not stated. A clause that relates two fields is no premise on one read.
 
 A clause that cannot be stated adds no row; nothing is assumed in its place.
+A clause that calls a one-expression machine, such as `requires
+bounded(self.value)`, arrives as `parameter == argument` implying the
+machine's body. On the observed value that premise is `value == value`, so
+the row states the body outright (`without_reflexive_premises` in
+[substitution.rs](src/discharge/substitution.rs)); float terms keep the
+implication, because float equality is not reflexive.
 A payload parameter of a dispatch edge gets the same rows, stated on the
 parameter ([What a dispatch binds](#what-a-dispatch-binds)).
 
