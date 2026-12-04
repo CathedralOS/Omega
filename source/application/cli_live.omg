@@ -25,7 +25,6 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as emit_arm64;
 use {compiler_psi_to_native}/elf64.omg as elf64;
 use {compiler_psi_to_native}/elf64_arm64.omg as elf64_arm64;
 use {compiler_psi_to_native}/macho64_arm64.omg as macho64_arm64;

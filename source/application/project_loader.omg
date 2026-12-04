@@ -5976,7 +5976,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES
     blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
         let mutable win_len: u64 = 0;
         let mutable eof: bool = false;
         let rd_ok: bool = blocks? fill_win_p2(pool, file, 0, @mutable win_len, @mutable eof);
@@ -6012,7 +6012,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES, win_len <= 229376
     blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
         let fid: u64 = |index|::begin_stream_file_batch(
             @pool.buf[0 .. META_CAP + win_len],
             pkg_id,
@@ -6058,7 +6058,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES, win_len <= 229376, cur >= META_CAP, cur <= META_CAP + win_len
     blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
         let win_end: u64 = META_CAP + win_len;
         let item_s: u64 = |index|::skip_ws_and_comments(@pool.buf[0 .. win_end], cur, win_end);
         transition {
@@ -6101,7 +6101,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES, win_len <= 229376, tail_s >= META_CAP, tail_s <= META_CAP + win_len
     blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
         let fl_ok: bool = match has_items {
             true -> blocks? run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> true
@@ -6138,7 +6138,7 @@ reaches |fsauth|::FilesystemContentRead
         ) -> bool
         requires fidx < MAX_LOADED_FILES, tail_s >= META_CAP, tail_s <= POOL_CAP, rem <= 229376, rem <= POOL_CAP - tail_s
         blocks?
-        reaches |fsauth|::FilesystemContentRead terminates? {
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
             shift_win_p2(pool, tail_s, rem, 0);
             let mutable new_len: u64 = rem;
             let mutable new_eof: bool = false;
@@ -6179,7 +6179,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES, win_len <= 229376, item_s >= META_CAP, item_s < META_CAP + win_len
     blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
         let win_end: u64 = META_CAP + win_len;
         let item_e_ex: u64 = |index|::find_top_item_end_exact(@pool.buf[0 .. win_end], item_s, win_end);
         transition {
@@ -6223,7 +6223,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES, win_len <= 229376, item_s >= META_CAP, item_s < item_e, item_e <= META_CAP + win_len
     blocks?
-    reaches |fsauth|::FilesystemContentRead terminates? {
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
         let need_flush: bool = has_items && (prog.decl_count >= 16 || prog.param_count >= 48 || prog.member_count >= 32 || (item_e - item_s) >= 8192 || |index|::prog_near_capacity(prog));
         let fl_ok: bool = match need_flush {
             true -> blocks? run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
