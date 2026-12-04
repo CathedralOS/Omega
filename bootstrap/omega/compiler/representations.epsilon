@@ -631,6 +631,8 @@ data OmegaMachineClauseKind {
     case Reaches;
     case MayCrash;
     case MustCrash;
+    case MaySuspend;
+    case MustSuspend;
     case Blocks;
     case BlocksFalse;
     case Terminates;
