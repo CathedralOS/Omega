@@ -835,6 +835,53 @@ fn borrowed_loan_sources_with_resolve<'a>(
     {
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Owner));
     }
+    // An activation claim owns its exclusive bytes in activation storage,
+    // which the attempt that established it holds
+    // (resources/activation_storage.md, "Custody"). A borrow through such a
+    // claim borrows from that owner.
+    if view
+        && machine
+            .structural_place_type(descriptor.root)
+            .and_then(|root| {
+                let types = &module.types.structural_types;
+                let path =
+                    crate::descriptor_lifetimes::descriptor_path(types, root, &descriptor.path)?;
+                crate::runtime_structural_path_tip(types.iter(), root, &path)
+            })
+            .is_some_and(|ty| {
+                ty.owns_linear_claim
+                    && ty.shape
+                        == StructuralTypeShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                access: Some(StructuralAccess::MutableBorrow),
+                            },
+                        )
+            })
+        && analysis
+            .source_origins(machine.id, at, descriptor)
+            .is_some_and(|origins| {
+                !origins.is_empty()
+                    && origins.iter().all(|origin| match origin {
+                        crate::descriptor_results::DescriptorCallOrigin::Argument {
+                            source,
+                            ..
+                        } => machine.blocks.iter().flat_map(|block| &block.operations).any(
+                            |operation| {
+                                matches!(
+                                    operation.kind,
+                                    terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                                ) && operation
+                                    .result
+                                    .structural()
+                                    .is_some_and(|result| result.place == *source)
+                            },
+                        ),
+                        _ => false,
+                    })
+            })
+    {
+        return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Owner));
+    }
     let source_origins = analysis.symbolic_source_origins(machine.id, at, descriptor);
     let provider = source_origins.as_ref().is_some_and(|origins| {
         !origins.is_empty()

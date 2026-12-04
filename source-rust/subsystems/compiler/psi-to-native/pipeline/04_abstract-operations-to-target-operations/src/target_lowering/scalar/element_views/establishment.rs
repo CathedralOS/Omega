@@ -57,6 +57,10 @@ pub(crate) fn source(
             )
         } else if let Some(backing) = live_aggregate_backing(backings.homes, source.place) {
             backing
+        } else if let Some(backing) =
+            activation_claim_backing(structural_types, backings.homes, source.place)
+        {
+            backing
         } else {
             backings
                 .descriptor(function, structural_types, source)
