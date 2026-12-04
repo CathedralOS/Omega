@@ -536,22 +536,14 @@ impl<'t> Program<'t> {
         ))
     }
 
-    /// Reads a requirement's termination promise (termination.md). Refuses
-    /// conditional promises that still need progress premises.
-    pub(super) fn requirement_termination(
-        &self,
-        id: MachineId,
-        requirement: &StateSignature,
-    ) -> Checked<Termination> {
+    /// Reads a requirement's termination promise (termination.md). Its
+    /// progress premises are its own `requires` clauses on progress
+    /// profiles, which the signature reader publishes as
+    /// `termination_premises`; an application instantiates them.
+    pub(super) fn requirement_termination(&self, requirement: &StateSignature) -> Termination {
         match &requirement.termination_guarantee {
-            TerminationGuarantee::NoGuarantee => Ok(Termination::Silent),
-            TerminationGuarantee::Terminates { premises } if premises.is_empty() => {
-                Ok(Termination::Promised)
-            }
-            TerminationGuarantee::Terminates { .. } => Err(refuse_at(
-                id,
-                Unserved::Contract("requirement termination needs its actual progress premises"),
-            )),
+            TerminationGuarantee::NoGuarantee => Termination::Silent,
+            TerminationGuarantee::Terminates { .. } => Termination::Promised,
         }
     }
 
@@ -569,35 +561,40 @@ impl<'t> Program<'t> {
     }
 
     /// Reads a machine's published termination promise (private ranks are read with the body).
-    pub(super) fn termination(
+    pub(super) fn termination(&self, machine: &Machine) -> Termination {
+        match &machine.termination_plan.interface {
+            TerminationInterface::InternalDerived
+            | TerminationInterface::Published(TerminationGuarantee::NoGuarantee) => {
+                Termination::Silent
+            }
+            TerminationInterface::Published(TerminationGuarantee::Terminates { .. }) => {
+                Termination::Promised
+            }
+        }
+    }
+
+    /// Progress premises attach a provider's progress profile
+    /// (termination.md). The signature reader publishes each one from its
+    /// `requires` clause, or inherits it with the requirement's clauses when
+    /// the implementation writes none. A published premise with neither
+    /// clause has no subject to check.
+    pub(super) fn published_premises(
         &self,
         id: MachineId,
         machine: &Machine,
-        authored_premises: usize,
-    ) -> Checked<Termination> {
-        let plan = &machine.termination_plan;
-        let promised = match &plan.interface {
-            TerminationInterface::InternalDerived
-            | TerminationInterface::Published(TerminationGuarantee::NoGuarantee) => false,
-            TerminationInterface::Published(TerminationGuarantee::Terminates { premises }) => {
-                // Progress premises attach a provider's progress profile
-                // (termination.md). The signature reader publishes each one
-                // from its `requires` clause; a premise without that clause
-                // (one inherited from a requirement) is not published yet.
-                if premises.len() != authored_premises {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Contract("termination under an inherited progress premise"),
-                    ));
-                }
-                true
+        read_premises: usize,
+    ) -> Checked<()> {
+        match &machine.termination_plan.interface {
+            TerminationInterface::Published(TerminationGuarantee::Terminates { premises })
+                if premises.len() != read_premises =>
+            {
+                Err(refuse_at(
+                    id,
+                    Unserved::Contract("termination under an unread progress premise"),
+                ))
             }
-        };
-        Ok(if promised {
-            Termination::Promised
-        } else {
-            Termination::Silent
-        })
+            _ => Ok(()),
+        }
     }
 
     /// Returns true if `expression` is `true` or static type rules evaluate it

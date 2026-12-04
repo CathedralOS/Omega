@@ -336,10 +336,14 @@ fn opening_a_qualified_partition_keeps_each_projection_on_its_original_claim() {
         "../../../../../../../../../samples/spec/resources/independent_content_partition/invalid_local/main.omg"
     ))
     .expect_err("one law cannot account for both domains");
+    // An input whose `Second` qualification no law names leaves custody
+    // when it is opened (`content_custody.md`, "Independent and related
+    // content").
     assert!(
         missing
             .detail
-            .contains("partition law for each independent input projection")
+            .contains("no conservation law of this machine accounts for"),
+        "{missing:?}"
     );
 }
 

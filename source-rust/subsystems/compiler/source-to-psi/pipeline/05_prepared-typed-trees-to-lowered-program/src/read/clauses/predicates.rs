@@ -145,9 +145,16 @@ impl<'t> Program<'t> {
             .type_reference_table
             .type_reference_handles(membership.domain_arguments);
         if definition.requires_access_retention() {
-            return Err(unavailable(
-                "runtime contract membership governed by an access policy",
-            ));
+            let mut refusal = unavailable("runtime contract membership governed by an access policy");
+            // A plan the build could not judge says why, so a policy that
+            // breaks a route rule names the rule it broke.
+            if let Some(crate::source_state::domain::AccessPlanJudgment::Unjudged(reason)) =
+                definition.access_policy.as_ref().map(|policy| &policy.plan)
+            {
+                refusal.detail.push_str(" whose plan could not be judged: ");
+                refusal.detail.push_str(reason);
+            }
+            return Err(refusal);
         }
         let nominal = definition.requires_result_membership();
         let qualification = Qualification {

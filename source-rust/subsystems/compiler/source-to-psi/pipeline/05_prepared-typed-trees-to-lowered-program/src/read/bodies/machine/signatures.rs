@@ -380,11 +380,12 @@ impl<'t> Program<'t> {
             must_crash: signature.operational.must_crash,
         };
 
-        signature.termination =
-            self.termination(id, machine, signature.termination_premises.len())?;
+        signature.termination = self.termination(machine);
         self.with_member_conformance(machine.symbol, |program| {
             program.inherit_requirement_contract(id, machine, &mut signature, &mut names)
         })?;
+        // Inherited `requires` clauses carry the requirement's premises.
+        self.published_premises(id, machine, signature.termination_premises.len())?;
         // Header clauses belong to `machine`; parameters belong to `state`.
         signature.reaches = self.reach_ceiling(id, machine.symbol, machine.service_reach_row)?;
         signature.invokes = self.entry_ceiling(

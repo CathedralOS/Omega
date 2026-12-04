@@ -866,6 +866,17 @@ fn lower_service_applications(lowerer: &mut Lowerer<'_>) -> Result<(), Diagnosti
             }
             return Err(diagnostic);
         }
+        if let Err(reason) = typed.check_boundary_retained_custody(declaration) {
+            let mut diagnostic = Diagnostic::error(reason)
+                .with_refusal_kind(TypingRefusalKind::BoundaryServiceInvalid);
+            if let Some(span) = typed
+                .symbols
+                .symbol_provenance_source_span(declaration.symbol)
+            {
+                diagnostic = diagnostic.with_source_span(span);
+            }
+            return Err(diagnostic);
+        }
     }
     Ok(())
 }

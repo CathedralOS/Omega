@@ -49,6 +49,7 @@ macro_rules! declared_semantics {
             | Semantic::PackedDot1F32x64
             | Semantic::PackedDot4F32x1024x2048
             | Semantic::PackedStepUpF32x64
+            | Semantic::PackedSincDot2F32x8
             | Semantic::PackedAbsDiffI16x8
             | Semantic::PackedMulI16x8
             | Semantic::PackedTblU8x16
@@ -263,6 +264,19 @@ pub(super) fn declaration(
                 destination_pointer_operand: 2,
             },
             crate::encoder_resolved(300, Some(680)),
+        ),
+        Semantic::PackedSincDot2F32x8 => (
+            MachineMemoryEffect::PackedTernary16BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2, 3],
+            vec![4, 5],
+            MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            },
+            crate::encoder_resolved(140, Some(240)),
         ),
         Semantic::PackedShuffleI16x8 => (
             MachineMemoryEffect::PackedBinary16BytesV1,

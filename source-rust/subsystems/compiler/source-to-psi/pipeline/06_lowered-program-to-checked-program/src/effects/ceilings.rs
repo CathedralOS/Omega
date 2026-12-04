@@ -329,7 +329,6 @@ struct Contributions {
     suspends: bool,
     blocks: bool,
     may_diverge: bool,
-    conditional_progress: bool,
 }
 
 impl Contributions {
@@ -360,9 +359,10 @@ impl Contributions {
         }
         match envelope.termination() {
             terminal_psi::TerminalCallableTermination::NotGuaranteed => self.may_diverge = true,
-            terminal_psi::TerminalCallableTermination::Terminates { premises } => {
-                self.conditional_progress |= !premises.is_empty();
-            }
+            // Progress premises are published on the callee's contract and
+            // covered at each call by the membership analysis
+            // (termination.md, "Opaque progress profiles").
+            terminal_psi::TerminalCallableTermination::Terminates { .. } => {}
         }
     }
     fn row(&self, axis: Axis) -> Vec<Permission> {
@@ -1398,16 +1398,6 @@ fn judge_axes(
                     },
                     &mut reached,
                 )?;
-                if reached.conditional_progress
-                    && matches!(
-                        ceiling.termination(),
-                        terminal_psi::TerminalCallableTermination::Terminates { .. }
-                    )
-                {
-                    return Err(context.unsupported(
-                        "callee termination premises need their exact invocation proof",
-                    ));
-                }
                 contain(
                     ceiling,
                     &reached,
@@ -1617,9 +1607,6 @@ fn contribution(
             "open abstract call reach limit cannot establish a finite caller reach limit",
         ));
     }
-    // Premises reached through a callable parameter have no published
-    // subject at this call; only the callee's own premises do.
-    let forwarded_progress = reached.conditional_progress;
     context.operational(envelope, &mut reached)?;
     // A generic machine authoring `terminates` discharges silent static
     // callback calls and forwarded generic calls through its published binder
@@ -1647,28 +1634,6 @@ fn contribution(
         if caller_permits_premise {
             reached.may_diverge = false;
         }
-    }
-    // A declared machine's own progress premises are published on its
-    // contract, and the membership analysis covers each one at this call
-    // with the caller's premise on that exact subject or an issuer receipt
-    // (termination.md, "Opaque progress profiles").
-    let published_progress = required_contract.is_none()
-        && matches!(
-            callee,
-            Callee::Declared(TargetMachineCallable::Machine(callee_id))
-                if elaboration.module.machine(callee_id).is_some_and(|machine| {
-                    !machine.contract.termination_premises.is_empty()
-                })
-        );
-    if (forwarded_progress || (reached.conditional_progress && !published_progress))
-        && matches!(
-            ceiling.termination(),
-            terminal_psi::TerminalCallableTermination::Terminates { .. }
-        )
-    {
-        return Err(
-            context.unsupported("callee termination premises need their exact invocation proof")
-        );
     }
     if elaboration.installation_bound_refinement == Some(caller.id)
         && let (Some(ceiling), Callee::Declared(callee)) = (ceiling.reach(), callee)

@@ -91,4 +91,5 @@ pub enum PackedFloatTernaryOperation {
     Dot1F32x64,
     Dot4F32x1024x2048,
     FmaF32x8,
+    SincDot2F32x8,
 }

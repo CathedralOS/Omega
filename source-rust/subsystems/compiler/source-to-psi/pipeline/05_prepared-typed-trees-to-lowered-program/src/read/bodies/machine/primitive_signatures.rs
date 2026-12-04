@@ -136,7 +136,10 @@ impl<'t> Program<'t> {
             bound,
         )?;
         signature.termination =
-            self.termination(id, machine, signature.termination_premises.len())?;
+            {
+                self.published_premises(id, machine, signature.termination_premises.len())?;
+                self.termination(machine)
+            };
         signature.reaches = self.reach_ceiling(id, machine.symbol, machine.service_reach_row)?;
         signature.invokes = self.entry_ceiling(
             id,
@@ -215,6 +218,7 @@ impl<'t> Program<'t> {
             language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot1F32x64
                 | language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot4F32x1024x2048
                 | language_core::sealed_intrinsics::PackedIntegerPrimitive::StepUpF32x64
+                | language_core::sealed_intrinsics::PackedIntegerPrimitive::SincDot2F32x8
         );
         let same_inputs = inputs < 2
             || heterogeneous_inputs
@@ -357,7 +361,10 @@ impl<'t> Program<'t> {
             program.elision = elision;
             let (mut signature, names) = read?;
             signature.termination =
-                program.termination(id, machine, signature.termination_premises.len())?;
+                {
+                program.published_premises(id, machine, signature.termination_premises.len())?;
+                program.termination(machine)
+            };
             signature.reaches =
                 program.reach_ceiling(id, machine.symbol, machine.service_reach_row)?;
             signature.invokes = program.entry_ceiling(
@@ -383,6 +390,7 @@ impl<'t> Program<'t> {
                 language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot1F32x64
                     | language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot4F32x1024x2048
                     | language_core::sealed_intrinsics::PackedIntegerPrimitive::StepUpF32x64
+                    | language_core::sealed_intrinsics::PackedIntegerPrimitive::SincDot2F32x8
             );
             let same_inputs = inputs < 2
                 || heterogeneous_inputs

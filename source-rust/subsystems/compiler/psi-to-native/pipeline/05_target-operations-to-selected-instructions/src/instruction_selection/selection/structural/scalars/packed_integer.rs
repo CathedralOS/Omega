@@ -671,6 +671,15 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     vec![(a, 4096), (b, 8192), (c, 16)],
                 ),
+                semantic_vocabulary::PackedFloatTernaryOperation::SincDot2F32x8 => (
+                    SelectedInstructionKind::PackedSincDot2F32x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sincdot2_f32x8
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16384), (b, 8224), (c, 8)],
+                ),
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => {
                     unreachable!("handled by emit_f32x8")
                 }
@@ -793,6 +802,7 @@ pub(crate) fn emit(
         SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
         | SelectedInstructionKind::PackedMovemaskU8x16
         | SelectedInstructionKind::PackedDot1F32x64 => 1,
+        SelectedInstructionKind::PackedSincDot2F32x8 => 2,
         SelectedInstructionKind::PackedDot4F32x1024x2048 => 3,
         SelectedInstructionKind::PackedStepUpF32x64 => 4,
         _ => 0,

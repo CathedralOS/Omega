@@ -222,6 +222,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_fma_f32x8_reg: Some(instruction(1053)),
             packed_hsum_f32x8_to_f32_reg: Some(instruction(1054)),
             packed_stepup_f32x64: Some(instruction(1055)),
+            packed_sincdot2_f32x8: Some(instruction(1056)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -903,7 +904,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 292] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 294] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1143,6 +1144,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 292] = [
     (MachineAlternativeFamily::PackedFmaF32x8Reg, 414),
     (MachineAlternativeFamily::PackedHsumF32x8ToF32Reg, 415),
     (MachineAlternativeFamily::PackedStepUpF32x64, 416),
+    (MachineAlternativeFamily::PackedSincDot2F32x8, 417),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

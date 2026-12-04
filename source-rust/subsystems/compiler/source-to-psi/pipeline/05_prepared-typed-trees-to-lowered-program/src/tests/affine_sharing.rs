@@ -33,6 +33,7 @@ fn chain() -> crate::Elaboration {
                     access: ReferenceAccess::Shared,
                     place: Box::new(actual),
                     home: None,
+                    window: None,
                 },
                 view,
             )],

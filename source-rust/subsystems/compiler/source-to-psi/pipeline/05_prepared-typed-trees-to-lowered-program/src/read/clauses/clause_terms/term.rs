@@ -1565,9 +1565,14 @@ impl Program<'_> {
             return Ok(term);
         }
         let bodyless = match table.expression(expression) {
-            ExpressionNode::Call(call) if !call.receiver.is_valid() => typed
-                .bodyless_machine_signature(call.target_symbol)
-                .map_err(unavailable)?,
+            // A call the template left open is selected when it is unfolded.
+            ExpressionNode::Call(call)
+                if !call.receiver.is_valid() && call.target_symbol.is_valid() =>
+            {
+                typed
+                    .bodyless_machine_signature(call.target_symbol)
+                    .map_err(unavailable)?
+            }
             _ => None,
         };
         // A row of the implementation being read, named by its requirement,
@@ -1656,6 +1661,9 @@ impl Program<'_> {
         let operands = match &mut usage {
             ClauseUse::Operand(expected, values) => Some((Some(*expected), &mut **values)),
             ClauseUse::Value(_) if reading_scalar => Some((None, &mut inferred)),
+            ClauseUse::InferredOperand(values) if abstract_application => {
+                Some((None, &mut **values))
+            }
             _ => None,
         };
         if let Some((mut expected, values)) = operands {
@@ -2069,9 +2077,18 @@ impl Program<'_> {
                         Some(*signature)
                     } else if let Some(supplier) = supplier {
                         let lexical = typed.symbols.get(supplier).parent;
+                        // A law cited through a record of the citing
+                        // machine (`Agreement::encode_valid` with `Encode`
+                        // for its binder) reads that machine's record in the
+                        // machine's own scope.
+                        let record_scope = if lexical != owner && self.clause_supplier.is_some() {
+                            lexical
+                        } else {
+                            owner
+                        };
                         if receiver.is_some()
                             && typed
-                                .static_record_parameter_schema(owner, supplier)
+                                .static_record_parameter_schema(record_scope, supplier)
                                 .map_err(|_| {
                                     unavailable("clause application uses a foreign record")
                                 })?
@@ -2914,6 +2931,17 @@ impl Program<'_> {
             table.expression_handles(call.arguments),
             call,
         )?;
+        if !call.target_symbol.is_valid()
+            && let Some(occurrence) = call.authored_call_selection
+        {
+            // The template left this call open; this alternative's read
+            // selected it, and the template's occurrence names that choice.
+            let owner = typed
+                .unique_machine_by_entry_state_symbol(scope.owner)
+                .map_or(scope.owner, |(declaration, _)| declaration.symbol);
+            self.completed_operators
+                .record_call(owner, expression, occurrence, unfolded.machine);
+        }
         let retain_inputs = matches!(usage, ClauseUse::Proposition);
         self.within_clause_call(id, source, unfolded, retain_inputs, |program, callee, body, expected, actual_places| {
             let value = match usage {

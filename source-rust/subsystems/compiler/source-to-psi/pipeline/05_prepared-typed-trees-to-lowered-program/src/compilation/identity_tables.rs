@@ -177,6 +177,33 @@ fn copy_identity_value(
             });
             position
         }
+        ClauseOperand::Construction { case, arguments } => {
+            let mut mapped_args = Vec::with_capacity(arguments.len());
+            for &argument in arguments {
+                mapped_args.push(copy_identity_value(identity, argument, values, remap)?);
+            }
+            let position = u32::try_from(values.len()).ok()?;
+            values.push(semantic_vocabulary::ClauseValue {
+                carrier: value.carrier,
+                operand: ClauseOperand::Construction {
+                    case: *case,
+                    arguments: mapped_args,
+                },
+            });
+            position
+        }
+        ClauseOperand::CaseTest { case, subject } => {
+            let subject = copy_identity_value(identity, *subject, values, remap)?;
+            let position = u32::try_from(values.len()).ok()?;
+            values.push(semantic_vocabulary::ClauseValue {
+                carrier: value.carrier,
+                operand: ClauseOperand::CaseTest {
+                    case: *case,
+                    subject,
+                },
+            });
+            position
+        }
         operand => {
             let position = u32::try_from(values.len()).ok()?;
             values.push(semantic_vocabulary::ClauseValue {
@@ -263,6 +290,8 @@ fn add_identity(table: &mut IdentityTable, identity: &ClauseIdentity) {
             // A construction's carrier is the value's own, already added; its
             // fields are earlier values with their own carriers.
             ClauseOperand::Construction { .. } => {}
+            // A case test is a Boolean of an earlier sum value.
+            ClauseOperand::CaseTest { .. } => {}
         }
     }
 }

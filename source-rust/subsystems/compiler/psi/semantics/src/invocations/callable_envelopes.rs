@@ -591,6 +591,58 @@ pub fn callable_envelope_refines(
     )
 }
 
+/// A contract's progress premises (`termination_premises`) as callable
+/// envelope premises: each names its subject by formal position and a
+/// referent or fixed-index path (termination.md, "Opaque progress profiles").
+pub fn contract_progress_premises(
+    parameter_order: &[BoundaryParameterKind],
+    structural_parameters: &[StructuralParameterDeclaration],
+    termination_premises: &[terminal_psi::RuntimeDomainMembership],
+) -> Result<Vec<terminal_psi::TerminalCallableTerminationPremise>, &'static str> {
+    let mut premises = Vec::new();
+    for row in termination_premises {
+        let terminal_psi::RuntimeDomainMembership::Structural {
+            root, path, domain, ..
+        } = row
+        else {
+            return Err("callable progress premise on a scalar subject");
+        };
+        let structural = structural_parameters
+            .iter()
+            .position(|formal| formal.place == *root)
+            .ok_or("callable progress premise names no structural formal")?;
+        let parameter = parameter_order
+            .iter()
+            .enumerate()
+            .filter(|(_, kind)| **kind == BoundaryParameterKind::Structural)
+            .nth(structural)
+            .map(|(position, _)| position)
+            .and_then(|position| u32::try_from(position).ok())
+            .ok_or("callable progress premise lost its formal position")?;
+        let path = path
+            .iter()
+            .map(|step| match step {
+                semantic_vocabulary::CanonicalStructuralPathSegment::Referent => {
+                    Ok(terminal_psi::StructuralPathSegment::Referent)
+                }
+                semantic_vocabulary::CanonicalStructuralPathSegment::FixedIndex(index) => {
+                    Ok(terminal_psi::StructuralPathSegment::FixedIndex(*index))
+                }
+                _ => Err("callable progress premise on a projected field"),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let premise = terminal_psi::TerminalCallableTerminationPremise {
+            parameter,
+            path,
+            domain: *domain,
+        };
+        if !premises.contains(&premise) {
+            premises.push(premise);
+        }
+    }
+    Ok(premises)
+}
+
 /// The non-service axes shared by closed callables and open static schemas.
 #[derive(Clone, Copy)]
 pub struct CallableOperationalView<'a> {

@@ -55,6 +55,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedDot1F32x64
             | Kind::PackedDot4F32x1024x2048
             | Kind::PackedStepUpF32x64
+            | Kind::PackedSincDot2F32x8
             | Kind::PackedAbsDiffI16x8
             | Kind::PackedMulI16x8
             | Kind::PackedTblU8x16
@@ -612,6 +613,67 @@ fn encode(
                 vec![3, 4, 5, 6],
                 &["q0", "q1", "q2", "q3", "q4", "nzcv"],
                 BINARY_MEM,
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedSincDot2F32x8 => {
+            check_alt(physical, alternative, Fam::PackedSincDot2F32x8)?;
+            let [buf, sinc, idx, dst, s0, s1]: [u8; 6] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let words: [u32; 34] = [
+                // s0 = [idx]; s1 = &sinc[((s0 >> 32) & 255) * 8]
+                0xf940_0000 | (u32::from(idx) << 5) | u32::from(s0), // ldr s0, [idx]
+                0xd360_9c00 | (u32::from(s0) << 5) | u32::from(s1),  // ubfx s1, s0, #32, #8
+                0x8b00_1400 | (u32::from(s1) << 16) | (u32::from(sinc) << 5) | u32::from(s1), // add s1, sinc, s1, lsl #5
+                // s0 = &buf[clamp(s0 & 0xFFFF_FFFF, 4, 4092) - 4]
+                0x2a00_03e0 | (u32::from(s0) << 16) | u32::from(s0), // mov w_s0, w_s0
+                0xf100_101f | (u32::from(s0) << 5),                  // cmp s0, #4
+                0x5400_0042,                                         // b.hs +8
+                0xd280_0080 | u32::from(s0),                         // mov s0, #4
+                0xf13f_f01f | (u32::from(s0) << 5),                  // cmp s0, #4092
+                0x5400_0049,                                         // b.ls +8
+                0xd281_ff80 | u32::from(s0),                         // mov s0, #4092
+                0xd100_1000 | (u32::from(s0) << 5) | u32::from(s0),  // sub s0, s0, #4
+                0x8b00_0800 | (u32::from(s0) << 16) | (u32::from(buf) << 5) | u32::from(s0), // add s0, buf, s0, lsl #2
+                // Load and reverse [buf[base-4]..buf[base+3]] -> v0=[b0..b3], v1=[b4..b7]
+                0x3dc0_0400 | (u32::from(s0) << 5), // ldr q0, [s0, #16]
+                0x3dc0_0001 | (u32::from(s0) << 5), // ldr q1, [s0, #0]
+                0x4ea0_0800,                        // rev64 v0.4s, v0.4s
+                0x6e00_4000,                        // ext v0.16b, v0.16b, v0.16b, #8
+                0x4ea0_0821,                        // rev64 v1.4s, v1.4s
+                0x6e01_4021,                        // ext v1.16b, v1.16b, v1.16b, #8
+                // Row pi: exact tree sum ((p0+p4)+(p1+p5)) + ((p2+p6)+(p3+p7)) -> dst[0]
+                0x3dc0_0002 | (u32::from(s1) << 5), // ldr q2, [s1, #0]
+                0x3dc0_0403 | (u32::from(s1) << 5), // ldr q3, [s1, #16]
+                0x6e20_dc42,                        // fmul v2.4s, v2.4s, v0.4s
+                0x6e21_dc63,                        // fmul v3.4s, v3.4s, v1.4s
+                0x4e23_d442,                        // fadd v2.4s, v2.4s, v3.4s
+                0x6e22_d442,                        // faddp v2.4s, v2.4s, v2.4s
+                0x6e22_d442,                        // faddp v2.4s, v2.4s, v2.4s
+                0xbd00_0002 | (u32::from(dst) << 5), // str s2, [dst, #0]
+                // Row pi+1: exact tree sum -> dst[1]
+                0x3dc0_0802 | (u32::from(s1) << 5), // ldr q2, [s1, #32]
+                0x3dc0_0c03 | (u32::from(s1) << 5), // ldr q3, [s1, #48]
+                0x6e20_dc42,                        // fmul v2.4s, v2.4s, v0.4s
+                0x6e21_dc63,                        // fmul v3.4s, v3.4s, v1.4s
+                0x4e23_d442,                        // fadd v2.4s, v2.4s, v3.4s
+                0x6e22_d442,                        // faddp v2.4s, v2.4s, v2.4s
+                0x6e22_d442,                        // faddp v2.4s, v2.4s, v2.4s
+                0xbd00_0402 | (u32::from(dst) << 5), // str s2, [dst, #4]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2, 3],
+                vec![4, 5],
+                &["q0", "q1", "q2", "q3", "nzcv"],
+                MemEff::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
+                },
                 Trap::MayArchitecturalFaultV1,
             ))
         }
