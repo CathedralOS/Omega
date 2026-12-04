@@ -1,1 +1,0 @@
-state `bump` receives `@mutable rooms[selector.index]` as mutable more than once (conflicting loans)

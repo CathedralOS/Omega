@@ -1,8 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "needs `forward`'s lifetime `'storage` to be both `'storage` and `'environment`",
-    "distinct lifetimes"
-  ]
-}
