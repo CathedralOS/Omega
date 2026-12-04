@@ -165,6 +165,12 @@ empty activated core default. It checks the application role, the authored
 six supported targets. Local Build helpers receive the caller's mutable Build
 handle. Every helper body is checked. Only executed calls contribute a
 selection, and each target retains its own provider. The file's own imports resolve each designated Product operand.
+During Build lookup, Product machine headers retain their parameters, return
+types and source spans. Free machine bodies occupy one brace-delimited span.
+Provider implementations retain the bodies used to check their forwarding
+contracts. Product compilation checks the deferred bodies before publication.
+[Build designators](../../../wiki/spec/build/declarations.md)
+
 An incomplete activation stops before code publication. A completed pure
 application compiles from its resolved entry declaration. The selected
 terminal provider remains separate from the runtime's process-domain grant.
@@ -205,10 +211,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,858,055 bytes with SHA-256
-`b9644dea42ddfd4e5dd6dd6dfd1a671c52bcbcff7293fb1a65998986ade1bacc`.
+The manifest materializes 1,860,503 bytes with SHA-256
+`64a61129924e06665b96601e34fa06861d51133fe7e1f91da09794b7f1d113db`.
 The manifest itself is 12,130 bytes, SHA-256
-`a0b40583660b76a54a1a634abe96a0ed6a47e92be77f7514177af938e880dc30`;
+`43a283df56e4b77d25091fd6e8f78482b925a15392ce421ff8e24488d1f9f563`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.

@@ -344,7 +344,7 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
     }
     machine products() {
         self.parser.sources.unit_count = config;
-        self.parser.parse_set(source);
+        self.parser.parse_build_designators(source);
         self.parser.sources.unit_count = config + 1;
         transition self.parser.status {
             OmegaParserStatus::Complete -> scope(self.parser.machine_count, self.parser.use_count, self.parser.root_count)
