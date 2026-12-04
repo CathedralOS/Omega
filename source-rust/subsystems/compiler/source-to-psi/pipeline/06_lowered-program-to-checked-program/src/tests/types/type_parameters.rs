@@ -200,6 +200,53 @@ fn unknown_contents_keep_their_exact_declared_binder() {
     );
 }
 
+/// generics.md, "Static type equality": "Unspecialized bodies check every
+/// admitted alternative; one caller never rescues an invalid generic body."
+/// With no type equation on `T`, a concrete value where the template
+/// requires `T` (or `@T`) is wrong for every instantiation, so the generic
+/// check form rejects it instead of calling the comparison unsupported. Each
+/// rejected body differs from the accepted one in the one value it supplies.
+#[test]
+fn a_concrete_value_is_rejected_where_the_template_requires_its_parameter() {
+    let detail = |text: &str| {
+        let source = crate::tests::boundary_calls::typed(text);
+        match crate::lowering::elaborate_generic(
+            &source,
+            crate::tests::boundary_calls::entry(&source),
+        ) {
+            Err(refusal) => Some((refusal.reason, refusal.detail)),
+            Ok(form) => match judge(Ok(form)).unwrap() {
+                RouteVerdict::FallBack(refusal) => Some((refusal.reason, refusal.detail)),
+                _ => None,
+            },
+        }
+    };
+    assert_eq!(detail("machine entry<T>(value: T) -> T { value }"), None);
+    assert_eq!(
+        detail(
+            "machine entry<T>(value: @T, label: u64) { take::<T>(value); }
+             machine take<T>(item: @T) {}"
+        ),
+        None
+    );
+    for (text, wanted) in [
+        (
+            "machine entry<T>(value: T) -> T { true }",
+            "this value has type `bool` but the machine's result requires the type parameter `T`",
+        ),
+        (
+            "machine entry<T>(value: @T, label: u64) { take::<T>(@label); }
+             machine take<T>(item: @T) {}",
+            "this value has type `u64` but the parameter it is passed for requires the type \
+             parameter `T`",
+        ),
+    ] {
+        let (reason, detail) = detail(text).expect(text);
+        assert_eq!(reason, RefusalReason::Violation, "{text}: {detail}");
+        assert!(detail.contains(wanted), "{text}: {detail}");
+    }
+}
+
 #[test]
 fn an_unknown_carrier_cannot_upgrade_a_shared_argument() {
     let source = crate::tests::boundary_calls::typed(
