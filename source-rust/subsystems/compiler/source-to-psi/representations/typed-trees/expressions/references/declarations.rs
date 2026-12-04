@@ -393,7 +393,9 @@ pub(super) fn visit_data(
             .iter()
             .filter(|plan| plan.data_symbol == data.symbol)
         {
-            visit_type_reference(program, retained, plan.application);
+            if crate::source_state::domain::index_argument_is_closed(program, plan.application) {
+                visit_type_reference(program, retained, plan.application);
+            }
             visit_type_reference(program, retained, plan.semantic_type);
             visit_symbol(retained, plan.schema_symbol);
             visit_symbol(retained, plan.policy_symbol);

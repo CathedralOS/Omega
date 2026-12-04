@@ -262,3 +262,57 @@ fn each_case_arm_reads_its_own_payload_from_the_subject_written() {
         program.judged(|_| {}).accepted();
     }
 }
+
+#[test]
+fn a_noncopy_pattern_binding_cannot_move_from_a_borrow_even_if_restored() {
+    let source = r#"
+        data Contents { first: u64; }
+        data Choice { case Present(value: Contents); case Empty; }
+        machine take(choice: @mutable Choice) -> u64 {
+            match choice {
+                Choice::Present { value } -> {
+                    let saved: Contents = value;
+                    $choice = Choice::Present { value: Contents { first: 4 } };
+                    saved.first
+                },
+                Choice::Empty -> 0
+            }
+        }
+    "#;
+    let refusal = Program::try_of(&[("product/main.omg", source)])
+        .err()
+        .expect("restoring the field later cannot authorize a by-value pattern read");
+    assert_eq!(refusal.stage, "lowering", "{refusal:?}");
+    assert!(
+        refusal.message.starts_with(
+            "Violation: a by-value pattern binding from borrowed storage requires a copyable field"
+        ),
+        "{refusal:?}"
+    );
+    for allowed in [
+        source.replace("data Contents {", "data Contents [copy] {"),
+        source
+            .replace("Present { value } ->", "Present { value as _ } ->")
+            .replace("= value;", "= choice.value;"),
+    ] {
+        Program::of(&allowed).judged(|_| {}).accepted();
+    }
+}
+
+#[test]
+fn a_shared_pattern_inspects_and_lends_its_noncopy_field() {
+    let program = Program::of(
+        r#"
+        data Contents { first: u64; }
+        data Choice { case Present(value: Contents); case Empty; }
+        machine look(contents: @Contents) -> u64 { contents.first }
+        machine inspect(choice: @Choice) -> u64 {
+            match choice {
+                Choice::Present { value } -> value.first +% look(@value),
+                Choice::Empty -> 0
+            }
+        }
+        "#,
+    );
+    program.judged(|_| {}).accepted();
+}

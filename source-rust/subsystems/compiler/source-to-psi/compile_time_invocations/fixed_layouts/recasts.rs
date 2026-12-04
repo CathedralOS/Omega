@@ -20,7 +20,7 @@ pub(super) fn storage(
             continue;
         }
         if let Some(storage) = typed.layout_storage_arguments(reference) {
-            if super::storage_is_closed(typed, storage) {
+            if super::storage_can_be_planned(typed, storage) {
                 applications.push(storage);
                 pending.push(storage.semantic_type);
             }

@@ -19,12 +19,23 @@ machine build<'selection>(builder: @mutable BuildPlan) {
         field: |reflection|::field(|app|::SchedulerProvider::notify),
     };
     Build::bind_native::<|app|::Scheduler::notify>(builder, macos_arm64, notify_macos_arm64);
+    let notify_macos_x86_64: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflection|::parameter(|app|::Scheduler::notify::provider),
+        field: |reflection|::field(|app|::SchedulerProvider::notify),
+    };
+    Build::bind_native::<|app|::Scheduler::notify>(builder, macos_x86_64, notify_macos_x86_64);
     let notify_windows_x86_64: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflection|::parameter(|app|::Scheduler::notify::provider),
         field: |reflection|::field(|app|::SchedulerProvider::notify),
     };
     Build::bind_native::<|app|::Scheduler::notify>(builder, windows_x86_64, notify_windows_x86_64);
+    let notify_windows_arm64: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflection|::parameter(|app|::Scheduler::notify::provider),
+        field: |reflection|::field(|app|::SchedulerProvider::notify),
+    };
+    Build::bind_native::<|app|::Scheduler::notify>(builder, windows_arm64, notify_windows_arm64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);

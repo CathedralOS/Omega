@@ -232,6 +232,14 @@ impl<'a> Storage<'a> {
                             "a recast of one array element views only that element; name the window the target covers, such as `@items[i..j] as @T`",
                         ));
                     }
+                    _ if storage.is_some() => {
+                        return Err(crate::refusal(
+                            RefusalReason::Violation,
+                            self.machine,
+                            concerns,
+                            "source and target types are not representation-compatible",
+                        ));
+                    }
                     _ => {}
                 }
                 return Err(self.foreign(
