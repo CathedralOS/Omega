@@ -5,6 +5,7 @@ data OmegaConstructionUnit {
     state_count: i32;
     parameter_count: i32;
     root_parameters: i32;
+    nested_parameters: i32;
     data_count: i32;
     field_count: i32;
     case_count: i32;
@@ -90,7 +91,7 @@ data OmegaConstructionDirectory {
     data_empty: [i32; 4096];
     services: [OmegaConstructionDeclaration; 4096];
     service_has_parents: [i32; 4096];
-    service_kinds: [i32; 4096];
+    service_requirement_counts: [i32; 4096];
     service_starts: [i32; 4096];
     consts: [OmegaConstructionConst; 4096];
     aliases: [OmegaConstructionDeclaration; 4096];
@@ -158,6 +159,7 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
     self.construction.prefix_member_count = 0;
     self.construction.total.machine_count = 0;
     self.construction.total.state_count = 0;
+    self.construction.total.nested_parameters = 0;
     self.construction.total.parameter_count = 0;
     self.construction.total.root_parameters = 0;
     self.construction.max_nested_parameters = 0;
@@ -299,28 +301,15 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
     }
     machine service_shape(unit: i32, index: i32, row: OmegaBoundaryTraitSyntax) {
         transition row.static_parameter_count {
-            0 -> service_requirements(unit, index, row)
+            0 -> retain_service(unit, index, self.construction.total.service_count + index, row)
             _ -> mark_ineligible(unit, self.parser.static_parameters[row.first_static_parameter].name.start)
         }
     }
-    machine service_requirements(unit: i32, index: i32, row: OmegaBoundaryTraitSyntax) {
-        transition row.requirement_count {
-            0 -> retain_service(unit, index, self.construction.total.service_count + index, row, 0)
-            1 -> retain_service(unit, index, self.construction.total.service_count + index, row, 1)
-            _ -> console_service_shape(unit, index, row)
-        }
-    }
-    machine console_service_shape(unit: i32, index: i32, row: OmegaBoundaryTraitSyntax) {
-        transition (row.is_public == 1) && (self.span_equals(source, row.name.start, row.name.end, "Console") == 1) {
-            true -> retain_service(unit, index, self.construction.total.service_count + index, row, 2)
-            _ -> mark_ineligible(unit, row.boundary_keyword.start)
-        }
-    }
-    machine retain_service(unit: i32, index: i32, global: i32, row: OmegaBoundaryTraitSyntax, kind: i32) {
+    machine retain_service(unit: i32, index: i32, global: i32, row: OmegaBoundaryTraitSyntax) {
         self.construction.services[global].name = row.name;
         self.construction.services[global].unit = unit;
         self.construction.services[global].is_public = row.is_public;
-        self.construction.service_kinds[global] = kind;
+        self.construction.service_requirement_counts[global] = row.requirement_count;
         self.construction.service_has_parents[global] = row.parent_count > 0;
         self.construction.service_starts[global] = row.boundary_keyword.start;
         transition true { true -> service_item(unit, index + 1) }
@@ -480,8 +469,12 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         self.construction.states[global].name_start = row.name.start;
         transition row.lexical_parent < 0 {
             true -> root_parameters(unit, index, row.parameter_count)
-            _ -> state_item(unit, index + 1)
+            _ -> nested_parameters(unit, index, row.parameter_count)
         }
+    }
+    machine nested_parameters(unit: i32, index: i32, count: i32) {
+        self.construction.total.nested_parameters = self.construction.total.nested_parameters + count;
+        transition true { true -> state_item(unit, index + 1) }
     }
     machine root_parameters(unit: i32, index: i32, count: i32) {
         self.construction.unit_root_parameters = self.construction.unit_root_parameters + count;
@@ -547,7 +540,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         self.construction.total.const_count = self.construction.total.const_count + self.parser.const_count;
         self.construction.total.parameter_count = self.construction.total.parameter_count + self.parser.machine_parameter_count;
         self.construction.total.root_parameters = self.construction.total.root_parameters + self.construction.unit_root_parameters;
-        let nested: i32 = self.parser.machine_parameter_count - self.construction.unit_root_parameters;
+        let nested: i32 = self.construction.total.nested_parameters - self.construction.units[unit].nested_parameters;
         transition nested > self.construction.max_nested_parameters {
             true -> largest_unit(unit, nested)
             _ -> units(unit + 1, 1)
@@ -976,8 +969,8 @@ machine OmegaScalarCompiler::parameter_syntax_row(@mutable self, slot: i32) -> i
 machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[u8], unit: i32) -> i32 {
     transition self.construction.compact_parameters {
         1 -> slots(self.construction.total.root_parameters,
-            self.construction.total.root_parameters + self.parser.machine_parameter_count -
-            (self.construction.units[unit + 1].root_parameters - self.construction.units[unit].root_parameters))
+            self.construction.total.root_parameters + self.construction.units[unit + 1].nested_parameters -
+            self.construction.units[unit].nested_parameters)
         _ -> return 1
     }
     machine slots(slot: i32, limit: i32) {

@@ -165,7 +165,7 @@ machine OmegaScalarCompiler::check_service_parents(@mutable self, source: @[u8],
     }
     machine marker(index: i32, name: OmegaRelativeSpan, target: i32) {
         transition self.construction.active {
-            1 -> shape(index, name, target, self.construction.service_kinds[target])
+            1 -> shape(index, name, target, self.construction.service_requirement_counts[target])
             _ -> shape(index, name, target, self.parser.boundary_traits[target].requirement_count)
         }
     }
