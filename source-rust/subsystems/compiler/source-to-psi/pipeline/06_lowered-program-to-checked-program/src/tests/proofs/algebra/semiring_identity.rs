@@ -461,9 +461,16 @@ machine entry<T [copy]>(x: u64, _fallback: T) {
     let arrivals = verdicts(closure.elaboration(), closure.discharge(), 1, |kind| {
         matches!(kind, ObligationKind::ArrivalInvariant { .. })
     });
-    assert!(arrivals.iter().any(|(_, result)| matches!(result,
-        Ok(Discharged::Identity(judgment)) if matches!(judgment.decision, MathematicalCoreDecision::Judged(_))
-    )), "{arrivals:?}");
+    // The arrival may also owe scalar parts beside the identity; the
+    // identity is then one judgment of a mixed conjunction.
+    let judged = |judgment: &crate::proofs::equality::Judgment| {
+        matches!(judgment.decision, MathematicalCoreDecision::Judged(_))
+    };
+    assert!(arrivals.iter().any(|(_, result)| match result {
+        Ok(Discharged::Identity(judgment)) => judged(judgment),
+        Ok(Discharged::MixedConjunction { identities, .. }) => identities.iter().any(judged),
+        _ => false,
+    }), "{arrivals:?}");
 }
 
 #[test]

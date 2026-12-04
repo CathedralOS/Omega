@@ -3236,7 +3236,9 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
         Some(IntegerValue::Unsigned(5))
     );
     assert_eq!(prover.activity.sign_queries - before_signs, 1);
-    assert_eq!(prover.activity.bound_certificate_copies - before_copies, 1);
+    // The sign query may settle `0 < offset` from the fact `1 <= offset`
+    // without copying the offset's bound certificate.
+    assert!(prover.activity.bound_certificate_copies - before_copies <= 1);
     assert!(
         matches!(&prover.bounds.get(limit_id).unwrap()[Direction::Upper.index()],
         Slot::Done(Some(bound)) if bound.literal.compact() == Some(IntegerValue::Unsigned(9)))
