@@ -650,6 +650,18 @@ impl<'a> super::Storage<'a> {
                         terminal_semantics::plain_affine::Error::unconsumed_message(at_join),
                     )
                 }
+                terminal_semantics::plain_affine::Error::Violation { detail, site } => {
+                    let concerns = match site {
+                        Some(terminal_semantics::plain_affine::Site::Operation(at)) => {
+                            Construct::Operation(at)
+                        }
+                        Some(terminal_semantics::plain_affine::Site::Edge(at)) => {
+                            Construct::Edge(at)
+                        }
+                        None => Construct::Machine,
+                    };
+                    crate::refusal(RefusalReason::Violation, self.machine, concerns, detail)
+                }
                 terminal_semantics::plain_affine::Error::Malformed { detail, .. } => {
                     self.foreign(Construct::Machine, detail)
                 }

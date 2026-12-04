@@ -1522,6 +1522,27 @@ impl<'a> Storage<'a> {
                     )
                 {
                     addresses
+                } else if call_write
+                    && let Some(descriptor) = location
+                        .path
+                        .split_last()
+                        .filter(|(last, _)| **last == terminal_semantics::descriptor_lifetimes::DescriptorPathSegment::Referent)
+                        .map(|(_, carrier)| terminal_semantics::descriptor_lifetimes::DescriptorLocation {
+                            root: location.root,
+                            path: carrier.to_vec(),
+                        })
+                    && let Some(addresses) = terminal_semantics::provider_write_footprint(
+                        self.module,
+                        self.lowered,
+                        references,
+                        at,
+                        &descriptor,
+                    )
+                {
+                    // A call can write caller storage through a reference a
+                    // provider stored only where that reference's old referent
+                    // was: provider-owned storage is outside this machine.
+                    addresses
                 } else {
                     return self
                         .native_referent_backing(references, place, at, concerns)?

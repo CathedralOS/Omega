@@ -31,13 +31,13 @@ use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, Operatio
 use std::collections::{BTreeSet, HashMap};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
 
-const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 512;
-const MAX_INLINED_CALLEE_BLOCKS: usize = 32;
-const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 4096;
+const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 1024;
+const MAX_INLINED_CALLEE_BLOCKS: usize = 64;
+const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 16384;
 // Cap inlined frame size so large-frame callees (e.g. struct zero-initializers)
 // do not stack up non-overlapping `LocalStorageSlotId::Inlined` slots on 512 KiB stacks.
-const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 4096;
-const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 16384;
+const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 8192;
+const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 32768;
 
 struct InlineEnv<'a> {
     copy_row: &'a RegisterInstructionConstraint,
@@ -532,6 +532,7 @@ struct InlinedPlan {
     slot_map: HashMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: Vec<SelectedOutgoingArgumentSlot>,
     outgoing_map: HashMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
+    callee_outgoing_map: HashMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
     reg_map: HashMap<VirtualRegisterId, VirtualRegisterId>,
     arg_copies: Vec<ParamCopySpec>,
     /// Copies from each callee return block's return registers into the call's result registers.
@@ -710,11 +711,7 @@ fn check_inline_eligibility(
     {
         return None;
     }
-    if !callee.calls.is_empty()
-        || !callee.outgoing_arguments.is_empty()
-        || !callee.normalized_foreign_calls.is_empty()
-        || !callee.boundary_settlements.is_empty()
-    {
+    if !callee.normalized_foreign_calls.is_empty() || !callee.boundary_settlements.is_empty() {
         return None;
     }
 
@@ -751,9 +748,39 @@ fn check_inline_eligibility(
     let CallSiteOwner::Operation(call_op) = contract.owner else {
         return None;
     };
+    // Guard against inlining a call whose `call_op` is already shared with another remaining
+    // call in `caller` (e.g. cloned from a prior non-leaf inline); its outgoing slots would alias.
+    if caller
+        .calls
+        .iter()
+        .any(|other| other.instruction != call_inst.id && other.owner == contract.owner)
+    {
+        return None;
+    }
 
     // Collect stack-passed outgoing arguments for this call and check all caller uses.
     let call_site = semantic_vocabulary::InvocationSite::Operation(call_op);
+    // Map callee's own outgoing argument slots (from at most one remaining internal call) onto
+    // `call_site`, which is freed when `caller`'s outgoing slots for `call_site` are converted to
+    // local inlined slots.
+    let mut callee_outgoing_map: HashMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId> =
+        HashMap::with_capacity(callee.outgoing_arguments.len());
+    if !callee.outgoing_arguments.is_empty() {
+        let first_site = callee.outgoing_arguments[0].id.invocation_site;
+        for slot in &callee.outgoing_arguments {
+            if slot.id.invocation_site != first_site {
+                return None;
+            }
+            let remapped = OutgoingArgumentSlotId {
+                invocation_site: call_site,
+                argument_index: slot.id.argument_index,
+                role: slot.id.role,
+            };
+            if callee_outgoing_map.insert(slot.id, remapped).is_some() {
+                return None;
+            }
+        }
+    }
     let outgoing_slots: Vec<SelectedOutgoingArgumentSlot> = caller
         .outgoing_arguments
         .iter()
@@ -902,15 +929,18 @@ fn check_inline_eligibility(
     let (pred_counts, block_in_cycle) = compute_callee_cycles(callee, &callee_block_index)?;
 
     let mut callee_inst_ids = BTreeSet::new();
+    let mut callee_body_inst_ids = BTreeSet::new();
     for (b_idx, block) in callee.blocks.iter().enumerate() {
         for inst in &block.instructions {
-            if !instruction_is_inline_safe(inst, &slot_map, &outgoing_slots) {
+            if !instruction_is_inline_safe(inst, &slot_map, &outgoing_slots, &callee_outgoing_map) {
                 return None;
             }
             callee_inst_ids.insert(inst.id);
+            callee_body_inst_ids.insert(inst.id);
         }
         let term_inst = terminator_instruction(&block.terminator);
-        if !instruction_is_inline_safe(term_inst, &slot_map, &outgoing_slots) {
+        if !instruction_is_inline_safe(term_inst, &slot_map, &outgoing_slots, &callee_outgoing_map)
+        {
             return None;
         }
         callee_inst_ids.insert(term_inst.id);
@@ -928,6 +958,28 @@ fn check_inline_eligibility(
             | SelectedTerminator::HostedExitProcess { .. } => return None,
         }
     }
+    let mut seen_callee_call_insts = BTreeSet::new();
+    for callee_call in &callee.calls {
+        if !seen_callee_call_insts.insert(callee_call.instruction)
+            || !callee_body_inst_ids.contains(&callee_call.instruction)
+            || !matches!(callee_call.call.source, NativeCallOrigin::Authored)
+            || callee_call.call.suspension_crossing.is_some()
+            || !matches!(
+                callee_call.call.target,
+                target_vocabulary::NativeCallTarget::Machine(_)
+            )
+            || !matches!(callee_call.owner, CallSiteOwner::Operation(_))
+        {
+            return None;
+        }
+    }
+    for block in &callee.blocks {
+        for inst in &block.instructions {
+            if inst.kind.call_target().is_some() && !seen_callee_call_insts.contains(&inst.id) {
+                return None;
+            }
+        }
+    }
     for access in &callee.memory_accesses {
         if !callee_inst_ids.contains(&access.instruction) {
             return None;
@@ -940,8 +992,12 @@ fn check_inline_eligibility(
             {
                 return None;
             }
-            SelectedMemoryAccessRole::WriteOutgoing { .. }
-            | SelectedMemoryAccessRole::AddressOutgoing { .. } => return None,
+            SelectedMemoryAccessRole::WriteOutgoing { slot }
+            | SelectedMemoryAccessRole::AddressOutgoing { slot }
+                if !callee_outgoing_map.contains_key(&slot) =>
+            {
+                return None;
+            }
             _ => {}
         }
     }
@@ -1173,6 +1229,7 @@ fn check_inline_eligibility(
         slot_map,
         outgoing_slots,
         outgoing_map,
+        callee_outgoing_map,
         reg_map: HashMap::with_capacity(callee.virtual_registers.len()),
         arg_copies,
         ret_copies,
@@ -1188,6 +1245,7 @@ fn instruction_is_inline_safe(
     inst: &SelectedInstruction,
     slot_map: &HashMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: &[SelectedOutgoingArgumentSlot],
+    callee_outgoing_map: &HashMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
 ) -> bool {
     match inst.kind {
         SelectedInstructionKind::SaveFloatingControl { .. }
@@ -1205,12 +1263,13 @@ fn instruction_is_inline_safe(
                 abi_stack_byte_offset,
                 ..
             } => match_incoming_slot(outgoing_slots, abi_stack_byte_offset, byte_offset).is_some(),
-            FrameStorageSlotId::Outgoing(_) => false,
+            FrameStorageSlotId::Outgoing(id) => callee_outgoing_map.contains_key(&id),
         },
         SelectedInstructionKind::Store64 { slot, .. } => match slot {
             FrameStorageSlotId::Local(local) => slot_map.contains_key(&local),
             FrameStorageSlotId::ActivationBase => true,
-            FrameStorageSlotId::Incoming { .. } | FrameStorageSlotId::Outgoing(_) => false,
+            FrameStorageSlotId::Incoming { .. } => false,
+            FrameStorageSlotId::Outgoing(id) => callee_outgoing_map.contains_key(&id),
         },
         _ => true,
     }
@@ -1286,6 +1345,13 @@ fn apply_inline(
                 _ => {}
             }
         }
+    }
+
+    // 1c. Clone callee's own outgoing argument slots under the now-free `call_site`.
+    for slot in &callee.outgoing_arguments {
+        let mut cloned = slot.clone();
+        cloned.id = plan.callee_outgoing_map[&slot.id];
+        caller.outgoing_arguments.push(cloned);
     }
 
     // 2. Allocate fresh virtual registers for all callee registers in caller.
@@ -1457,6 +1523,7 @@ fn apply_inline(
                 &plan.slot_map,
                 &plan.outgoing_slots,
                 &plan.outgoing_map,
+                &plan.callee_outgoing_map,
             ));
         }
 
@@ -1527,6 +1594,7 @@ fn apply_inline(
                         &plan.slot_map,
                         &plan.outgoing_slots,
                         &plan.outgoing_map,
+                        &plan.callee_outgoing_map,
                     );
                 }
                 if let SelectedTerminator::OperationTrap { operation, .. } = &mut cloned_term {
@@ -1841,6 +1909,13 @@ fn apply_inline(
 
     // 6. Update caller calls, memory accesses, and boundary settlements.
     caller.calls.retain(|c| c.instruction != call_inst.id);
+    for callee_call in &callee.calls {
+        let mut cloned = callee_call.clone();
+        cloned.instruction = inst_map[&callee_call.instruction];
+        cloned.owner = CallSiteOwner::Operation(call_op);
+        cloned.inlined_from_callee = true;
+        caller.calls.push(cloned);
+    }
     caller
         .memory_accesses
         .retain(|m| m.instruction != call_inst.id);
@@ -1853,6 +1928,10 @@ fn apply_inline(
             | SelectedMemoryAccessRole::WriteLocal { slot }
             | SelectedMemoryAccessRole::AddressLocal { slot } => {
                 *slot = plan.slot_map[slot];
+            }
+            SelectedMemoryAccessRole::WriteOutgoing { slot }
+            | SelectedMemoryAccessRole::AddressOutgoing { slot } => {
+                *slot = plan.callee_outgoing_map[slot];
             }
             _ => {}
         }
@@ -1887,6 +1966,7 @@ fn remap_origin_instruction(origin: &mut VirtualRegisterOrigin, new_inst: Select
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn remap_callee_instruction(
     inst: &SelectedInstruction,
     new_id: SelectedInstructionId,
@@ -1895,6 +1975,7 @@ fn remap_callee_instruction(
     slot_map: &HashMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: &[SelectedOutgoingArgumentSlot],
     outgoing_map: &HashMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
+    callee_outgoing_map: &HashMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
 ) -> SelectedInstruction {
     let mut cloned = inst.clone();
     cloned.id = new_id;
@@ -1912,6 +1993,16 @@ fn remap_callee_instruction(
             ..
         } => {
             *local = slot_map[local];
+        }
+        SelectedInstructionKind::Store64 {
+            slot: FrameStorageSlotId::Outgoing(out_id),
+            ..
+        }
+        | SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Outgoing(out_id),
+            ..
+        } => {
+            *out_id = callee_outgoing_map[out_id];
         }
         SelectedInstructionKind::FrameAddress { slot, byte_offset } => {
             if let FrameStorageSlotId::Incoming {
