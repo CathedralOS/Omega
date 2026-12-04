@@ -1,1 +1,1 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["cannot prove the value of this cast is in the domain it adds"]}
+{"role":"intended-invalid","entry":"main.omg","rejection_contains":["atomic operand must have the cell's exact resident type, including its domains"]}
