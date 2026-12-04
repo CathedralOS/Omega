@@ -1,8 +1,5 @@
 # Validation subjects
 
-Named decision: `validation-subjects`, ratified 2026-11-08.
-Registration-handle and explicit package-root rules completed 2026-11-12.
-
 A check validates every declaration in its subject packages plus the full
 semantic dependency closure those declarations require, either freshly or by
 [exact-key reuse of a dependency slice](#what-this-rule-does-not-do). Anything
@@ -137,7 +134,7 @@ For core, narrowly admit the explicitly selected toolchain package as the
 validation subject while keeping its toolchain owner and compiler-owned
 declaration rules. Other root/source isolation checks stay active; checking core
 neither installs, approves, nor selects replacement toolchain primitives. The
-current overlap guard receives only the core subtree, not the whole library
+overlap guard applies only to the core subtree, not the whole library
 bundle—do not generalize this into special bundled-package kinds or unsupported
 claims about `system`/`allocation` overlap.
 

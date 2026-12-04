@@ -137,7 +137,6 @@ explicit admitted mapping, not arithmetic on these identities.
 
 ## Location alignment
 
-Named decision: `value-location-alignment-query`, settled 2026-10-29.
 `align_of(value)` is the value form of the core query, not a keyword or cast. It
 returns a positive power-of-two `u64` alignment guaranteed for the observed
 storage location. It may prove stricter alignment than the type's minimum, and

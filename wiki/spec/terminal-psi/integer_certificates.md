@@ -86,7 +86,7 @@ Equality and order between two closed literals of one fixed-integer or address c
 
 ### IntegerAffineBound
 
-Despite its historical name, this rule replays ordered endpoint transformations, not only affine maps. Its child proves the starting bound, and its witness names the root, target, source-ordered definition indices, and an aligned optional literal-landing index per definition.
+This rule replays ordered endpoint transformations, not only affine maps. Its child proves the starting bound, and its witness names the root, target, source-ordered definition indices, and an aligned optional literal-landing index per definition.
 
 Each non-chain literal is either embedded with its exact type or pinned by a strictly earlier same-carrier equality. Every cited landing enters premise closure before its definition. Missing, late, unused, ambiguous, redirected, or mistyped landings reject.
 

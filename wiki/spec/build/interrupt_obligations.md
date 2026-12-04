@@ -21,10 +21,9 @@ obligations.
 
 ## Mask providers and initial authority
 
-Named decision: `sealed-runtime-providers`, settled 2026-11-12. Interrupt-mask
-save/restore providers are ordinary platform packages built from contracted
-target `asm` or admitted native operations. Exact compiler primitives and
-entry/exit bridges stay narrowly identified where needed; an authored
+Interrupt-mask save/restore providers are ordinary platform packages built from
+contracted target `asm` or admitted native operations. Exact compiler primitives
+and entry/exit bridges stay narrowly identified where needed; an authored
 `CompilerIntrinsic` locator never grants their implementation or custody.
 
 `InterruptMaskControl::save_and_mask` takes an explicit controller-authority
@@ -55,8 +54,6 @@ Package or default selection grants no machine-control authority. Configurations
 lacking the demanded realization reject explicitly instead of succeeding as a
 no-op. Model checks verify bookkeeping, while privileged target or emulator runs
 verify that the actual mask instruction is emitted and behaves as specified.
-[Delivery controls](../../drafts/designs/runtime_provider_authority.md#acceptance)
-keep those claims separate.
 
 ## Enabling interrupts after x86 table publication
 

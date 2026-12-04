@@ -4,7 +4,7 @@ These are proof-only denotations — not runtime values or source syntax — tha
 
 The bounded vocabularies below interpret into the shared [foundation](../proofs/foundation.md) and [native inductive profile](../proofs/inductive_profile.md) rather than forming a separate calculus. Keep exact declaration/encoding correspondence and assumed-law dependencies; a well-formed encoded term does not by itself prove it matches the artifact's required question.
 
-Publication preserves these semantic values, types, definitions, and subjects. Reusing proved mathematical judgments follows [Psi admission](product.md#publication-and-separate-consumption). Existing certificate encodings remain canonical data that confer no truth or execution authority just by being present, and receipt needs neither theorem search nor kernel replay.
+Publication preserves these semantic values, types, definitions, and subjects. Reusing proved mathematical judgments follows [Psi admission](product.md#publication-and-separate-consumption). Certificate encodings are canonical data that confer no truth or execution authority just by being present, and receipt needs neither theorem search nor kernel replay.
 
 ## Integer terms
 
@@ -55,7 +55,7 @@ Anonymous rational inputs to mathematical division do not go through an implicit
 
 The `Rat` interface's integer inclusions, arithmetic, and explicit narrowing must have checked links to their source declarations and mathematical types. Internal rational payloads do not confer that link on library `Rat` or `IntPair` by name or shape; this specifies meaning and correspondence, not a new trusted rational carrier or library layout.
 
-The [proof bridge](../proofs/contracts.md#total-arithmetic) links computational division to integer quotient, not rational `/`. Migrate old quotient records and stale cached artifacts through publication and admission rules rather than reinterpreting an old operation identity as rational division. This adds no release-compatibility regime and gives mathematical data no runtime representation or executable conversion.
+The [proof bridge](../proofs/contracts.md#total-arithmetic) links computational division to integer quotient, not rational `/`. Mathematical data has no runtime representation or executable conversion.
 
 ## FloatMeaning
 
@@ -102,7 +102,7 @@ Equality is structural equality on the payload-erased `FloatMeaning` sum, not IE
 
 ### Float equality and source identity
 
-Ratified 2026-11-06: keep these three relations distinct across propositions, evidence, and verification:
+Keep these three relations distinct across propositions, evidence, and verification:
 
 | Relation | NaN with itself | Different NaN payloads | Positive and negative zero |
 | --- | --- | --- | --- |
@@ -112,6 +112,6 @@ Ratified 2026-11-06: keep these three relations distinct across propositions, ev
 
 Raw float identity compares exact same-format bit patterns, preserving every bit observable by legal bit operations. It is not hardware IEEE comparison and cannot be inferred from the payload-erased projection. Any executable equality on `FloatMeaning` must check against that sum's meaning; naming the type provides no implementation or identity bridge.
 
-IEEE equality implies neither raw identity nor its converse (signed zeros refute the first; NaN refutes the second), and equal meaning projections do not imply equal bits. Keep these distinctions across scalars, aggregate leaves, captured results, and cross-package evidence. Aggregate identity stays typed value identity, not equality of padding bytes or storage addresses. Existing opaque identity metadata alone does not establish this raw-carrier reading; carrier semantics, evidence, validation, and codec changes migrate together under the [explicit-identity plan](../../drafts/designs/explicit_identity.md).
+IEEE equality implies neither raw identity nor its converse (signed zeros refute the first; NaN refutes the second), and equal meaning projections do not imply equal bits. Keep these distinctions across scalars, aggregate leaves, captured results, and cross-package evidence. Aggregate identity stays typed value identity, not equality of padding bytes or storage addresses. Opaque identity metadata alone does not establish raw-carrier identity.
 
 Float meanings and their evidence are erased proof metadata, adding no runtime value, conversion, comparison, or native check.

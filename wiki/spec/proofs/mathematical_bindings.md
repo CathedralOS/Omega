@@ -5,9 +5,9 @@
 This page specifies the source forms for the [mathematical foundation](foundation.md).
 Ordinary machines establish contracts, parameterized top-level `let` definitions
 name mathematical terms, and ordinary data plus squash carry witnesses and
-existence evidence. Omega adds no `forall`, `exists`, `claim`, `proposition`, or
-`implies` keywords; dedicated formula declarations and proposition-returning
-machines remain unaccepted proposals.
+existence evidence. Omega has no `forall`, `exists`, `claim`, `proposition`, or
+`implies` keywords, no dedicated formula declarations, and no
+proposition-returning machines.
 
 Psi elaborates these forms into the common calculus, with independently checked
 terms, contracts, and assumption closure.
@@ -238,12 +238,12 @@ premises under those exact binders, checks conclusions under them, discharges
 the premises on abstraction, and requires their proof under exact substitution
 at each application. Nested hypotheses follow the same rule and lexical scope.
 
-Ratified 2026-11-27: A sum input in a logical contract represents one
-mathematical value of that sum's checked inductive declaration, not a flattened
-tuple of case Booleans and scalar payloads. Uniformly for recursive and
-non-recursive sums, logical contracts may test the active case, read payload
-fields when the case is known, compare whole sums (including `==` and
-`|proof|::Identity`), and pass the sum to mathematical definitions.
+A sum input in a logical contract represents one mathematical value of that
+sum's checked inductive declaration, not a flattened tuple of case Booleans and
+scalar payloads. Uniformly for recursive and non-recursive sums, logical
+contracts may test the active case, read payload fields when the case is known,
+compare whole sums (including `==` and `|proof|::Identity`), and pass the sum to
+mathematical definitions.
 
 Named proof-machine calls and result-bearing mathematical machine applications
 obey the same [call-precondition rule](../language/machines.md#call-preconditions):

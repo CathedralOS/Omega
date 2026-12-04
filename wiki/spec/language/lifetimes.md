@@ -81,8 +81,6 @@ dropped.
 
 ### Caller-chosen result lifetimes
 
-Named decision: `image-storage-result-lifetime`, ratified 2026-11-13.
-
 Each caller independently instantiates any lifetime that a machine binds and no
 input carries from how the result is used—just as a quoted literal takes
 whatever lifetime its use needs. The body must prove every returned view's

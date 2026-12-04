@@ -78,8 +78,6 @@ writing a field on a value still requires actual access.
 
 ## Typed declaration selectors
 
-Named decision: `domain-access-unification`, settled 2026-11-01.
-
 `|reflect|::field(Type::field)` selects a semantic field declaration and
 returns `FieldInfo`. Under
 [fixed layout placement and overlays](../layouts/plans.md#tagged-and-untagged-overlays),
@@ -139,7 +137,6 @@ exception, and reflection never exposes them as callable APIs.
 
 ### Formal-parameter selectors
 
-Under `native-table-field-binding` (2026-11-11),
 `|reflect|::parameter(Requirement::formal)` selects an exact declared formal of
 a boundary machine requirement and returns `ParameterInfo`. This is descriptive
 core vocabulary — not a keyword or general access to machine locals. Its
@@ -487,6 +484,4 @@ compiler privileges.
 Omega and targets own layout realization, native adapters, ABI, and emission.
 Being compiler-known creates no new boundary trait or opaque admission. Logical
 schemas, library plans, and runtime tables authorize no source splicing, new
-types, arbitrary method invocation, or second layout system. Unresolved
-owner-level semantic questions belong in
-[OWNER_QUESTIONS.md](../../../OWNER_QUESTIONS.md), not a surviving proposal.
+types, arbitrary method invocation, or second layout system.

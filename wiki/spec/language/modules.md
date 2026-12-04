@@ -142,8 +142,6 @@ the competing declarations.
 
 ### Builtin type names
 
-Named decision: `role-separated-builtin-type-names`, ratified 2026-11-13; amended 2026-12-02.
-
 Builtin type names—`bool`, `f32`, `f64`, `address`, and the open-ended integer
 family (`i`, `u`, and any `i` or `u` followed by decimal digits, valid width or
 not, so `u0` is a family spelling and an invalid type)—exist only in the type
@@ -155,7 +153,7 @@ may.
 
 | Introduced name | May use a builtin type spelling |
 | --- | --- |
-| A value: local, machine or state parameter, field, pattern binding, value constant, generic value binder, machine, named implementation | Yes. It does not affect type lookup. |
+| A value: local, machine parameter, field, pattern binding, value constant, generic value binder, machine, named implementation | Yes. It does not affect type lookup. |
 | A universe level: a binder declared with `\|proof\|::Level` | Yes. It introduces a name in level expressions. |
 | A type: data declaration, trait schema, type alias, generic type binder | No. It would compete with the builtin type, and rejects where it is introduced. |
 | A namespace: file import alias | Yes. File prefixes use `\|alias\|::`, so they never compete with bare type names. |
@@ -232,8 +230,6 @@ the selected owner's machines.
 share their carrier's member namespace.
 
 ## Visibility
-
-Named decision: `public-visibility-spelling`, settled 2026-10-19.
 
 Independently nameable data, domains, traits, machines, wire schemas, operators,
 constants, and complete named conformances are package-private unless marked

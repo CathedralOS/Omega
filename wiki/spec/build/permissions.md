@@ -113,9 +113,9 @@ The closed classes are filesystem content read/write, metadata query/mutation,
 directory enumeration, namespace mutation, process input, process output,
 process termination, machine control, port I/O, interrupt control, interrupt
 entry, root-memory access, host network stack access, and off-machine network
-transmission. Legacy broad `Filesystem`/`Process` risk summaries grant no
-terminal permission. Separate cross-platform realizations back one portable
-requirement; `Linux + Windows` means reach union, not provider choice.
+transmission. Broad `Filesystem`/`Process` risk summaries grant no terminal
+permission. Separate cross-platform realizations back one portable requirement;
+`Linux + Windows` means reach union, not provider choice.
 
 ### Physical network authority
 
@@ -277,10 +277,10 @@ authority.
 
 For every output, the compiler checks that the selected target supports the
 instruction and selected provider contracts cover its authority. Freestanding is
-a target environment, not proof of machine ownership—retiring
-`Build.freestanding`. If one build binds both firmware and a hosted process, the
-compiler must reject a direct interrupt-mask change in the hosted output lacking
-that privilege, even when the firmware contract grants it.
+a target environment, not proof of machine ownership. If one build binds both
+firmware and a hosted process, the compiler must reject a direct interrupt-mask
+change in the hosted output lacking that privilege, even when the firmware
+contract grants it.
 
 A Linux host can check and emit firmware for a machine-control target without
 permission to alter the build host's interrupt mask; at runtime the receiver

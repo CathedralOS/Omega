@@ -113,3 +113,7 @@ superseded run is not a current correctness or performance claim.
 Unresolved source choices belong in [OWNER_QUESTIONS.md](../../OWNER_QUESTIONS.md).
 Missing implementation of a settled rule does not. A link from an active task
 is not a reason to keep that draft's obsolete instructions authoritative.
+
+## Deprecated
+
+- [Deprecated specification notes](deprecated/README.md): retired syntax, migration tombstones, and implementation checklists demoted from `wiki/spec/`; delete when no longer needed.

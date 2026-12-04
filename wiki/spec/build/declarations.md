@@ -2,7 +2,7 @@
 
 `build.omg` is ordinary Omega orchestration running in an explicit build-host context—separate from the hermetic evaluator used for constants, proofs, plans, and generators. Host effects require admitted build authority, with no second configuration language or ambient runtime service.
 
-The default build environment supplies confined filesystem backing through ordinary service contracts, with snapshot/staging as a supported library profile. Checked declarations and transitive build contracts expose every restricted host request. The invoker grants permissions for the root Build, and a parent may delegate them to a child; during migration, the [version 4 workflow](../packages/acceptance.md#restricted-build-acceptance) also checks retained lock acceptance. Build selections cannot choose an external ecosystem's receiving policy, and producing a binary requires no such policy.
+The default build environment supplies confined filesystem backing through ordinary service contracts, with snapshot/staging as a supported library profile. Checked declarations and transitive build contracts expose every restricted host request. The invoker grants permissions for the root Build, and a parent may delegate them to a child; in the [version 4 workflow](../packages/acceptance.md#restricted-build-acceptance), retained lock acceptance is also checked. Build selections cannot choose an external ecosystem's receiving policy, and producing a binary requires no such policy.
 
 Every Build runs as one checked Omega program. The invoker supplies library bindings for the root, and each parent configures bindings for its children before they start. Before entry, the compiler resolves the local and external imports needed to check that Build (see [checked Build stages](scoped_execution.md#checked-build-stages)).
 
@@ -16,7 +16,7 @@ A package records a direct native binding via `Build::bind_native::<Requirement>
 
 The call borrows the activation's original Build and records target-keyed intent without invoking the product operation or installing backing into the running Build. It grants no import of unresolved product code and never replaces Build-host readiness. Package bindings compose beneath the selected portable provider, so roots need not repeat dependency DLL symbols or name private raw requirements. Existing ownership, default/override precedence, and coverage checks still apply, and ambiguous same-precedence rows reject.
 
-From this intent, the compiler derives the native candidate and executable plan while keeping all contract, lifetime, memory-access, calling-policy, native applicability, foreign admission, provenance, and runtime-authority checks. There is no source `via` clause, per-symbol forwarding wrapper, or author API to forge trusted plan rows. `Build::bind(builder, slot, entry)` selects the product entry, and for a `BuildProduct::SharedLibrary`, `Build::export_native` records target-keyed foreign symbol and optional section export intent under [foreign shared-library exports](foreign_bindings.md#foreign-shared-library-exports).
+From this intent, the compiler derives the native candidate and executable plan while keeping all contract, lifetime, memory-access, calling-policy, native applicability, foreign admission, provenance, and runtime-authority checks. There is no per-symbol forwarding wrapper or author API to forge trusted plan rows. `Build::bind(builder, slot, entry)` selects the product entry, and for a `BuildProduct::SharedLibrary`, `Build::export_native` records target-keyed foreign symbol and optional section export intent under [foreign shared-library exports](foreign_bindings.md#foreign-shared-library-exports).
 
 ## Project role
 
@@ -30,7 +30,7 @@ machine build(plan: @mutable BuildPlan) {
 
 This example uses the package already supplied to the invocation. Helpers may edit the same plan; when the driver runs the chosen successor, it hands that successor a fresh plan.
 
-Before entry, the invoker installs the activation's [sandbox bindings](scoped_execution.md#build-sandbox-bindings). Filesystem and console use ordinary provider selection—selection picks the implementation, while the caller supplies its admitted backing (such as a confined directory or bounded output sink). Initial filesystem implementations may use disk throughout. A Git package doing a live fetch declares its network and filesystem effects and runs inside its invocation's grants, while later consumers of that fetched package run under their own grants ([dependency-use ceilings](../packages/staged_inputs.md#dependency-reach)).
+Before entry, the invoker installs the activation's [sandbox bindings](scoped_execution.md#build-sandbox-bindings). Filesystem and console use ordinary provider selection—selection picks the implementation, while the caller supplies its admitted backing (such as a confined directory or bounded output sink). A Git package doing a live fetch declares its network and filesystem effects and runs inside its invocation's grants, while later consumers of that fetched package run under their own grants ([dependency-use ceilings](../packages/staged_inputs.md#dependency-reach)).
 
 The invoker starts `plan.product` at `BuildProduct::Unselected`, and the Build (or a helper) sets it before returning:
 
@@ -54,13 +54,11 @@ When an interpreted successor is selected, after the current entry returns and i
 
 When no build file is selected, the compiler supplies default Build source and runs it through the exact same check, interpret, join, and freeze pipeline—leaving `plan.product` unselected and preserving the invoker's supplied role, with no file written to disk. Loose standalone roots default to application role, while already-resolved packages keep their supplied role and owner. Source checking needs no executable entry, whereas executable output still requires target-slot selections and provider checks. When the named root has no build entry, core binds `main` under [build-first entry selection](command_line.md#build-first-entry-selection), checked under [entry admission](entry_roots.md).
 
-Product selection and dependency registration act on the current activation's plan. Invoker bindings determine what Build code may import; the executed plan determines what Product code may import. Aliases must be unique within each scope, and any package used in both scopes (including `system`) needs a binding in each. Package tooling persists product dependencies by editing Build source; neither an import nor a legacy lock supplies a missing edge. [Scoped execution](scoped_execution.md#two-checked-contexts) defines purpose-specific scheduling, acquisition reuse, and provenance.
+Product selection and dependency registration act on the current activation's plan. Invoker bindings determine what Build code may import; the executed plan determines what Product code may import. Aliases must be unique within each scope, and any package used in both scopes (including `system`) needs a binding in each. Package tooling persists product dependencies by editing Build source; neither an import nor a lock supplies a missing edge. [Scoped execution](scoped_execution.md#two-checked-contexts) defines purpose-specific scheduling, acquisition reuse, and provenance.
 
 Applications default to executable output. A Build may request `artifact_only` once on an application—never on a package, shared library, or workspace. It requires at least one completed required artifact, rejects executable root or provider selections, and is not a new role or target profile ([staged products](scoped_execution.md#staged-products-and-failure)).
 
 ### Successor package and directories
-
-Named decision: `successor-package-and-directories`.
 
 An interpreted Build product has one package root and may pass extra runtime directory mappings to its immediate successor. Omitting `package_root` reuses the current captured package; otherwise the parent supplies a directory view it holds (such as a generator's output), kept as an owned view or a borrow valid through handoff. Once the parent returns and its dependencies join, the driver freezes that view once and resolves `entry` and local imports from that snapshot, while external imports use registered package bindings.
 
@@ -117,7 +115,7 @@ Root role persists through closure evidence, locks, review, compiler handoff, di
 
 ## Library responsibilities and names
 
-Named decision: `operating-system-library-name`, settled 2026-11-12: rename `std` to `system` and `alloc` to `allocation`. These names describe library responsibilities:
+These package names describe library responsibilities:
 
 | Name | Responsibility |
 | --- | --- |
@@ -129,21 +127,19 @@ Named decision: `operating-system-library-name`, settled 2026-11-12: rename `std
 
 Firmware covers UEFI and its Boot Services handoff, so `system` is broader than OS syscalls. OS independence does not qualify a package for `core`: parsers, collections, and compression belong in ordinary packages. `allocation` does not imply a heap or ambient allocator—a strategy can partition explicitly supplied storage without minting backing authority.
 
-These are guiding responsibilities, not compiler categories or a mandate to version each package separately. Modules can separate concerns until independent use, dependencies, or replacement warrants a separate package. Having containers inside `allocation` today does not turn all containers into allocation strategies or fix their final home, and this decision requires no container renames, element generalization, or `collections` extraction. Storage growth stays explicit wherever the container contract requires it; a library name never authorizes hidden allocation, release, or dropped cleanup.
+These are guiding responsibilities, not compiler categories or a mandate to version each package separately. Modules can separate concerns until independent use, dependencies, or replacement warrants a separate package. Storage growth stays explicit wherever the container contract requires it; a library name never authorizes hidden allocation, release, or dropped cleanup.
 
-Good names help readers predict the abstraction; conventional names help when they fit, while expanding an abbreviation proves nothing about the contract. `std` signals a standard distribution bundle, whereas `system` names this package's role. Neither package names nor matching file paths grant compiler custody, platform authority, or privileged provider selection—only exact primitives, admitted contracts, and resolved dependencies do. Each package declares its name in its own Build entry; ownership and compiler coupling follow below.
+Neither package names nor matching file paths grant compiler custody, platform authority, or privileged provider selection—only exact primitives, admitted contracts, and resolved dependencies do. Each package declares its name in its own Build entry; ownership and compiler coupling follow below.
 
 ## Ordinary library packages
 
-Named decision: `ordinary-library-packages`, settled 2026-11-12. Wherever no compiler privilege is needed, `system` and `allocation` use ordinary package ownership, dependencies, validation, and immutable version selection. They may ship beside the compiler, come from Git, or arrive from any accepted source without becoming a special package kind. The [standard distribution](../packages/toolchain.md#selecting-a-bundled-package) ships them for explicit selection by name.
+Wherever no compiler privilege is needed, `system` and `allocation` use ordinary package ownership, dependencies, validation, and immutable version selection. They may ship beside the compiler, come from Git, or arrive from any accepted source without becoming a special package kind. The [standard distribution](../packages/toolchain.md#selecting-a-bundled-package) ships them for explicit selection by name.
 
 Keep four concepts separate: the distribution digest verifies release files, the package owner identifies declarations, exact sealed bindings identify compiler-supplied behavior, and dependency resolution picks the instance a program uses. A bundle digest never merges nominal owners or shares primitive authority. Making `system` optional must keep integrity checks intact for every component the distribution declares rather than disabling verification to ignore missing files.
 
 A compilation needing only `core` and target support must not require an installed `system` just to make library discovery work. Default runtime and entry support come from the target's declared dependencies through ordinary selection. Never quietly pull pieces of bundled `system` under toolchain custody or mix them into an independently chosen `system` revision. Distribution defaults pick ordinary package revisions without overriding the resolved dependency graph by filename or short name.
 
 Compiler-supplied primitives and unavoidable entry/ABI bridges keep tight, explicit sealed-catalog admission, separated from ordinary wrappers—never make an entire library compiler-special or dump `system` into `core`. Owning a declaration in toolchain `core` does not automatically make it an intrinsic, and naming a package `system`, matching paths, or copying signatures never confers compiler custody. Console formatting, collections, and filesystem adapters stay ordinary checked code with ordinary package identities.
-
-The [validation delivery plan](../../drafts/designs/validation_subjects.md#ordinary-library-migration) tracks decoupling mandatory `system` separately from registration validation and narrow core-check-root fixes. This decision does not itself implement the rename above or [runtime providers](task_runtime.md#runtime-providers-and-call-authority).
 
 ## Default builds and anonymous owner identity
 
@@ -165,7 +161,7 @@ Declarations keep their owner plus owner-local identity through checking, specia
 
 Local and package helpers can borrow the root Build value to register dependencies, pick providers, bind roots, stage files, and perform other build work. Build-dependency helpers call prepared declarations or exact static requirements once their admitted implementations are installed for that activation. Authority flows through operation arguments and the checked call graph, never through provider-slot selection. Transitive reach, invocation, blocking/suspension, termination, observations, and authority demands all compose into the root's published ceiling.
 
-Filesystem access uses explicitly supplied backing and selected implementations. The old BuildSource and BuildOutput facets are retired, while the public dependency-helper interface stays. The sponsor—not constructor names or fabricated handles—enforces roots, confinement, limits, and custody under [inputs and default filesystem](scoped_execution.md#inputs-and-default-filesystem). Compiler publication and diagnostic records stay activation-scoped and never turn into filesystem authority. Logging is explicit and captured, selecting a runtime provider never injects it into build execution, extra host effects need explicit protocols and policy, and package code never receives resolver credentials.
+Filesystem access uses explicitly supplied backing and selected implementations. The sponsor—not constructor names or fabricated handles—enforces roots, confinement, limits, and custody under [inputs and default filesystem](scoped_execution.md#inputs-and-default-filesystem). Compiler publication and diagnostic records stay activation-scoped and never turn into filesystem authority. Logging is explicit and captured, selecting a runtime provider never injects it into build execution, extra host effects need explicit protocols and policy, and package code never receives resolver credentials.
 
 [Build execution](execution.md) specifies admission, generated-source visibility, and dependency handoff.
 
@@ -179,7 +175,7 @@ An ordinary release program coordinates independent project builds. To package a
 
 The release program can invoke `omega build` as a subprocess when granted process access, or call the project-build library directly. Both paths run normal package resolution, review, Build admission, target selection, and publication on every request. An interpreted release tool with process access might launch a native compiler binary, while a native release tool might link the build library directly. Because the release tool passes committed producer artifacts to each consumer, a failed producer can never feed a downstream build.
 
-This decision (`independent-product-orchestration`, 2026-11-22) keeps multi-project coordination in the caller: Build has no operation for launching independent product builds and joining their outputs. Package dependency registration still runs a dependency's Build for its registered purpose.
+Multi-project coordination stays in the caller: Build has no operation for launching independent product builds and joining their outputs. Package dependency registration still runs a dependency's Build for its registered purpose.
 
 ### Outgoing operations from a checked entry
 

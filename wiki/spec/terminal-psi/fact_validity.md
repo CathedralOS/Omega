@@ -21,7 +21,7 @@ A premise must dominate its use and hold on every path reaching it. Acyclic logi
 - A partial operation establishes its result equation only on its normal successor, after its safety obligation passes. That equation cannot justify the operation that produces it.
 - A primitive read may equate its copied SSA result with a reaching stored SSA value only when every actual predecessor delivers that same value. Potentially aliasing writes, unknown call effects, missing reaching-value evidence, and unproved cyclic arrivals block this equation. The checker verifies store/read types and dominance independently. Later writes cannot change either captured SSA value. This rule adds neither symbolic store summaries nor a floating-point equality rule.
 
-The scalar block-predicate rule generalizes range induction to matching-token merges without forming unions of path facts. It requires exact predicate formation and scope, exhaustive arrival reconstruction, checked arrival derivations, simultaneous substitution, and the existing cyclic cuts. No branch-local identity becomes a destination premise. This revision claims no proved universal composition theorem.
+The scalar block-predicate rule generalizes range induction to matching-token merges without forming unions of path facts. It requires exact predicate formation and scope, exhaustive arrival reconstruction, checked arrival derivations, simultaneous substitution, and the existing cyclic cuts. No branch-local identity becomes a destination premise. The rule establishes no general composition theorem.
 
 Call coverage builds one exact obligation for each callee `requires` clause. Instantiation checks arity, binder kinds and types, capture-free positional substitution, pre/post versions, moves and reborrows, outcome guards, crash routes, and evidence lifetimes. Missing a clause and substituting the wrong caller term are distinct errors.
 
@@ -31,7 +31,7 @@ Call coverage builds one exact obligation for each callee `requires` clause. Ins
 
 ## Borrowed read dependencies
 
-Under `shared-observation-denotational-content`, an admitted predicate's argument state includes the borrowed storage it actually reads: exact places, backing identity, value versions, and access/loan conditions. A reference carrier's identity does not mean its referent contents stayed unchanged. Apply these dependency rules recursively through record fields, slice and array elements, and nested reference paths instead of rejecting an entire type because it contains a reference.
+An admitted predicate's argument state includes the borrowed storage it actually reads: exact places, backing identity, value versions, and access/loan conditions. A reference carrier's identity does not mean its referent contents stayed unchanged. Apply these dependency rules recursively through record fields, slice and array elements, and nested reference paths instead of rejecting an entire type because it contains a reference.
 
 Reading slice length depends on that metadata value, not automatically on elements or their referents. Reading one field does not observe an unused reference field. Following a reference depends on the selected referent identity and observed contents version, including intermediate path selections. Input validity, lifetime, qualifications, custody, and access stay required even for unread fields.
 
@@ -43,7 +43,7 @@ External, device, and atomic observations need their own stability contract or m
 
 ## Restored scalar values
 
-Under `restored-scalar-value-facts`, a valid initialized ordinary storage place at entry supplies its reaching value version without needing a store inside the body. A body read equals that entry version only when both the place and the absence of intervening writes are proved; missing evidence never authorizes inventing an entry value or zero.
+A valid initialized ordinary storage place at entry supplies its reaching value version without needing a store inside the body. A body read equals that entry version only when both the place and the absence of intervening writes are proved; missing evidence never authorizes inventing an entry value or zero.
 
 For integer copies `copied` and `saved` of that same version, their equality survives later writes to the original storage. Storing `saved` back introduces an equality for the new storage version at that destination, so a guard on `copied` can prove bounds on a later read of the restored version. The proof keeps both equalities and checks dominance, actual selectors, write effects, and all predecessor obligations; matching source-path spellings alone never equate entry and current storage.
 
