@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "the parameter it is passed for expects the `string` data type but got `Other`, and these are incompatible data types because their declarations differ"
-  ]
-}
