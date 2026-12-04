@@ -179,12 +179,23 @@ impl<'source> ByteScanner<'source> {
     }
 }
 
-fn is_identifier_start(byte: u8) -> bool {
+const fn is_identifier_start(byte: u8) -> bool {
     byte == b'_' || byte.is_ascii_alphabetic()
 }
 
 fn is_identifier_continue(byte: u8) -> bool {
-    is_identifier_start(byte) || byte.is_ascii_digit()
+    // Names and numeric suffixes share this ASCII byte class.
+    const CONTINUES: [bool; 256] = {
+        let mut table = [false; 256];
+        let mut i = 0;
+        while i < table.len() {
+            let b = i as u8;
+            table[i] = is_identifier_start(b) || b.is_ascii_digit();
+            i += 1;
+        }
+        table
+    };
+    CONTINUES[byte as usize]
 }
 
 const OUTSIDE_LEXICAL_PROFILE_MESSAGE: &str = "spelling is outside the current language profile";
