@@ -284,11 +284,54 @@ impl<'t> Program<'t> {
                     self.clause_at_completion = outer_phase;
                     read_ensures?;
                 }
-                SignatureContractKind::EnsuresForResultCase { .. } => {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Contract("outcome-specific ensures"),
-                    ));
+                // state_contracts.md: "Outcome-specific guarantees follow the
+                // matching nominal result case separately from unconditional
+                // guarantees." Each row is the guarantee that holds when the
+                // result is that case, as a contract `match` arm reads it.
+                SignatureContractKind::EnsuresForResultCase { result_case, .. } => {
+                    let ResultTerm::Structural(root, value_type) = exit.result else {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Contract(
+                                "outcome-specific ensures on a result without cases",
+                            ),
+                        ));
+                    };
+                    let record = self
+                        .opened(id, Some(value_type), crate::read::authority::Access::Read)?
+                        .ok_or_else(|| {
+                            refuse_at(
+                                id,
+                                Unserved::Contract(
+                                    "outcome-specific ensures on a result without cases",
+                                ),
+                            )
+                        })?;
+                    let case = self.case_position(id, record, result_case)?;
+                    let membership = semantic_vocabulary::Proposition::StructuralCaseMembership {
+                        subject: semantic_vocabulary::StructuralCaseSubject::new(root, Vec::new()),
+                        case: self.data_type(id, record.record())?.cases()[case].id,
+                    };
+                    let saved_requires =
+                        std::mem::replace(&mut self.enclosing_requires, requires.clone());
+                    let outer_phase = std::mem::replace(&mut self.clause_at_completion, true);
+                    let read_ensures = (|| -> Checked<()> {
+                        for fact in facts {
+                            if let Some((clause, text)) =
+                                self.contract_clause(id, &exit, fact, false)?
+                            {
+                                ensures.push(semantic_vocabulary::Proposition::Implication {
+                                    premise: Box::new(membership.clone()),
+                                    conclusion: Box::new(clause),
+                                });
+                                ensures_text.push(text);
+                            }
+                        }
+                        Ok(())
+                    })();
+                    self.enclosing_requires = saved_requires;
+                    self.clause_at_completion = outer_phase;
+                    read_ensures?;
                 }
                 // effects.md, "Guarded crashes": "Each `crashes` clause names
                 // one cause (`Trap` or `Abort`); its route guards are
