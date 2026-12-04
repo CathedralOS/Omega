@@ -929,6 +929,9 @@ data OmegaExpressionKind {
     case Membership;
     case Borrow;
     case Projection;
+    // The expression supplies the callable. The argument range and source
+    // span use the same layout as an array literal's operand list.
+    case ValueCall(callee: i32);
     case ArrayLiteral;
     case TypeExpression;
     // An Assembly statement selects this row. Its mnemonic span and ordered
@@ -1176,6 +1179,9 @@ data OmegaMachineSyntax {
     clause_count: i32;
     is_public: i32;
     is_bodyless: i32;
+    // Build lookup can retain only the braces and header of a free machine.
+    // Its executable body is checked by the Product compilation.
+    deferred_body: OmegaRelativeSpan;
     is_boundary: i32;
     has_target: i32;
     target: OmegaRelativeSpan;
@@ -1337,6 +1343,7 @@ data OmegaCallParseContext {
     case PromotedExpression;
     case RankingView;
     case TransitionTarget;
+    case ValueCall(callee: i32);
     case ArrayLiteral;
 }
 
@@ -1682,6 +1689,7 @@ data OmegaParser {
     machine_clause_subject_member_count: i32;
     machine_clause_start: i32;
     machine_is_bodyless: i32;
+    deferred_body: OmegaRelativeSpan;
     machine_is_boundary: i32;
     machine_parameter_is_const: i32;
     machine_parameter_is_leading_mutable: i32;
@@ -1816,6 +1824,7 @@ data OmegaParser {
     // Streaming multi-unit parse mode resets syntax arenas after each
     // completed top-level declaration and accumulates totals here.
     streaming: i32;
+    defer_free_bodies: i32;
     stream_unit_count: i32;
     stream_root_count: i32;
     stream_machine_count: i32;

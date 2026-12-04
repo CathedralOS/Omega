@@ -355,6 +355,7 @@ operation_wire! {
         150 => MachineAddress { machine: Id },
         151 => ByteSequenceRead { source: Argument, index: Id, length: Id, obligation: Id },
         152 => ByteSequenceWrite { destination: Argument, index: Id, value: Id, length: Id, obligation: Id },
+        153 => PackedFloatUnary { operation: PackedFloatUnary, source: Argument },
     }
     paired {
         100 | 106 => StructuralByteViewFieldStore {

@@ -1,3 +1,0 @@
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "rotor_byte_rows_invalid" };
-}

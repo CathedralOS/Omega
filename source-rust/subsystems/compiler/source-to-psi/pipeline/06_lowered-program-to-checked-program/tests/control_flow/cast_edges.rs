@@ -405,7 +405,7 @@ fn named_domain_cast_carrier_and_retired_targets() {
     )
     .expect_err("as i32 in Km must fail to parse");
     assert!(
-        parse_err.message.contains("retired") && parse_err.message.contains("as +D"),
+        parse_err.message.contains("has been removed") && parse_err.message.contains("as +D"),
         "as T in D should diagnose retired syntax: {parse_err:?}"
     );
 
@@ -788,22 +788,22 @@ fn named_domain_cast_edge_cases_and_custody_boundaries() {
         (
             "carrier_keep",
             "domain<T> T::Metres;\nmachine run(near: i32 in Metres) -> i64 in Metres { near as i64 =Metres }",
-            "may only add domains",
+            "can only add domains",
         ),
         (
             "carrier_remove_add",
             "domain<T> T::Metres;\nmachine run(near: i32 in Metres) -> i64 in Metres { near as i64 -Metres +Metres }",
-            "may only add domains",
+            "can only add domains",
         ),
         (
             "unparenthesized_carrier_arith",
             "machine run(x: u16) -> u32 { x as u32 + 1 }",
-            "parenthesise",
+            "parenthesize",
         ),
         (
             "unparenthesized_domain_arith",
             "domain i32::Km;\nmachine run(x: i32 in Km) -> i32 { x as -Km + 1 }",
-            "parenthesise",
+            "parenthesize",
         ),
     ] {
         let mut loaded = source_admission::LoadedSource {

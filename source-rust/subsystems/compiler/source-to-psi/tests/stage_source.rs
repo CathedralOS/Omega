@@ -2023,7 +2023,7 @@ fn scalar_predicates_read_self_on_their_own_carrier() {
     let package = PackageKeyIdentity::from_digest([0x75; 32]).unwrap();
     for (body, refusal) in [
         ("x in Positive::Small", None),
-        ("x > 0u32", Some("takes unqualified operands only")),
+        ("x > 0u32", Some("requires unqualified operands")),
     ] {
         let source = format!(
             "domain u32::Positive requires self > 0u32;
@@ -3258,7 +3258,7 @@ fn conformance_evidence_members_retain_distinct_deferred_reach_across_forwarding
     assert!(
         errors.iter().any(|error| error
             .message
-            .contains("must declare an explicit `reaches` ceiling")),
+            .contains("must declare an explicit `reaches` clause")),
         "boundary requirement with omitted `reaches` must reject: {errors:?}"
     );
 }

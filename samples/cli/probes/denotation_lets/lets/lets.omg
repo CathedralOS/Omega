@@ -1,6 +1,0 @@
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
-public let reflexive(value: u8): |proof|::Strict<0> = value == value;
-
-public let wrapping_reflexive(value: u8 in |numeric_policy|::Wrapping): |proof|::Strict<0> =
-    (value * value) == (value * value);

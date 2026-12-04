@@ -23,8 +23,8 @@ fn compute_dominators(
     preds: &[Vec<usize>],
     succs: &[Vec<usize>],
 ) -> Vec<Vec<u64>> {
-    let words = (num_blocks + 63) / 64;
-    let all_ones_tail = if num_blocks % 64 == 0 {
+    let words = num_blocks.div_ceil(64);
+    let all_ones_tail = if num_blocks.is_multiple_of(64) {
         u64::MAX
     } else {
         (1u64 << (num_blocks % 64)) - 1
@@ -74,11 +74,8 @@ fn compute_dominators(
             if b == entry_idx {
                 continue;
             }
-            let reachable_preds: Vec<usize> = preds[b]
-                .iter()
-                .copied()
-                .filter(|&p| visited[p])
-                .collect();
+            let reachable_preds: Vec<usize> =
+                preds[b].iter().copied().filter(|&p| visited[p]).collect();
             if reachable_preds.is_empty() {
                 continue;
             }
@@ -266,11 +263,11 @@ pub(super) fn hoist_loop_invariants(
                     function.blocks[b].terminator,
                     SelectedTerminator::OperationInvokeNoNormal { .. }
                         | SelectedTerminator::OperationTrap { .. }
-                ) && !terminator_successors(&function.blocks[b].terminator)
-                    .iter()
-                    .any(|s| {
-                        matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. })
-                    });
+                ) && !terminator_successors(
+                    &function.blocks[b].terminator,
+                )
+                .iter()
+                .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
                 let mut keep = Vec::with_capacity(function.blocks[b].instructions.len());
                 let mut to_hoist = Vec::new();
                 let mut left_provs = Vec::new();
@@ -289,7 +286,10 @@ pub(super) fn hoist_loop_invariants(
                             .operands
                             .iter()
                             .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
-                        && inst.operands.iter().any(|o| o.access == RegisterOperandAccess::Def)
+                        && inst
+                            .operands
+                            .iter()
+                            .any(|o| o.access == RegisterOperandAccess::Def)
                         && inst.operands.iter().all(|o| match o.access {
                             RegisterOperandAccess::Def => {
                                 !multi_def_vregs.contains(&o.virtual_register)

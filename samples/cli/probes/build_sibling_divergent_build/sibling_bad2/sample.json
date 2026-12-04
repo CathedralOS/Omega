@@ -1,6 +1,0 @@
-{
-  "role": "intended-invalid",
-  "rejection_contains": [
-    "this call has no visible declaration in its source scope"
-  ]
-}

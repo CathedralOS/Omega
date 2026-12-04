@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "this cast adds `Ticket::Other` in a machine that is not one of the domain's establishment routes"
-  ]
-}

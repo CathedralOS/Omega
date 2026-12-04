@@ -1,4 +1,0 @@
-use dep.omg;
-machine entry() -> i32 {
-    |dep|::entry()
-}

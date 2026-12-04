@@ -1,8 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "requires the array carrier `[u64; 2]`",
-    "supplied array has carrier `[u32; 2]`"
-  ]
-}

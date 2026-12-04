@@ -165,6 +165,12 @@ empty activated core default. It checks the application role, the authored
 six supported targets. Local Build helpers receive the caller's mutable Build
 handle. Every helper body is checked. Only executed calls contribute a
 selection, and each target retains its own provider. The file's own imports resolve each designated Product operand.
+During Build lookup, Product machine headers retain their parameters, return
+types and source spans. Free machine bodies occupy one brace-delimited span.
+Provider implementations retain the bodies used to check their forwarding
+contracts. Product compilation checks the deferred bodies before publication.
+[Build designators](../../../wiki/spec/build/declarations.md)
+
 An incomplete activation stops before code publication. A completed pure
 application compiles from its resolved entry declaration. The selected
 terminal provider remains separate from the runtime's process-domain grant.
@@ -180,14 +186,15 @@ deployment and checks the full status alongside the Linux seed observation.
 [Standalone test](../../../tests/bootstrap/independent/process_domain.py)
 
 A standalone deployment can also supply the distinct package roots of a
-verified immutable Git snapshot. The covered application registers one Product
-dependency by importing `{omega}/build/dependency.omg` and calling
+verified immutable Git snapshot. The application registers direct Product dependencies by importing `{omega}/build/dependency.omg` and calling
 `Build::dependency(builder, |dependency|::from_source(Source::Path { location: "…" }))`.
-The canonical location is relative to the application's root. Its target must
-own the supplied dependency package, default alias and source bytes. The
-dependency's own Build selects a `BuildProduct::Package` and can select its provider. The
-remaining package supplies the trusted core default. Build-only dependencies,
-additional graph edges and overlapping package selections require further
+Each executed registration must match a distinct captured package by its
+canonical path relative to the application. The capture supplies the default
+alias and source bytes. Every registered package runs its own Build, selects
+a `BuildProduct::Package`, and may select providers for its targets. Conflicting
+selections for the same service and target refuse the deployment. A captured
+core package supplies its empty default Build. Registrations made by a
+dependency, bundled registrations and per-edge service grants need further
 coverage. To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
 with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
@@ -204,10 +211,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,855,451 bytes with SHA-256
-`236c8a993fad13af9d932f288b5de0a0129a3213838c369d415ef2d047d72457`.
+The manifest materializes 1,860,503 bytes with SHA-256
+`64a61129924e06665b96601e34fa06861d51133fe7e1f91da09794b7f1d113db`.
 The manifest itself is 12,130 bytes, SHA-256
-`d3258d743f2c685b7d4181158551d3374e787b4e1e8a96813e41137d92436c99`;
+`43a283df56e4b77d25091fd6e8f78482b925a15392ce421ff8e24488d1f9f563`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1428,7 +1435,13 @@ through to the integer bitwise lane. Once formed, an unparenthesized membership
 may continue only into comparison, equality, or logical tiers; grouping is
 required before a tighter operator can apply to its Boolean result.
 Parentheses delimit reduction frames and preserve their exact transient source
-extent without manufacturing a group syntax node. Recursive logical `!`,
+extent without manufacturing a group syntax node. A call on a parenthesized
+value, such as `(input.at)(input.state, n)` in core's Cauchy library, retains
+the callee expression and its ordered argument range. Construction needs
+callable type checking and indirect dispatch before it can emit that call.
+[Machine values](../../../wiki/spec/language/machine_values.md)
+
+Recursive logical `!`,
 fixed-width integer complement `~`, and arithmetic negation `-` prefixes wrap
 a completed operand from the admitted primary, group, and cast slice before
 that value enters the binary frame; borrow/reference and other contextual

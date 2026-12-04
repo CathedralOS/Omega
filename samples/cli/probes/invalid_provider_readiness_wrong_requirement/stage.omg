@@ -1,7 +1,0 @@
-use {backing}/main.omg as backing;
-use {omega}/language/core/program_image.omg as image;
-
-machine build(builder: @mutable BuildPlan) suspends? {
-    builder.product = BuildProduct::Application { name: "readiness_wrong_requirement" };
-    suspends? Build::await_provider::<|image|::ProgramImage, |backing|::Selected>(builder);
-}

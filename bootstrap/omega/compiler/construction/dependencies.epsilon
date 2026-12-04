@@ -126,9 +126,13 @@ machine OmegaScalarCompiler::check_path_registration(@mutable self, source: @[u8
     }
     machine location(value: OmegaExpressionSyntax) {
         transition value.kind {
-            OmegaExpressionKind::String -> return self.span_equals(source, value.payload0 + 1, value.payload1 - 1,
-                self.build.location.as_slice[0..self.build.location_length])
+            OmegaExpressionKind::String -> retain(value.payload0 + 1, value.payload1 - 1)
             _ -> return 0
         }
+    }
+    machine retain(start: i32, end: i32) {
+        self.build.pending_location.start = start;
+        self.build.pending_location.end = end;
+        return start < end;
     }
 }

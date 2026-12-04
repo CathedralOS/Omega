@@ -12,6 +12,8 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.check_unit_ownership();
+    self.check_designator_bodies("machine first(x:u8)->u8{ /* } */ transition x {0->7, _->42} } Local satisfies Service { machine provide()->u8 {42} }");
+    self.check_callable_fields("machine sample(input:Samples, n:u8)->u8{(input.at)((input.pick)(), n)}");
     self.check_implementation_parameters("public BuildLayout<T,const Width:u64> satisfies |layout|::FixedLayout<T> { public machine plan(value:T)->T {value} } Private<'a> satisfies Device {} Plain satisfies Device {}");
     self.parser.parse_view("public Duplicate<T,T> satisfies Device {}");
     self.check_syntax_refused(19, 20);
@@ -770,7 +772,10 @@ machine Main::main(@mutable self) {
     self.parser.parse_view("machine p() { machine q() requires true ->u8 { 1 } }");
     self.check_refused();
 
+    // A postfix call is syntax even when its boolean callee fails type checking.
     self.parser.parse_view("machine p() { machine q() requires true () {} }");
+    self.check_complete();
+    self.parser.parse_view("machine p() { machine q() requires true (n: u8) {} }");
     self.check_refused();
 
     self.parser.parse_view("machine p() { machine q() requires true reaches Console {} }");
@@ -3197,4 +3202,53 @@ machine Main::check_implementation_parameters(@mutable self, source: @[u8]) {
         self.check_span(source, self.parser.members[member.first_path_member], "plan");
     }
     machine fail() { assert false; }
+}
+
+machine Main::check_callable_fields(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.call_expression_count == 0;
+    let outer: OmegaExpressionSyntax = self.parser.expressions[self.parser.expression_count - 1];
+    self.check_field_callee(source, outer, "at");
+    assert outer.payload1 == 2;
+    let first: OmegaExpressionSyntax = self.parser.expressions[self.parser.call_arguments[outer.payload0]];
+    self.check_field_callee(source, first, "pick");
+    assert first.payload1 == 0;
+    let last: OmegaExpressionSyntax = self.parser.expressions[self.parser.call_arguments[outer.payload0 + 1]];
+    self.check_span(source, self.parser.members[last.payload0], "n");
+}
+
+machine Main::check_field_callee(@mutable self, source: @[u8], call: OmegaExpressionSyntax, field: @[u8]) {
+    transition call.kind {
+        OmegaExpressionKind::ValueCall{callee} -> path(self.parser.expressions[callee])
+        _ -> self.console.exit_process(1)
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> members(row) _ -> self.console.exit_process(1) }
+    }
+    machine members(row: OmegaExpressionSyntax) {
+        assert row.payload1 == 2;
+        self.check_span(source, self.parser.members[row.payload0], "input");
+        self.check_span(source, self.parser.members[row.payload0 + 1], field);
+    }
+}
+
+machine Main::check_designator_bodies(@mutable self, source: @[u8]) {
+    self.parser.sources.single(source.len);
+    self.parser.parse_build_designators(source);
+    self.check_complete();
+    assert self.parser.machine_count == 1;
+    assert self.parser.owned_machine_count == 1;
+    let entry: OmegaMachineSyntax = self.parser.machine_items[0];
+    assert self.parser.machine_states[entry.first_state].parameter_count == 1;
+    assert self.parser.machine_states[entry.first_state].statement_count == 0;
+    self.check_span(source, entry.deferred_body, "{ /* } */ transition x {0->7, _->42} }");
+    let provider: OmegaMachineSyntax = self.parser.owned_machines[0];
+    assert provider.deferred_body.end == 0;
+    assert self.parser.machine_states[provider.first_state].statement_count > 0;
+    self.parser.parse_view(source);
+    self.check_complete();
+    let full: OmegaMachineSyntax = self.parser.machine_items[0];
+    assert full.deferred_body.end == 0;
+    assert self.parser.machine_states[full.first_state].statement_count > 0;
 }

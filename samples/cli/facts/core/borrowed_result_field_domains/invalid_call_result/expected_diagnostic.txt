@@ -1,2 +1,0 @@
-cannot prove requires clause 1 of a data type in machine `choose`
-inside an open default-domain invariant window

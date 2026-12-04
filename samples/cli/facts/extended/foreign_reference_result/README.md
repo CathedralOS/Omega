@@ -97,7 +97,10 @@ Cells while only input zero supplies the result region: selecting input one
 rejects. Storage exhaustion after the callback refuses completion; retry cannot
 repeat the effect. Closing every scenario releases all accounted storage and
 payload. The control is a checking-only project whose actual host is supplied
-through the public SDK, so it has no invented native binding.
+through the public SDK, so it has no invented native binding. Its Build binds
+`ProgramEntry`, so every row selects the checked `HostFill` stand-in, which
+fills and returns input zero: an entry that reaches a requirement needs a
+provider on that row.
 
 The sample gate requires explicit engine agreement and retains both numeric
 exits. A successful wrapper beside `interp: DECLINED` is a failing oracle;
