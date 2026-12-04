@@ -522,7 +522,9 @@ pub(super) fn call_premises(
         };
         let header = module
             .invocation_machine_contract(callee, call.required_contract)
-            .ok_or_else(|| unavailable(machine.id, "progress call lost its exact selected contract"))?;
+            .ok_or_else(|| {
+                unavailable(machine.id, "progress call lost its exact selected contract")
+            })?;
         return inputs::premises_of_contract(
             module,
             header,
@@ -538,7 +540,9 @@ pub(super) fn call_premises(
             .execution
             .callables
             .contract(call.contract)
-            .ok_or_else(|| unavailable(machine.id, "progress call lost its exact callable contract"))?;
+            .ok_or_else(|| {
+                unavailable(machine.id, "progress call lost its exact callable contract")
+            })?;
         return inputs::premises_of_contract(
             module,
             &contract.proof,

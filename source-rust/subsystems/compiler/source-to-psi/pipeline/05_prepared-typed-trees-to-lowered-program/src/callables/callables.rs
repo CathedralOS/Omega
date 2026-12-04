@@ -239,8 +239,7 @@ impl CallableNamespace {
                     .map(|envelope| {
                         // Each machine resolves its own applied reach rows.
                         let mut envelope = services.envelope(machine, envelope)?;
-                        conditional_termination(module, machine, &mut envelope)
-                            .map_err(refuse)?;
+                        conditional_termination(module, machine, &mut envelope).map_err(refuse)?;
                         Ok(TerminalMachineEnvelope { machine, envelope })
                     })
                     .transpose()

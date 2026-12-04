@@ -1052,9 +1052,9 @@ impl Program<'_> {
     fn has_progress_premises(&self, invocation: &Use<'_>) -> bool {
         invocation.required_contract.is_none()
             && matches!(invocation.target, CallTarget::Machine(callee)
-                if self.signatures.get(*callee).is_some_and(|signature| {
-                    !signature.termination_premises.is_empty()
-                }))
+            if self.signatures.get(*callee).is_some_and(|signature| {
+                !signature.termination_premises.is_empty()
+            }))
     }
 }
 

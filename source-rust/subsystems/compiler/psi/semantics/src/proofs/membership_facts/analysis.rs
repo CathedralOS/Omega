@@ -316,13 +316,15 @@ pub(super) fn analyze_observations(
                 .iter()
                 .map(|boundary| (&boundary.membership_requires, &boundary.membership_ensures)),
         );
-    let (has_input_memberships, has_result_memberships) =
-        headers.fold((has_progress_premises, false), |(inputs, outputs), (requires, ensures)| {
+    let (has_input_memberships, has_result_memberships) = headers.fold(
+        (has_progress_premises, false),
+        |(inputs, outputs), (requires, ensures)| {
             (
                 inputs || !requires.is_empty(),
                 outputs || !ensures.is_empty(),
             )
-        });
+        },
+    );
     let promises = if has_result_memberships || has_input_memberships {
         validate_headers(module)?;
         let declared = module
@@ -610,7 +612,11 @@ pub(super) fn analyze_observations(
             seed_entry(module, machine)?
                 .into_iter()
                 .chain(inputs::of_contract(module, &machine.contract, None)?)
-                .chain(inputs::premises_of_contract(module, &machine.contract, None)?),
+                .chain(inputs::premises_of_contract(
+                    module,
+                    &machine.contract,
+                    None,
+                )?),
             &mut entry,
         );
         let mut before = BTreeMap::from([(graph.entry, entry)]);
@@ -632,7 +638,8 @@ pub(super) fn analyze_observations(
         }
         let mut completed = BTreeMap::new();
         let mut unsatisfied_calls = BTreeMap::new();
-        let terminates = machine.contract.termination == semantic_vocabulary::Termination::Terminates;
+        let terminates =
+            machine.contract.termination == semantic_vocabulary::Termination::Terminates;
         let mut uncovered = None;
         let mut pending = BTreeSet::from([graph.entry]);
         let mut straight_line = None;

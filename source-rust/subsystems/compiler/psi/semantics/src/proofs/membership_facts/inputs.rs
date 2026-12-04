@@ -103,10 +103,12 @@ fn selected_alternatives(
     };
     let index = formals.iter().position(|formal| formal.place == *root)?;
     let argument = arguments.places.get(index)?;
-    let split = argument
-        .path
-        .iter()
-        .position(|step| matches!(step, terminal_psi::StructuralPathSegment::RuntimeIndex { .. }))?;
+    let split = argument.path.iter().position(|step| {
+        matches!(
+            step,
+            terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+        )
+    })?;
     let carrier = arguments.machine.structural_place_type(argument.place)?;
     let array = crate::qualification_path_carrier(
         module.types.structural_types.iter(),
@@ -127,7 +129,8 @@ fn selected_alternatives(
         (0..length)
             .map(|position| {
                 let mut actuals = arguments.places.to_vec();
-                actuals[index].path[split] = terminal_psi::StructuralPathSegment::FixedIndex(position);
+                actuals[index].path[split] =
+                    terminal_psi::StructuralPathSegment::FixedIndex(position);
                 actuals
             })
             .collect(),
