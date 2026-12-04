@@ -27,12 +27,40 @@ def kernel_packet(driver_name, modules):
                   0, b"main", paths=["main.omg", *modules])[0]
 
 
-def run_cases(description, programs, refusals):
+def fixture_cases(directory):
+    """Read each standalone Omega program with its expected Alpha exit or compiler refusal."""
+    outcomes = {"exit": [], "refuse": []}
+    seen = set()
+    manifest = directory / "cases.tsv"
+    for line_number, row in enumerate(manifest.read_text(encoding="utf-8").splitlines(), 1):
+        try:
+            name, outcome, status = row.split("\t")
+            code = int(status)
+            if outcome not in outcomes or name in seen or not name or Path(name).name != name:
+                raise ValueError
+        except ValueError as error:
+            raise ValueError(f"{manifest}:{line_number}: invalid or duplicate case: {row}") from error
+        seen.add(name)
+        source = (directory / (name + ".omg")).read_bytes().decode("utf-8")
+        outcomes[outcome].append((name, source, code))
+    if not seen:
+        raise ValueError(f"{manifest}: empty case suite")
+    unlisted = sorted(path.name for path in directory.glob("*.omg") if path.stem not in seen)
+    if unlisted:
+        raise ValueError(f"{manifest}: Omega sources without an expected outcome: {unlisted}")
+    return outcomes["exit"], outcomes["refuse"]
+
+
+def run_cases(description, programs=None, refusals=None):
     parser = argparse.ArgumentParser(description=description)
+    if programs is None:
+        parser.add_argument("suite", type=Path, help="directory containing cases.tsv and its Omega sources")
     parser.add_argument("constructor", type=Path)
     parser.add_argument("output", type=Path, help="new directory for exact packets, observations and tapes")
     parser.add_argument("--seconds", type=int, help="optional limit per invocation")
     args = parser.parse_args()
+    if programs is None:
+        programs, refusals = fixture_cases(args.suite)
     directory = args.output.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     producer = args.constructor.resolve(strict=True)
@@ -58,3 +86,7 @@ def run_cases(description, programs, refusals):
             assert execute(image, timeout=args.seconds) == (expected, b""), name
         print(f"{name}: passed", flush=True)
     print(f"{len(programs)} executed products and {len(cases) - len(programs)} refusals")
+
+
+if __name__ == "__main__":
+    run_cases(__doc__)
