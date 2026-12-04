@@ -13,10 +13,8 @@ use {system}/console.omg;
 // a PLAIN counter index (no computed `cells[x+1]` subscript). The new cell is the rule bit
 // `(rule >> neighbourhood) & 1` (a value-position shift). Rendering maps 0/1 through a
 // 2-glyph ASCII ramp " #"; the double buffer is copied back via a field temp.
-// Both grids carry an ordinary recursive predicate: every cell is 0 or 1.
-// The selected-cell theorem transports that fact into rendering and the window
-// fold. Main's counters and scratch values retain their original bounds as
-// propositions, so the arithmetic needs no value clamps.
+// Rendering and scanning check that the selected cell is 0 or 1.
+// The receiving machines use that bound in their entry contracts.
 // Pure compute + stdout + Clock.sleep.
 // Expected exit: 0.
 // Expected output contains: #
