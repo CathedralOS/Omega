@@ -168,3 +168,26 @@ machine main() crashes? Trap {
     program.assert_psi_returns();
     program.assert_native_returns();
 }
+
+#[test]
+fn a_domain_qualified_primitive_local_lends_its_slot_to_a_mutable_formal() {
+    // The formal names `Counted`, so the native call cannot treat it as a
+    // plain primitive reference; the local still lends its own scalar slot.
+    let body = r#"
+domain i32::Counted requires self >= -1000000; self <= 1000000;
+machine prepare(value: @mutable i32 in Counted) -> i32 {
+    $value = 1 as +Counted;
+    1
+}
+machine main() crashes? Trap {
+    let mutable held: i32 in Counted = 5 as +Counted;
+    let prepared: i32 = prepare(@mutable held);
+    transition prepared == (held as -Counted) { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let program = Program::new(body, &[]);
+    program.assert_psi_returns();
+    program.assert_native_returns();
+}
