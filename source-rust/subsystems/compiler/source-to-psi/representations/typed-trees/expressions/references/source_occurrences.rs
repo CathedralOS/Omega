@@ -22,7 +22,7 @@ pub(crate) mod call_applications {
                 program: &'a TypedTrees,
                 owner: SymbolHandle,
                 outer: Vec<SymbolHandle>,
-                visited: std::collections::HashSet<(SymbolHandle, ExpressionHandle)>,
+                visited: crate::source_state::references::ScopedOccurrences<ExpressionNode>,
                 expressions: Vec<(ExpressionHandle, SymbolHandle)>,
             }
             impl Extend<SymbolHandle> for SourceCalls<'_> {
@@ -52,7 +52,7 @@ pub(crate) mod call_applications {
                     }
                 }
                 fn expression(&mut self, expression: ExpressionHandle) -> bool {
-                    if !self.visited.insert((self.owner, expression)) {
+                    if !self.visited.insert(self.owner, expression) {
                         return false;
                     }
                     if self
@@ -70,7 +70,9 @@ pub(crate) mod call_applications {
                 program: self,
                 owner: SymbolHandle::invalid(),
                 outer: Vec::new(),
-                visited: Default::default(),
+                visited: crate::source_state::references::ScopedOccurrences::with_slot_capacity(
+                    self.expression_table.expression_count(),
+                ),
                 expressions: Vec::new(),
             };
             visit_program(self, &mut roots);
