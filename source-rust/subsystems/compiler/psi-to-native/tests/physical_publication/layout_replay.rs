@@ -60,7 +60,12 @@ fn layout_replay_checks_the_original_rows_between_selected_rules() {
     // the constant that the original instruction loads.
     let mut changed = layout.clone();
     let intermediate = changed.threaded_for_replay.as_mut().unwrap();
-    Arc::make_mut(intermediate).functions[0].blocks[0].instructions[0].bytes[0] ^= 1;
+    let byte = Arc::make_mut(intermediate).functions[0].blocks[0]
+        .instructions
+        .iter_mut()
+        .find_map(|row| row.bytes.first_mut())
+        .expect("the first block loads the constant");
+    *byte ^= 1;
     changed.program.layout = Arc::clone(intermediate);
     assert!(validate(&changed).is_err());
 }
