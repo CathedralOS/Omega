@@ -66,7 +66,8 @@ pub(super) fn run(
     }
     if !sites.foreign_returns.is_empty() {
         let bytes = execution::read_bounded(artifact)?;
-        sites.loads = load_segments(&bytes).ok_or("published executable has no readable ELF64 program headers")?;
+        sites.loads = load_segments(&bytes)
+            .ok_or("published executable has no readable ELF64 program headers")?;
     }
     if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
         || (sites.inline.is_empty() && sites.foreign_returns.is_empty())
@@ -292,8 +293,9 @@ mod tests {
     #[test]
     fn only_an_exit_from_the_published_site_supplies_the_full_signed_status() {
         let sites = inline_sites();
-        let observed_exit =
-            |trace: &str, sites: &ExitSites, wait| observed_exit(trace, sites, Path::new(PROGRAM), wait);
+        let observed_exit = |trace: &str, sites: &ExitSites, wait| {
+            observed_exit(trace, sites, Path::new(PROGRAM), wait)
+        };
         let launch = "57 [00007fc234567890] execve(0x1234, 0x2000, 0x3000) = 0\n";
         for code in [-1i32, 0, 70, 326] {
             let wait = code & 255;
@@ -336,14 +338,23 @@ mod tests {
             inline: Vec::new(),
             foreign_returns: vec![0x4120e9],
             loads: vec![
-                LoadSegment { offset: 0, address: 0x400000, size: 0x280 },
-                LoadSegment { offset: 0x10000, address: 0x410000, size: 0x3bae0 },
+                LoadSegment {
+                    offset: 0,
+                    address: 0x400000,
+                    size: 0x280,
+                },
+                LoadSegment {
+                    offset: 0x10000,
+                    address: 0x410000,
+                    size: 0x3bae0,
+                },
             ],
         };
         let trace = |caller: &str| {
             let lines = [
                 format!("9 [00007a0fa94eeffb] execve(\"{PROGRAM}\", [\"x\"], 0x7ffc) = 0"),
-                " > /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2(_dl_mcount+0x1590) [0x1f530]".into(),
+                " > /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2(_dl_mcount+0x1590) [0x1f530]"
+                    .into(),
                 "9 [00007d9a314ee2dd] exit_group(326) = ?".into(),
                 "9 [????????????????] +++ exited with 70 +++".into(),
                 " > /usr/lib/x86_64-linux-gnu/libc.so.6(_exit+0x1d) [0xee2dd]".into(),
@@ -354,16 +365,27 @@ mod tests {
         };
         let program = Path::new(PROGRAM);
         let attributed = trace(&format!("{PROGRAM}(+0x0) [0x120e9]"));
-        assert_eq!(observed_exit(&attributed, &sites, program, Some(70)).unwrap(), Some(326));
+        assert_eq!(
+            observed_exit(&attributed, &sites, program, Some(70)).unwrap(),
+            Some(326)
+        );
         for caller in [
             format!("{PROGRAM}(+0x0) [0x120f0]"),
             "/usr/lib/x86_64-linux-gnu/libc.so.6(__libc_start_main+0x8b) [0x2a28b]".to_owned(),
             "/usr/lib/libother.so(+0x10) [0x120e9]".to_owned(),
         ] {
-            assert!(observed_exit(&trace(&caller), &sites, program, Some(70)).unwrap().is_none());
+            assert!(
+                observed_exit(&trace(&caller), &sites, program, Some(70))
+                    .unwrap()
+                    .is_none()
+            );
         }
         let elsewhere = Path::new("/run/other/omega-program");
-        assert!(observed_exit(&attributed, &sites, elsewhere, Some(70)).unwrap().is_none());
+        assert!(
+            observed_exit(&attributed, &sites, elsewhere, Some(70))
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -373,9 +395,10 @@ mod tests {
         image[0x20..0x28].copy_from_slice(&0x40u64.to_le_bytes());
         image[0x36..0x38].copy_from_slice(&0x38u16.to_le_bytes());
         image[0x38..0x3a].copy_from_slice(&2u16.to_le_bytes());
-        for (index, kind, offset, address, size) in
-            [(0usize, 1u32, 0x10000u64, 0x410000u64, 0x3bae0u64), (1, 6, 0x40, 0x400040, 0x70)]
-        {
+        for (index, kind, offset, address, size) in [
+            (0usize, 1u32, 0x10000u64, 0x410000u64, 0x3bae0u64),
+            (1, 6, 0x40, 0x400040, 0x70),
+        ] {
             let header = 0x40 + index * 0x38;
             image[header..header + 4].copy_from_slice(&kind.to_le_bytes());
             image[header + 8..header + 16].copy_from_slice(&offset.to_le_bytes());
@@ -384,7 +407,10 @@ mod tests {
         }
         let loads = load_segments(&image).unwrap();
         assert_eq!(loads.len(), 1);
-        assert_eq!((loads[0].offset, loads[0].address, loads[0].size), (0x10000, 0x410000, 0x3bae0));
+        assert_eq!(
+            (loads[0].offset, loads[0].address, loads[0].size),
+            (0x10000, 0x410000, 0x3bae0)
+        );
         assert!(load_segments(b"\x7fELF\x01\x01").is_none());
     }
 }
