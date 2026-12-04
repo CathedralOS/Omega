@@ -1260,7 +1260,11 @@ data RuntimeRow [copy] {
     name: [u8; 40];
     name_len: u64;
     passed: bool;
+    iters: u64;
     work_units: u64;
+    work_kind: [u8; 24];
+    work_kind_len: u64;
+    tokens: u64;
     checksum: u64;
     kernel_ns: u64;
     wall_ns: u64;
@@ -1330,7 +1334,14 @@ machine parse_runtime_tsv_line(line: @[u8], out: @mutable RuntimeRow) -> bool te
     machine skip5(line: @[u8], t1: u64, s2: u64, t2: u64, t4: u64, out: @mutable RuntimeRow) -> bool
     requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && t4 < line.length terminates? {
         let t5: u64 = |text|::find_byte(line, t4 + 1, 9); // iters
-        transition t5 < line.length { true -> f6(line, t1, s2, t2, t5, out), false -> false }
+        let value: |text|::ParsedU64 = |text|::parse_u64(@line[t4 + 1..t5]);
+        transition t5 < line.length && value.ok {
+            true -> {
+                out.iters = value.value;
+                f6(line, t1, s2, t2, t5, out)
+            },
+            false -> false
+        }
     }
     machine f6(line: @[u8], t1: u64, s2: u64, t2: u64, t5: u64, out: @mutable RuntimeRow) -> bool
     requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && t5 < line.length terminates? {
@@ -1341,12 +1352,26 @@ machine parse_runtime_tsv_line(line: @[u8], out: @mutable RuntimeRow) -> bool te
     machine skip7(line: @[u8], t1: u64, s2: u64, t2: u64, s6: u64, t6: u64, out: @mutable RuntimeRow) -> bool
     requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && s6 <= t6 && t6 < line.length terminates? {
         let t7: u64 = |text|::find_byte(line, t6 + 1, 9); // work_kind
-        transition t7 < line.length { true -> skip8(line, t1, s2, t2, s6, t6, t7, out), false -> false }
+        let kind: @[u8] = @line[t6 + 1..t7];
+        transition t7 < line.length && kind.length > 0 && kind.length <= 24 {
+            true -> {
+                out.work_kind_len = |text|::copy_slice_clamped(kind, @mutable out.work_kind[..]);
+                skip8(line, t1, s2, t2, s6, t6, t7, out)
+            },
+            false -> false
+        }
     }
     machine skip8(line: @[u8], t1: u64, s2: u64, t2: u64, s6: u64, t6: u64, t7: u64, out: @mutable RuntimeRow) -> bool
     requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && s6 <= t6 && t6 < line.length && t7 < line.length terminates? {
         let t8: u64 = |text|::find_byte(line, t7 + 1, 9); // tokens
-        transition t8 < line.length { true -> f9(line, t1, s2, t2, s6, t6, t8, out), false -> false }
+        let value: |text|::ParsedU64 = |text|::parse_u64(@line[t7 + 1..t8]);
+        transition t8 < line.length && value.ok {
+            true -> {
+                out.tokens = value.value;
+                f9(line, t1, s2, t2, s6, t6, t8, out)
+            },
+            false -> false
+        }
     }
     machine f9(line: @[u8], t1: u64, s2: u64, t2: u64, s6: u64, t6: u64, t8: u64, out: @mutable RuntimeRow) -> bool
     requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && s6 <= t6 && t6 < line.length && t8 < line.length terminates? {
@@ -1417,6 +1442,15 @@ machine parse_runtime_tsv_line(line: @[u8], out: @mutable RuntimeRow) -> bool te
     }
 }
 
+machine same_runtime_work(base: @RuntimeRow, cand: @RuntimeRow) -> bool terminates? {
+    let n: u64 = base.work_kind_len;
+    let m: u64 = cand.work_kind_len;
+    transition base.iters == cand.iters && base.work_units == cand.work_units && base.tokens == cand.tokens && n <= 24 && m <= 24 {
+        true -> |text|::bytes_eq(@base.work_kind[0..n], @cand.work_kind[0..m]),
+        false -> false
+    }
+}
+
 machine strip_cr_end(buf: @[u8], start: u64, end: u64) -> u64
 requires start <= end && end <= buf.length
 ensures result >= start && result <= end terminates? {
@@ -1475,20 +1509,20 @@ terminates? {
     terminates? {
         |console|::Console::write_line("[runtime-diff] Kernel             | Base ms | Cand ms |  dKernel |    dRate |     dBin | Status");
         |console|::Console::write_line("               -------------------+---------+---------+----------+----------+----------+------------------");
-        walk(base, cand, 0, true, buf)
+        walk(base, cand, 0, true, false, buf)
     }
 
-    machine walk(base: @[u8], cand: @[u8], pos: u64, all_ok: bool, buf: @mutable |text|::TextBuf) -> bool
+    machine walk(base: @[u8], cand: @[u8], pos: u64, all_ok: bool, saw_row: bool, buf: @mutable |text|::TextBuf) -> bool
     requires pos <= base.length
     reaches |proc_auth|::StandardOutput
     terminates? {
         transition pos < base.length {
-            true -> step(base, cand, pos, all_ok, buf),
-            false -> all_ok
+            true -> step(base, cand, pos, all_ok, saw_row, buf),
+            false -> all_ok && saw_row
         }
     }
 
-    machine step(base: @[u8], cand: @[u8], pos: u64, all_ok: bool, buf: @mutable |text|::TextBuf) -> bool
+    machine step(base: @[u8], cand: @[u8], pos: u64, all_ok: bool, saw_row: bool, buf: @mutable |text|::TextBuf) -> bool
     requires pos < base.length
     reaches |proc_auth|::StandardOutput
     terminates? {
@@ -1496,12 +1530,19 @@ terminates? {
         let end: u64 = strip_cr_end(base, pos, nl);
         let next: u64 = match nl < base.length { true -> nl + 1, false -> base.length };
         let mutable brow: RuntimeRow;
-        let is_r: bool = parse_runtime_tsv_line(@base[pos..end], @mutable brow);
+        let line: @[u8] = @base[pos..end];
+        let is_r: bool = parse_runtime_tsv_line(line, @mutable brow);
         let ok2: bool = match is_r {
             true -> emit_diff_row(@brow, cand, all_ok, buf),
-            false -> all_ok
+            false -> match |text|::bytes_starts_with(line, "R\t") {
+                true -> {
+                    |console|::Console::write_line("runtime-diff error: invalid baseline kernel row");
+                    false
+                },
+                false -> all_ok
+            }
         };
-        transition { _ -> walk(base, cand, next, ok2, buf) }
+        transition { _ -> walk(base, cand, next, ok2, saw_row || is_r, buf) }
     }
 
     machine emit_diff_row(brow: @RuntimeRow, cand: @[u8], all_ok: bool, buf: @mutable |text|::TextBuf) -> bool
@@ -1525,8 +1566,19 @@ terminates? {
         |text|::buf_push_bytes(buf, " | ");
         |report|::push_ms_col(buf, brow.kernel_ns / 1000, 7);
         |text|::buf_push_bytes(buf, " | ");
-        transition found {
-            true -> {
+        transition {
+            !found -> {
+                |text|::buf_push_bytes(buf, "      - |        - |        - |        - | MISSING\n");
+                |console|::Console::write(@buf.bytes[0..buf.len]);
+                false
+            },
+            !same_runtime_work(brow, @crow) -> {
+                |report|::push_ms_col(buf, crow.kernel_ns / 1000, 7);
+                |text|::buf_push_bytes(buf, " |        - |        - |        - | DIFFERENT WORK\n");
+                |console|::Console::write(@buf.bytes[0..buf.len]);
+                false
+            },
+            _ -> {
                 |report|::push_ms_col(buf, crow.kernel_ns / 1000, 7);
                 |text|::buf_push_bytes(buf, " | ");
                 let dk: SignedPct = delta_pct(brow.kernel_ns, crow.kernel_ns);
@@ -1556,11 +1608,6 @@ terminates? {
                 |text|::buf_push(buf, 10);
                 |console|::Console::write(@buf.bytes[0..buf.len]);
                 all_ok && chk_ok
-            },
-            false -> {
-                |text|::buf_push_bytes(buf, "      - |        - |        - |        - | MISSING\n");
-                |console|::Console::write(@buf.bytes[0..buf.len]);
-                false
             }
         }
     }
