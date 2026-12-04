@@ -28,3 +28,12 @@ No standard-library dependency and no `Main::exit`: the program has no
 exit oracle, and `hits` records the reached arm. With the selection the
 probe realizes natively on macOS arm64; a check target still needs no
 selection, since only an actual by-value realization closes the demand.
+
+A program cannot make an opaque value: `let token_value: Token;` is
+refused with "opaque initialization requires boundary-supplied contents",
+and so is a zero-initialized record that holds one. The probe gets both
+tokens from the boundary trait `TokenIssuer`, whose `issue` the Build binds
+to libc's `inet_makeaddr` on each hosted target (the Windows row names the
+`omega_host.dll` shim that `opaque_closed_carrier_exchange` uses), and builds
+`Main` from an issued token. `TokenBytes` is the one 32-bit word that call
+returns. On linux_x86_64 the probe exits 0 natively and in Psi.
