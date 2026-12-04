@@ -277,6 +277,7 @@ mod tests {
             subject_package: Some(root),
             selecting_machine: symbols::SymbolHandle::from_arena_index(0),
             source_span: Default::default(),
+            selected_targets: Vec::new(),
         };
         let service_identity = RuntimeNominalIdentity {
             owner: RuntimeNominalOwner::Package(root),

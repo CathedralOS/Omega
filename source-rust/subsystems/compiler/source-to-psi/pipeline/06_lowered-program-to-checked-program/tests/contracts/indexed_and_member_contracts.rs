@@ -204,6 +204,34 @@ fn a_boundary_call_is_judged_by_the_selected_members_reach() {
     );
 }
 
+/// `relay::<Value, Other>` is read inside `forward::<field::Value>`, so the
+/// row it contributes there is `Identity<field::Value>`, not
+/// `Identity<forward::Value>`: each enclosing caller closes the arguments
+/// the call inside it wrote (`wiki/spec/language/effects.md`, "Boundary
+/// services with parameters"). A generic boundary member called at its
+/// caller's parameter publishes its abstract envelope at that application,
+/// as its reach row does.
+#[test]
+fn a_generic_callee_reaches_its_row_at_every_enclosing_callers_arguments() {
+    accepted(
+        "data Other {} \
+         boundary trait Identity<Value> { machine identity(value: u64) -> u64 reaches none; } \
+         machine relay<Value, Alt>(value: u64) -> u64 reaches Identity<Value> { value } \
+         machine forward<Value>(value: u64) -> u64 reaches Identity<Value> \
+         { relay::<Value, Other>(value) } \
+         machine field<Value>(value: u64) -> u64 reaches Identity<Value> \
+         { forward::<Value>(value) }",
+    );
+
+    accepted(
+        "data Other {} \
+         boundary trait Identity<Value> { machine identity(value: u64) -> u64 reaches none; } \
+         boundary trait Forwarding { machine forward<Value, Alt>(value: u64) -> u64 reaches Identity<Value>; } \
+         machine field<Value>(value: u64) -> u64 reaches Identity<Value>, Forwarding \
+         { Forwarding::forward::<Value, Other>(value) }",
+    );
+}
+
 /// The callee `maybe_zero` crashes exactly when the element its caller
 /// selects is zero (`crashes? Trap items[index] == 0`). A public caller that
 /// publishes no crash route must show the call never takes it: its own
