@@ -26,6 +26,14 @@ The stable artifact names and task IDs `D` and `C` in older records identify the
 bootstrap compiler and Omega compiler respectively. Implementation and remaining
 closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
+The [math-kernel fixture suite](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel)
+builds the production modules directly. `kernel-certificate` checks a closed
+term of type Two and rejects an ill-typed term. `kernel-source-proof` checks
+the same distinction through the source-declaration verifier.
+`kernel-self-test` compiles and runs the kernel's own thirteen test groups.
+The [construction measurements and replay command](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#complete-math-kernel)
+identify the inputs and emitted Alpha tapes.
+
 The [kernel regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-terms)
 compiles the full product term and universe-level modules. Its [Omega
 driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/complete/main.omg) exercises sparse

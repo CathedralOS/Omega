@@ -180,6 +180,30 @@ The Linux seed and independent Alpha interpreter both exited 42 with empty outpu
 Under the same standard Gamma allocation limit, the earlier constructor exited
 252 before producing a tape.
 
+### Complete math kernel
+
+With the Epsilon constructor and production kernel from `eab706ce666`, each
+input includes one ordinary Omega entry. The first two entries check both
+acceptance and rejection. The last calls `math_kernel_test::run_all()`, which
+covers thirteen groups including inductives, quotients, declaration checking
+and proof verification. Every entry returns 42 only when its checks succeed.
+
+| Case | Input bytes | Alpha tape bytes | Tape SHA-256 | Compiler CPU seconds |
+| --- | ---: | ---: | --- | ---: |
+| `kernel-certificate` | 637,972 | 1,685,133 | `95a57a848f5ce31010b769dc76791b55e0aaf73ec5ec63432953735bf2b67d6e` | 1,092 |
+| `kernel-source-proof` | 637,653 | 1,685,488 | `bc2916e0458e5b3b306c87756900e1c10947b6b0e4b5f8275cbc42dcfba9c4f6` | 975 |
+| `kernel-self-test` | 678,258 | 1,804,411 | `4ae74af77b8fab6718984a3252efb1c52cc074b01bba5a5430c78037a74137db` | 1,030 |
+
+The Linux constructor used the bounded live-pair Gamma backend. Its peak RSS
+ranged from 1.12 to 1.28 GiB across the three builds. To replay one with that
+constructor and run the emitted tape on the Alpha seed, use this command.
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/math_kernel "$work/omega" "$work/kernel-self-test" \
+  --case kernel-self-test
+```
+
 ## Earlier application runs
 
 On Linux x86-64 at `f1a146b07b5`, the seed-built Epsilon compiler produced
