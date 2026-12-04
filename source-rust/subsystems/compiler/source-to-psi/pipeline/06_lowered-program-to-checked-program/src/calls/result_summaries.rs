@@ -543,14 +543,74 @@ fn callees_first(elaboration: &Elaboration) -> Checked<Vec<MachineId>> {
 }
 
 /// A return's names on the caller's side of the contract: a scalar formal is
-/// itself, and the returned value is `result`. Nothing else the body computed
+/// itself, the returned value is `result`, and a value the body read from a
+/// structural input is the observation of that input a `requires` clause
+/// already states, such as `row.cells[idx]`. Nothing else the body computed
 /// has a name there.
-struct Returned<'a> {
+struct Returned<'a, 'known> {
     lowered: &'a TerminalMachine,
     returned: Option<(ValueId, &'a ScalarTerm)>,
+    /// What each input observation of the `requires` clauses holds at this
+    /// return (`input_observations`).
+    observed: &'a [(ValueId, ScalarTerm)],
+    known: &'a crate::known::Known<'known>,
+    context: &'a semantic_vocabulary::PropositionContext,
+    denotation: crate::known::TransportInputs,
 }
 
-impl Bindings for Returned<'_> {
+impl<'a, 'known> Returned<'a, 'known> {
+    /// The names of a return that states nothing of `result` or of storage.
+    fn formals(
+        lowered: &'a TerminalMachine,
+        known: &'a crate::known::Known<'known>,
+        context: &'a semantic_vocabulary::PropositionContext,
+    ) -> Self {
+        Self {
+            lowered,
+            returned: None,
+            observed: &[],
+            known,
+            context,
+            denotation: crate::known::TransportInputs::new(known.equations.len()),
+        }
+    }
+}
+
+/// The observations of structural inputs that the machine's `requires`
+/// clauses state, each with the value a guarantee would read for it at the
+/// return over `edge`. A summary may relate `result` to these and to nothing
+/// else in storage: the contract already names them, and the caller binds
+/// them at the call exactly as it does for a written `ensures`.
+fn input_observations(
+    lowered: &TerminalMachine,
+    returned: &mut dyn Bindings<Error = Unbound>,
+) -> Vec<(ValueId, ScalarTerm)> {
+    let mut terms = Vec::new();
+    for clause in &lowered.contract.requires {
+        clause.visit_scalar_terms(|term| {
+            if matches!(
+                term,
+                ScalarTerm::IntegerField { .. }
+                    | ScalarTerm::BooleanField { .. }
+                    | ScalarTerm::StructuralRead { .. }
+            ) && !terms.contains(term)
+            {
+                terms.push(term.clone());
+            }
+        });
+    }
+    terms
+        .into_iter()
+        .filter_map(|term| match crate::bound(&term, &mut *returned) {
+            Ok(ScalarTerm::Value { id, scalar_type }) if scalar_type == term.scalar_type() => {
+                Some((id, term))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+impl Bindings for Returned<'_, '_> {
     type Error = Unbound;
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Unbound> {
         match source {
@@ -586,8 +646,21 @@ impl Bindings for Returned<'_> {
         {
             return Ok(result.clone());
         }
+        let read = ScalarTerm::value(id, scalar_type);
+        for (held, name) in self.observed {
+            if name.scalar_type() == scalar_type
+                && self.known.same_denotation(
+                    self.context,
+                    ScalarTerm::value(*held, scalar_type),
+                    read.clone(),
+                    &mut self.denotation,
+                )
+            {
+                return Ok(name.clone());
+            }
+        }
         Err(Unbound::Unproved(
-            "a value of the body is neither a formal nor the returned value",
+            "a value of the body is neither a formal, the returned value nor a required input observation",
         ))
     }
     fn field(
@@ -883,10 +956,8 @@ fn float_meaning_return_identity(
                                     }
                                     other => other.clone(),
                                 };
-                                let mut bindings = Returned {
-                                    lowered: self.lowered,
-                                    returned: None,
-                                };
+                                let mut bindings =
+                                    Returned::formals(self.lowered, self.known, self.context);
                                 let bound = crate::bound(&expanded, &mut bindings).ok()?;
                                 FloatMeaningClauseOperand::Integer(bound)
                             }
@@ -979,10 +1050,7 @@ fn formal_ieee_guards(
             .iter()
             .any(|formal| formal.id == id && formal.scalar_type == scalar_type)
     };
-    let mut bindings = Returned {
-        lowered,
-        returned: None,
-    };
+    let mut bindings = Returned::formals(lowered, known, context);
     let mut bind_comparison = |proposition: &Proposition| -> Option<Proposition> {
         let Proposition::ScalarIeeeFloatComparison {
             kind,
@@ -1219,7 +1287,7 @@ fn summarize<'module>(
         return Ok(Vec::new());
     }
     let mut scratch = original.clone();
-    let (prepared, (beyond, structural_candidate)) = crate::with_prepared_machine(
+    let (prepared, (beyond, structural_candidate, observed)) = crate::with_prepared_machine(
         scope.formed(),
         Some(analyses),
         id,
@@ -1228,6 +1296,20 @@ fn summarize<'module>(
         crate::minted::ClaimRows::Deferred,
         |mut machine, scratch| {
             let beyond = machine.replay_joins(scratch, unreached, activity)?;
+            let mut observed = Vec::with_capacity(exits.len());
+            for (edge, _) in &exits {
+                observed.push(
+                    match machine.storage.at_return(
+                        machine.references,
+                        scratch,
+                        *edge,
+                        Construct::Edge(*edge),
+                    ) {
+                        Ok(mut returned) => input_observations(lowered, &mut returned),
+                        Err(_) => Vec::new(),
+                    },
+                );
+            }
             let mut structural_candidate = None;
             if structural_result.is_some() || !writable_borrowed_formals.is_empty() {
                 let mut common_structural: Option<Vec<Proposition>> = None;
@@ -1304,7 +1386,7 @@ fn summarize<'module>(
                     }
                 }
             }
-            Ok((beyond, structural_candidate))
+            Ok((beyond, structural_candidate, observed))
         },
     )?;
     // The identities the summary's rows take once it is added: its published
@@ -1367,11 +1449,12 @@ fn summarize<'module>(
     let mut highest = Some(None);
     let mut seed_values: Vec<ValueId> = lowered.parameters.iter().map(|p| p.id).collect();
     let param_len = seed_values.len();
-    for (edge, value) in &exits {
+    for ((edge, value), observed) in exits.iter().zip(&observed) {
         let point = ProgramPoint::Edge(*edge);
         let returned = value.scalar().zip(result.as_ref().map(|(_, term)| term));
         seed_values.truncate(param_len);
         seed_values.extend(returned.map(|(id, _)| id));
+        seed_values.extend(observed.iter().map(|(held, _)| *held));
         let known = entry_inputs::known_at_indexed(
             &scratch,
             &prepared.graph,
@@ -1388,7 +1471,14 @@ fn summarize<'module>(
                 &known,
                 &prepared.context,
                 crossing.as_slice(),
-                &mut Returned { lowered, returned },
+                &mut Returned {
+                    lowered,
+                    returned,
+                    observed,
+                    known: &known,
+                    context: &prepared.context,
+                    denotation: crate::known::TransportInputs::new(known.equations.len()),
+                },
             ),
             result.as_ref().map(|(id, _)| *id),
         );
@@ -1491,64 +1581,170 @@ fn summarize<'module>(
             }
         }
     }
-    let Ok(mut summary) = entry_inputs::canonical(joins::connective(parts, true), id) else {
-        return Ok(proposals);
+    // A part that names an input observation is proved with that observation
+    // bound at each return, as its guarantee will be once the clause is
+    // published. Should the whole proposal fail there, the parts over
+    // scalars alone are still proposed, as they were before any part named
+    // storage.
+    let names_observation = |part: &Proposition| {
+        let mut named = false;
+        part.visit_scalar_terms(|term| {
+            named |= observed
+                .iter()
+                .any(|exit| exit.iter().any(|(_, name)| name == term));
+        });
+        named
     };
-    let parts = match &mut summary {
-        Proposition::Conjunction(parts) => std::mem::take(parts),
-        _ => vec![summary],
-    };
-    let summary = entry_inputs::canonical(
-        joins::connective(with_formation_conditions(parts), true),
-        id,
-    )?;
-    if matches!(summary, Proposition::Truth | Proposition::Falsehood)
-        || proposed_contract
-            .ensures
-            .iter()
-            .any(|clause| clause.proposition == summary)
-    {
-        return Ok(proposals);
+    let mut candidates = vec![(parts.clone(), true)];
+    if parts.iter().any(names_observation) {
+        parts.retain(|part| !names_observation(part));
+        candidates.push((parts, false));
+    } else {
+        candidates[0].1 = false;
     }
-    // Derived, now checked: the clause is added only when every normal
-    // return establishes it by a certificate the kernel accepts. A return
-    // that does not leaves the machine with its written contract.
-    for (index, (edge, value)) in exits.iter().enumerate() {
-        let goal = match (&result, value.scalar()) {
-            (Some((id, _)), Some(value)) => returned_for_result(&summary, *id, value),
-            _ => summary.clone(),
+    'candidates: for (parts, observes) in candidates {
+        let Ok(mut summary) = entry_inputs::canonical(joins::connective(parts, true), id) else {
+            continue;
         };
-        if crate::decide_indexed(
-            &prepared.context,
-            &prepared.graph,
-            &scratch,
-            &mut knowledge,
+        let parts = match &mut summary {
+            Proposition::Conjunction(parts) => std::mem::take(parts),
+            _ => vec![summary],
+        };
+        let summary = entry_inputs::canonical(
+            joins::connective(with_formation_conditions(parts), true),
             id,
-            row_identity(index + 1)?,
-            ProgramPoint::Edge(*edge),
-            goal,
-            &beyond,
-            activity,
-            None,
-        )
-        .is_err()
+        )?;
+        if matches!(summary, Proposition::Truth | Proposition::Falsehood)
+            || proposed_contract
+                .ensures
+                .iter()
+                .any(|clause| clause.proposition == summary)
         {
-            return Ok(proposals);
+            continue;
         }
+        // Derived, now checked: the clause is added only when every normal
+        // return establishes it by a certificate the kernel accepts. A return
+        // that does not leaves the machine with its written contract.
+        for (index, (edge, value)) in exits.iter().enumerate() {
+            let mut goal = match (&result, value.scalar()) {
+                (Some((id, _)), Some(value)) => returned_for_result(&summary, *id, value),
+                _ => summary.clone(),
+            };
+            if observes {
+                let mut held = ObservedAtReturn(&observed[index]);
+                match crate::substitute_goal(&goal, &mut held) {
+                    Ok(bound) => goal = bound,
+                    Err(_) => continue 'candidates,
+                }
+            }
+            if crate::decide_indexed(
+                &prepared.context,
+                &prepared.graph,
+                &scratch,
+                &mut knowledge,
+                id,
+                row_identity(index + 1)?,
+                ProgramPoint::Edge(*edge),
+                goal,
+                &beyond,
+                activity,
+                None,
+            )
+            .is_err()
+            {
+                continue 'candidates;
+            }
+        }
+        // Later callers consume this guarantee during the same inference pass.
+        // Proving its truth does not excuse an unformed term in the guarantee.
+        let mut contract = proposed_contract.clone();
+        contract.ensures.push(ContractClause {
+            obligation: ObligationId::new(1).expect("nonzero diagnostic identity"),
+            proposition: summary.clone(),
+        });
+        match crate::formation::contract(module, id, &contract, activity) {
+            Ok(_) => {}
+            Err(_) if observes => continue,
+            Err(refused) => return Err(refused),
+        }
+        proposals.push(ResultProposal {
+            machine: id,
+            summary,
+            exits: exits.into_iter().map(|(edge, _)| edge).collect(),
+        });
+        break;
     }
-    // Later callers consume this guarantee during the same inference pass.
-    // Proving its truth does not excuse an unformed term in the guarantee.
-    proposed_contract.ensures.push(ContractClause {
-        obligation: ObligationId::new(1).expect("nonzero diagnostic identity"),
-        proposition: summary.clone(),
-    });
-    crate::formation::contract(module, id, &proposed_contract, activity)?;
-    proposals.push(ResultProposal {
-        machine: id,
-        summary,
-        exits: exits.into_iter().map(|(edge, _)| edge).collect(),
-    });
     Ok(proposals)
+}
+
+/// The input observations of one return, read back as the values they hold
+/// there (`input_observations`). Every other name stands for itself.
+struct ObservedAtReturn<'a>(&'a [(ValueId, ScalarTerm)]);
+
+impl ObservedAtReturn<'_> {
+    fn held(&self, name: &ScalarTerm) -> Result<ScalarTerm, Unbound> {
+        self.0
+            .iter()
+            .find(|(_, observed)| observed == name)
+            .map(|(held, _)| ScalarTerm::value(*held, name.scalar_type()))
+            .ok_or(Unbound::Unproved(
+                "a summary names storage that no required observation holds at this return",
+            ))
+    }
+}
+
+impl Bindings for ObservedAtReturn<'_> {
+    type Error = Unbound;
+    fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Unbound> {
+        Ok(ScalarTerm::value(id, scalar_type))
+    }
+    fn field(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Unbound> {
+        let path = path.to_vec();
+        self.held(&match scalar_type {
+            ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
+                version,
+                root,
+                path,
+                scalar_type,
+            },
+            ScalarType::Boolean => ScalarTerm::BooleanField {
+                version,
+                root,
+                path,
+            },
+            _ => {
+                return Err(Unbound::Unproved(
+                    "a summary observes only integer and Boolean storage",
+                ));
+            }
+        })
+    }
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Unbound> {
+        self.held(&ScalarTerm::StructuralRead {
+            root,
+            path: path.to_vec(),
+            scalar_type,
+        })
+    }
+    fn case(
+        &mut self,
+        _: PlaceId,
+        _: &[CanonicalStructuralPathSegment],
+        _: StructuralCaseId,
+    ) -> Result<crate::CaseAnswer, Unbound> {
+        Err(Unbound::Unproved("a case has no name in a result summary"))
+    }
 }
 
 pub(crate) fn publish(elaboration: &mut Elaboration, proposal: ResultProposal) -> Checked<()> {
