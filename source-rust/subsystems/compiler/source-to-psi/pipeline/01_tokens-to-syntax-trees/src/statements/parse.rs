@@ -35,9 +35,7 @@ pub(crate) fn parse_statement_handles<'tokens, 'source>(
         Ok(parsed)
     } else if let Some(parsed) = parse_data_pattern_let(syntax_trees, input)? {
         Ok(parsed)
-    } else if input.at_keyword(KeywordKind::Let) {
-        let input = input.take_keyword(KeywordKind::Let, "let")?;
-        let (binding, rest) = parse_local_data(syntax_trees, input)?;
+    } else if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
         let statement = syntax_trees
             .statements
             .insert(StatementNode::LocalData(binding));

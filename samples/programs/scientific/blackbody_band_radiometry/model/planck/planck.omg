@@ -1,3 +1,6 @@
+use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/nat.omg;
+
 // h=6.62607015e-34 J s, c=299792458 m/s, k=1.380649e-23 J/K
 // are exact SI definitions. With x=hc/(lambda k T), exitance is
 // 2*pi*k^4*T^4/(h^3*c^2) integral x^3/(exp(x)-1) dx.
@@ -7,22 +10,27 @@
 public machine integral(lower: f64, span: f64, panels: u64, contrast: f64, difference: bool) -> f64
 requires panels >= 1 && panels <= 320
 {
-    let divisor: f64 = panels as f64;
+    let divisor: f64 = |float_operations|::F64::from_i32(panels as i32);
     let width: f64 = span / divisor;
     transition { _ -> panel(lower, width, panels, 0, 0.0, contrast, difference) }
-    machine panel(lower: f64, width: f64, panels: u64, index: u64, sum: f64, contrast: f64, difference: bool) -> f64 {
+    machine panel(lower: f64, width: f64, panels: u64, index: u64, sum: f64, contrast: f64, difference: bool) -> f64
+    requires panels >= 1 && panels <= 320 && index <= panels
+    terminates by index -> |nat|::Nat::IncreasingTo(panels) {
         transition index < panels {
             true -> bounded(lower, width, panels, index, sum, contrast, difference),
             false -> (sum)
         }
     }
-    machine bounded(lower: f64, width: f64, panels: u64, index: u64, sum: f64, contrast: f64, difference: bool) -> f64 {
+    machine bounded(lower: f64, width: f64, panels: u64, index: u64, sum: f64, contrast: f64, difference: bool) -> f64
+    requires panels >= 1 && panels <= 320 && index < panels
+    terminates by index -> |nat|::Nat::IncreasingTo(panels) {
         transition index <= 320 { true -> evaluate(lower, width, panels, index, sum, contrast, difference), false -> (sum) }
     }
     machine evaluate(lower: f64, width: f64, panels: u64, index: u64, sum: f64, contrast: f64, difference: bool) -> f64
-    requires index <= 320
+    requires panels >= 1 && panels <= 320 && index < panels && index <= 320
+    terminates by index -> |nat|::Nat::IncreasingTo(panels)
     {
-        let position: f64 = index as f64;
+        let position: f64 = |float_operations|::F64::from_i32(index as i32);
         let midpoint: f64 = lower + (position + 0.5) * width;
         let half: f64 = width * 0.5;
         let inner: f64 = half * 0.33998104358485626;
@@ -53,7 +61,9 @@ machine kernel(x: f64, contrast: f64, difference: bool) -> f64 {
 // common integration coordinate, so delta is nonnegative.
 machine one_minus_decay(delta: f64) -> f64 {
     transition delta < 1.0 { true -> series(delta, delta, delta, 2.0, 2), false -> large(delta) }
-    machine series(delta: f64, sum: f64, previous: f64, denominator: f64, count: u64) -> f64 {
+    machine series(delta: f64, sum: f64, previous: f64, denominator: f64, count: u64) -> f64
+    requires count <= 20
+    terminates by count -> |nat|::Nat::IncreasingTo(20) {
         let next: f64 = previous * (0.0 - delta) / denominator;
         let total: f64 = sum + next;
         transition count < 20 { true -> series(delta, total, next, denominator + 1.0, count + 1), false -> (total) }
@@ -72,7 +82,9 @@ machine one_minus_decay(delta: f64) -> f64 {
 machine exponential(value: f64) -> f64 {
     let reduced: f64 = value / 128.0;
     transition { _ -> term(reduced, 1.0, 1.0, 1.0, 1) }
-    machine term(reduced: f64, sum: f64, previous: f64, denominator: f64, count: u64) -> f64 {
+    machine term(reduced: f64, sum: f64, previous: f64, denominator: f64, count: u64) -> f64
+    requires count <= 20
+    terminates by count -> |nat|::Nat::IncreasingTo(20) {
         let next: f64 = previous * reduced / denominator;
         let total: f64 = sum + next;
         transition count < 20 {
@@ -103,13 +115,16 @@ public machine band(temperature: f64, minimum: f64, maximum: f64, contrast: f64,
     machine clamp(lower: f64, span: f64, contrast: f64, difference: bool) -> f64 {
         transition lower + span > 80.0 { true -> partition(lower, 80.0 - lower, 1, contrast, difference), false -> partition(lower, span, 1, contrast, difference) }
     }
-    machine partition(lower: f64, span: f64, panels: u64, contrast: f64, difference: bool) -> f64 {
+    machine partition(lower: f64, span: f64, panels: u64, contrast: f64, difference: bool) -> f64
+    requires panels >= 1 && panels <= 321
+    terminates by panels -> |nat|::Nat::IncreasingTo(321) {
         transition panels >= 1 && panels <= 320 { true -> resolved(lower, span, panels, contrast, difference), false -> (0.0) }
     }
     machine resolved(lower: f64, span: f64, panels: u64, contrast: f64, difference: bool) -> f64
     requires panels >= 1 && panels <= 320
+    terminates by panels -> |nat|::Nat::IncreasingTo(321)
     {
-        let count: f64 = panels as f64;
+        let count: f64 = |float_operations|::F64::from_i32(panels as i32);
         transition span <= count * 0.25 { true -> integral(lower, span, panels, contrast, difference), false -> partition(lower, span, panels + 1, contrast, difference) }
     }
 }

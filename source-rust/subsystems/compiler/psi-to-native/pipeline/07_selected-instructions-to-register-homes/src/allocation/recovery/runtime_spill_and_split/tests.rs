@@ -1181,3 +1181,337 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
         recovered.err()
     );
 }
+
+#[test]
+fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_present() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let materialize = keys.materialize_i64;
+    let load64 = keys.load64.unwrap();
+    let store = keys.store.unwrap();
+    let frame_address = keys.frame_address.unwrap();
+    let gpr_class = environment.constraint(materialize).unwrap().operands[0].class;
+
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let build_case = |origin: VirtualRegisterOrigin, with_access: bool| -> SelectedProgram {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let ptr_reg = 0u32;
+        let imm_reg = 1u32;
+        body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(slot),
+                byte_offset: 0,
+            },
+            frame_address,
+            &[ptr_reg],
+        );
+        let imm_inst = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(24),
+            },
+            materialize,
+            &[imm_reg],
+        );
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            store,
+            &[ptr_reg, imm_reg],
+        );
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 8,
+                byte_size: 8,
+            },
+            store,
+            &[ptr_reg, imm_reg],
+        );
+        let load_reg = 2u32;
+        body.push(
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            load64,
+            &[ptr_reg, load_reg],
+        );
+        let registers = vec![
+            scratch(ptr_reg, gpr_class, unsigned(64)),
+            VirtualRegister {
+                id: VirtualRegisterId(imm_reg),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin,
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(load_reg, gpr_class, unsigned(64)),
+        ];
+        let accesses = if with_access {
+            vec![SelectedMemoryAccess {
+                instruction: imm_inst,
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+                place: PlaceId::new(1).unwrap(),
+                role: SelectedMemoryAccessRole::ReadPlace,
+                byte_offset: 0,
+                byte_count: 8,
+            }]
+        } else {
+            Vec::new()
+        };
+        program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 16,
+                alignment: 8,
+            }],
+            registers,
+            body,
+            accesses,
+        )
+    };
+
+    // Positive 1: AbiTransport MaterializeI64 rematerializes cleanly.
+    let abi_prog = build_case(
+        VirtualRegisterOrigin::AbiTransport {
+            instruction: SelectedInstructionId(1),
+            place: PlaceId::new(1).unwrap(),
+            byte_offset: 0,
+        },
+        false,
+    );
+    let remat_abi = rematerialize_selected_runtime_value(
+        &abi_prog,
+        0,
+        VirtualRegisterId(1),
+        &environment,
+        budget(),
+        &dominance(&abi_prog),
+    );
+    assert!(
+        remat_abi.is_ok(),
+        "expected AbiTransport MaterializeI64 to rematerialize, got: {:?}",
+        remat_abi.err()
+    );
+
+    // Positive 2: InstructionScratch MaterializeI64 rematerializes cleanly.
+    let scratch_prog = build_case(
+        VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(1),
+            operand: 0,
+        },
+        false,
+    );
+    let remat_scratch = rematerialize_selected_runtime_value(
+        &scratch_prog,
+        0,
+        VirtualRegisterId(1),
+        &environment,
+        budget(),
+        &dominance(&scratch_prog),
+    );
+    assert!(
+        remat_scratch.is_ok(),
+        "expected InstructionScratch MaterializeI64 to rematerialize, got: {:?}",
+        remat_scratch.err()
+    );
+
+    // Negative twin: MaterializeI64 carrying a memory_accesses row must be refused.
+    let with_access_prog = build_case(
+        VirtualRegisterOrigin::AbiTransport {
+            instruction: SelectedInstructionId(1),
+            place: PlaceId::new(1).unwrap(),
+            byte_offset: 0,
+        },
+        true,
+    );
+    let refused = rematerialize_selected_runtime_value(
+        &with_access_prog,
+        0,
+        VirtualRegisterId(1),
+        &environment,
+        budget(),
+        &dominance(&with_access_prog),
+    );
+    assert_eq!(
+        refused.unwrap_err(),
+        RuntimeRematerializationError::UnsupportedValue
+    );
+}
+
+#[test]
+fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let frame_address = keys.frame_address.unwrap();
+    let load64 = keys.load64.unwrap();
+    let store = keys.store.unwrap();
+    let mul_key = keys.multiply_i64;
+    let gpr_class = environment.constraint(frame_address).unwrap().operands[0].class;
+
+    // Verify multiply_i64 on x86-64 actually writes flags (implicit_defs or clobbers)
+    // and does NOT write any allocatable GPR unit.
+    let mul_row = environment.constraint(mul_key).unwrap();
+    assert!(
+        !mul_row.implicit_defs.is_empty() || !mul_row.clobbers.is_empty(),
+        "expected x86-64 WrappingMultiplyI64 to record flag writes"
+    );
+
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let build_prog = |clobber_gpr: bool| -> SelectedProgram {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let ptr_reg = 0u32;
+        let victim_reg = 1u32;
+        let other_reg = 2u32;
+        let sum_reg = 3u32;
+        body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(slot),
+                byte_offset: 0,
+            },
+            frame_address,
+            &[ptr_reg],
+        );
+        body.push(
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            load64,
+            &[ptr_reg, victim_reg],
+        );
+        body.push(
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            load64,
+            &[ptr_reg, other_reg],
+        );
+        // Use 1 of victim_reg.
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 16,
+                byte_size: 8,
+            },
+            store,
+            &[ptr_reg, victim_reg],
+        );
+        // Intervening flag-writing arithmetic instruction.
+        body.push(
+            SelectedInstructionKind::WrappingMultiplyI64,
+            mul_key,
+            &[other_reg, other_reg, sum_reg],
+        );
+        if clobber_gpr {
+            // Negative twin: clobber an allocatable GPR unit on the intervening instruction.
+            let gpr_unit = environment
+                .physical()
+                .model()
+                .classes
+                .iter()
+                .find(|c| c.id == gpr_class)
+                .and_then(|c| c.views.first())
+                .and_then(|v| environment.physical().model().views.get(usize::from(v.0)))
+                .and_then(|v| v.units.first().copied())
+                .unwrap();
+            body.instructions
+                .last_mut()
+                .unwrap()
+                .clobbers
+                .push(gpr_unit);
+        }
+        // Use 2 of victim_reg.
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 24,
+                byte_size: 8,
+            },
+            store,
+            &[ptr_reg, victim_reg],
+        );
+        let registers = vec![
+            scratch(ptr_reg, gpr_class, unsigned(64)),
+            VirtualRegister {
+                id: VirtualRegisterId(victim_reg),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::StructuralObservation {
+                    instruction: SelectedInstructionId(1),
+                    place: PlaceId::new(1).unwrap(),
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(other_reg, gpr_class, unsigned(64)),
+            scratch(sum_reg, gpr_class, unsigned(64)),
+        ];
+        program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 32,
+                alignment: 8,
+            }],
+            registers,
+            body,
+            Vec::new(),
+        )
+    };
+
+    let count_reloads = |spilled: &crate::allocation::ValidatedRuntimeSpill| -> usize {
+        spilled.selected_plan().functions[0].blocks[0]
+            .instructions
+            .iter()
+            .filter(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 }
+                )
+            })
+            .count()
+            // Subtract the 1 original Load64(0) defining victim_reg before the spill store.
+            .saturating_sub(1)
+    };
+
+    // Positive: flag-only intervening ExactAddI64 keeps one shared reload across both uses.
+    let flag_only = build_prog(false);
+    let spilled_shared = spill_selected_runtime_value(
+        &flag_only,
+        0,
+        VirtualRegisterId(1),
+        &environment,
+        budget(),
+        &dominance(&flag_only),
+    )
+    .unwrap();
+    assert_eq!(
+        count_reloads(&spilled_shared),
+        1,
+        "flag-only ExactAddI64 must not break GPR shared reload span"
+    );
+
+    // Negative twin: intervening GPR unit clobber closes the span under UnitWriteBounded.
+    let gpr_clobber = build_prog(true);
+    let spilled_split = spill_selected_runtime_value(
+        &gpr_clobber,
+        0,
+        VirtualRegisterId(1),
+        &environment,
+        budget(),
+        &dominance(&gpr_clobber),
+    )
+    .unwrap();
+    assert_eq!(
+        count_reloads(&spilled_split),
+        2,
+        "intervening GPR unit clobber must close shared reload span under UnitWriteBounded"
+    );
+}

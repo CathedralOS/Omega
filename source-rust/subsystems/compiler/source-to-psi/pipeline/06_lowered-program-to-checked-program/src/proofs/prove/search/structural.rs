@@ -424,7 +424,25 @@ impl<'a> Prover<'a> {
                                 .then(|| self.linear_order(goal))
                                 .flatten()
                         })
-                        .ok_or(detail)
+                        .ok_or_else(|| {
+                            // Call actuals and data fields can name SSA values
+                            // whose checked definitions fix them to literals.
+                            // Only a proof of the opposite justifies falsehood.
+                            let opposite = if strict {
+                                Proposition::LessOrEqual(right.clone(), left.clone())
+                            } else {
+                                Proposition::LessThan(right.clone(), left.clone())
+                            };
+                            if self
+                                .closed(opposite.clone())
+                                .or_else(|| self.landed_transport(&opposite, true))
+                                .is_some()
+                            {
+                                "the instantiated fact is structurally false"
+                            } else {
+                                detail
+                            }
+                        })
                 })
             }
             Proposition::Equal(left, right) => {

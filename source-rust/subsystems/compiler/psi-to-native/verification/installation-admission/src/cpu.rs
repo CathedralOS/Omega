@@ -311,8 +311,11 @@ fn register_for_unit(
     (0..16)
         .find(|index| {
             model
-                .view_named(&format!("xmm{index}"))
+                .view_named(&format!("ymm{index}"))
                 .is_some_and(|view| view.units.contains(&unit))
+                || model
+                    .view_named(&format!("xmm{index}"))
+                    .is_some_and(|view| view.units.contains(&unit))
         })
         .map(X86Xmm)
 }

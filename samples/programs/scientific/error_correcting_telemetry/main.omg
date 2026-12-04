@@ -15,7 +15,7 @@ data Main { input: [u8; 8]; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     transition { _ -> blocks? next(main, 0) }
     machine next(main: @mutable Main, records: i32) blocks? terminates? {
-        transition records < 2000 {
+        transition records >= 0 && records < 2000 {
             true -> blocks? read(main, records),
             false -> limit(main)
         }

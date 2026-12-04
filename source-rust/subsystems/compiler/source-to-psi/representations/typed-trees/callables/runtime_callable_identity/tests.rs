@@ -2,9 +2,8 @@ use super::*;
 use crate::source_state::callable_values::RuntimeCallableContract;
 use crate::source_state::expression::{ExpressionHandle, NamePath};
 use crate::source_state::name::Identifier;
-use crate::source_state::proposition::{PropositionDefinition, PropositionEvidenceClassification};
+use crate::source_state::proposition::PropositionDefinition;
 use crate::source_state::signature::StateParameter;
-use crate::source_state::trait_definition::{TraitDefinition, TraitRequirement};
 use crate::source_state::types::TypeReferenceNode;
 use crate::source_symbols::SymbolTableBuilder;
 use symbols::{SymbolKind, SymbolNameRef};
@@ -44,7 +43,6 @@ struct AliasFixture {
     subjects: [Vec<SymbolHandle>; 2],
     base: SymbolHandle,
     alias: SymbolHandle,
-    witness: arena::Handle<TraitDefinition>,
     missing_trait: SymbolHandle,
     type_binder: SymbolHandle,
 }
@@ -58,7 +56,6 @@ fn alias_fixture() -> AliasFixture {
             [
                 (SymbolKind::Proposition, SymbolNameRef::Static("Base")),
                 (SymbolKind::Proposition, SymbolNameRef::Static("Flip")),
-                (SymbolKind::Trait, SymbolNameRef::Static("Witness")),
                 (SymbolKind::Trait, SymbolNameRef::Static("Missing")),
                 (SymbolKind::CallableContract, SymbolNameRef::Static("first")),
                 (
@@ -80,16 +77,8 @@ fn alias_fixture() -> AliasFixture {
         ],
     );
     let type_binder = base_children.handle_at(0);
-    let witness_parameter = symbols
-        .insert_children(
-            declarations[2],
-            [(SymbolKind::TypeParameter, SymbolNameRef::Static("T"))],
-        )
-        .handles()
-        .next()
-        .unwrap();
     let mut parameters = vec![vec![base_children.handle_at(1), base_children.handle_at(2)]];
-    for owner in [declarations[1], declarations[4], declarations[5]] {
+    for owner in [declarations[1], declarations[3], declarations[4]] {
         parameters.push(
             symbols
                 .insert_children(
@@ -108,33 +97,6 @@ fn alias_fixture() -> AliasFixture {
         ..Default::default()
     };
     let unit = program.type_reference_table.insert(TypeReferenceNode::Unit);
-    let witness_arguments = program
-        .type_reference_table
-        .insert_type_reference_handles([unit]);
-    let witness_type = program
-        .type_reference_table
-        .insert(TypeReferenceNode::Generic {
-            base_symbol: declarations[2],
-            base_name: Identifier::generated("Witness"),
-            arguments: witness_arguments,
-            lifetime_arguments: Vec::new(),
-        });
-    let witness_parameters =
-        program
-            .data_type_parameters
-            .insert_many([crate::source_state::data::TypeParameter {
-                symbol: witness_parameter,
-                name: Identifier::generated("T"),
-                ..Default::default()
-            }]);
-    let witnesses = program.traits.insert_many([TraitDefinition {
-        symbol: declarations[2],
-        name: Identifier::generated("Witness"),
-        type_parameters: witness_parameters,
-        ..Default::default()
-    }]);
-    program.roots.traits = witnesses;
-    let witness = witnesses.handle_at(0);
     let mut spans = Vec::new();
     for subjects in &parameters {
         spans.push(
@@ -152,9 +114,7 @@ fn alias_fixture() -> AliasFixture {
         symbol: declarations[0],
         name: Identifier::generated("Base"),
         parameters: spans[0],
-        body: PropositionBody::Witness {
-            evidence: witness_type,
-        },
+        body: PropositionBody::Primitive,
         ..Default::default()
     };
     let expansion = application(
@@ -180,7 +140,7 @@ fn alias_fixture() -> AliasFixture {
             .runtime_callable_contracts
             .insert(RuntimeCallableContract {
                 signature: StateSignature {
-                    symbol: declarations[index + 4],
+                    symbol: declarations[index + 3],
                     parameters: spans[index + 2],
                     return_type: unit,
                     ..Default::default()
@@ -195,8 +155,7 @@ fn alias_fixture() -> AliasFixture {
         subjects: [parameters[2].clone(), parameters[3].clone()],
         base: declarations[0],
         alias: declarations[1],
-        witness,
-        missing_trait: declarations[3],
+        missing_trait: declarations[2],
         type_binder,
     }
 }
@@ -226,14 +185,6 @@ fn callable_alias_projection_preserves_reordered_operands_under_alpha_renaming()
     assert_eq!(a, b);
     assert_eq!(a, direct);
     assert_ne!(a.arguments[0], a.arguments[1]);
-    let PropositionEvidenceClassification::Witness {
-        interface: Some(interface),
-        ..
-    } = a.classification
-    else {
-        panic!("the alias must retain its witness interface");
-    };
-    assert_eq!(interface.arguments.len(), 1);
     let missing = application(
         &mut fixture.program,
         fixture.alias,
@@ -360,27 +311,6 @@ fn callable_alias_projection_preserves_reordered_operands_under_alpha_renaming()
     assert_eq!(own_identity, identity(&fixture.program));
 }
 
-#[test]
-fn callable_alias_projection_refuses_unresolved_inherited_witness_contracts() {
-    let mut fixture = alias_fixture();
-    let call = application(&mut fixture.program, fixture.alias, &fixture.subjects[0]);
-
-    let requires = fixture
-        .program
-        .trait_requirements
-        .insert_many([TraitRequirement {
-            symbol: fixture.missing_trait,
-            name: Identifier::generated("Missing"),
-            ..Default::default()
-        }]);
-    fixture.program.traits.get_mut(fixture.witness).requires = requires;
-    assert_eq!(
-        fixture
-            .program
-            .runtime_callable_proposition_application(fixture.contracts[0], &call, &[]),
-        Err(RuntimeCallableIdentityError::UnresolvedContractFact)
-    );
-}
 #[test]
 fn callable_alias_projection_refuses_wrong_static_roles_and_cycles() {
     use crate::source_state::proposition::{

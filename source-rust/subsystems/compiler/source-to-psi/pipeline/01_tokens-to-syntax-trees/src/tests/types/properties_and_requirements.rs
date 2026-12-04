@@ -944,37 +944,20 @@ fn parses_machine_contract_clauses() {
 }
 
 #[test]
-fn parses_named_machine_contract_evidence_bindings() {
-    let source = r#"
-        proposition carries(value: i32) = value > 0;
-        machine forward(value: i32)
-        requires input_proof: carries(value)
-        ensures output_proof: carries(value)
-        {
-        }
-    "#;
-    let parsed = crate::tests::parse_source(source);
+fn rejects_named_requires_evidence_and_preserves_ensures_selectors() {
+    let source = "machine forward(value: i32) requires input_proof: value > 0 {}";
+    let error = crate::tests::parse_error(source);
+    crate::tests::expect_error(&error, "named requires evidence is retired");
+
+    let parsed = crate::tests::parse_source(
+        "machine forward(value: i32) requires value > 0 ensures output_proof: value > 0 {}",
+    );
     let machine = crate::tests::root_machine(&parsed, "machine");
     let contracts = parsed.items.capability_contracts(machine.contracts);
-    assert_eq!(contracts.len(), 2);
+    assert!(contracts[0].binding.is_none());
     assert_eq!(
-        contracts[0]
-            .binding
-            .as_ref()
-            .map(|name| name.as_str(&parsed)),
-        Some("input_proof")
-    );
-    assert_eq!(
-        contracts[1]
-            .binding
-            .as_ref()
-            .map(|name| name.as_str(&parsed)),
-        Some("output_proof")
-    );
-    assert!(
-        contracts
-            .iter()
-            .all(|contract| parsed.items.proof_facts(contract.facts).len() == 1)
+        contracts[1].binding.as_ref().unwrap().as_str(&parsed),
+        "output_proof"
     );
 }
 
@@ -1042,7 +1025,7 @@ fn rejects_named_contract_with_multiple_propositions() {
     let source = r#"
         proposition carries(value: i32) = value > 0;
         machine invalid(value: i32)
-        requires proof: carries(value), carries(value)
+        ensures proof: carries(value), carries(value)
         {
         }
     "#;
@@ -1051,13 +1034,13 @@ fn rejects_named_contract_with_multiple_propositions() {
 }
 
 #[test]
-fn parses_named_bodyless_signature_contract_bindings() {
+fn preserves_bodyless_guarantee_selectors_without_requires_evidence() {
     let source = r#"
         trait Evidence { machine witness(); }
         proposition ready() = true;
         trait Worker {
             machine relay()
-            requires input_proof: ready()
+            requires ready()
             ensures output_proof: ready();
         }
     "#;
@@ -1077,13 +1060,7 @@ fn parses_named_bodyless_signature_contract_bindings() {
         .items
         .capability_contracts(parsed.items.state_signature(*requirement).contracts);
     assert_eq!(contracts.len(), 2);
-    assert_eq!(
-        contracts[0]
-            .binding
-            .as_ref()
-            .map(|binding| binding.as_str(&parsed)),
-        Some("input_proof")
-    );
+    assert!(contracts[0].binding.is_none());
     assert_eq!(
         contracts[1]
             .binding

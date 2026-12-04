@@ -247,6 +247,7 @@ impl Program<'_> {
             realization: member,
             declaration,
             statement,
+            everywhere: false,
         });
         Ok(())
     }
@@ -719,9 +720,11 @@ impl Program<'_> {
             left: applied,
             right: applied + 1,
         });
-        if !self.applied_operations.iter().any(|known| {
+        if let Some(known) = self.applied_operations.iter_mut().find(|known| {
             known.owner == id && known.realization == member && known.statement == statement
         }) {
+            known.everywhere |= self.denoting;
+        } else {
             self.applied_operations.push(crate::read::AppliedOperation {
                 owner: id,
                 supplier,
@@ -729,6 +732,7 @@ impl Program<'_> {
                 realization: member,
                 declaration,
                 statement,
+                everywhere: self.denoting,
             });
         }
         Ok(())

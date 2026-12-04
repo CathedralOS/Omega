@@ -94,3 +94,8 @@ Any representation change must keep the semantic records above separate across
 every producer and consumer stage. Track unfinished source-to-Terminal and
 native work in [TASKS.md](../../../../../TASKS.md) rather than copying
 migration milestones or missing-field lists here.
+
+Witness-bearing source propositions have no syntax, resolved, or typed variant.
+The parser rejects that retired form and named `requires` evidence. Proposition
+normalization retains primitive facts and transparent formulas; ordinary trait
+conformance and named `ensures` selectors keep their existing representations.

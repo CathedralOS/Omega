@@ -8,6 +8,7 @@ use crate::preparation::LegalizationError;
 use target_operations::TargetOperationPlan;
 
 pub(crate) mod custody;
+mod invariant_block_parameters;
 
 pub(crate) mod scalar_graph;
 
@@ -110,7 +111,7 @@ pub(crate) fn derive_target_function_rosters(
                     )?,
                 });
             }
-            Ok(legalized_operations::LegalizedScalarFunction {
+            let mut legalized = legalized_operations::LegalizedScalarFunction {
                 machine: function.machine,
                 attachment: function.attachment,
                 provenance: function.provenance.clone(),
@@ -121,7 +122,9 @@ pub(crate) fn derive_target_function_rosters(
                 )?,
                 entry_block: function.graph.entry,
                 blocks,
-            })
+            };
+            invariant_block_parameters::eliminate(&mut legalized);
+            Ok(legalized)
         };
     let scalar_functions = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
         // Validate once up front so any custody error surfaces deterministically.

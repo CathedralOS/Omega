@@ -1,0 +1,7 @@
+// Expected check failure: violates required fact `panels >= 1 && panels <= 320`
+machine integral(lower: f64, span: f64, panels: u64, contrast: f64, difference: bool) -> f64
+requires panels >= 1 && panels <= 320
+{
+    lower + span + contrast
+}
+machine invalid_quadrature() -> f64 { integral(1.0, 2.0, 321, 0.0, false) }
