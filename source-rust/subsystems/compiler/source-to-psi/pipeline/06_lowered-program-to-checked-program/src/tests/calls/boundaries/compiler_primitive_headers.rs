@@ -1624,6 +1624,58 @@ machine main(location: address) {{ let view: {access}[u8] = |native|::{operation
 }
 
 #[test]
+fn native_borrow_rejects_address_that_may_refer_to_expired_storage() {
+    let positive = native_borrow_trees(
+        r#"use {omega}/language/core/unsafe.omg as native;
+machine main(flag: bool) -> u8 {
+    let first: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let second: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
+    let location: address = match flag {
+        true -> address_of(@first),
+        false -> address_of(@second),
+    };
+    let view: @[u8; 4] = |native|::borrow_at::<[u8; 4]>(location);
+    view[0]
+}"#,
+    );
+    let positive_verdicts = judge_observed(&positive);
+    assert!(
+        positive_verdicts
+            .iter()
+            .all(|v| matches!(v, Ok(crate::RouteVerdict::Accepted(_)))),
+        "live joined addresses must be accepted: {positive_verdicts:?}"
+    );
+
+    let negative = native_borrow_trees(
+        r#"use {omega}/language/core/unsafe.omg as native;
+machine expired() -> address {
+    let dead: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
+    address_of(@dead)
+}
+machine main(flag: bool) -> u8 {
+    let live: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let location: address = match flag {
+        true -> address_of(@live),
+        false -> expired(),
+    };
+    let view: @[u8; 4] = |native|::borrow_at::<[u8; 4]>(location);
+    view[0]
+}"#,
+    );
+    let negative_verdicts = judge_observed(&negative);
+    assert!(
+        negative_verdicts.iter().any(|v| matches!(
+            v,
+            Ok(crate::RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|row| row.statement.contains(
+                    "a native address may refer to storage owned by a machine that already returned"
+                ))
+        )),
+        "joined live/expired address must reject as a rule violation, not fallback: {negative_verdicts:?}"
+    );
+}
+
+#[test]
 fn installation_reach_recovers_an_upgrades_core_service_and_parent_from_psi() {
     use language_core::core_vocabulary::UnsafeAtom::BorrowMutabilityUpgrade;
     let typed = native_borrow_trees(
