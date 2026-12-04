@@ -287,12 +287,15 @@ fn ordinary_call_infers_the_type_of_an_indexed_operand() {
             machine [] at(table: @Lookup, index: u64) -> bool { table.answer }
             data Table<T [copy]> { value: T; }
             machine [] read<T [copy]>(table: @Table<T>, index: u64) -> T { table.value }
+            data Page<const N: u64> { items: [u16; N]; }
+            machine [] words<const N: u64>(page: @Page<N>, index: u64) -> [u16; N] { page.items }
             machine take<T>(value: T) {}
-            machine use_indices(pair: Pair, table: Lookup, other: Table<i8>, index: u64) {
+            machine use_indices(pair: Pair, table: Lookup, other: Table<i8>, page: Page<2>, index: u64) {
                 take(pair.words[0]);
                 take(pair.words[index]);
                 take(table[index]);
                 take(other[index]);
+                take(page[index]);
             }
         "#;
     let program = checked(&[("main.omg", source)]).unwrap();
@@ -314,7 +317,7 @@ fn ordinary_call_infers_the_type_of_an_indexed_operand() {
             types.push(program.display_type_reference(element.type_reference));
         }
     }
-    assert_eq!(types, ["u16", "u16", "bool", "i8"]);
+    assert_eq!(types, ["u16", "u16", "bool", "i8", "[u16; 2]"]);
 
     let conflicting = source
         .replace(

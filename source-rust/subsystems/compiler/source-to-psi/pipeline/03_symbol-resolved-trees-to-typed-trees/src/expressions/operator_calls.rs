@@ -999,23 +999,23 @@ fn operator_binding(
         ),
         ClosedOperatorApplicationArgument::Const {
             binder_symbol,
+            declared_carrier,
             value,
-            ..
         } => {
-            value
+            let decoded = value
                 .decode_encoding()
                 .ok_or_else(|| failure("operator application lost its canonical constant"))?;
-            let value = application_identity::const_value::CanonicalConstValue::new(
-                value.type_name.clone(),
-                value.encoding.clone(),
-                "",
-            );
-            let reference = program.type_reference_table.insert(
-                crate::source_state::types::TypeReferenceNode::Named {
-                    symbol: symbols::SymbolHandle::invalid(),
-                    name: crate::source_state::name::Identifier::generated(value.atom()),
-                },
-            );
+            // A closed operand is a value in its declared carrier. Publishing a
+            // named type here would require a declaration for the literal itself.
+            let literal = program
+                .materialize_canonical_const_value(*declared_carrier, &decoded)
+                .ok_or_else(|| {
+                    failure("operator constant does not inhabit its declared carrier")
+                })?;
+            let literal = program.expression_table.insert(literal);
+            let reference = program
+                .type_reference_table
+                .insert(crate::source_state::types::TypeReferenceNode::ConstExpression(literal));
             (
                 *binder_symbol,
                 reference,
