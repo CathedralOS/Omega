@@ -304,8 +304,15 @@ impl<'a> Prover<'a> {
     }
 
     fn settle_bound_slot(&mut self, value: ValueId, direction: Direction) -> Option<BoundLiteral> {
+        self.bounds.get(value)?;
+        // Each case branch settles its own slots, so a nested search can
+        // restart a chain its parent is still settling.
+        if !self.enter_search() {
+            return None;
+        }
         self.bounds.get_mut(value)?[direction.index()] = Slot::InProgress(None);
         let best = self.search(value, direction);
+        self.leave_search();
         let literal = best.as_ref().map(|bound| bound.literal.clone());
         self.bounds.get_mut(value)?[direction.index()] = Slot::Done(best);
         literal
