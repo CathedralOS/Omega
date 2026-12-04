@@ -35,6 +35,7 @@ use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/emit.omg as emit;
+use stream_code.omg as stream_code;
 use {compiler_psi_to_native}/pe64.omg as pe64;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use cli.omg as cli;
@@ -4980,6 +4981,7 @@ public const STREAM_SYM_BUCKETS: u64 = 32768;    // Power-of-2 hash buckets
 public const STREAM_MAX_FIXUPS: u64  = 131072;   // Global cross-batch and import fixups
 
 public data StreamLinkView {
+    file: |fs|::File;
     out_view: |slab|::OutputView;
     enabled: bool;
     sym_count: u64;
@@ -5015,8 +5017,9 @@ public machine stream_link_disabled(link: @mutable StreamLinkView) terminates? {
     link.ok = true;
 }
 
-public machine stream_link_init(link: @mutable StreamLinkView, code_cap: u64, fixup_cap: u64) terminates? {
-    link.out_view = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, code_cap, fixup_cap, 1);
+public machine stream_link_init(link: @mutable StreamLinkView, file: |fs|::File) terminates? {
+    link.file = file;
+    link.out_view = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, STREAM_CODE_CAP, STREAM_MAX_FIXUPS, 1);
     link.enabled = true;
     link.sym_count = 0;
     link.main_sym_id = 0;
@@ -5234,7 +5237,7 @@ machine is_entry_decl_link(pool: @ProjectPool, src: @[u8], d: |arena|::Decl) -> 
 }
 
 // Flush a batch's `OutputBuffer` (emitted x86-64 code bytes, machine offsets, and cross-batch/DLL fixups)
-// into the contiguous `StreamLinkView` + backing slices, then reset `out` for the next batch.
+// into the staged code file and link tables, then reset `out` for the next batch.
 machine flush_batch_to_link(
     pool: @ProjectPool,
     src: @[u8],
@@ -5246,14 +5249,14 @@ machine flush_batch_to_link(
     out: @mutable |emit|::OutputBuffer,
     stats: @mutable StreamPassStats,
     link: @mutable StreamLinkView,
-    code_bytes: @mutable [u8],
     fix_kind: @mutable [u8],
     fix_pos: @mutable [u32],
     fix_target: @mutable [u32]
-) -> bool terminates? {
+) -> bool
+blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     transition !link.enabled || out.len == 0 {
         true -> true,
-        _ -> do_flush(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target)
+        _ -> blocks? do_flush(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, fix_kind, fix_pos, fix_target)
     }
     machine do_flush(
         pool: @ProjectPool,
@@ -5266,14 +5269,14 @@ machine flush_batch_to_link(
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
-    ) -> bool terminates? {
+    ) -> bool
+    blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let batch_base: u64 = link.out_view.len;
         let app_ok: bool = link.ok && batch_base <= STREAM_CODE_CAP && out.len <= 65536
-            && |slab|::out_view_append_slice(@mutable link.out_view, code_bytes, @out.bytes[..], out.len);
+            && blocks? |stream_code|::append(link.file, @mutable link.out_view, @out.bytes[..], out.len);
         let syms_ok: bool = app_ok && record_decls(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, 1);
         let fix_ok: bool = syms_ok && record_fixups(src, prog, sidx, pkg_id, fhash, batch_base, out, link, fix_kind, fix_pos, fix_target, 0);
         match out.has_dll_import != 0 {
@@ -5291,7 +5294,7 @@ machine flush_batch_to_link(
         |emit|::reset_output(out);
         match !fix_ok {
             true -> {
-                link.overflowed = !link.out_view.ok || link.overflowed;
+                link.overflowed = link.out_view.err_code == |slab|::SLAB_ERR_CAPACITY || link.overflowed;
                 link.ok = false;
                 false
             },
@@ -5550,7 +5553,6 @@ public machine stream_project_passes(
     out: @mutable |emit|::OutputBuffer,
     stats: @mutable StreamPassStats,
     link: @mutable StreamLinkView,
-    code_bytes: @mutable [u8],
     fix_kind: @mutable [u8],
     fix_pos: @mutable [u32],
     fix_target: @mutable [u32]
@@ -5565,7 +5567,7 @@ reaches |fsauth|::FilesystemContentRead
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let init_done: DoneMask256 = compute_skip_mask_p2(pool, 0, done_mask_zero());
-    blocks? file_topo_loop(pool, sidx, mode, target, disable_opt, 0, init_done, ts, prog, @mutable mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target)
+    blocks? file_topo_loop(pool, sidx, mode, target, disable_opt, 0, init_done, ts, prog, @mutable mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target)
 
     machine compute_skip_mask_p2(pool: @ProjectPool, i: u64, acc: DoneMask256) -> DoneMask256 terminates? {
         transition i < pool.file_count && i < MAX_LOADED_FILES {
@@ -5624,7 +5626,6 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
@@ -5637,7 +5638,7 @@ reaches |fsauth|::FilesystemContentRead
         let next_idx: u64 = pick_next_p2(pool, done_mask, 0, MAX_LOADED_FILES);
         transition {
             next_idx >= MAX_LOADED_FILES || rounds >= MAX_LOADED_FILES -> finish_all(mode, target, out, stats, link),
-            _ -> blocks? run_one_file(pool, sidx, mode, target, disable_opt, rounds, done_mask, next_idx, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target)
+            _ -> blocks? run_one_file(pool, sidx, mode, target, disable_opt, rounds, done_mask, next_idx, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target)
         }
     }
 
@@ -5693,7 +5694,6 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
@@ -5712,7 +5712,7 @@ reaches |fsauth|::FilesystemContentRead
         let mutable dpath: [u8; 512];
         let dlen: u64 = resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
         let ok: bool = match dlen > 0 && dlen <= 512 {
-            true -> blocks? open_file_p2(pool, sidx, fidx, pkg_id, fhash, @dpath[0..dlen], mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? open_file_p2(pool, sidx, fidx, pkg_id, fhash, @dpath[0..dlen], mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> fail_p2(stats, fidx, STREAM_FAIL_IO, 0, 0)
         };
         let is_scan: bool = mode == STREAM_MODE_SCAN;
@@ -5727,7 +5727,7 @@ reaches |fsauth|::FilesystemContentRead
                     true -> { stats.fail_files = stats.fail_files + 1; },
                     _ -> {}
                 };
-                blocks? file_topo_loop(pool, sidx, mode, target, disable_opt, rounds + 1, done_mask_set(done_mask, fidx), ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target)
+                blocks? file_topo_loop(pool, sidx, mode, target, disable_opt, rounds + 1, done_mask_set(done_mask, fidx), ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target)
             },
             _ -> false
         }
@@ -5843,7 +5843,6 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
@@ -5855,7 +5854,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition |bytes|::no_nul(dpath) {
-            true -> blocks? do_open(pool, sidx, fidx, pkg_id, fhash, dpath, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? do_open(pool, sidx, fidx, pkg_id, fhash, dpath, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> fail_p2(stats, fidx, STREAM_FAIL_IO, 0, 0)
         }
         machine do_open(
@@ -5876,7 +5875,6 @@ reaches |fsauth|::FilesystemContentRead
             out: @mutable |emit|::OutputBuffer,
             stats: @mutable StreamPassStats,
             link: @mutable StreamLinkView,
-            code_bytes: @mutable [u8],
             fix_kind: @mutable [u8],
             fix_pos: @mutable [u32],
             fix_target: @mutable [u32]
@@ -5890,7 +5888,7 @@ reaches |fsauth|::FilesystemContentRead
             let ores: |fs|::OpenResult = blocks? |fs|::Filesystem::open(dpath as + |fshost|::Path);
             transition ores {
                 |fs|::OpenResult::Ok { file } -> {
-                    let ok: bool = blocks? stream_file_p2(pool, sidx, fidx, pkg_id, fhash, file, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target);
+                    let ok: bool = blocks? stream_file_p2(pool, sidx, fidx, pkg_id, fhash, file, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target);
                     let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
                     ok
                 },
@@ -5969,7 +5967,6 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
@@ -5981,7 +5978,7 @@ reaches |fsauth|::FilesystemContentRead
         let mutable eof: bool = false;
         let rd_ok: bool = blocks? fill_win_p2(pool, file, 0, @mutable win_len, @mutable eof);
         transition rd_ok && win_len <= 229376 {
-            true -> blocks? start_batch_p2(pool, sidx, fidx, pkg_id, fhash, file, win_len, eof, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? start_batch_p2(pool, sidx, fidx, pkg_id, fhash, file, win_len, eof, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> fail_p2(stats, fidx, STREAM_FAIL_IO, 0, 0)
         }
     }
@@ -6006,7 +6003,6 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
@@ -6025,7 +6021,7 @@ reaches |fsauth|::FilesystemContentRead
             prog
         );
         transition fid > 0 {
-            true -> blocks? item_loop_p2(pool, sidx, fidx, pkg_id, fhash, file, META_CAP, win_len, eof, fid, false, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? item_loop_p2(pool, sidx, fidx, pkg_id, fhash, file, META_CAP, win_len, eof, fid, false, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> fail_p2(stats, fidx, STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
         }
     }
@@ -6053,7 +6049,6 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
@@ -6065,12 +6060,12 @@ reaches |fsauth|::FilesystemContentRead
         let item_s: u64 = |index|::skip_ws_and_comments(@pool.buf[0 .. win_end], cur, win_end);
         transition {
             item_s >= win_end && eof -> match has_items {
-                true -> run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+                true -> blocks? run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
                 _ -> true
             },
-            item_s >= win_end && cur > META_CAP -> blocks? refill_p2(pool, sidx, fidx, pkg_id, fhash, file, cur, win_len, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
-            item_s >= win_end -> blocks? refill_p2(pool, sidx, fidx, pkg_id, fhash, file, win_end, win_len, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
-            item_s >= META_CAP && item_s < win_end -> blocks? scan_item_p2(pool, sidx, fidx, pkg_id, fhash, file, item_s, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            item_s >= win_end && cur > META_CAP -> blocks? refill_p2(pool, sidx, fidx, pkg_id, fhash, file, cur, win_len, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
+            item_s >= win_end -> blocks? refill_p2(pool, sidx, fidx, pkg_id, fhash, file, win_end, win_len, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
+            item_s >= META_CAP && item_s < win_end -> blocks? scan_item_p2(pool, sidx, fidx, pkg_id, fhash, file, item_s, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> false
         }
     }
@@ -6097,7 +6092,6 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
@@ -6106,13 +6100,13 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead terminates? {
         let fl_ok: bool = match has_items {
-            true -> run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> true
         };
         let win_end: u64 = META_CAP + win_len;
         let rem: u64 = win_end - tail_s;
         transition fl_ok && tail_s <= POOL_CAP && rem <= 229376 && rem <= POOL_CAP - tail_s {
-            true -> blocks? do_refill(pool, sidx, fidx, pkg_id, fhash, file, tail_s, rem, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? do_refill(pool, sidx, fidx, pkg_id, fhash, file, tail_s, rem, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> false
         }
         machine do_refill(
@@ -6135,7 +6129,6 @@ reaches |fsauth|::FilesystemContentRead
             out: @mutable |emit|::OutputBuffer,
             stats: @mutable StreamPassStats,
             link: @mutable StreamLinkView,
-            code_bytes: @mutable [u8],
             fix_kind: @mutable [u8],
             fix_pos: @mutable [u32],
             fix_target: @mutable [u32]
@@ -6148,7 +6141,7 @@ reaches |fsauth|::FilesystemContentRead
             let mutable new_eof: bool = false;
             let rd_ok: bool = blocks? fill_win_p2(pool, file, rem, @mutable new_len, @mutable new_eof);
             transition rd_ok && new_len <= 229376 {
-                true -> blocks? start_batch_p2(pool, sidx, fidx, pkg_id, fhash, file, new_len, new_eof, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+                true -> blocks? start_batch_p2(pool, sidx, fidx, pkg_id, fhash, file, new_len, new_eof, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
                 _ -> fail_p2(stats, fidx, STREAM_FAIL_IO, 0, 0)
             }
         }
@@ -6177,7 +6170,6 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
@@ -6189,12 +6181,12 @@ reaches |fsauth|::FilesystemContentRead
         let item_e_ex: u64 = |index|::find_top_item_end_exact(@pool.buf[0 .. win_end], item_s, win_end);
         transition {
             item_e_ex == 0 && !eof && item_s > META_CAP ->
-                blocks? refill_p2(pool, sidx, fidx, pkg_id, fhash, file, item_s, win_len, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+                blocks? refill_p2(pool, sidx, fidx, pkg_id, fhash, file, item_s, win_len, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             item_e_ex == 0 && !eof -> fail_p2(stats, fidx, STREAM_FAIL_INDEX, 6, item_s),
             item_e_ex > item_s && item_e_ex <= win_end ->
-                blocks? push_item_p2(pool, sidx, fidx, pkg_id, fhash, file, item_s, item_e_ex, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+                blocks? push_item_p2(pool, sidx, fidx, pkg_id, fhash, file, item_s, item_e_ex, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ ->
-                blocks? push_item_p2(pool, sidx, fidx, pkg_id, fhash, file, item_s, win_end, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target)
+                blocks? push_item_p2(pool, sidx, fidx, pkg_id, fhash, file, item_s, win_end, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target)
         }
     }
 
@@ -6222,7 +6214,6 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
@@ -6232,7 +6223,7 @@ reaches |fsauth|::FilesystemContentRead
     reaches |fsauth|::FilesystemContentRead terminates? {
         let need_flush: bool = has_items && (prog.decl_count >= 16 || prog.param_count >= 48 || prog.member_count >= 32 || (item_e - item_s) >= 8192 || |index|::prog_near_capacity(prog));
         let fl_ok: bool = match need_flush {
-            true -> run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> true
         };
         let cur_fid: u64 = match fl_ok && need_flush {
@@ -6251,7 +6242,7 @@ reaches |fsauth|::FilesystemContentRead
         let scan_ok: bool = fl_ok && cur_fid > 0
             && |index|::scan_stream_item(@pool.buf[0 .. META_CAP + win_len], item_s, item_e, ts, prog);
         transition scan_ok {
-            true -> blocks? item_loop_p2(pool, sidx, fidx, pkg_id, fhash, file, item_e, win_len, eof, cur_fid, true, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? item_loop_p2(pool, sidx, fidx, pkg_id, fhash, file, item_e, win_len, eof, cur_fid, true, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> match !fl_ok {
                 true -> false,
                 _ -> fail_p2(stats, fidx, STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
@@ -6278,17 +6269,17 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
     ) -> bool
-    requires fidx < MAX_LOADED_FILES, win_len <= 229376 terminates? {
+    requires fidx < MAX_LOADED_FILES, win_len <= 229376
+    blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let src: @[u8] = @pool.buf[0 .. META_CAP + win_len];
         materialize_stream_boundaries(src, prog, sidx);
         let fin_ok: bool = |index|::finish_stream_file_batch(src, fid, ts, prog);
         transition fin_ok {
-            true -> do_batch_machines(pool, src, sidx, fidx, pkg_id, fhash, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? do_batch_machines(pool, src, sidx, fidx, pkg_id, fhash, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> fail_p2(stats, fidx, STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
         }
     }
@@ -6311,12 +6302,12 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
     ) -> bool
-    requires fidx < MAX_LOADED_FILES terminates? {
+    requires fidx < MAX_LOADED_FILES
+    blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let orig_decls: u64 = prog.decl_count;
         |arena|::stream_decl_record_imports(src, prog, pkg_id, sidx);
         materialize_stream_stubs_for_file(src, prog, sidx, ts, pkg_id, fhash);
@@ -6328,10 +6319,10 @@ reaches |fsauth|::FilesystemContentRead
         |mono|::reset_mono(mt);
         let mutable retry: BatchRetryState;
         clear_retry_state(@mutable retry, 0);
-        let walked: bool = run_retry_rounds(pool, src, sidx, fidx, pkg_id, fhash, orig_decls, 0, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, @mutable retry, code_bytes, fix_kind, fix_pos, fix_target);
+        let walked: bool = blocks? run_retry_rounds(pool, src, sidx, fidx, pkg_id, fhash, orig_decls, 0, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, @mutable retry, fix_kind, fix_pos, fix_target);
         publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);
         let fl_ok: bool = match walked && link.enabled {
-            true -> flush_batch_to_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? flush_batch_to_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> true
         };
         walked && fl_ok
@@ -6421,17 +6412,17 @@ reaches |fsauth|::FilesystemContentRead
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
     ) -> bool
-    requires fidx < MAX_LOADED_FILES, round <= 4 terminates? {
+    requires fidx < MAX_LOADED_FILES, round <= 4
+    blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         retry.round_passed = 0;
-        let ok_r: bool = walk_decls(pool, src, sidx, fidx, pkg_id, fhash, lim, 1, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target);
+        let ok_r: bool = blocks? walk_decls(pool, src, sidx, fidx, pkg_id, fhash, lim, 1, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, fix_kind, fix_pos, fix_target);
         transition {
             !ok_r && mode != STREAM_MODE_SCAN -> false,
-            retry.pending_count > 0 && retry.round_passed > 0 && round < 4 -> run_retry_rounds(pool, src, sidx, fidx, pkg_id, fhash, lim, round + 1, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target),
+            retry.pending_count > 0 && retry.round_passed > 0 && round < 4 -> blocks? run_retry_rounds(pool, src, sidx, fidx, pkg_id, fhash, lim, round + 1, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, fix_kind, fix_pos, fix_target),
             retry.pending_count > 0 -> {
                 let fl: bool = flush_pending_check_fails(src, prog, stats, fidx, lim, 1, retry, mode);
                 fl && ok_r
@@ -6506,14 +6497,14 @@ reaches |fsauth|::FilesystemContentRead
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
     ) -> bool
-    requires fidx < MAX_LOADED_FILES terminates? {
+    requires fidx < MAX_LOADED_FILES
+    blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         transition did <= lim && did < 512 {
-            true -> step_decl(pool, src, sidx, fidx, pkg_id, fhash, lim, did, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? step_decl(pool, src, sidx, fidx, pkg_id, fhash, lim, did, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, fix_kind, fix_pos, fix_target),
             _ -> true
         }
     }
@@ -6540,12 +6531,12 @@ reaches |fsauth|::FilesystemContentRead
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
     ) -> bool
-    requires fidx < MAX_LOADED_FILES, did < 512 terminates? {
+    requires fidx < MAX_LOADED_FILES, did < 512
+    blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_m: bool = d.kind == |arena|::DECL_MACHINE
             && (d.flags & |arena|::FLAG_HAS_BODY) != 0
@@ -6553,11 +6544,11 @@ reaches |fsauth|::FilesystemContentRead
             && pkg_id != |arena|::PKG_OMEGA
             && (round == 0 || retry.pending[did] != 0);
         let ok: bool = match is_m {
-            true -> run_one_machine(pool, src, sidx, fidx, pkg_id, fhash, did, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? run_one_machine(pool, src, sidx, fidx, pkg_id, fhash, did, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, fix_kind, fix_pos, fix_target),
             _ -> true
         };
         transition ok || mode == STREAM_MODE_SCAN {
-            true -> walk_decls(pool, src, sidx, fidx, pkg_id, fhash, lim, did + 1, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> blocks? walk_decls(pool, src, sidx, fidx, pkg_id, fhash, lim, did + 1, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, fix_kind, fix_pos, fix_target),
             _ -> false
         }
     }
@@ -6583,12 +6574,12 @@ reaches |fsauth|::FilesystemContentRead
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
     ) -> bool
-    requires fidx < MAX_LOADED_FILES, did < 512 terminates? {
+    requires fidx < MAX_LOADED_FILES, did < 512
+    blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let sub: |mono|::TypeSubst = |mono|::empty_subst();
         ir.ok = true; ir.err_kind = 0; ir.err_diag = 0; ir.err_pos = 0;
         cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
@@ -6613,7 +6604,7 @@ reaches |fsauth|::FilesystemContentRead
                     _ -> {}
                 };
                 match is_ent { true -> { stats.main_did = did; }, _ -> {} };
-                run_pass3_and_4(pool, src, sidx, fidx, pkg_id, fhash, did, mode, target, disable_opt, prog, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target)
+                blocks? run_pass3_and_4(pool, src, sidx, fidx, pkg_id, fhash, did, mode, target, disable_opt, prog, ir, cs, out, stats, link, retry, fix_kind, fix_pos, fix_target)
             }
         }
     }
@@ -6636,12 +6627,12 @@ reaches |fsauth|::FilesystemContentRead
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
     ) -> bool
-    requires fidx < MAX_LOADED_FILES, did < 512 terminates? {
+    requires fidx < MAX_LOADED_FILES, did < 512
+    blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let do_emit: bool = mode == STREAM_MODE_BUILD || mode == STREAM_MODE_SCAN;
         let chk_ok: bool = match do_emit && ir.block_count < 256 {
             true -> |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok,
@@ -6677,7 +6668,7 @@ reaches |fsauth|::FilesystemContentRead
                     _ -> {}
                 };
                 match do_emit {
-                    true -> run_pass4(pool, src, sidx, fidx, pkg_id, fhash, did, target, prog, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+                    true -> blocks? run_pass4(pool, src, sidx, fidx, pkg_id, fhash, did, target, prog, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
                     _ -> {
                         match stats.file_pass_cnt[fidx] < 65535 {
                             true -> { stats.file_pass_cnt[fidx] = stats.file_pass_cnt[fidx] + 1; },
@@ -6705,16 +6696,16 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
-        code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
     ) -> bool
-    requires fidx < MAX_LOADED_FILES, did < 512 terminates? {
+    requires fidx < MAX_LOADED_FILES, did < 512
+    blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let need_mid_flush: bool = out.len > 49152 || out.fixup_count > 1536 || out.dirty_decl_max >= 480;
         let mid_ok: bool = match need_mid_flush {
             true -> match link.enabled {
-                true -> flush_batch_to_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+                true -> blocks? flush_batch_to_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, fix_kind, fix_pos, fix_target),
                 _ -> {
                     match stats.total_code_bytes <= 1073741824 && out.len <= 65536 {
                         true -> { stats.total_code_bytes = stats.total_code_bytes + out.len; },
