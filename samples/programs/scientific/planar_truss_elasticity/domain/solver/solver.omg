@@ -25,12 +25,18 @@ public machine solve(truss: @|model|::Truss, result: @mutable |model|::Solution)
         transition coordinate < 16 { true -> set_direction(truss, result, index, first, second, horizontal, vertical, stiffness, coordinate), false -> assemble_row(truss, result, index, stiffness, 0) }
     }
     machine set_direction(truss: @|model|::Truss, result: @mutable |model|::Solution, index: u64, first: u64, second: u64, horizontal: f64, vertical: f64, stiffness: f64, coordinate: u64) requires coordinate < 16  requires truss.nodes <= 8 requires truss.bars <= 16 requires index < 16 requires first < 8 requires second < 8 terminates? {
-        result.direction[coordinate] = match coordinate {
-            2 * first -> (-horizontal),
-            2 * first + 1 -> (-vertical),
-            2 * second -> horizontal,
-            2 * second + 1 -> vertical,
-            _ -> (0.0)
+        result.direction[coordinate] = match coordinate == 2 * first {
+            true -> (-horizontal),
+            false -> (match coordinate == 2 * first + 1 {
+                true -> (-vertical),
+                false -> (match coordinate == 2 * second {
+                    true -> horizontal,
+                    false -> (match coordinate == 2 * second + 1 {
+                        true -> vertical,
+                        false -> (0.0)
+                    })
+                })
+            })
         };
         transition { _ -> direction(truss, result, index, first, second, horizontal, vertical, stiffness, coordinate + 1) }
     }
