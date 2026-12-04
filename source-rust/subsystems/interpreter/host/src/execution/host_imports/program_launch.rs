@@ -40,6 +40,8 @@ pub const DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 60_000;
 pub const MAX_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 300_000;
 
 const MAX_STAGED_BYTES: usize = 64 << 20;
+const MAX_STAGED_FILES: usize = 2048;
+const MAX_STAGED_DEPTH: usize = 32;
 const MAX_CAPTURE_DRAIN_BYTES: u64 = 64 << 20;
 const MAX_ARGUMENTS: usize = 4096;
 const MAX_ARGUMENT_BYTES: usize = 4 << 20;
@@ -452,8 +454,18 @@ struct LaunchObservation {
 }
 
 fn process_limits(timeout: Duration) -> BoundedProcessLimits {
-    let cpu_seconds = timeout.as_secs().clamp(1, 300).saturating_add(5);
-    BoundedProcessLimits::new(cpu_seconds, 2 << 30, 256 << 20, 256, 128, 2 << 30, 2 << 30)
+    // Allow multi-threaded child tools (such as `omega`) enough virtual address
+    // space and parallel CPU seconds within the caller's wall-time ceiling.
+    let cpu_seconds = timeout.as_secs().clamp(1, 300).saturating_mul(16).max(60);
+    BoundedProcessLimits::new(
+        cpu_seconds,
+        64 << 30,
+        256 << 20,
+        1024,
+        128,
+        4 << 30,
+        4 << 30,
+    )
 }
 
 #[cfg(windows)]
@@ -463,41 +475,26 @@ fn is_abnormal_windows_exit(code: u32) -> bool {
         || code == 0x4000_0015
 }
 
-fn stage_read_path(
-    mappings: &DirectoryMappings,
-    raw_path: &[u8],
-    work_dir: &Path,
+fn stage_read_file(
+    file: &mut File,
+    display_path: &str,
+    target: PathBuf,
     bytes_left: &mut usize,
+    files_left: &mut usize,
     readonly_paths: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
-    let guest_path = logical_guest_path(raw_path)?;
-    let (mapping, relative) = mappings.resolve_file(guest_path.as_bytes()).map_err(|e| {
-        format!(
-            "cannot resolve readable program resource `{}` in Product directories: {e}",
-            String::from_utf8_lossy(raw_path)
-        )
-    })?;
-    let mut file = mapping.open_read(relative).map_err(|e| {
-        format!(
-            "cannot open readable program resource `{}`: {e}",
-            String::from_utf8_lossy(raw_path)
-        )
-    })?;
+    *files_left = files_left
+        .checked_sub(1)
+        .ok_or_else(|| "program inputs exceed their staged file count budget".to_owned())?;
     let mut contents = Vec::new();
     let limit = (*bytes_left as u64).saturating_add(1);
     file.by_ref()
         .take(limit)
         .read_to_end(&mut contents)
-        .map_err(|e| {
-            format!(
-                "cannot read program resource `{}`: {e}",
-                String::from_utf8_lossy(raw_path)
-            )
-        })?;
+        .map_err(|e| format!("cannot read program resource `{display_path}`: {e}"))?;
     *bytes_left = bytes_left
         .checked_sub(contents.len())
         .ok_or_else(|| "program inputs exceed their staging budget".to_owned())?;
-    let target = safe_scratch_path(work_dir, raw_path)?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot prepare scratch directory for input: {e}"))?;
@@ -511,6 +508,114 @@ fn stage_read_path(
         .map_err(|e| format!("cannot protect staged program input: {e}"))?;
     readonly_paths.push(target);
     Ok(())
+}
+
+fn stage_read_directory(
+    mappings: &DirectoryMappings,
+    guest_dir: &str,
+    rel_dir: &str,
+    work_dir: &Path,
+    depth: usize,
+    bytes_left: &mut usize,
+    files_left: &mut usize,
+    readonly_paths: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    if depth > MAX_STAGED_DEPTH {
+        return Err(format!(
+            "program input directory `{rel_dir}` exceeds maximum nesting depth"
+        ));
+    }
+    let (mapping, relative) = mappings.resolve_entry(guest_dir.as_bytes()).map_err(|e| {
+        format!("cannot resolve readable program directory `{rel_dir}` in Product directories: {e}")
+    })?;
+    let dir = mapping
+        .subtree(relative)
+        .map_err(|e| format!("cannot open readable program directory `{rel_dir}`: {e}"))?;
+    let target_dir = safe_scratch_path(work_dir, rel_dir.as_bytes())?;
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("cannot prepare scratch directory for `{rel_dir}`: {e}"))?;
+    let entries = dir
+        .list_entries()
+        .map_err(|e| format!("cannot list readable program directory `{rel_dir}`: {e}"))?;
+    for (name, is_dir) in entries {
+        let child_rel = format!("{rel_dir}/{name}");
+        let child_guest = format!("{guest_dir}/{name}");
+        if is_dir {
+            stage_read_directory(
+                mappings,
+                &child_guest,
+                &child_rel,
+                work_dir,
+                depth + 1,
+                bytes_left,
+                files_left,
+                readonly_paths,
+            )?;
+        } else {
+            let (file_mapping, file_relative) =
+                mappings.resolve_file(child_guest.as_bytes()).map_err(|e| {
+                    format!(
+                        "cannot resolve readable program resource `{child_rel}` in Product directories: {e}"
+                    )
+                })?;
+            let mut file = file_mapping
+                .open_read(file_relative)
+                .map_err(|e| format!("cannot open readable program resource `{child_rel}`: {e}"))?;
+            let target = safe_scratch_path(work_dir, child_rel.as_bytes())?;
+            stage_read_file(
+                &mut file,
+                &child_rel,
+                target,
+                bytes_left,
+                files_left,
+                readonly_paths,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn stage_read_path(
+    mappings: &DirectoryMappings,
+    raw_path: &[u8],
+    work_dir: &Path,
+    bytes_left: &mut usize,
+    files_left: &mut usize,
+    readonly_paths: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let rel_text = validate_resource_path(raw_path).map_err(str::to_owned)?;
+    let guest_path = logical_guest_path(raw_path)?;
+    let (mapping, relative) = mappings.resolve_entry(guest_path.as_bytes()).map_err(|e| {
+        format!("cannot resolve readable program resource `{rel_text}` in Product directories: {e}")
+    })?;
+    let is_dir = mapping
+        .is_directory(relative)
+        .map_err(|e| format!("cannot inspect readable program resource `{rel_text}`: {e}"))?;
+    if is_dir {
+        stage_read_directory(
+            mappings,
+            &guest_path,
+            rel_text,
+            work_dir,
+            0,
+            bytes_left,
+            files_left,
+            readonly_paths,
+        )
+    } else {
+        let mut file = mapping
+            .open_read(relative)
+            .map_err(|e| format!("cannot open readable program resource `{rel_text}`: {e}"))?;
+        let target = safe_scratch_path(work_dir, raw_path)?;
+        stage_read_file(
+            &mut file,
+            rel_text,
+            target,
+            bytes_left,
+            files_left,
+            readonly_paths,
+        )
+    }
 }
 
 fn verify_writable_grant(mappings: &DirectoryMappings, raw_path: &[u8]) -> Result<(), String> {
@@ -631,6 +736,7 @@ fn execute_grant(
 
     let mut readonly_paths = Vec::new();
     let mut bytes_left = MAX_STAGED_BYTES;
+    let mut files_left = MAX_STAGED_FILES;
     if !grant.read_paths.is_empty() || !grant.write_paths.is_empty() {
         let mappings = mapped_directories.ok_or_else(|| {
             format!(
@@ -644,6 +750,7 @@ fn execute_grant(
                 read_path,
                 &work_dir,
                 &mut bytes_left,
+                &mut files_left,
                 &mut readonly_paths,
             )?;
         }

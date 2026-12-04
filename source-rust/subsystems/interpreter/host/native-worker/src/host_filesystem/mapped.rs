@@ -267,7 +267,10 @@ impl Filesystem {
             }
             (Op::Mkdirat, [Directory(dir), Path(path), Value(mode)]) => {
                 let entry = self.entry(fs, *dir, path)?;
-                entry.mutable_name()?;
+                entry.writable()?;
+                if entry.root {
+                    return Err(io::Error::from_raw_os_error(libc::EEXIST));
+                }
                 status(unsafe {
                     libc::mkdirat(entry.fd(), entry.leaf.as_ptr(), *mode as libc::mode_t)
                 })

@@ -441,7 +441,10 @@ impl DarwinFilesystem {
 
     pub fn mkdir(&self, path: &CStr, mode: u16) -> io::Result<()> {
         let entry = self.entry(libc::AT_FDCWD, path)?;
-        entry.mutable_name()?;
+        entry.writable()?;
+        if entry.root {
+            return Err(io::Error::from_raw_os_error(libc::EEXIST));
+        }
         status(unsafe { libc::mkdirat(entry.fd(), entry.leaf.as_ptr(), mode) })
     }
 
