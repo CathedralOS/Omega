@@ -1,0 +1,23 @@
+data Player [copy] {
+    armor: i32;
+    health: i32;
+}
+
+domain Player::Alive requires self.health > 0;
+
+machine inspect(p: Player) requires p in Player::Alive {}
+machine inspect_field(p: Player) requires p.health > 0 {}
+
+machine forward(p: Player) requires p.health > 0 {
+    let mutable source: Player = p;
+    let mutable copy: Player = source;
+    source.health = 0;
+    copy.health = 0;
+    inspect(copy);
+    inspect_field(copy);
+}
+
+machine main() {
+    let player: Player = Player { armor: 4, health: 1 };
+    forward(player);
+}

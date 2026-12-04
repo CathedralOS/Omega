@@ -1,4 +1,4 @@
-"""Check integer-domain propositions with the Rust and Omega-written public CLIs."""
+"""Check domain propositions with the Rust and Omega-written public CLIs."""
 import argparse
 import subprocess
 import tempfile
@@ -78,6 +78,15 @@ def main():
     parser.add_argument("omega", type=Path)
     args = parser.parse_args()
     compilers = [args.rust.resolve(strict=True), args.omega.resolve(strict=True)]
+    repository = Path(__file__).resolve().parents[3]
+    fixtures = repository / "tests" / "fixtures" / "domains"
+    for tier, accepted in (("pass", True), ("fail", False)):
+        directory = fixtures / tier / "record_copy_field_bounds"
+        check(compilers, directory, "main.omg", f"{tier} record field overwrite", accepted)
+    aliases = repository / "samples" / "cli" / "facts" / "core" / "alias_fact_transfer"
+    for name, accepted in (("local", True), ("invalid_local", False)):
+        check(compilers, aliases / name, "main.omg", name, accepted)
+
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         for name, source, accepted in programs():
