@@ -351,7 +351,11 @@ impl<'a> DefaultRequirements<'a> {
                 ) {
                     path.pop();
                 }
-                if !stripped_view || self.carrier(root, &path).is_ok() {
+                // A plain byte of a byte view has no clause to lose while it
+                // is lent. Its view and that view's owners keep theirs below.
+                if !self.plain_view_byte(root, &path)
+                    && (!stripped_view || self.carrier(root, &path).is_ok())
+                {
                     // The callee maintains its displayed domains. Each possible
                     // lender still owes its own hidden and enclosing rules.
                     visit(Changed::Replaced {
@@ -657,7 +661,9 @@ impl<'a> DefaultRequirements<'a> {
                 }
             };
             selected.extend_from_slice(suffix);
-            self.carrier(root, &selected)?;
+            if !self.plain_view_byte(root, &selected) {
+                self.carrier(root, &selected)?;
+            }
             backings.push((root, selected));
         }
         Ok(backings)
