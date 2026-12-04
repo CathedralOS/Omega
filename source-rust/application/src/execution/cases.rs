@@ -13,7 +13,6 @@ pub struct CaseRunRequest {
     pub program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
     pub guest_arguments: Vec<String>,
     pub build_snapshot: Option<BuildSnapshotRequest>,
-    pub private_entry_ram: Vec<psi_entry_memory::PrivateEntryRamInitialization>,
     pub root_path: PathBuf,
     pub target_name: Option<String>,
     pub psi_work_budget: Option<std::num::NonZeroU64>,
@@ -102,7 +101,6 @@ pub fn run_project_cases(
         compilation::ProjectInput {
             root_path: request.root_path,
             build_directory: build_dir.clone(),
-            private_entry_ram: request.private_entry_ram,
             build_snapshot: request.build_snapshot,
             target_name: request.target_name,
         },

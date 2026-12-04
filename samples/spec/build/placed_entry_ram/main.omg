@@ -1,11 +1,4 @@
-// Expected exit: 0. Expected output contains: 41
-// Run: omega run --keep --entry-ram 0=2900000003000000 main.omg
-// The explicit runtime recipe constructs original Registers{status:41,transmit:3}
-// before lending this direct entry parameter. Read32@0 yields41; write8@4 stores9.
-// Native and captured Terminal streams must contain41 followed by LF. After
-// normal return the runtime owner observes original bytes2900000009000000.
-// Default entry supply is absent. No host address, MMIO, external lifetime,
-// qualifications, compound storage, or unproved callback is admitted here.
+// The program prints the status from its placed view and checks the write in the original registers.
 use {omega}/language/core/access/access.omg;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/reflect/reflect.omg;
@@ -42,8 +35,7 @@ public RegisterAccess satisfies |layout|::AccessPolicy {
     }
 }
 
-data Main { }
-machine main(main: @mutable Main, view: @mutable RegisterStorage in Registers::Placed) reaches |process_authority|::StandardOutput {
+machine start(view: @mutable RegisterStorage in Registers::Placed) reaches |process_authority|::StandardOutput {
     let observed: u32 = |layout|::read::<|layout|::Accessor<u32>, u32>(@view.status);
     |console|::Console::write_byte((((observed / 10) % 10) as i32) + 48);
     |console|::Console::write_byte(((observed % 10) as i32) + 48);
@@ -51,12 +43,10 @@ machine main(main: @mutable Main, view: @mutable RegisterStorage in Registers::P
     |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.transmit, 9u8);
 }
 
-// The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_authority|::StandardOutput crashes? Trap {
-    let mutable entry_storage: Main;
+machine main() reaches |process_authority|::StandardOutput crashes? Trap {
     let mutable storage: Registers = Registers { status: 41u32, transmit: 3u8 };
     let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(@mutable storage);
-    main(@mutable entry_storage, view);
+    start(view);
     transition storage.status == 41u32 && storage.transmit == 9u8 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }

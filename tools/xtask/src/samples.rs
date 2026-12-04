@@ -667,13 +667,13 @@ const CLI_FLAG_SPECS: &[CliFlagSpec] = &[
         false,
         true,
     ),
-    flag("--entry-ram", 1, false, false, false, true, false, true),
     flag("--keep", 0, false, false, false, true, false, true),
     // Global flag.
     flag("--verbose", 0, true, true, true, true, false, false),
 ];
 
 const FORBIDDEN_CLI_FLAGS: &[&str] = &[
+    "--entry-ram",
     "--engine",
     "--both",
     "--target",
@@ -2705,12 +2705,12 @@ esac
         // Valid program-role flags.
         fs::write(
             &meta,
-            r#"{"role":"program","cli_args":["--allow","ProgramLaunch","--compare-tests","--bootstrap-assumptions","b.rec","--interrupt-delivery-assumptions","i.rec","--run-allow","ProgramLaunch","--run-program","/r/p","./rp","--run-program-read","ri","--run-program-write","ro","--run-program-timeout","100","--run-directories-readonly","rh::/rg","--run-directories-readwrite","rw::/rw","--entry-ram","0=0102","--keep","--verbose"]}"#,
+            r#"{"role":"program","cli_args":["--allow","ProgramLaunch","--compare-tests","--bootstrap-assumptions","b.rec","--interrupt-delivery-assumptions","i.rec","--run-allow","ProgramLaunch","--run-program","/r/p","./rp","--run-program-read","ri","--run-program-write","ro","--run-program-timeout","100","--run-directories-readonly","rh::/rg","--run-directories-readwrite","rw::/rw","--keep","--verbose"]}"#,
         )
         .unwrap();
         assert_eq!(
             project_at(&directory, &directory).unwrap().cli_args.len(),
-            26
+            24
         );
 
         // Malformed shapes, NUL, whitespace, positional, "--", unknown, missing args, flags in value position.
@@ -2790,7 +2790,6 @@ esac
             ("check-only", vec!["--run-program-timeout", "10"]),
             ("check-only", vec!["--run-directories-readonly", "h::/g"]),
             ("check-only", vec!["--run-directories-readwrite", "h::/g"]),
-            ("intended-invalid", vec!["--entry-ram", "0=00"]),
             ("library", vec!["--keep"]),
         ] {
             let json = serde_json::json!({
@@ -2863,8 +2862,6 @@ esac
             "rh::/rg",
             "--run-directories-readwrite",
             "rw::/rw",
-            "--entry-ram",
-            "0=0102",
             "--keep",
             "--verbose",
         ]
@@ -3007,8 +3004,6 @@ esac
                 "rh::/rg",
                 "--run-directories-readwrite",
                 "rw::/rw",
-                "--entry-ram",
-                "0=0102",
                 "--keep",
                 "--verbose",
             ]
