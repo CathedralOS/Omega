@@ -530,7 +530,7 @@ machine entry() -> u32 {
     require_both(ok, value)
 
     machine reset_and_ok(target: @mutable u32) -> bool {
-        target = 0;
+        $target = 0;
         true
     }
 
@@ -552,7 +552,7 @@ machine entry() -> u32 {
     );
 
     for negative in [
-        positive.replace("target = 0;", "target = 1;"),
+        positive.replace("$target = 0;", "$target = 1;"),
         positive.replace("true\n    }", "false\n    }"),
     ] {
         let verdicts = check(&negative);

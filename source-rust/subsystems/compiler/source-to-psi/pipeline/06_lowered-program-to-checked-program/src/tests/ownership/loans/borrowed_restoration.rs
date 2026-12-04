@@ -1055,7 +1055,7 @@ fn taking_a_whole_referent_requires_its_child_loan_to_have_ended() {
              machine swap(holder: @mutable Inner, next: Inner) -> Inner {{\n    \
              let held: @u32 = @holder.value;\n    {before}\n    \
              let taken: Inner = move holder;\n    {during}\n    \
-             holder = next;\n    taken\n}}\n"
+             $holder = next;\n    taken\n}}\n"
         )
     };
     accepted(&program("observe(held);", ""));

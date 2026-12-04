@@ -346,6 +346,31 @@ fn a_whole_borrowed_record_replacement_changes_the_callers_root() {
 }
 
 #[test]
+fn a_bare_reference_parameter_cannot_replace_its_referent() {
+    let source =
+        borrowed_replacement_source().replace("$owner = replacement;", "owner = replacement;");
+    let verdict = crate::tests::build_purpose::judge_build(&source);
+    let Ok(RouteVerdict::Rejected { violations, .. }) = verdict else {
+        panic!("a reference parameter cannot be rebound: {verdict:?}");
+    };
+    let [violation] = violations.as_slice() else {
+        panic!("expected one rejection at the bare assignment: {violations:?}");
+    };
+    assert_eq!(
+        violation.statement,
+        "this reference binding is immutable; use `$` to write its referent while reading the body of `replace`"
+    );
+    let start = source.find("owner = replacement;").unwrap();
+    assert_eq!(
+        violation.site,
+        Some(source_text::SourceSpan::new(
+            source_text::SourceId(1),
+            source_text::Span::new(start, start + "owner".len())
+        ))
+    );
+}
+
+#[test]
 fn a_whole_borrowed_record_replacement_requires_mutable_access() {
     let source = borrowed_replacement_source()
         .replace("owner: @mutable Item", "owner: @Item")

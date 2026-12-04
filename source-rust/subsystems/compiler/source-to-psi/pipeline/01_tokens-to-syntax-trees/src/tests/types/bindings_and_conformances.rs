@@ -919,12 +919,12 @@ fn caller_stack_is_an_explicit_external_requirement() {
 #[test]
 fn rejects_multiple_satisfies_clauses_on_one_machine() {
     crate::tests::parse_source(
-        "machine clear(item: @mutable u32) satisfies A::clear { item = 0; }",
+        "machine clear(item: @mutable u32) satisfies A::clear { $item = 0; }",
     );
     for source in [
-        "machine clear(item: @mutable u32) satisfies A::clear, B::clear { item = 0; }",
-        "machine clear(item: @mutable u32) satisfies A::clear satisfies B::clear { item = 0; }",
-        "machine clear(item: @mutable u32) satisfies A::clear reaches none satisfies B::clear { item = 0; }",
+        "machine clear(item: @mutable u32) satisfies A::clear, B::clear { $item = 0; }",
+        "machine clear(item: @mutable u32) satisfies A::clear satisfies B::clear { $item = 0; }",
+        "machine clear(item: @mutable u32) satisfies A::clear reaches none satisfies B::clear { $item = 0; }",
     ] {
         let error = crate::tests::parse_error(source);
         assert_eq!(error.kind, diagnostics::ParseRefusalKind::RetiredSyntax);

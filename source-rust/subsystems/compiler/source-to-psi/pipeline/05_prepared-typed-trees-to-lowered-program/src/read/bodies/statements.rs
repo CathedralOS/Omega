@@ -262,7 +262,7 @@ impl Program<'_> {
                     return Err(reject(
                         id,
                         source,
-                        "a bare reference binding cannot store into its referent; use `$` on the assignment target",
+                        "this reference binding is immutable; use `$` to write its referent",
                     ));
                 }
                 if !slots[slot].assignable {
@@ -277,7 +277,8 @@ impl Program<'_> {
                 let rhs_expected = self.match_arm_expected(id, value_type, false);
                 let mut value =
                     self.initializer(id, slots, assignment.value, Some(rhs_expected), true)?;
-                if !value.diverges() && !self.assigns_to_mutable_local(id, value.result, value_type) {
+                if !value.diverges() && !self.assigns_to_mutable_local(id, value.result, value_type)
+                {
                     match self.transport_record_expression(id, value, value_type) {
                         Ok(transported) => value = transported,
                         Err(original) => return Err(assigned(self, &original, value_type)),
@@ -314,8 +315,8 @@ impl Program<'_> {
                     value
                 };
                 self.authorized(id, value_type, Access::Replace)?;
-                // Record locals and homed scalars
-                // name storage that loans may still observe. Replace there
+                // Record locals and homed scalars name storage that loans
+                // may still observe. Replace there
                 // through the same captured-place store as a field
                 // (structural_access.md: "Root, field, and indexed
                 // destinations do not change construction semantics"), so

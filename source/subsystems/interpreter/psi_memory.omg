@@ -386,8 +386,8 @@ public machine psi_mem_split_at(
     out_left: @mutable u64,
     out_right: @mutable u64
 ) -> u8 terminates? {
-    out_left = 0;
-    out_right = 0;
+    $out_left = 0;
+    $out_right = 0;
     transition slot >= 1 && slot <= 32 {
         true -> check_split(mem, slot - 1, slot, split_off, out_left, out_right),
         _ -> CHK_MEM_UAF
@@ -480,8 +480,8 @@ public machine psi_mem_split_at(
         mem.ext_perm[ridx] = pperm;
         mem.ext_state[ridx] = EXT_STATE_LIVE;
 
-        out_left = lidx + 1;
-        out_right = ridx + 1;
+        $out_left = lidx + 1;
+        $out_right = ridx + 1;
         CHK_MEM_OK
     }
 }
@@ -493,7 +493,7 @@ public machine psi_mem_merge(
     right_slot: u64,
     out_merged: @mutable u64
 ) -> u8 terminates? {
-    out_merged = 0;
+    $out_merged = 0;
     transition left_slot >= 1 && left_slot <= 32 && right_slot >= 1 && right_slot <= 32 && left_slot != right_slot {
         true -> check_merge(mem, left_slot - 1, right_slot - 1, left_slot, right_slot, out_merged),
         _ -> CHK_MEM_SPLIT_MERGE
@@ -576,7 +576,7 @@ public machine psi_mem_merge(
         mem.ext_state[midx] = EXT_STATE_LIVE;
         mem.ext_state[lidx] = EXT_STATE_SPLIT;
         mem.ext_state[ridx] = EXT_STATE_SPLIT;
-        out_merged = midx + 1;
+        $out_merged = midx + 1;
         CHK_MEM_OK
     }
 }
@@ -584,7 +584,7 @@ public machine psi_mem_merge(
 // --- Aligned, Bounds- & Init-Checked LE Loads & Stores ---
 
 machine validate_access(mem: @PsiMemArena, slot: u64, off: u64, width: u64, need_perm: u8, out_abs: @mutable u64) -> u8 terminates? {
-    out_abs = 0;
+    $out_abs = 0;
     transition slot >= 1 && slot <= 32 {
         true -> check_ext(mem, slot - 1, off, width, need_perm, out_abs),
         _ -> CHK_MEM_UAF
@@ -623,7 +623,7 @@ machine validate_access(mem: @PsiMemArena, slot: u64, off: u64, width: u64, need
             _ -> 0
         };
         transition rem == 0 {
-            true -> { out_abs = abs_addr; CHK_MEM_OK },
+            true -> { $out_abs = abs_addr; CHK_MEM_OK },
             _ -> CHK_MEM_ALIGN
         }
     }
@@ -716,7 +716,7 @@ public machine psi_mem_store_u64(mem: @mutable PsiMemArena, slot: u64, off: u64,
 }
 
 public machine psi_mem_load_u8(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
-    out_val = 0;
+    $out_val = 0;
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 1, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr < 16384 {
@@ -726,14 +726,14 @@ public machine psi_mem_load_u8(mem: @PsiMemArena, slot: u64, off: u64, out_val: 
     machine rd(mem: @PsiMemArena, a: u64, out_val: @mutable u64) -> u8
     requires a < 16384 terminates? {
         transition is_byte_init(mem, a) {
-            true -> { out_val = mem.slab[a] as u64; CHK_MEM_OK },
+            true -> { $out_val = mem.slab[a] as u64; CHK_MEM_OK },
             _ -> CHK_MEM_UNINIT
         }
     }
 }
 
 public machine psi_mem_load_u16(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
-    out_val = 0;
+    $out_val = 0;
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 2, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16382 {
@@ -744,7 +744,7 @@ public machine psi_mem_load_u16(mem: @PsiMemArena, slot: u64, off: u64, out_val:
     requires a <= 16382 terminates? {
         transition is_byte_init(mem, a) && is_byte_init(mem, a + 1) {
             true -> {
-                out_val = (mem.slab[a] as u64) | ((mem.slab[a + 1] as u64) << 8);
+                $out_val = (mem.slab[a] as u64) | ((mem.slab[a + 1] as u64) << 8);
                 CHK_MEM_OK
             },
             _ -> CHK_MEM_UNINIT
@@ -753,7 +753,7 @@ public machine psi_mem_load_u16(mem: @PsiMemArena, slot: u64, off: u64, out_val:
 }
 
 public machine psi_mem_load_u32(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
-    out_val = 0;
+    $out_val = 0;
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 4, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16380 {
@@ -766,7 +766,7 @@ public machine psi_mem_load_u32(mem: @PsiMemArena, slot: u64, off: u64, out_val:
             && is_byte_init(mem, a + 2) && is_byte_init(mem, a + 3);
         transition ok_init {
             true -> {
-                out_val = (mem.slab[a] as u64)
+                $out_val = (mem.slab[a] as u64)
                     | ((mem.slab[a + 1] as u64) << 8)
                     | ((mem.slab[a + 2] as u64) << 16)
                     | ((mem.slab[a + 3] as u64) << 24);
@@ -778,7 +778,7 @@ public machine psi_mem_load_u32(mem: @PsiMemArena, slot: u64, off: u64, out_val:
 }
 
 public machine psi_mem_load_u64(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
-    out_val = 0;
+    $out_val = 0;
     mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 8, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16376 {
@@ -801,7 +801,7 @@ public machine psi_mem_load_u64(mem: @PsiMemArena, slot: u64, off: u64, out_val:
                     | ((mem.slab[a + 5] as u32) << 8)
                     | ((mem.slab[a + 6] as u32) << 16)
                     | ((mem.slab[a + 7] as u32) << 24);
-                out_val = (lo32 as u64) | ((hi32 as u64) << 32);
+                $out_val = (lo32 as u64) | ((hi32 as u64) << 32);
                 CHK_MEM_OK
             },
             _ -> CHK_MEM_UNINIT
@@ -855,7 +855,7 @@ public machine psi_ref_borrow(
     is_mut: bool,
     out_ref: @mutable u64
 ) -> u8 terminates? {
-    out_ref = 0;
+    $out_ref = 0;
     transition ext_slot >= 1 && ext_slot <= 32 {
         true -> check_b(mem, ext_slot - 1, ext_slot, off, len, frame_depth, is_mut, out_ref),
         _ -> CHK_MEM_UAF
@@ -901,7 +901,7 @@ public machine psi_ref_borrow(
         mem.ref_mutable[ridx] = match is_mut { true -> 1, _ -> 0 };
         mem.ref_active[ridx] = 1;
         mem.ref_count = match mem.ref_count < 32 { true -> mem.ref_count + 1, _ -> mem.ref_count };
-        out_ref = ridx + 1;
+        $out_ref = ridx + 1;
         CHK_MEM_OK
     }
 }
@@ -973,7 +973,7 @@ public machine psi_mem_slice_store_u32(
 public machine psi_mem_slice_load_u32(
     mem: @PsiMemArena, slot: u64, base_off: u64, slice_len: u64, idx: u64, out_val: @mutable u64
 ) -> u8 terminates? {
-    out_val = 0;
+    $out_val = 0;
     transition idx < slice_len && idx <= 4096 && base_off <= 16384 {
         true -> psi_mem_load_u32(mem, slot, base_off + (idx * 4), out_val),
         _ -> CHK_MEM_OOB
@@ -999,7 +999,7 @@ public machine psi_mem_case_store(mem: @mutable PsiMemArena, slot: u64, base_off
 public machine psi_mem_case_load(
     mem: @PsiMemArena, slot: u64, base_off: u64, expected_tag: u64, out_payload: @mutable u64
 ) -> u8 terminates? {
-    out_payload = 0;
+    $out_payload = 0;
     transition base_off <= 16376 {
         true -> do_load(mem, slot, base_off, expected_tag, out_payload),
         _ -> CHK_MEM_OOB
@@ -1034,7 +1034,7 @@ machine alloc_loan_slot(mem: @PsiMemArena) -> u64 terminates? {
 public machine psi_loan_begin_bytes(
     mem: @mutable PsiMemArena, ext_slot: u64, off: u64, len: u64, out_loan: @mutable u64
 ) -> u8 terminates? {
-    out_loan = 0;
+    $out_loan = 0;
     transition ext_slot >= 1 && ext_slot <= 32 {
         true -> chk(mem, ext_slot - 1, ext_slot, off, len, out_loan),
         _ -> CHK_MEM_UAF
@@ -1068,7 +1068,7 @@ public machine psi_loan_begin_bytes(
         mem.loan_min_val[lidx] = 0;
         mem.loan_max_val[lidx] = 0;
         mem.loan_active[lidx] = 1;
-        out_loan = lidx + 1;
+        $out_loan = lidx + 1;
         CHK_MEM_OK
     }
 }
@@ -1076,7 +1076,7 @@ public machine psi_loan_begin_bytes(
 public machine psi_loan_begin_scalar(
     mem: @mutable PsiMemArena, ext_slot: u64, off: u64, min_val: u64, max_val: u64, out_loan: @mutable u64
 ) -> u8 terminates? {
-    out_loan = 0;
+    $out_loan = 0;
     transition ext_slot >= 1 && ext_slot <= 32 && min_val <= max_val {
         true -> chk(mem, ext_slot - 1, ext_slot, off, min_val, max_val, out_loan),
         _ -> CHK_MEM_LOAN_RANGE
@@ -1119,7 +1119,7 @@ public machine psi_loan_begin_scalar(
         mem.loan_min_val[lidx] = min_val;
         mem.loan_max_val[lidx] = max_val;
         mem.loan_active[lidx] = 1;
-        out_loan = lidx + 1;
+        $out_loan = lidx + 1;
         CHK_MEM_OK
     }
 }
@@ -1265,8 +1265,8 @@ public machine psi_exec_resume_parked(
     out_blk: @mutable u64,
     out_pc: @mutable u64
 ) -> u8 terminates? {
-    out_blk = 0;
-    out_pc = 0;
+    $out_blk = 0;
+    $out_pc = 0;
     let match_occ: bool = mem.parked
         && mem.park_occ.namespace == expected_occ.namespace
         && mem.park_occ.visit == expected_occ.visit;
@@ -1274,8 +1274,8 @@ public machine psi_exec_resume_parked(
         true -> {
             mem.parked = false;
             mem.park_resume_val = resume_val;
-            out_blk = mem.park_blk;
-            out_pc = mem.park_pc;
+            $out_blk = mem.park_blk;
+            $out_pc = mem.park_pc;
             CHK_MEM_OK
         },
         _ -> CHK_MEM_PARK_STATE
@@ -1293,7 +1293,7 @@ public machine psi_mem_read_bytes(
     dst: @mutable [u8],
     out_read: @mutable u64
 ) -> u8 terminates? {
-    out_read = 0;
+    $out_read = 0;
     transition len <= dst.length && len <= 16384 && off <= 16384 {
         true -> walk(mem, slot, off, len, dst, 0, out_read),
         _ -> CHK_MEM_OOB
@@ -1304,7 +1304,7 @@ public machine psi_mem_read_bytes(
     requires len <= dst.length, len <= 16384, off <= 16384 terminates? {
         transition i < len {
             true -> step(mem, slot, off, len, dst, i, out_read),
-            _ -> { out_read = len; CHK_MEM_OK }
+            _ -> { $out_read = len; CHK_MEM_OK }
         }
     }
     machine step(
@@ -1364,14 +1364,14 @@ public machine psi_mem_seed_entry_ram(
     val: u64,
     out_slot: @mutable u64
 ) -> u8 terminates? {
-    out_slot = 0;
+    $out_slot = 0;
     let eff_sz: u64 = match ram_size >= 256 && ram_size <= 4096 { true -> ram_size, _ -> 256 };
     let slot: u64 = psi_mem_issue_root(mem, eff_sz, EXT_PERM_RWF);
     transition slot > 0 && pos < eff_sz {
         true -> {
             let rc: u8 = psi_mem_store_u8(mem, slot, pos, (val & 255) as u8);
             match rc == CHK_MEM_OK {
-                true -> { out_slot = slot; CHK_MEM_OK },
+                true -> { $out_slot = slot; CHK_MEM_OK },
                 _ -> rc
             }
         },

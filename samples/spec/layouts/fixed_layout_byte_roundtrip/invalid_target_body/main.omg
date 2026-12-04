@@ -27,7 +27,7 @@ machine initialize(backing: @mutable [u64; 7], payload: u64) {
     view.last = 9u16;
 }
 machine copy_bytes(source: @[u8; 40], destination: @mutable [u8; 40]) {
-    destination = $source;
+    $destination = $source;
 }
 boundary trait SelectedDecode {
     machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> reaches none;

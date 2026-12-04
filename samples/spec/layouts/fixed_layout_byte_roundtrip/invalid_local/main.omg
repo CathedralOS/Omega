@@ -26,7 +26,7 @@ machine initialize(backing: @mutable [u64; 7]) {
     view.last = 9u16;
 }
 machine copy_bytes(source: @[u8; 40], destination: @mutable [u8; 40]) {
-    destination = $source;
+    $destination = $source;
 }
 machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> {
     let view: @'backing mutable |layout|::LayoutStorage<Payload, Spread> = @mutable backing[1..6] as @mutable |layout|::LayoutStorage<Payload, Spread>;
