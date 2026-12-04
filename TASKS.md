@@ -201,7 +201,9 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
 
-- **SAMPLE-SECTOR-UNCLAIMED.** 700 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
+- **SAMPLE-SECTOR-NESTED-BORROW-QUALIFICATION.** In the nine valid `nested_borrow_qualification` projects, `attributes.name.words` is a shared array reference qualified with `Terminated`. Use the [explicit domain cast for indexing](wiki/spec/language/domains.md#operands). In the `local` program, `final_word((attributes.name.words as -Terminated)[3])` still fails its zero requirement. The same cast and read prove zero on a direct `@[u16; 4] in Terminated` parameter. Preserve this fact through both shared record fields, and keep the unqualified twins rejecting at `final_word`. Run the full family with native/Psi agreement.
+
+- **SAMPLE-SECTOR-UNCLAIMED.** 691 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
   - 18 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.
   - 21 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site". Families: `build_target_provider` 9, `disk_collision_lab` 5, `returned_write_destination` 4, `mold_front_vent_analysis` 2, `inferred_record_equation_call` 1.
   - 20 samples: "root grant subject … must name one visible provider or admitted machine declaration". Families: `progress_selector` 9, `selected_value_application` 8, `write_only_reference_store` 1, `sealed_requirement_member` 1, `selected_crash_formal` 1.
@@ -224,7 +226,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 10 samples: "this value has scalar carrier … but the machine's result requires …: there is no implicit scalar conversion at a receiving type". Families: `nested_machine_invocation` 9, `w100` 1.
   - 10 samples: "this value has scalar carrier … but the parameter it is passed for requires …: there is no implicit scalar conversion at a receiving type". Families: `generic_requirement_statement_call` 9, `gene_set_enrichment_audit` 1.
   - 9 samples: "cannot prove the value of this cast is in the domain it adds". Families: `fixed_layout_bit_observation` 8, `print_number` 1.
-  - 9 samples: "not supported yet: admitted source selection Operator remains unresolved as CheckedOperator in … at attributes.name.words[N]; operator completion: exp". Families: `nested_borrow_qualification` 9.
   - 9 samples: "not supported yet: admitted source selection Operator remains unresolved as CheckedOperator in … at cells[__hoist_0].storage[N]; operator completion: ". Families: `borrowed_result_field_domains` 9.
   - 9 samples: "not supported yet: call qualified or receiver call; the check". Families: `representation_conversion` 9.
   - 9 samples: "not supported yet: contract index of something that is not storage". Families: `open_array_const_implementation` 9.
