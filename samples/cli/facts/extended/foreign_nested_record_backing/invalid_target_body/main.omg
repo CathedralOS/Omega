@@ -47,7 +47,7 @@ machine run_main(main: @mutable Main) reaches Writer, PendingTransfer crashes? T
     let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cell: Cell { value: 37 } } as +Buffer::Owned;
     let original: u64 = buffer.cell.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
-    let routed: Pending in Pending::Retained = PendingTransfer::forward(pending);
+    let routed: Pending in Pending::Retained = PendingTransfer::forward(pending as +Pending::Retained);
     let forbidden: u64 = buffer.cell.value;
     let mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Writer::complete(routed, @mutable observed) as +Capacity::Available;

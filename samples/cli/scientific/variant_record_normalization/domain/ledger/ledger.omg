@@ -12,7 +12,7 @@ public data Ledger {
     merged: u64 in |numeric_policy|::Wrapping;
 }
 public machine source_mask(source: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> double(source, 0, 1) }
+    transition { _ -> double(source, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
     machine double(source: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition index < source && index < 8 {
             true -> double(source, index + 1, value * 2),
@@ -21,7 +21,7 @@ public machine source_mask(source: u64 in |numeric_policy|::Wrapping) -> u64 in 
     }
 }
 public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> search(ledger, variant, 0) }
+    transition { _ -> search(ledger, variant, 0 as + |numeric_policy|::Wrapping) }
     machine search(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition index < ledger.count && index < 32 {
             true -> compare(ledger, variant, index),
@@ -47,8 +47,8 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
     }
     machine capacity(ledger: @mutable Ledger, variant: @|normalization|::Variant) -> u64 in |numeric_policy|::Wrapping {
         transition ledger.count < 32 {
-            true -> conflicts(ledger, variant, 0),
-            _ -> 2
+            true -> conflicts(ledger, variant, 0 as + |numeric_policy|::Wrapping),
+            _ -> 2 as + |numeric_policy|::Wrapping
         }
     }
     machine conflicts(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
@@ -74,7 +74,7 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
         let index: u64 in |numeric_policy|::Wrapping = ledger.count;
         transition index < 32 {
             true -> write(ledger, variant, index),
-            _ -> 2
+            _ -> 2 as + |numeric_policy|::Wrapping
         }
     }
     machine write(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {

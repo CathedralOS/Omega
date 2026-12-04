@@ -24,14 +24,14 @@ public data Solver {
 public machine solve(circuit: @|shockley|::Circuit, solver: @mutable Solver, source: f64,
     budget: i32 in |numeric_policy|::Wrapping) {
     solver.source = source;
-    solver.iterations = 0;
-    solver.evaluations = 1;
+    solver.iterations = 0 as + |numeric_policy|::Wrapping;
+    solver.evaluations = 1 as + |numeric_policy|::Wrapping;
     solver.status = 3;
     solver.previous_voltage = circuit.lower;
     solver.previous_residual = |shockley|::circuit_residual(circuit, circuit.lower, source);
     solver.scan_step = (circuit.upper - circuit.lower) / 64.0;
     solver.scan_position = 1.0;
-    solver.scan_count = 1;
+    solver.scan_count = 1 as + |numeric_policy|::Wrapping;
     transition solver.previous_residual == 0.0 {
         true -> endpoint(circuit, solver, circuit.lower),
         false -> scan(circuit, solver, budget)

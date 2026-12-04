@@ -14,11 +14,11 @@ invokes |console|::Console
     }
     machine negative(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(value, 1000) }
+        transition { _ -> digits(value, 1000 as + |numeric_policy|::Wrapping) }
     }
     machine positive(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(43);
-        transition { _ -> digits(value, 1000) }
+        transition { _ -> digits(value, 1000 as + |numeric_policy|::Wrapping) }
     }
     machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
     requires divisor > 0

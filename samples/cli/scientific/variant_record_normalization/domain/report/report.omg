@@ -8,7 +8,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public machine number(value: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    transition { _ -> digit(value, 10000000000000000000, false) }
+    transition { _ -> digit(value, 10000000000000000000 as + |numeric_policy|::Wrapping, false) }
     machine digit(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, started: bool) {
         transition divisor > 0 {
             true -> calculate(value, divisor, started),
@@ -52,7 +52,7 @@ invokes |console|::Console
 {
     transition sequence.length == 0 {
         true -> empty(),
-        _ -> base(sequence, 0)
+        _ -> base(sequence, 0 as + |numeric_policy|::Wrapping)
     }
     machine empty() { |console|::Console::write_byte(45); }
     machine base(sequence: @|sequence|::Sequence, index: u64 in |numeric_policy|::Wrapping) {

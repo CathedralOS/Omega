@@ -19,9 +19,9 @@ public data Protocol {
 // Fixed decimal notation, bounded to 512 bytes, exactly seven tokens and EOF.
 // Accumulator envelope prevents nonfinite values before any model operation.
 public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks? crashes? Trap {
-    protocol.position = 0; protocol.length = 0;
+    protocol.position = 0 as + |numeric_policy|::Wrapping; protocol.length = 0 as + |numeric_policy|::Wrapping;
     protocol.accumulator = 0.0; protocol.scale = 1.0;
-    protocol.fraction = false; protocol.fractional_digits = 0; protocol.negative = false;
+    protocol.fraction = false; protocol.fractional_digits = 0 as + |numeric_policy|::Wrapping; protocol.negative = false;
     protocol.digits = false; protocol.started = false;
     transition { _ -> scan(protocol) }
     machine scan(protocol: @mutable Protocol) -> bool {
@@ -112,7 +112,7 @@ public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|:
     machine reset(protocol: @mutable Protocol, final: bool) -> bool {
         protocol.position = protocol.position + 1;
         protocol.accumulator = 0.0; protocol.scale = 1.0;
-        protocol.fraction = false; protocol.fractional_digits = 0; protocol.negative = false;
+        protocol.fraction = false; protocol.fractional_digits = 0 as + |numeric_policy|::Wrapping; protocol.negative = false;
         protocol.digits = false; protocol.started = false;
         transition { _ -> after(protocol, final) }
     }
@@ -127,11 +127,11 @@ public machine integer(protocol: @mutable Protocol, value: i32 in |numeric_polic
 reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(protocol, value),
-        false -> digits(protocol, value, 1000000000, false)
+        false -> digits(protocol, value, 1000000000 as + |numeric_policy|::Wrapping, false)
     }
     machine negative(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(protocol, 0 - value, 1000000000, false) }
+        transition { _ -> digits(protocol, 0 - value, 1000000000 as + |numeric_policy|::Wrapping, false) }
     }
     machine digits(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping, started: bool)
@@ -177,11 +177,11 @@ machine wide_integer(protocol: @mutable Protocol, value: i64 in |numeric_policy|
 reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(protocol, value),
-        false -> digits(protocol, value, 1000000000000000000, false)
+        false -> digits(protocol, value, 1000000000000000000 as + |numeric_policy|::Wrapping, false)
     }
     machine negative(protocol: @mutable Protocol, value: i64 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(protocol, 0 - value, 1000000000000000000, false) }
+        transition { _ -> digits(protocol, 0 - value, 1000000000000000000 as + |numeric_policy|::Wrapping, false) }
     }
     machine digits(protocol: @mutable Protocol, value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping, started: bool)
@@ -246,12 +246,12 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     machine sign(protocol: @mutable Protocol, value: f64) {
         transition value < 0.0 {
             true -> negative(protocol, value),
-            false -> normalize(protocol, value, 0)
+            false -> normalize(protocol, value, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine negative(protocol: @mutable Protocol, value: f64) {
         |console|::Console::write_byte(45);
-        transition { _ -> normalize(protocol, 0.0 - value, 0) }
+        transition { _ -> normalize(protocol, 0.0 - value, 0 as + |numeric_policy|::Wrapping) }
     }
     machine normalize(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         transition value >= 10.0 {

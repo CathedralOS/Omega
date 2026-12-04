@@ -6,7 +6,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Moments { aa: f64; ab: f64; bb: f64; ay: f64; by: f64; }
 machine moments(chromatogram: @|model|::Chromatogram, sums: @mutable Moments) {
     sums.aa = 0.0; sums.ab = 0.0; sums.bb = 0.0; sums.ay = 0.0; sums.by = 0.0;
-    transition { _ -> scan(chromatogram, sums, 0) }
+    transition { _ -> scan(chromatogram, sums, 0 as + |numeric_policy|::Wrapping) }
     machine scan(chromatogram: @|model|::Chromatogram, sums: @mutable Moments, index: i32 in |numeric_policy|::Wrapping) {
         transition index >= 0 && index < 5 {
             true -> add(chromatogram, sums, index),
@@ -27,7 +27,7 @@ machine moments(chromatogram: @|model|::Chromatogram, sums: @mutable Moments) {
     machine done() { }
 }
 machine squared_error(chromatogram: @|model|::Chromatogram, a: f64, b: f64) -> f64 {
-    transition { _ -> scan(chromatogram, a, b, 0, 0.0) }
+    transition { _ -> scan(chromatogram, a, b, 0 as + |numeric_policy|::Wrapping, 0.0) }
     machine scan(chromatogram: @|model|::Chromatogram, a: f64, b: f64,
                index: i32 in |numeric_policy|::Wrapping, sum: f64) -> f64 {
         transition index >= 0 && index < 5 {
@@ -59,7 +59,7 @@ machine finish_fit(chromatogram: @|model|::Chromatogram, fit: @mutable |model|::
         + chromatogram.profile_a[1] + chromatogram.profile_a[2] + chromatogram.profile_a[3]);
     fit.area_b = fit.amount_b * (0.5 * (chromatogram.profile_b[0] + chromatogram.profile_b[4])
         + chromatogram.profile_b[1] + chromatogram.profile_b[2] + chromatogram.profile_b[3]);
-    transition { _ -> scan(chromatogram, fit, 0) }
+    transition { _ -> scan(chromatogram, fit, 0 as + |numeric_policy|::Wrapping) }
     machine scan(chromatogram: @|model|::Chromatogram, fit: @mutable |model|::Fit, index: i32 in |numeric_policy|::Wrapping) {
         transition index >= 0 && index < 5 {
             true -> write(chromatogram, fit, index),

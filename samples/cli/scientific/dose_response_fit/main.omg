@@ -5,13 +5,14 @@ use domain/report/report.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Read supplied dose/replicate/control observations, fit and profile a 4PL.
 // Expected exit: 2.
 // Expected output contains: error=input:
 
 data Main { reader: |input|::InputReader; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    main.reader.remaining = 4096; main.reader.exhausted = false;
+    main.reader.remaining = 4096 as + |numeric_policy|::Wrapping; main.reader.exhausted = false;
     let mutable observations: |model|::Observations;
     let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable observations);
     transition valid {

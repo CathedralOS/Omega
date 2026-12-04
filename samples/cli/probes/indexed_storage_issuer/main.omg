@@ -11,7 +11,7 @@ data Factory<P> { tag: P; }
 domain<P> Ticket::Issued<P> access |layout|::IssuedByAny<3, [|reflect|::callable(issue), |reflect|::callable(issue_ensured), |reflect|::callable(factory_issue)]>;
 
 machine issue<P>(value: u64) -> Ticket in Issued<P> {
-    Ticket { value: value }
+    Ticket { value: value } as +Issued<P>
 }
 machine issue_ensured<P>(value: u64) -> Ticket
 ensures result in Issued<P>
@@ -21,7 +21,7 @@ ensures result in Issued<P>
 machine forward<P>(ticket: Ticket in Issued<P>) -> Ticket in Issued<P> { ticket }
 machine read<P>(ticket: Ticket in Issued<P>) -> u64 { ticket.value }
 machine factory_issue<P>(factory: @Factory<P>, value: u64) -> Ticket in Issued<P> {
-    Ticket { value: value }
+    Ticket { value: value } as +Issued<P>
 }
 
 machine main() crashes? Trap {
@@ -29,7 +29,7 @@ machine main() crashes? Trap {
     let envelope: Envelope = Envelope { ticket: first };
     let second: Ticket = issue_ensured::<Second>(19);
     let observed: u64 = read::<First>(envelope.ticket);
-    let other: u64 = read::<Second>(forward::<Second>(second));
+    let other: u64 = read::<Second>(forward::<Second>(second as +Issued<Second>));
     let factory: Factory<First> = Factory { tag: First {} };
     let attached: Ticket in Issued<First> = factory_issue(@factory, 31);
     let third: u64 = read::<First>(attached);

@@ -8,7 +8,7 @@ public data Sequence [copy] {
 public machine sequence_base(sequence: @Sequence, position: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     transition position < 12 && position < sequence.length {
         true -> read(sequence, position),
-        _ -> 0
+        _ -> 0 as + |numeric_policy|::Wrapping
     }
     machine read(sequence: @Sequence, position: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         sequence.bases[position]
@@ -28,7 +28,7 @@ public machine sequence_append(sequence: @mutable Sequence, value: u64 in |numer
 }
 public machine copy_range(source: @Sequence, start: u64 in |numeric_policy|::Wrapping,
                                  count: u64 in |numeric_policy|::Wrapping, destination: @mutable Sequence) -> bool {
-    transition { _ -> copy(source, start, count, destination, 0) }
+    transition { _ -> copy(source, start, count, destination, 0 as + |numeric_policy|::Wrapping) }
     machine copy(source: @Sequence, start: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping,
                destination: @mutable Sequence, index: u64 in |numeric_policy|::Wrapping) -> bool {
         transition index < count {
@@ -48,7 +48,7 @@ public machine copy_range(source: @Sequence, start: u64 in |numeric_policy|::Wra
 }
 public machine equal(left: @Sequence, right: @Sequence) -> bool {
     transition left.length == right.length {
-        true -> compare(left, right, 0),
+        true -> compare(left, right, 0 as + |numeric_policy|::Wrapping),
         _ -> false
     }
     machine compare(left: @Sequence, right: @Sequence, index: u64 in |numeric_policy|::Wrapping) -> bool {
