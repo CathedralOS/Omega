@@ -35,7 +35,7 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
             locals: Some(&lowerer.local_types),
         }
     }
-    fn lower_type(
+    pub(crate) fn lower_type(
         &mut self,
         owner: symbols::SymbolHandle,
         ty: &TypeReference,
