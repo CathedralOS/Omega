@@ -445,6 +445,10 @@ name = "texture_lookup"
 path = "tests/native/optimizations/texture_lookup.rs"
 
 [[test]]
+name = "x86_branch_layout"
+path = "tests/native/optimizations/x86_branch_layout.rs"
+
+[[test]]
 name = "unimplemented_native_optimizations"
 path = "tests/native/optimizations/unimplemented_native_optimizations.rs"
 
