@@ -200,7 +200,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 10 samples: "not supported yet: boundary call needs its structural qualification proof". Families: `opaque_closed_carrier_exchange` 9, `linear_routed_label` 1.
   - 10 samples: "not supported yet: machine generic machine read without arguments: …". Families: `indexed_recoverable_replacement_window` 9, `probes/selector_once` 1.
   - 10 samples: "runtime value … cannot be bound to … in a static-only application". Families: `selected_value_application` 8, `runtime_count_index` 2.
-  - 1 sample: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `nested_machine_invocation` 1.
   - 9 samples: "not supported yet: declaration holding a call whose static arguments no pass specializes yet: closed requirement operand omits a nominal telescope". Families: `foreign_nested_record_backing` 9.
   - 9 samples: "this value has scalar carrier … but the machine's result requires …: there is no implicit scalar conversion at a receiving type". Families: `nested_machine_invocation` 9.
   - 9 samples: "this value has scalar carrier … but the parameter it is passed for requires …: there is no implicit scalar conversion at a receiving type". Families: `generic_requirement_statement_call` 9.
