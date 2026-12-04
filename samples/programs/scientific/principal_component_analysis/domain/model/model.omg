@@ -78,18 +78,21 @@ public machine analyze(a: @mutable Analysis) terminates? {
  machine pair(a: @mutable Analysis, iteration: u64 in |numeric_policy|::Wrapping, left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) terminates? {
   transition { left >= 3 -> sweep(a, iteration + 1), right >= 4 -> pair(a, iteration, left + 1, left + 2), _ -> rotation(a, iteration, left, right) }
  }
- machine rotation(a: @mutable Analysis, iteration: u64 in |numeric_policy|::Wrapping, left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) terminates? {
+ machine rotation(a: @mutable Analysis, iteration: u64 in |numeric_policy|::Wrapping, left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping)
+ requires left < 4 && right < 4 terminates? {
   let cross: f64 = a.work[((left * 4 + right) % 16) as - |numeric_policy|::Wrapping];
   transition cross != 0.0 { true -> parameters(a, iteration, left, right, cross), false -> pair(a, iteration, left, right + 1) }
  }
- machine parameters(a: @mutable Analysis, iteration: u64 in |numeric_policy|::Wrapping, left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, cross: f64) terminates? {
+ machine parameters(a: @mutable Analysis, iteration: u64 in |numeric_policy|::Wrapping, left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, cross: f64)
+ requires left < 4 && right < 4 terminates? {
   let difference: f64 = (a.work[((right * 5) % 16) as - |numeric_policy|::Wrapping] - a.work[((left * 5) % 16) as - |numeric_policy|::Wrapping]) / 2.0;
   let norm: f64 = maximum(absolute(difference), absolute(cross));
   let d: f64 = difference / norm; let b: f64 = cross / norm;
   let length: f64 = |math|::sqrt_f64(d * d + b * b);
   transition d >= 0.0 { true -> tangent(a, iteration, left, right, b / (d + length)), false -> tangent(a, iteration, left, right, b / (d - length)) }
  }
- machine tangent(a: @mutable Analysis, iteration: u64 in |numeric_policy|::Wrapping, left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, tangent: f64) terminates? {
+ machine tangent(a: @mutable Analysis, iteration: u64 in |numeric_policy|::Wrapping, left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, tangent: f64)
+ requires left < 4 && right < 4 terminates? {
   let cosine: f64 = 1.0 / |math|::sqrt_f64(1.0 + tangent * tangent); let sine: f64 = tangent * cosine;
   let cross: f64 = a.work[((left * 4 + right) % 16) as - |numeric_policy|::Wrapping];
   a.work[((left * 5) % 16) as - |numeric_policy|::Wrapping] = a.work[((left * 5) % 16) as - |numeric_policy|::Wrapping] - tangent * cross;
