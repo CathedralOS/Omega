@@ -35,5 +35,7 @@ mod indexed_casts;
 mod inherited_static_siblings;
 #[path = "operations/integer_carrier_families.rs"]
 mod integer_carrier_families;
+#[path = "operations/relation_parameter_statements.rs"]
+mod relation_parameter_statements;
 #[path = "operations/width_operators.rs"]
 mod width_operators;
