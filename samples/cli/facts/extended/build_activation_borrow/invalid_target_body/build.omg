@@ -8,6 +8,7 @@ machine bind_configuration(configuration: @mutable Configuration) {
     Build::bind(configuration.builder, macos_arm64::ProgramEntry, SelectedEntry::enter);
     Build::bind(configuration.builder, macos_x86_64::ProgramEntry, SelectedEntry::enter);
     Build::bind(configuration.builder, windows_x86_64::ProgramEntry, SelectedEntry::enter);
+    Build::bind(configuration.builder, windows_arm64::ProgramEntry, SelectedEntry::enter);
 }
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "build_activation_borrow_target_body" };

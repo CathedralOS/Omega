@@ -1,0 +1,2 @@
+machine wait()->u8 blocks? {42}
+machine main()->u8 blocks? {blocks? wait()}

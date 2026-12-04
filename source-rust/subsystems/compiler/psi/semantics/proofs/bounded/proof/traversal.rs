@@ -215,6 +215,13 @@ fn schedule_children<'proof>(
             pending.push(Action::SharedChildren(equalities));
             pending.push(Action::Enter(premise));
         }
+        ProofRule::IntegerMultiplyOrder {
+            nonnegative,
+            relation,
+        } => {
+            pending.push(Action::Enter(relation));
+            pending.push(Action::Enter(nonnegative));
+        }
         ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
             pending.push(Action::Enter(backward));
             pending.push(Action::Enter(forward));

@@ -73,9 +73,16 @@ pub(crate) fn require_decomposition_laws(
             received.ok_or("qualified decomposition requires its exact owned content input")?;
         for id in qualifications {
             let owner = conserved(id, carrier)?;
-            if !laws(machine, owner)
-                .any(|(law, _)| !claims_published || checked_return(module, machine, law).is_ok())
-            {
+            // A well-formed law the body does not prove is the program's
+            // error, reported by that law's own obligation; only a law that
+            // cannot describe this opening leaves the decomposition unchecked.
+            if !laws(machine, owner).any(|(law, _)| {
+                !claims_published
+                    || !matches!(
+                        checked_return(module, machine, law),
+                        Err(Failure::Invalid(_))
+                    )
+            }) {
                 return Err(
                     "qualified decomposition of a call result requires a proved conservation law for its projection",
                 );
@@ -123,6 +130,19 @@ pub(crate) fn require_decomposition_laws(
         }
     }
     Ok(true)
+}
+
+/// `ensures result in D` over the whole result.
+fn promises_whole_result(
+    machine: &TerminalMachine,
+    result: PlaceId,
+    domain: StructuralDomainId,
+) -> bool {
+    machine.membership_ensures.iter().any(|fact| {
+        matches!(fact,
+            terminal_psi::RuntimeDomainMembership::Structural { root, path, version: ContentPlaceVersion::Current, domain: id }
+            if *root == result && *id == domain && path.is_empty())
+    })
 }
 
 pub(super) fn is_partition(law: &ContentConservation) -> bool {
@@ -207,7 +227,13 @@ impl Failure {
 
 impl From<&'static str> for Failure {
     fn from(detail: &'static str) -> Self {
-        Self::Invalid(detail)
+        // Content opened from outside the law's inputs is a law the body
+        // does not keep, not a body the checker cannot read.
+        if std::ptr::eq(detail, returns::OUTSIDE_CUSTODY) {
+            Self::Unproved(detail)
+        } else {
+            Self::Invalid(detail)
+        }
     }
 }
 
@@ -349,7 +375,11 @@ pub(super) fn checked_return(
         .filter(|q| q.domain == domain.id)
         .map(|q| q.path.clone())
         .collect::<std::collections::BTreeSet<_>>();
-    if result.qualifications.contains(&domain.id) {
+    // A whole result promised in the domain (`ensures result in D`) is an
+    // occurrence too: the law is what establishes that promise.
+    if result.qualifications.contains(&domain.id)
+        || promises_whole_result(machine, result.place, domain.id)
+    {
         declared.insert(Vec::new());
     }
     let unaccounted = machine.membership_ensures.iter().any(|fact| matches!(fact,

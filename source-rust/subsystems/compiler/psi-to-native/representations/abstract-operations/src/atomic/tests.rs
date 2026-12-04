@@ -368,3 +368,242 @@ fn alternatives_reject_a_defined_writer_that_cannot_reach_the_loop() {
         ))
     );
 }
+
+#[test]
+fn publication_sequence_continues_through_rmws_and_breaks_at_plain_no_ordering_store() {
+    let loc = AbstractAtomicLocation {
+        root: PlaceId::new(1).unwrap(),
+        path: Vec::new(),
+    };
+    let other_loc = AbstractAtomicLocation {
+        root: PlaceId::new(2).unwrap(),
+        path: Vec::new(),
+    };
+    let op = |n| OperationId::new(n).unwrap();
+    let val = ValueId::new(1).unwrap();
+    let res = AbstractResult {
+        value: ValueId::new(2).unwrap(),
+        scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
+    };
+
+    let publish_store = AbstractAtomicEvent::Store {
+        location: loc.clone(),
+        ordering: MemoryOrdering::Publish,
+        value: val,
+    };
+    let relaxed_rmw_add = AbstractAtomicEvent::ReadModifyWrite {
+        location: loc.clone(),
+        operation: AbstractAtomicReadModifyWrite::FetchAdd,
+        ordering: MemoryOrdering::NoOrdering,
+        operand: val,
+        prior: res,
+    };
+    let relaxed_swap = AbstractAtomicEvent::Swap {
+        location: loc.clone(),
+        ordering: MemoryOrdering::NoOrdering,
+        value: val,
+        prior: res,
+    };
+    let relaxed_cmpxchg = AbstractAtomicEvent::CompareExchange {
+        location: loc.clone(),
+        success: MemoryOrdering::NoOrdering,
+        failure: MemoryOrdering::NoOrdering,
+        expected: val,
+        replacement: val,
+        observed: res,
+    };
+    let plain_relaxed_store = AbstractAtomicEvent::Store {
+        location: loc.clone(),
+        ordering: MemoryOrdering::NoOrdering,
+        value: val,
+    };
+    let receive_load = AbstractAtomicEvent::Load {
+        location: loc.clone(),
+        ordering: MemoryOrdering::Receive,
+        result: res,
+    };
+    let relaxed_load = AbstractAtomicEvent::Load {
+        location: loc.clone(),
+        ordering: MemoryOrdering::NoOrdering,
+        result: res,
+    };
+    let other_receive_load = AbstractAtomicEvent::Load {
+        location: other_loc,
+        ordering: MemoryOrdering::Receive,
+        result: res,
+    };
+
+    // Positive 1: Publish store -> NoOrdering FetchAdd -> NoOrdering Swap ->
+    // NoOrdering CompareExchange -> Receive load synchronizes with the heading Publish.
+    let rmw_chain = [
+        PublicationTraceEvent {
+            id: op(1),
+            event: &publish_store,
+            reads_from: None,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(2),
+            event: &relaxed_rmw_add,
+            reads_from: Some(op(1)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(3),
+            event: &relaxed_swap,
+            reads_from: Some(op(2)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(4),
+            event: &relaxed_cmpxchg,
+            reads_from: Some(op(3)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(5),
+            event: &receive_load,
+            reads_from: Some(op(4)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+    ];
+    assert!(publication_synchronizes_with(&rmw_chain, op(1), op(5)));
+
+    // Negative 1: a separate plain NoOrdering store breaks the publication sequence.
+    let broken_by_store = [
+        PublicationTraceEvent {
+            id: op(1),
+            event: &publish_store,
+            reads_from: None,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(2),
+            event: &relaxed_rmw_add,
+            reads_from: Some(op(1)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(3),
+            event: &plain_relaxed_store,
+            reads_from: Some(op(2)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(4),
+            event: &receive_load,
+            reads_from: Some(op(3)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+    ];
+    assert!(!publication_synchronizes_with(
+        &broken_by_store,
+        op(1),
+        op(4)
+    ));
+
+    // Positive 2: Publish fence + NoOrdering store -> NoOrdering RMW ->
+    // NoOrdering load + Receive fence synchronizes.
+    let fence_headed = [
+        PublicationTraceEvent {
+            id: op(1),
+            event: &plain_relaxed_store,
+            reads_from: None,
+            preceded_by_publish_fence: true,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(2),
+            event: &relaxed_rmw_add,
+            reads_from: Some(op(1)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(3),
+            event: &relaxed_load,
+            reads_from: Some(op(2)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: true,
+        },
+    ];
+    assert!(publication_synchronizes_with(&fence_headed, op(1), op(3)));
+
+    // Negative 2: NoOrdering store without a publish fence does not head a publication sequence.
+    let no_publish_fence = [
+        PublicationTraceEvent {
+            id: op(1),
+            event: &plain_relaxed_store,
+            reads_from: None,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(2),
+            event: &receive_load,
+            reads_from: Some(op(1)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+    ];
+    assert!(!publication_synchronizes_with(
+        &no_publish_fence,
+        op(1),
+        op(2)
+    ));
+
+    // Negative 3: NoOrdering load without a receive fence does not synchronize.
+    let no_receive_fence = [
+        PublicationTraceEvent {
+            id: op(1),
+            event: &publish_store,
+            reads_from: None,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(2),
+            event: &relaxed_load,
+            reads_from: Some(op(1)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+    ];
+    assert!(!publication_synchronizes_with(
+        &no_receive_fence,
+        op(1),
+        op(2)
+    ));
+
+    // Negative 4: different atomic locations never synchronize.
+    let different_location = [
+        PublicationTraceEvent {
+            id: op(1),
+            event: &publish_store,
+            reads_from: None,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+        PublicationTraceEvent {
+            id: op(2),
+            event: &other_receive_load,
+            reads_from: Some(op(1)),
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        },
+    ];
+    assert!(!publication_synchronizes_with(
+        &different_location,
+        op(1),
+        op(2)
+    ));
+}

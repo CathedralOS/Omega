@@ -4,23 +4,28 @@ machine OmegaScalarCompiler::decode_slice_sum(@mutable self, source: @[u8], stat
     comparison: OmegaBinaryExpressionSyntax) -> i32 {
     transition cast.kind { OmegaCastKind::Carrier -> target() _ -> unsupported() }
     machine target() {
-        transition (self.scalar_type(source, cast.target_type) == 64) && (self.bound_total < 16384) {
-            true -> cell(self.slice_length_cell(source, state, 0, comparison.right))
+        transition self.scalar_type(source, cast.target_type) == 64 {
+            true -> return self.decode_slice_extent(source, state, cast.value, comparison.right, comparison.operator,
+                32, comparison.operator_start)
             _ -> unsupported()
         }
     }
-    machine cell(slot: i32) {
-        let first: i32 = self.state_first_parameter(state);
-        transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
-            true -> subject(slot, self.capture_equation_term(source, state, cast.value, 0))
-            _ -> unsupported()
-        }
+    machine unsupported() { self.record_incomplete(4, comparison.operator_start); return 0; }
+}
+
+machine OmegaScalarCompiler::decode_slice_extent(@mutable self, source: @[u8], state: i32,
+    expression: i32, endpoint: i32, operator: OmegaBinaryOperatorKind, width: i32, coordinate: i32) -> i32 {
+    let slot: i32 = self.slice_length_cell(source, state, 0, endpoint);
+    let first: i32 = self.state_first_parameter(state);
+    transition (self.bound_total < 16384) && (slot >= first) && (slot - first < self.state_parameter_count(state)) {
+        true -> subject(slot, self.capture_equation_term(source, state, expression, width, 0))
+        _ -> unsupported()
     }
     machine subject(slot: i32, term: i32) {
         transition term >= 0 { true -> order(slot, term) _ -> unsupported() }
     }
     machine order(slot: i32, term: i32) {
-        transition comparison.operator {
+        transition operator {
             OmegaBinaryOperatorKind::Less -> save(slot, term, OmegaSumRelation::Strict)
             OmegaBinaryOperatorKind::LessEqual -> save(slot, term, OmegaSumRelation::AtMost)
             _ -> unsupported()
@@ -28,11 +33,11 @@ machine OmegaScalarCompiler::decode_slice_sum(@mutable self, source: @[u8], stat
     }
     machine save(slot: i32, term: i32, order: OmegaSumRelation) {
         self.entry_bounds[self.bound_total].root = slot;
-        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceExtent(term, order, 32);
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceExtent(term, order, width);
         self.bound_total = self.bound_total + 1;
         return 1;
     }
-    machine unsupported() { self.record_incomplete(4, comparison.operator_start); return 0; }
+    machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
 }
 
 machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], state: i32, before: i32, term: i32,
@@ -192,11 +197,61 @@ machine OmegaScalarCompiler::slice_term_proves_index(@mutable self, source: @[u8
         }
     }
     machine compare(value: i32, index: i32, descriptor: i32, term: i32, order: OmegaSumRelation) {
-        transition (slot == descriptor) && (omega_sum_entails(order, OmegaSumRelation::Strict) == 1) &&
-            (self.match_equation_term(state, term, OmegaEquationValue::Checked(value), OmegaEquationBindings::Current) == 1) {
+        transition (slot == descriptor) && (((omega_sum_entails(order, OmegaSumRelation::Strict) == 1) &&
+            (self.match_equation_term(state, term, OmegaEquationValue::Checked(value), OmegaEquationBindings::Current) == 1)) ||
+            (self.offset_index_fits(state, before, value, term, order) == 1)) {
             true -> return 1
             _ -> next(value, index + 1)
         }
+    }
+}
+
+// An extent on base + limit admits base + offset when the latter is strictly
+// below the slice length. Both sides use the original value of the same base.
+machine OmegaScalarCompiler::offset_index_fits(@mutable self, state: i32, before: i32, value: i32,
+    term: i32, order: OmegaSumRelation) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Addition{left, right} -> operands(left, right)
+        _ -> return 0
+    }
+    machine operands(left: i32, right: i32) {
+        transition self.equation_terms[right] {
+            OmegaEquationTerm::Constant{limit} -> live(self.term_slot(left), limit)
+            _ -> reverse(left, self.term_slot(right))
+        }
+    }
+    machine reverse(left: i32, base: i32) {
+        transition self.equation_terms[left] { OmegaEquationTerm::Constant{limit} -> live(base, limit) _ -> return 0 }
+    }
+    machine live(base: i32, limit: i32) {
+        transition (base >= 0) && (self.preserve_entry_place(state, before, base, 0) == 1) {
+            true -> index(base, limit, self.equation_head(state, OmegaEquationValue::Checked(value)))
+            _ -> return 0
+        }
+    }
+    machine index(base: i32, limit: i32, head: OmegaEquationHead) {
+        transition head {
+            OmegaEquationHead::Cell{slot} -> compare(base, slot, limit, 0)
+            OmegaEquationHead::Addition{left, right} -> add(base, limit, self.equation_head(state, left), self.equation_head(state, right))
+            _ -> return 0
+        }
+    }
+    machine add(base: i32, limit: i32, left: OmegaEquationHead, right: OmegaEquationHead) {
+        transition left {
+            OmegaEquationHead::Cell{slot} -> offset(base, slot, limit, right)
+            OmegaEquationHead::Constant{amount} -> other(base, limit, amount, right)
+            _ -> return 0
+        }
+    }
+    machine other(base: i32, limit: i32, amount: i32, item: OmegaEquationHead) {
+        transition item { OmegaEquationHead::Cell{slot} -> compare(base, slot, limit, amount) _ -> return 0 }
+    }
+    machine offset(base: i32, slot: i32, limit: i32, item: OmegaEquationHead) {
+        transition item { OmegaEquationHead::Constant{amount} -> compare(base, slot, limit, amount) _ -> return 0 }
+    }
+    machine compare(base: i32, slot: i32, limit: i32, amount: i32) {
+        return (base == slot) && ((amount < limit) ||
+            ((amount == limit) && (omega_sum_entails(order, OmegaSumRelation::Strict) == 1)));
     }
 }
 

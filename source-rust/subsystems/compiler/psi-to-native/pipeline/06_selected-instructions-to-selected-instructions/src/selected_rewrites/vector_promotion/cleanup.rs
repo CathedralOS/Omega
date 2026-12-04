@@ -786,7 +786,7 @@ fn collect_vreg_use_counts(function: &SelectedFunction) -> HashMap<VirtualRegist
     counts
 }
 
-fn merge_provenance_into(
+pub(super) fn merge_provenance_into(
     target: &mut SelectedInstructionProvenance,
     source: SelectedInstructionProvenance,
 ) {
@@ -799,7 +799,7 @@ fn merge_provenance_into(
     target.work = work;
 }
 
-fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstructionProvenance {
+pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstructionProvenance {
     match term {
         SelectedTerminator::EliminateEmpty { instruction, .. }
         | SelectedTerminator::InvokeNoNormal { instruction, .. }

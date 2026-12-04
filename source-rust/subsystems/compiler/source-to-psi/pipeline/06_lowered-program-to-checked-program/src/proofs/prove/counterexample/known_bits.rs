@@ -7,6 +7,7 @@
 //! refutation declines (`false`) so unreachable branches are never misclassified.
 
 use super::*;
+use crate::known;
 use semantic_vocabulary::{IntegerCarrier, IntegerSign};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,17 +193,28 @@ fn literal_bits(integer: IntegerType, value: IntegerValue) -> Option<KnownBits> 
     Some(KnownBits::constant(width, raw))
 }
 
-/// Known-bit table indexed by atomic integer subject (`Value` or `IntegerField`).
-struct KnownBitTable {
+/// Known-bit table indexed by atomic integer subject (`Value` or `IntegerField`)
+/// plus fully known `Boolean` values so constant-folded flag expressions
+/// (`add`, `sub`, comparisons, casts) feed into bitwise propagation.
+#[derive(Clone)]
+struct KnownBitTable<'a> {
     values: ValueRows<Option<KnownBits>>,
+    bools: ValueRows<Option<bool>>,
     fields: Vec<(ScalarTerm, KnownBits)>,
+    types: &'a dyn known::ProofValues,
 }
 
-impl KnownBitTable {
-    fn new(values: ValueRows<Option<KnownBits>>) -> Self {
+impl<'a> KnownBitTable<'a> {
+    fn new(
+        values: ValueRows<Option<KnownBits>>,
+        bools: ValueRows<Option<bool>>,
+        types: &'a dyn known::ProofValues,
+    ) -> Self {
         Self {
             values,
+            bools,
             fields: Vec::new(),
+            types,
         }
     }
 
@@ -215,6 +227,46 @@ impl KnownBitTable {
             .iter()
             .find(|(key, _)| key == term)
             .map(|(_, bits)| *bits)
+    }
+
+    fn full_constant(&self, id: ValueId) -> Option<ScalarTerm> {
+        match self.types.scalar_type(id)? {
+            ScalarType::Boolean => self
+                .bools
+                .get(id)
+                .and_then(|slot| *slot)
+                .map(ScalarTerm::Boolean),
+            ScalarType::Integer(integer) => {
+                let bits = self.get_value(id)?;
+                let all = all_bits(bits.width);
+                if bits.mask & all != all {
+                    return None;
+                }
+                let value = match integer.sign() {
+                    IntegerSign::Unsigned => IntegerValue::Unsigned(bits.value & all),
+                    IntegerSign::Signed => {
+                        let shift = 128 - bits.width;
+                        IntegerValue::Signed(((bits.value & all) << shift) as i128 >> shift)
+                    }
+                };
+                ScalarTerm::integer(integer, value).ok()
+            }
+            _ => None,
+        }
+    }
+
+    fn merge_bool(&mut self, id: ValueId, value: bool) -> Result<bool, ()> {
+        let Some(slot) = self.bools.get_mut(id) else {
+            return Ok(false);
+        };
+        match *slot {
+            Some(existing) if existing != value => Err(()),
+            Some(_) => Ok(false),
+            None => {
+                *slot = Some(value);
+                Ok(true)
+            }
+        }
     }
 
     fn merge_value(&mut self, id: ValueId, width: u32, target: KnownBits) -> Result<bool, ()> {
@@ -241,7 +293,7 @@ impl KnownBitTable {
     }
 }
 
-fn known_shift_count(term: &ScalarTerm, table: &KnownBitTable) -> Option<u32> {
+fn known_shift_count(term: &ScalarTerm, table: &KnownBitTable<'_>) -> Option<u32> {
     let bits = eval_term_bits(term, table)?;
     let all = all_bits(bits.width);
     if bits.mask & all != all {
@@ -250,7 +302,7 @@ fn known_shift_count(term: &ScalarTerm, table: &KnownBitTable) -> Option<u32> {
     u32::try_from(bits.value).ok()
 }
 
-fn eval_term_bits(term: &ScalarTerm, table: &KnownBitTable) -> Option<KnownBits> {
+fn eval_term_bits(term: &ScalarTerm, table: &KnownBitTable<'_>) -> Option<KnownBits> {
     if let Some((integer, value)) = term.integer_value() {
         return literal_bits(integer, value);
     }
@@ -352,14 +404,18 @@ fn eval_term_bits(term: &ScalarTerm, table: &KnownBitTable) -> Option<KnownBits>
             let inner = eval_term_bits(value, table).unwrap_or_else(|| KnownBits::unknown(width));
             Some(inner.shr(shift, value_type.sign() == IntegerSign::Signed))
         }
-        _ => None,
+        _ => {
+            let folded = known_scalar_literal_with(term, |id| table.full_constant(id))?;
+            let (integer, value) = folded.integer_value()?;
+            literal_bits(integer, value)
+        }
     }
 }
 
 fn constrain_term_bits(
     term: &ScalarTerm,
     target: KnownBits,
-    table: &mut KnownBitTable,
+    table: &mut KnownBitTable<'_>,
 ) -> Result<bool, ()> {
     if target.mask == 0 {
         return Ok(false);
@@ -472,7 +528,7 @@ fn constrain_term_bits(
     }
 }
 
-fn refutes_goal(goal: &Proposition, table: &KnownBitTable) -> bool {
+fn refutes_goal(goal: &Proposition, table: &KnownBitTable<'_>) -> bool {
     match goal {
         Proposition::Equal(left, right) => {
             let (Some(lb), Some(rb)) = (eval_term_bits(left, table), eval_term_bits(right, table))
@@ -486,47 +542,144 @@ fn refutes_goal(goal: &Proposition, table: &KnownBitTable) -> bool {
     }
 }
 
+fn propagate_equalities(
+    equalities: &[(&ScalarTerm, &ScalarTerm)],
+    table: &mut KnownBitTable<'_>,
+) -> Result<(), ()> {
+    for _ in 0..32 {
+        let mut changed = false;
+        for &(left, right) in equalities {
+            let lb = eval_term_bits(left, table);
+            let rb = eval_term_bits(right, table);
+            if let Some(rb) = rb {
+                changed |= constrain_term_bits(left, rb, table)?;
+            }
+            if let Some(lb) = lb {
+                changed |= constrain_term_bits(right, lb, table)?;
+            }
+            for (subject, expr) in [(left, right), (right, left)] {
+                if let ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Boolean,
+                } = subject
+                    && let Some(ScalarTerm::Boolean(val)) =
+                        known_scalar_literal_with(expr, |v| table.full_constant(v))
+                {
+                    changed |= table.merge_bool(*id, val)?;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    Ok(())
+}
+
 impl Prover<'_> {
     /// Whether bit-level facts established by the current premises and bitwise
     /// axioms prove that `goal` requires a bit value opposite to a proved bit.
     pub(crate) fn refutes_by_known_bits(&self, goal: &Proposition) -> bool {
         let mut equalities = Vec::new();
+        let mut disjunctions = Vec::new();
         let mut pending: Vec<&Proposition> = self.facts.iter().map(|f| f.proposition()).collect();
         while let Some(prop) = pending.pop() {
             match prop {
                 Proposition::Conjunction(parts) => pending.extend(parts.iter()),
                 Proposition::Equal(left, right) => equalities.push((left, right)),
+                Proposition::Disjunction(arms) => disjunctions.push((prop, arms.as_slice())),
                 _ => {}
             }
         }
-        if equalities.is_empty() {
+        if equalities.is_empty() && disjunctions.is_empty() {
             return false;
         }
-        let mut table = KnownBitTable::new(self.definitions.like(None));
-        for _ in 0..32 {
-            let mut changed = false;
-            for &(left, right) in &equalities {
-                let lb = eval_term_bits(left, &table);
-                let rb = eval_term_bits(right, &table);
-                if let Some(rb) = rb {
-                    match constrain_term_bits(left, rb, &mut table) {
-                        Ok(c) => changed |= c,
-                        Err(()) => return false,
+        let mut table = KnownBitTable::new(
+            self.definitions.like(None),
+            self.definitions.like(None),
+            self.values,
+        );
+        if propagate_equalities(&equalities, &mut table).is_err() {
+            return false;
+        }
+        if refutes_goal(goal, &table) {
+            return true;
+        }
+        // Check match-join disjunctions guarded by an otherwise unconstrained
+        // Boolean scalar input: if one arm is reachable for that input and its
+        // equalities refute `goal` under known bits, the joined value violates
+        // `goal` on that arm.
+        for (disj_prop, arms) in disjunctions {
+            for arm in arms {
+                let mut arm_equalities = equalities.clone();
+                let mut arm_guard: Option<ValueId> = None;
+                let mut supported_arm = true;
+                let mut stack = vec![arm];
+                while let Some(part) = stack.pop() {
+                    match part {
+                        Proposition::Conjunction(parts) => stack.extend(parts.iter()),
+                        Proposition::Equal(left, right) => {
+                            if let Some((id, _)) = boolean_input_equality(left, right, self.values)
+                            {
+                                if arm_guard.is_some_and(|prev| prev != id) {
+                                    supported_arm = false;
+                                    break;
+                                }
+                                arm_guard = Some(id);
+                            }
+                            arm_equalities.push((left, right));
+                        }
+                        Proposition::Truth => {}
+                        _ => {
+                            supported_arm = false;
+                            break;
+                        }
                     }
                 }
-                if let Some(lb) = lb {
-                    match constrain_term_bits(right, lb, &mut table) {
-                        Ok(c) => changed |= c,
-                        Err(()) => return false,
-                    }
+                if !supported_arm {
+                    continue;
                 }
-            }
-            if !changed {
-                break;
+                let Some(guard_id) = arm_guard else {
+                    continue;
+                };
+                // The Boolean guard must not be constrained by any other
+                // assumption outside this disjunction.
+                let guard_constrained_elsewhere = self.assumptions.iter().any(|assumption| {
+                    !std::ptr::eq(assumption, disj_prop)
+                        && assumption.any_value_id(|v| v == guard_id)
+                });
+                if guard_constrained_elsewhere {
+                    continue;
+                }
+                let mut arm_table = table.clone();
+                if propagate_equalities(&arm_equalities, &mut arm_table).is_ok()
+                    && refutes_goal(goal, &arm_table)
+                {
+                    return true;
+                }
             }
         }
-        refutes_goal(goal, &table)
+        false
     }
+}
+
+fn boolean_input_equality(
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+    values: &dyn known::ProofValues,
+) -> Option<(ValueId, bool)> {
+    for (subject, lit) in [(left, right), (right, left)] {
+        if let ScalarTerm::Value {
+            id,
+            scalar_type: ScalarType::Boolean,
+        } = subject
+            && let ScalarTerm::Boolean(val) = lit
+            && values.is_scalar_input(*id)
+        {
+            return Some((*id, *val));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -608,6 +761,114 @@ mod tests {
         assert!(
             !contra_prover
                 .refutes_by_known_bits(&Proposition::Equal(bit_and(v(snapshot), lit(1)), lit(1),))
+        );
+
+        // Constant-folded arithmetic feeding into `(env & !2261) | flags` fixes
+        // the masked bits of the resulting snapshot and refutes a conflicting mask target.
+        let env = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::MachineParameter { position: 2 },
+            rigid: None,
+        });
+        let flags = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::MachineParameter { position: 3 },
+            rigid: None,
+        });
+        let image = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::MachineParameter { position: 4 },
+            rigid: None,
+        });
+        let bit_or = |l, r| ScalarTerm::IntegerBitwiseOr {
+            scalar_type: u64_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let wrap_add = |l, r| ScalarTerm::WrappingIntegerAdd {
+            scalar_type: u64_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let env_context = PropositionContext::from_value_types(
+            values.iter().map(|(id, row)| (id, row.scalar_type)),
+        )
+        .unwrap();
+        let flag_axioms = [
+            Proposition::Equal(v(flags), wrap_add(lit(80), lit(5))),
+            Proposition::Equal(
+                v(image),
+                bit_or(bit_and(v(env), lit(u128::from(!2261u64))), v(flags)),
+            ),
+        ];
+        let env_prover = Prover::new(&env_context, &[], &flag_axioms, &values, &mut activity);
+        assert!(
+            env_prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(image), lit(2261)), lit(149)))
+        );
+        assert!(
+            !env_prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(image), lit(2261)), lit(85)))
+        );
+
+        // Guarded match-join disjunction: when `branch` is an unconstrained
+        // Boolean input and the `false` arm flips bit 6, `(joined & 64) == 64`
+        // is refuted; constraining `branch == true` excludes that arm.
+        let branch = values.push(ValueRow {
+            scalar_type: ScalarType::Boolean,
+            origin: ValueOrigin::MachineParameter { position: 5 },
+            rigid: None,
+        });
+        let joined = values.push(ValueRow {
+            scalar_type: scalar,
+            origin: ValueOrigin::MachineParameter { position: 6 },
+            rigid: None,
+        });
+        let join_context = PropositionContext::from_value_types(
+            values.iter().map(|(id, row)| (id, row.scalar_type)),
+        )
+        .unwrap();
+        let b_var = ScalarTerm::value(branch, ScalarType::Boolean);
+        let join_disj = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                Proposition::Equal(b_var.clone(), ScalarTerm::Boolean(true)),
+                Proposition::Equal(v(joined), v(snapshot)),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(b_var.clone(), ScalarTerm::Boolean(false)),
+                Proposition::Equal(v(joined), bit_xor(v(snapshot), lit(64))),
+            ]),
+        ]);
+        let join_assumptions = [
+            Proposition::Equal(bit_and(v(snapshot), lit(64)), lit(64)),
+            join_disj.clone(),
+        ];
+        let join_prover = Prover::new(
+            &join_context,
+            &join_assumptions,
+            &[],
+            &values,
+            &mut activity,
+        );
+        assert!(
+            join_prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(joined), lit(64)), lit(64)))
+        );
+        let guarded_assumptions = [
+            Proposition::Equal(bit_and(v(snapshot), lit(64)), lit(64)),
+            Proposition::Equal(b_var, ScalarTerm::Boolean(true)),
+            join_disj,
+        ];
+        let guarded_prover = Prover::new(
+            &join_context,
+            &guarded_assumptions,
+            &[],
+            &values,
+            &mut activity,
+        );
+        assert!(
+            !guarded_prover
+                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(joined), lit(64)), lit(64)))
         );
     }
 }

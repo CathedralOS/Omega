@@ -1451,8 +1451,10 @@ fn closed_callback_applications_prove_the_full_termination_contract() {
                     && refusal.detail == "selected machine has no published callable termination guarantee"
         ) || matches!(
             &results[1],
-            Ok(RouteVerdict::FallBack(refusal))
-                if refusal.detail.contains("omits `terminates`, and its binder promises termination")
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|row| row.statement.contains(
+                    "omits `terminates`, and its binder promises termination"
+                ))
         ),
         "the selected callback must prove the binder's progress promise: {:?}",
         results[1]
@@ -1556,6 +1558,32 @@ const CALLBACK_REACH: &str = r#"
     machine relay<T>(value: @T) -> u64 { invoke::<T, measure<T>>(value) }
     machine entry<T>(value: @T) -> u64 reaches none { relay::<T>(value) }
 "#;
+
+#[test]
+fn an_unused_selected_callback_must_fit_its_authored_service_ceiling() {
+    let source = r#"
+        boundary trait Console {}
+        boundary trait Extra {}
+        data Transform = machine(value: u64) -> u64 reaches Console;
+        machine selected(value: u64) -> u64 reaches Console { value }
+        machine invoke<const F: Transform>(value: u64) -> u64 { value }
+        machine main() -> u64 { invoke::<selected>(7u64) }
+    "#;
+    let accepted = crate::tests::entryless::whole_subject_result(judge_prepared_source(source));
+    assert!(
+        matches!(accepted, Ok(RouteVerdict::Accepted(_))),
+        "{accepted:?}"
+    );
+
+    let negative = source.replace("reaches Console { value }", "reaches Extra { value }");
+    let rejected = crate::tests::entryless::whole_subject_result(judge_prepared_source(&negative));
+    assert!(
+        matches!(&rejected, Ok(RouteVerdict::Rejected { violations, .. })
+            if violations.iter().any(|row| row.statement ==
+                "a selected static callback exceeds its authored reach bound: it reaches `Extra` but the requirement permits `Console`")),
+        "{rejected:?}"
+    );
+}
 
 #[test]
 fn a_static_callback_uses_its_published_reach_at_the_call() {

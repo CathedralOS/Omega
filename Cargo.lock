@@ -1519,6 +1519,7 @@ dependencies = [
 name = "native-binding-admission"
 version = "0.1.0"
 dependencies = [
+ "access-admission",
  "application-identity",
  "build-providers",
  "calling-conventions",

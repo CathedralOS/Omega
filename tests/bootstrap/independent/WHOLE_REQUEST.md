@@ -113,6 +113,17 @@ python3 tests/bootstrap/independent/compiler_cases.py \
   tests/fixtures/bootstrap/compiler_cases/floating_literals "$work/omega" "$work/floating"
 ```
 
+The [fixed-array result tests](fixed_array_results.py) compile the production BLAKE3
+block-word loader and check all 16 little-endian words. They also carry array
+results between files large enough to require separate parser tables. Run them
+with the same constructor and output-directory arguments.
+
+The [BLAKE3 compression tests](blake3_compression.py) run the unchanged IV,
+block loader, and all seven rounds of the production compression function.
+The two single-block cases compare all eight output words against the published
+digests for empty input and `abc`. Each produced a 22,268-byte tape that
+returned 42 on both the Linux seed and the independent Alpha interpreter.
+
 ## Construction progress
 
 The seed-built Epsilon constructor has replayed this same 256-file v1
@@ -143,6 +154,22 @@ The Epsilon constructor from `eab706ce666` returned Incomplete at byte
 `port_written`. The run took 361 CPU seconds on Linux. The spec designates
 these instruction effects as compiler-known core declarations. Authored
 packages cannot introduce them. [Mathematical bindings](../../../wiki/spec/proofs/mathematical_bindings.md#scope)
+
+After the parser retained all three signatures as instruction effects, the same
+257-unit request reached byte 1,448,629 in `core/blake3/blake3.omg:153`.
+The parser stopped at the comma in `clear_loop(block, 0u64)` because it read
+the parameter name `block` as a call acknowledgement. The run took 373 CPU
+seconds and produced no tape. With the current call acknowledgements, the
+same request reached byte 1,448,788, the opening parenthesis of
+`Nat::IncreasingTo(64u64)` on BLAKE3 line 157. That run took 364 CPU
+seconds and returned Incomplete. With ordered ranking-view arguments retained,
+the complete BLAKE3 unit parsed. The same request returned Incomplete at
+byte 1,461,299, on the generic conformance declaration in `core/c_layout.omg:10`,
+after 412 CPU seconds. No Alpha tape was emitted. The bootstrap parser subsequently
+consumed all 6,456 bytes of the production C layout file, including both the
+generic conformance and its public inline member. Appending a malformed
+declaration reported the syntax error in the appended source. The service
+controls also rejected selecting an unapplied generic provider.
 
 A separate diagnostic followed the file imports from the same construction
 entry. Its 22 source units produced a 324,332-byte request with SHA-256
@@ -202,6 +229,8 @@ and proof verification. Every entry returns 42 only when its checks succeed.
 | `kernel-source-proof` | 637,653 | 1,685,488 | `bc2916e0458e5b3b306c87756900e1c10947b6b0e4b5f8275cbc42dcfba9c4f6` | 975 |
 | `kernel-self-test` | 678,258 | 1,804,411 | `4ae74af77b8fab6718984a3252efb1c52cc074b01bba5a5430c78037a74137db` | 1,030 |
 
+The Linux seed and independent Alpha interpreter each ran all three tapes to exit 42 with empty output.
+
 The Linux constructor used the bounded live-pair Gamma backend. Its peak RSS
 ranged from 1.12 to 1.28 GiB across the three builds. To replay one with that
 constructor and run the emitted tape on the Alpha seed, use this command.
@@ -226,6 +255,15 @@ returned Invalid and an extra byte after a valid packet returned a framing error
 Both runs produced a refusal coordinate and zero tape bytes.
 
 ## Verify the Omega self-rebuild
+
+The full v1 request above has 2,082,125 bytes in its source buffer. The
+current [construction reader](../../../source/application/construction/input_reader.omg)
+refuses buffers above 131,072 bytes with exit 252. The [construction entry](../../../source/application/construction/main.omg)
+passes the selected entry file's interval to the Alpha compiler. Rebuilding
+the full package therefore requires both storage for its source and compilation
+across its unit boundaries. The [single-file self-rebuild](../../../source/application/construction/tests/alpha_self_rebuild.py)
+exercises three generations using `alpha_compiler.omg` and its authored Build.
+It fits the smaller input profile. The gate below uses the full frozen request.
 
 From the checkout that supplied `product.bin`, run the seed-built Epsilon
 constructor on the complete construction application. Supply a fresh output
