@@ -321,7 +321,9 @@ impl Prover<'_> {
             matches!(
                 axiom,
                 Proposition::Equal(subject, literal)
-                    if subject == term && literal.integer_value().is_some()
+                    if subject == term
+                        && (matches!(literal, semantic_vocabulary::scalar_integer_literal!())
+                            || literal.integer_big().is_some())
             )
         })
     }

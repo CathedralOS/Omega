@@ -93,7 +93,7 @@ pub fn integer_affine_truth_bounds(
             }
             CheckedIntegerEndpointStep::BitwiseAndMask(mask) => {
                 minimum = BigInt::zero();
-                maximum = BigInt::from_i128(*mask);
+                maximum = mask.clone();
                 saw_total_image = true;
             }
             CheckedIntegerEndpointStep::BitwiseOrLiteralImage(_) => {

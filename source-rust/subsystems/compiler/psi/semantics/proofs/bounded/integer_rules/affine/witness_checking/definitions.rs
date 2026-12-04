@@ -129,8 +129,12 @@ pub(super) fn apply_definition(
             } else {
                 left
             };
-            let (mask, used_landing) = signed_literal(sibling, integer_type, landed)?;
-            if mask < 0 {
+            let (literal, used_landing) = literal_operand(sibling, landed);
+            let (actual_type, mask) = literal.integer_big()?;
+            if actual_type != integer_type {
+                return None;
+            }
+            if mask.is_negative() {
                 return Some(Err(IntegerAffineWitnessError::NegativeBitwiseAndMask));
             }
             (
@@ -153,8 +157,12 @@ pub(super) fn apply_definition(
             } else {
                 left
             };
-            let (sibling, used_landing) = signed_literal(sibling_operand, integer_type, landed)?;
-            if sibling < 0 {
+            let (literal, used_landing) = literal_operand(sibling_operand, landed);
+            let (actual_type, sibling) = literal.integer_big()?;
+            if actual_type != integer_type {
+                return None;
+            }
+            if sibling.is_negative() {
                 return Some(Err(IntegerAffineWitnessError::NegativeBitwiseOrSibling));
             }
             (
@@ -290,13 +298,8 @@ fn nonnegative_count(
     count_type: IntegerType,
     landed: Option<&LandedInteger>,
 ) -> Option<(u128, bool)> {
-    let (actual_type, value, used_landing) =
-        if let Some((actual_type, value)) = term.integer_value() {
-            (actual_type, value, false)
-        } else {
-            let landed = landed.filter(|landed| landed.term == *term)?;
-            (landed.integer_type, landed.value, true)
-        };
+    let (literal, used_landing) = literal_operand(term, landed);
+    let (actual_type, value) = literal.integer_value()?;
     if actual_type != count_type || actual_type.carrier() != IntegerCarrier::Fixed {
         return None;
     }

@@ -1,6 +1,7 @@
-use crate::integer_rules::fixed_integer::{fixed_integer_as_i128, integer_value_as_i128};
+use crate::integer_rules::fixed_integer::fixed_integer_as_i128;
 use crate::integer_rules::integer_affine::bound_mapping::direct_math_leaf;
 use crate::term_matchers::*;
+use bignum::BigInt;
 use semantic_vocabulary::{
     IntegerCarrier, IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext,
     ScalarTerm, ScalarType,
@@ -40,8 +41,8 @@ pub(crate) enum CheckedIntegerEndpointStep {
         operand: ScalarTerm,
         literal: i128,
     },
-    BitwiseAndMask(i128),
-    BitwiseOrLiteralImage(i128),
+    BitwiseAndMask(BigInt),
+    BitwiseOrLiteralImage(BigInt),
     CorrelatedAdd {
         endpoint: ScalarTerm,
     },
@@ -88,8 +89,7 @@ impl CheckedIntegerEndpointStep {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LandedInteger {
     term: ScalarTerm,
-    integer_type: IntegerType,
-    value: IntegerValue,
+    literal: ScalarTerm,
 }
 
 impl CheckedIntegerAffineForm {
@@ -553,17 +553,23 @@ fn apply_policy_expression_target(
     )
 }
 
+fn literal_operand<'a>(
+    term: &'a ScalarTerm,
+    landed: Option<&'a LandedInteger>,
+) -> (&'a ScalarTerm, bool) {
+    match landed {
+        Some(landing) if landing.term == *term => (&landing.literal, true),
+        _ => (term, false),
+    }
+}
+
 fn signed_literal(
     term: &ScalarTerm,
     integer_type: IntegerType,
     landed: Option<&LandedInteger>,
 ) -> Option<(i128, bool)> {
-    if let Some(value) = fixed_integer_as_i128(term, integer_type) {
-        return Some((value, false));
-    }
-    landed
-        .filter(|landed| landed.term == *term && landed.integer_type == integer_type)
-        .and_then(|landed| integer_value_as_i128(landed.value).map(|value| (value, true)))
+    let (literal, used_landing) = literal_operand(term, landed);
+    Some((fixed_integer_as_i128(literal, integer_type)?, used_landing))
 }
 
 fn landed_integer(
@@ -584,16 +590,25 @@ fn landed_integer(
             literal_index,
         ));
     };
-    for (value, literal) in [(left, right), (right, left)] {
-        if matches!(value, ScalarTerm::Value { .. })
-            && let Some((integer_type, literal)) = literal.integer_value()
-        {
-            return Ok(LandedInteger {
-                term: value.clone(),
-                integer_type,
-                value: literal,
-            });
+    for (value, term) in [(left, right), (right, left)] {
+        if !matches!(value, ScalarTerm::Value { .. }) {
+            continue;
         }
+        let literal = match term {
+            semantic_vocabulary::scalar_integer_literal!() => term.clone(),
+            _ => {
+                let Some((integer, value)) = term.integer_big() else {
+                    continue;
+                };
+                ScalarTerm::integer_literal(integer, value).map_err(|_| {
+                    IntegerAffineWitnessError::LiteralAxiomShapeMismatch(literal_index)
+                })?
+            }
+        };
+        return Ok(LandedInteger {
+            term: value.clone(),
+            literal,
+        });
     }
     Err(IntegerAffineWitnessError::LiteralAxiomShapeMismatch(
         literal_index,
