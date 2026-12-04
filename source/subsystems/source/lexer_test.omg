@@ -88,6 +88,8 @@ machine test_lex_neg_whitespace_and_illegal(ts: @mutable |lex|::TokenStream) -> 
     let s2: [u8; 11] = "let x = `1;";
     let s3: [u8; 22] = "@'a write $r = move x;";
     let s4: [u8; 3] = "#1?";
+    let s5: [u8; 5] = [65, 66, 128, 67, 68];
+    let s6: [u8; 2] = [97, 255];
     let r1: bool = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 1;
     let r2: bool = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 8;
     let r3: bool = |lex|::lex_slice(@s3[..], ts) && ts.count == 9
@@ -100,7 +102,9 @@ machine test_lex_neg_whitespace_and_illegal(ts: @mutable |lex|::TokenStream) -> 
         && ts.tokens[1].kind == |lex|::TOK_HASH
         && ts.tokens[2].kind == |lex|::TOK_INT
         && ts.tokens[3].kind == |lex|::TOK_QUESTION;
-    r1 && r2 && r3 && r4
+    let r5: bool = !|lex|::lex_slice(@s5[..], ts) && !ts.ok && ts.err_pos == 2;
+    let r6: bool = !|lex|::lex_slice(@s6[..], ts) && !ts.ok && ts.err_pos == 1;
+    r1 && r2 && r3 && r4 && r5 && r6
 }
 
 machine test_lex_neg_unterminated(ts: @mutable |lex|::TokenStream) -> bool terminates? {
