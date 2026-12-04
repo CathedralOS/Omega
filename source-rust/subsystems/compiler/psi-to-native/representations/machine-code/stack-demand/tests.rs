@@ -167,6 +167,61 @@ fn a_foreign_stack_promise_is_bound_to_its_selected_execution_and_composes_with_
 }
 
 #[test]
+fn a_component_that_reaches_a_hosted_binding_passes_its_unbounded_frames_to_the_caller() {
+    use provider_stack_contribution::{
+        SameStackContributionAdmissionCandidate, SameStackContributionAdmissionReceiptId,
+        SameStackProviderPlanCommitment, admit_same_stack_contribution,
+    };
+
+    let plan = SameStackProviderPlanCommitment::from_digest([9; 32]);
+    let requirement = terminal_psi::TerminalIdentityIndex(1);
+    let finite = admit_same_stack_contribution(
+        SameStackContributionAdmissionCandidate {
+            provider_plan_report_identity: 11,
+            provider_plan_commitment: plan,
+            requirement_identity: requirement,
+            receipt: SameStackContributionAdmissionReceiptId::from_normalized_identity(12).unwrap(),
+            bytes: 96,
+            alignment: 16,
+        },
+        11,
+        plan,
+        requirement,
+    )
+    .unwrap();
+    let hosted = finite
+        .clone()
+        .with_hosted_foreign_frames([[7; 32]].into_iter().collect());
+    assert_ne!(hosted.commitment(), finite.commitment());
+    assert_eq!(hosted.bytes(), 96);
+
+    let mut program = program();
+    let call = |contribution| PhysicalForeignStackCall {
+        owner: CallSiteOwner::Operation(OperationId::new(4).unwrap()),
+        caller_live_bytes: 80,
+        extent: ForeignStackExtent::Admitted(contribution),
+        invoked_callbacks: vec![],
+    };
+    program.functions[1].foreign_calls.push(call(finite));
+    let bounded = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    assert_eq!(bounded.ceiling_bytes(), Some(48 + 80 + 96));
+
+    program.functions[1].foreign_calls[0] = call(hosted);
+    let caller = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
+    // The component's own frames stay counted; its hosted frames make the
+    // caller hosted instead of disappearing behind a finite contribution.
+    assert_eq!(caller.known_stack_bytes(), 48 + 80 + 96);
+    assert_eq!(caller.ceiling_bytes(), None);
+    assert!(caller.hosted_native_bindings().contains(&[7; 32]));
+    assert_eq!(
+        caller
+            .same_stack_supply()
+            .map(|(bytes, hosted)| (bytes, hosted.len())),
+        Some((48 + 80 + 96, 1))
+    );
+}
+
+#[test]
 fn the_peak_path_follows_the_calls_that_set_the_ceiling() {
     let mut program = program();
     let demand = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();

@@ -92,9 +92,39 @@ pub struct AdmittedSameStackContribution {
     receipt: SameStackContributionAdmissionReceiptId,
     bytes: u64,
     alignment: u64,
+    hosted_foreign_frames: std::collections::BTreeSet<[u8; 32]>,
 }
 
 impl AdmittedSameStackContribution {
+    /// Carry the hosted native bindings an opaque same-stack provider reaches.
+    /// Their foreign frames have no finite bound, so the caller inherits them
+    /// and must itself run on a hosted stack with loader headroom.
+    #[must_use]
+    pub fn with_hosted_foreign_frames(
+        mut self,
+        receipts: std::collections::BTreeSet<[u8; 32]>,
+    ) -> Self {
+        if receipts.is_empty() {
+            return self;
+        }
+        let mut hash = wire::digest_encoder::DomainDigestEncoder::new(
+            b"omega.task.same-stack-contribution.hosted.v1\0",
+        );
+        hash.raw(&self.commitment.as_bytes());
+        hash.u64(receipts.len() as u64);
+        for receipt in &receipts {
+            hash.raw(receipt);
+        }
+        self.commitment = SameStackContributionCommitment::from_digest(hash.finish());
+        self.hosted_foreign_frames.extend(receipts);
+        self
+    }
+
+    /// Hosted native-binding receipts whose unbounded frames run above `bytes`.
+    pub const fn hosted_foreign_frames(&self) -> &std::collections::BTreeSet<[u8; 32]> {
+        &self.hosted_foreign_frames
+    }
+
     pub const fn report_identity(&self) -> AdmittedStackContributionReportId {
         self.report_identity
     }
@@ -187,6 +217,7 @@ pub fn admit_same_stack_contribution(
         receipt: candidate.receipt,
         bytes: candidate.bytes,
         alignment: candidate.alignment,
+        hosted_foreign_frames: std::collections::BTreeSet::new(),
     })
 }
 

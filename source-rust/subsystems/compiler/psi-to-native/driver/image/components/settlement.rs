@@ -45,9 +45,10 @@ impl<'input> ComponentCall<'input> {
             ));
         }
         let demand = product.image().stack_demand().map_err(|why| vec![why])?;
-        let bytes = demand
-            .ceiling_bytes()
-            .ok_or_else(|| invalid("component calls require a finite supplier stack demand"))?;
+        let (bytes, hosted_foreign_frames) = demand.same_stack_supply().ok_or_else(|| {
+            invalid("component calls require a supplier stack demand without compiler imports")
+        })?;
+        let hosted_foreign_frames = hosted_foreign_frames.clone();
         let mut digest = DomainDigestEncoder::new(b"omega.component-native-call.v1");
         digest.raw(product.locator().identity_digest());
         digest.raw(&product.authority().review().identity());
@@ -71,6 +72,12 @@ impl<'input> ComponentCall<'input> {
         digest.raw(&application.commitment);
         digest.u64(bytes);
         digest.u32(demand.stack_alignment());
+        if !hosted_foreign_frames.is_empty() {
+            digest.u64(hosted_foreign_frames.len() as u64);
+            for receipt in &hosted_foreign_frames {
+                digest.raw(receipt);
+            }
+        }
         let commitment = digest.finish();
         let report = compact_report(&commitment);
         let receipt = SameStackContributionAdmissionReceiptId::from_normalized_identity(report)
@@ -97,7 +104,8 @@ impl<'input> ComponentCall<'input> {
             plan_commitment,
             requirement,
         )
-        .map_err(|error| invalid(&format!("component stack admission: {error}")))?;
+        .map_err(|error| invalid(&format!("component stack admission: {error}")))?
+        .with_hosted_foreign_frames(hosted_foreign_frames);
         product.validate_same_stack(&same_stack).map_err(invalid)?;
         Ok(Self {
             product,
