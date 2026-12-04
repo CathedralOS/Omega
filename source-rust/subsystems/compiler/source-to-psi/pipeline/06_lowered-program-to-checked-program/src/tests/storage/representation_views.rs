@@ -396,8 +396,7 @@ machine entry() crashes? Trap {
     for program in [unaligned, padded] {
         let refused = judge_source(&program);
         assert!(
-            format!("{refused:?}")
-                .contains("reference formation changes its captured referent type"),
+            format!("{refused:?}").contains("are not representation-compatible"),
             "{refused:?}"
         );
     }

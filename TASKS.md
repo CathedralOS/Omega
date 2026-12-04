@@ -168,7 +168,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 8 samples: "cannot prove the value of this cast is in the domain it adds". Families: `fixed_layout_bit_observation` 8.
   - 8 samples: "not supported yet: machine a named default has no complete storage predicate theory". Families: `foreign_retained_shared_borrow` 8.
   - 7 samples: "not supported yet: expression storage view differs from its retained reference type". Families: `non_owning_reference_erasure` 7.
-  - 5 samples: "not supported yet: reference view requires target facts for a deferred record layout". Families: `fixed_layout_storage` 5.
   - 5 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain…". Families: `opaque_closed_carrier_exchange` 2, `probes/borrowed_ascii_array_param` 1, `probes/derived_content_partition` 1, `probes/derived_content_partition/repeated` 1.
   - 3 samples: "cannot prove requires clause N of a data type". Families: `data_where_standing` 3.
   - 4 samples: "not supported yet: call reference descriptor has no complete original loan correspondence". Families: `reference_arrival_handoff` 4.

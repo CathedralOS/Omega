@@ -109,6 +109,113 @@ fn storage_is_closed(typed: &TypedTrees, storage: LayoutStorageArguments) -> boo
         && crate::source_state::domain::index_argument_is_closed(typed, storage.policy)
 }
 
+/// When a `LayoutStorage<T, Policy<...>>` has a closed semantic type `T` and an
+/// open const-parameterized `FixedLayout` implementation `Policy` whose `plan`
+/// machine and trait arguments never reference any of `Policy`'s const
+/// parameters, every valid const instantiation yields the exact same layout
+/// plan. Synthesize a closed representative operand (`0` for each unconstrained
+/// integer const parameter) so `Policy::plan` can be evaluated once for the
+/// generic storage application.
+fn invariant_const_policy_operand(
+    typed: &TypedTrees,
+    storage: LayoutStorageArguments,
+) -> Option<crate::source_state::expression::StaticMachineArgument> {
+    use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::expression::{StaticMachineArgument, StaticSymbolApplication};
+    use crate::source_state::references::collect_selected_program_references;
+    use crate::source_state::types::TypeReferenceNode;
+    use numeric_literals::{IntegerLiteral, LandedIntegerType};
+
+    typed
+        .closed_data_definition(storage.semantic_type)
+        .filter(|data| data.type_parameters.is_empty())?;
+    let policy_ref = typed
+        .type_reference_table
+        .unconstrained_type_reference(storage.policy);
+    let TypeReferenceNode::Generic {
+        base_symbol,
+        base_name,
+        lifetime_arguments,
+        arguments,
+    } = typed.type_reference_table.type_reference(policy_ref)
+    else {
+        return None;
+    };
+    if !lifetime_arguments.is_empty() || !base_symbol.is_valid() {
+        return None;
+    }
+    let conformance = typed.conformance_by_symbol(*base_symbol)?;
+    if !conformance.lifetime_parameters.is_empty() {
+        return None;
+    }
+    let params = typed.conformance_type_parameters(conformance);
+    if params.is_empty()
+        || params.len()
+            != typed
+                .type_reference_table
+                .type_reference_handles(*arguments)
+                .len()
+    {
+        return None;
+    }
+    let requirement_symbol = storage.plan_requirement(typed, *base_symbol).ok()?;
+    let mut plan_rows = conformance
+        .rows
+        .iter()
+        .filter(|row| row.requirement == requirement_symbol);
+    let plan_row = plan_rows.next()?;
+    if plan_rows.next().is_some() {
+        return None;
+    }
+    let plan_machine = plan_row.realization_machine;
+    typed.machine_by_symbol(plan_machine)?;
+    let refs = collect_selected_program_references(
+        typed,
+        &DeclarationSelection::from_symbols([plan_machine]),
+    );
+    let trait_arg_deps: Vec<SymbolHandle> = typed
+        .type_reference_table
+        .type_reference_handles(conformance.arguments)
+        .iter()
+        .flat_map(|arg| collect_type_symbol_dependencies(typed, *arg))
+        .collect();
+    let mut representative_args = Vec::with_capacity(params.len());
+    for param in params {
+        let TypeParameterKind::Const { type_reference } = param.kind else {
+            return None;
+        };
+        if refs.symbols.contains(&param.symbol) || trait_arg_deps.contains(&param.symbol) {
+            return None;
+        }
+        // Only plain, unconstrained primitive integer parameters are trivially
+        // inhabited by 0 with no domain predicate to satisfy.
+        let TypeReferenceNode::Named { name, .. } =
+            typed.type_reference_table.type_reference(type_reference)
+        else {
+            return None;
+        };
+        let _landed_type = LandedIntegerType::from_name(name.as_str())?;
+        representative_args.push(StaticMachineArgument {
+            const_literal: Some(IntegerLiteral::zero()),
+            ..StaticMachineArgument::default()
+        });
+    }
+    Some(StaticMachineArgument {
+        symbol: *base_symbol,
+        path: Box::from([base_name.clone()]),
+        application: Some(Box::new(StaticSymbolApplication {
+            member: arena::Handle::invalid(),
+            lifetime_arguments: Box::new([]),
+            arguments: representative_args.into_boxed_slice(),
+        })),
+        ..StaticMachineArgument::default()
+    })
+}
+
+pub(super) fn storage_can_be_planned(typed: &TypedTrees, storage: LayoutStorageArguments) -> bool {
+    storage_is_closed(typed, storage) || invariant_const_policy_operand(typed, storage).is_some()
+}
+
 pub(super) fn has_missing_closed_storage(
     typed: &TypedTrees,
     scopes: &[FixedLayoutTargetScope],
@@ -252,20 +359,33 @@ impl<'scope> Layouts<'scope> {
         // A checked consumer outside all deployment closures still needs the
         // actual storage it views. An unrelated type named by its declaration
         // stays deferred. Deployed consumers keep their own target scopes.
+        // A recast over an open const-invariant policy also demands its plan
+        // because the template itself checks view geometry.
         let mut checked_storage = Vec::new();
+        let mut reached_invariant_recasts = Vec::new();
         for occurrence in recasts {
             let owner = typed.refusal_declaration(occurrence.lexical_owner);
-            if checked.contains(owner) && !selections.iter().any(|scope| scope.contains(owner)) {
+            let in_selection = selections.iter().any(|scope| scope.contains(owner));
+            if checked.contains(owner) && !in_selection {
                 for storage in recasts::storage(typed, occurrence.reference) {
                     checked_storage.push((occurrence, storage));
+                }
+            } else if in_selection {
+                for storage in recasts::storage(typed, occurrence.reference) {
+                    if !storage_is_closed(typed, storage) {
+                        reached_invariant_recasts.push((occurrence, storage));
+                    }
                 }
             }
         }
         let mut requests = Vec::new();
         for (scope_index, (scope, selection)) in scopes.iter().zip(&selections).enumerate() {
-            let reached = written_storage.iter().filter(|(occurrence, _)| {
-                selection.contains(typed.refusal_declaration(occurrence.lexical_owner))
-            });
+            let reached = written_storage
+                .iter()
+                .chain(&reached_invariant_recasts)
+                .filter(|(occurrence, _)| {
+                    selection.contains(typed.refusal_declaration(occurrence.lexical_owner))
+                });
             let subject = checked_storage.iter().filter(|_| scope.checks_subject);
             for (occurrence, storage) in reached.chain(subject) {
                 requests.push((
@@ -286,6 +406,7 @@ impl<'scope> Layouts<'scope> {
         let key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
         let mut written = written_storage
             .iter()
+            .chain(&reached_invariant_recasts)
             .chain(&checked_storage)
             .map(|(occurrence, storage)| {
                 (
@@ -539,7 +660,12 @@ fn layout_call(
     storage: LayoutStorageArguments,
     facts: &layout_plans::LayoutTargetFacts,
 ) -> Result<LayoutCall, String> {
-    let policy = typed.static_operand_from_type_reference(storage.policy)?;
+    let policy = if storage_is_closed(typed, storage) {
+        typed.static_operand_from_type_reference(storage.policy)?
+    } else {
+        invariant_const_policy_operand(typed, storage)
+            .ok_or("layout policy application is not closed or const-invariant")?
+    };
     let requirement_symbol = storage
         .plan_requirement(typed, requester)
         .map_err(|issue| issue.message())?;
