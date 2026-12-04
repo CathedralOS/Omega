@@ -26,6 +26,16 @@ impl RequestedDynamicElfImage {
     pub const fn output(&self) -> &EmittedImageOutput {
         self.emission.output()
     }
+
+    /// Return addresses of this image's never-returning foreign calls; see
+    /// [`linux_x64_foreign_exit_returns`](crate::image::image_output::linux_x64_foreign_exit_returns).
+    pub fn linux_x64_process_exit_returns(&self) -> Vec<u64> {
+        crate::image::image_output::linux_x64_foreign_exit_returns(
+            self.artifact.target(),
+            self.artifact.foreign_calls(),
+            self.output(),
+        )
+    }
 }
 
 pub fn validate_requested_dynamic_elf_image(

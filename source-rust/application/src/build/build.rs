@@ -1012,6 +1012,15 @@ fn compile_target(
                     writeln!(process_evidence, "linux-x64-exit-return {address:#x}").unwrap();
                 }
             }
+            // A dynamically linked program exits inside libc; its report names
+            // the program calls that can reach that exit.
+            if options.capture_process_evidence
+                && let Some(artifact) = product.retained_dynamic_elf_artifact()
+            {
+                for address in artifact.image().linux_x64_process_exit_returns() {
+                    writeln!(process_evidence, "linux-x64-exit-return {address:#x}").unwrap();
+                }
+            }
             let published = observer
                 .record_timeline("publish_native", || {
                     product.publish(&request.root_path, directory)
