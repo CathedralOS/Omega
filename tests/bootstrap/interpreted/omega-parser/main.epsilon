@@ -399,6 +399,13 @@ machine Main::main(@mutable self) {
     self.check_static_path(self.parser.static_machine_arguments[2], 1);
     self.check_record_binding_rows("machine split() { let Pair { left as low, right as _, .. } = move whole; }");
     self.check_nominal_multiplicity("data Receipt [linear,] requires self.value > 0 { value: u32; } data Maybe [linear] {case None;case Some(value:u8);} data Again [copy,] {}");
+    self.check_binder_properties("data Bundle<A [copy], B [linear,], C> [copy] {} machine hold<T [linear]>() {}");
+    self.parser.parse_view("data Box<T [copy,linear]> {}");
+    self.check_syntax_refused(17, 23);
+    self.parser.parse_view("data Box<T [copy] [copy]> {}");
+    self.check_syntax_refused(18, 19);
+    self.parser.parse_view("data Box<'s [copy]> {}");
+    self.check_syntax_refused(12, 13);
     self.check_opaque_parameters("public boundary data Ready<'storage, A, const Entry: |task|::Worker<A>> [linear]; public boundary data Raw<T>; data Next {}");
     self.check_suspension_contracts("public boundary machine park<T>(x:T)->T reaches none suspends?; trait Wait { machine wait() suspends blocks?; } machine outer() { 42 machine nested() requires true suspends? {} }");
     self.check_applied_call_owner("machine f()->u8 { |layout|::Sink::<Box<u8>,4>::note::<Handler>(Outer::<bool>::read()); plain::<u32>(3) }");
@@ -2826,6 +2833,54 @@ machine Main::check_suspend_clause(@mutable self, source: @[u8], index: i32, pos
     machine verify(expected: i32, row: OmegaMachineClauseSyntax, text: @[u8]) {
         assert possible == expected;
         self.check_span_bounds(source, row.start, row.end, text);
+    }
+}
+
+machine Main::check_binder_properties(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.static_parameter_count == 4;
+    assert self.parser.data_items[0].static_parameter_count == 3;
+    assert self.parser.machine_states[0].first_static_parameter == 3;
+    transition self.parser.static_parameters[0].property {
+        OmegaMultiplicitySyntax::Specified{multiplicity} -> copied(multiplicity)
+        _ -> self.console.exit_process(1)
+    }
+    machine copied(value: OmegaDataMultiplicity) {
+        transition value {
+            OmegaDataMultiplicity::Unrestricted -> linear(1)
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine linear(slot: i32) {
+        transition self.parser.static_parameters[slot].property {
+            OmegaMultiplicitySyntax::Specified{multiplicity} -> check_linear(slot, multiplicity)
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine check_linear(slot: i32, value: OmegaDataMultiplicity) {
+        transition value {
+            OmegaDataMultiplicity::Linear -> next(slot)
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine next(slot: i32) {
+        transition slot {
+            1 -> inherited()
+            _ -> declaration()
+        }
+    }
+    machine inherited() {
+        transition self.parser.static_parameters[2].property {
+            OmegaMultiplicitySyntax::Unspecified -> linear(3)
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine declaration() {
+        transition self.parser.data_items[0].multiplicity {
+            OmegaDataMultiplicity::Unrestricted -> return
+            _ -> self.console.exit_process(1)
+        }
     }
 }
 

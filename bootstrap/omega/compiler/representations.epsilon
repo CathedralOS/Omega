@@ -374,7 +374,18 @@ data OmegaStaticParameterKind {
     case Const;
 }
 
+data OmegaMultiplicitySyntax {
+    case Unspecified;
+    case Specified(multiplicity: OmegaDataMultiplicity);
+}
+
+data OmegaPropertyOwner {
+    case Data;
+    case TypeParameter(slot: i32);
+}
+
 data OmegaStaticParameterSyntax {
+    property: OmegaMultiplicitySyntax;
     kind: OmegaStaticParameterKind;
     name: OmegaRelativeSpan;
     type_reference: i32;
@@ -1628,6 +1639,7 @@ data OmegaParser {
     assembly_first_member: i32;
     state_first_static_parameter: i32;
     active_static_first: i32;
+    property_owner: OmegaPropertyOwner;
     static_list_owner: OmegaStaticParameterOwner;
     static_parameter_kind: OmegaStaticParameterKind;
     state_first_parameter: i32;
