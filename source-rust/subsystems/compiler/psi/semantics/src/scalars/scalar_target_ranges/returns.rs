@@ -31,10 +31,13 @@ pub(super) fn collect<'a, 'machine, 'module>(
             Proposition::LessOrEqual(lhs, rhs) => (rhs, lhs, Step::LessThan, false),
             _ => continue,
         };
-        if lhs != &formal && rhs != &formal {
+        if lhs == rhs || (lhs != &formal && rhs != &formal) {
             continue;
         }
         let mut ground = ground_range();
+        // Preserve ordinary proof for results that depend on unknown runtime
+        // inputs. Target selection can settle only their closed observations.
+        ground.allow_interval_bounds = false;
         // A contract formal is in the entry namespace, so only rebind the
         // declared result. Other operands must already denote closed values.
         let operand = |term: &ScalarTerm, ground: &mut GroundRange<'_, '_, '_>| {

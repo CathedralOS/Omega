@@ -104,8 +104,9 @@ fn target_scalar_ranges_from(
         found
     };
     // An expression can only acquire its first target input from a read, a
-    // checked entry clause or a callee's normal-result clause.
+    // checked contract clause or a callee's normal-result clause.
     if !machine.requires.iter().any(&observes)
+        && !machine.ensures.iter().any(|clause| observes(&clause.proposition))
         && !machine.operations().any(|operation| {
             matches!(operation.kind, OperationKind::ReadScalarApplication { .. })
                 || matches!(&operation.kind, OperationKind::BoundaryCall { boundary, .. }
