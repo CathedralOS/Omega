@@ -1015,7 +1015,9 @@ fn primitive(scalar_type: ScalarType) -> String {
                 IntegerSign::Unsigned => 'u',
             };
             match integer.carrier() {
-                IntegerCarrier::Address => format!("{sign}size"),
+                // `usize` and `isize` are not Omega carriers
+                // (counts_and_addresses.md); the source type is `address`.
+                IntegerCarrier::Address => String::from("address"),
                 IntegerCarrier::Fixed | IntegerCarrier::Unbounded => match integer.width() {
                     None => sign.to_string(),
                     Some(semantic_vocabulary::IntegerWidth::Bits(bits)) => format!("{sign}{bits}"),
