@@ -6,6 +6,7 @@ machine OmegaScalarCompiler::build_prelude_name(@mutable self, source: @[u8], na
         (self.build_spelling(source, name, "BuildPlan") == 1) ||
         (self.build_spelling(source, name, "BuildProduct") == 1) ||
         (self.build_spelling(source, name, "Source") == 1) ||
+        (self.build_spelling(source, name, "DependencyDescription") == 1) ||
         (self.build_spelling(source, name, "DependencyRegistration") == 1);
 }
 
@@ -73,66 +74,147 @@ machine OmegaScalarCompiler::build_dependency_call(@mutable self, source: @[u8],
     }
 }
 
-// Build::dependency takes the canonical from_source description with no
-// explicit alias. Source::Path supplies the location; Build::build_dependency
-// is a separate operation and cannot produce this Product edge.
-machine OmegaScalarCompiler::check_path_registration(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
-    row: OmegaLocalDataStatementSyntax) -> i32 {
-    transition row.role {
-        OmegaLocalBindingRole::Declared -> typed(self.parser.type_references[row.type_reference])
-        _ -> return 0
+// Look up a previously evaluated local in the calling machine. A helper
+// has its own statement range even when the caller uses the same name.
+machine OmegaScalarCompiler::build_prior_local(@mutable self, source: @[u8], body: OmegaMachineStateSyntax,
+    limit: i32, name: OmegaRelativeSpan) -> i32 {
+    transition true { true -> prior(limit - 1) }
+    machine prior(offset: i32) {
+        transition offset >= 0 { true -> statement(offset, self.parser.statements[body.first_statement + offset]) _ -> return -1 }
     }
-    machine typed(declared: OmegaTypeReferenceSyntax) {
-        transition declared.kind { OmegaTypeReferenceKind::Named -> annotation(declared) _ -> return 0 }
+    machine statement(offset: i32, item: OmegaStatementSyntax) {
+        transition item.kind { OmegaStatementKind::LocalData -> named(offset, item.item_index) _ -> prior(offset - 1) }
     }
-    machine annotation(declared: OmegaTypeReferenceSyntax) {
-        transition self.span_equals(source, declared.payload0, declared.payload1, "DependencyRegistration") {
-            1 -> dependency(self.build_dependency_call(source, row.initial_value))
+    machine named(offset: i32, index: i32) {
+        transition self.parser.sources.equal_name(source, name, self.parser.local_data_statements[index].name) {
+            1 -> return index
+            _ -> prior(offset - 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::build_value_matches(@mutable self, source: @[u8], annotation: i32, value: GroundBuildValue) -> i32 {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[annotation];
+    transition row.kind { OmegaTypeReferenceKind::Named -> named(row.payload0, row.payload1) _ -> return 0 }
+    machine named(start: i32, end: i32) {
+        transition value {
+            GroundBuildValue::Source{selection} -> return self.span_equals(source, start, end, "Source")
+            GroundBuildValue::Description{selection} -> return self.span_equals(source, start, end, "DependencyDescription")
+            GroundBuildValue::Registration -> return self.span_equals(source, start, end, "DependencyRegistration")
             _ -> return 0
         }
     }
-    machine dependency(index: i32) {
-        transition index >= 0 { true -> arguments(self.parser.call_expressions[index].first_argument) _ -> return 0 }
+}
+
+machine OmegaScalarCompiler::ground_value(@mutable self, source: @[u8], body: OmegaMachineStateSyntax,
+    handle: OmegaRelativeSpan, offset: i32, expression: i32, execute: i32) -> GroundBuildValue {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Path -> path(row)
+        OmegaExpressionKind::StructLiteral -> return self.build_source_value(source, row.payload0)
+        OmegaExpressionKind::Call -> call(self.build_dependency_call(source, expression))
+        _ -> return GroundBuildValue::Invalid
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.path_kind { OmegaPathExpressionKind::Name -> simple(row) _ -> return GroundBuildValue::Invalid }
+    }
+    machine simple(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload3 == 1) {
+            true -> local(self.build_prior_local(source, body, offset, self.parser.members[row.payload0]))
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine local(index: i32) {
+        transition index >= 0 { true -> return self.build.locals[index] _ -> return GroundBuildValue::Invalid }
+    }
+    machine call(registration: i32) {
+        transition registration >= 0 {
+            true -> arguments(self.parser.call_expressions[registration].first_argument)
+            _ -> description(self.build_dependency_description(source, expression))
+        }
     }
     machine arguments(first: i32) {
         let member: i32 = self.build_path_argument(first, 1);
         transition (member >= 0) && (self.parser.sources.equal_name(source, handle, self.parser.members[member]) == 1) {
-            true -> description(self.build_dependency_description(source, self.parser.call_arguments[first + 1]))
-            _ -> return 0
+            true -> register_value(self.ground_value(source, body, handle, offset, self.parser.call_arguments[first + 1], execute))
+            _ -> return GroundBuildValue::Invalid
         }
+    }
+    machine register_value(value: GroundBuildValue) {
+        transition value {
+            GroundBuildValue::Description{selection} -> register(selection)
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine register(selection: GroundSource) {
+        transition execute { 0 -> return GroundBuildValue::Registration _ -> capacity(selection) }
+    }
+    machine capacity(selection: GroundSource) {
+        transition self.build.registration_count < 256 { true -> record(selection) _ -> return GroundBuildValue::Invalid }
+    }
+    machine record(selection: GroundSource) {
+        self.build.registrations[self.build.registration_count] = selection;
+        self.build.registration_count = self.build.registration_count + 1;
+        return GroundBuildValue::Registration;
     }
     machine description(index: i32) {
         transition index >= 0 {
-            true -> source_value(self.parser.expressions[self.parser.call_arguments[self.parser.call_expressions[index].first_argument]])
-            _ -> return 0
+            true -> describe(self.ground_value(source, body, handle, offset,
+                self.parser.call_arguments[self.parser.call_expressions[index].first_argument], execute))
+            _ -> return GroundBuildValue::Invalid
         }
     }
-    machine source_value(value: OmegaExpressionSyntax) {
-        transition value.kind { OmegaExpressionKind::StructLiteral -> constructor(self.parser.struct_literals[value.payload0]) _ -> return 0 }
-    }
-    machine constructor(value: OmegaStructLiteralSyntax) {
-        transition (value.type_member_count == 2) && (value.field_count == 1) && (value.has_omission == 0) {
-            true -> path(self.parser.members[value.first_type_member], self.parser.members[value.first_type_member + 1],
-                self.parser.struct_literal_fields[value.first_field])
-            _ -> return 0
+    machine describe(value: GroundBuildValue) {
+        transition value {
+            GroundBuildValue::Source{selection} -> return GroundBuildValue::Description(selection)
+            _ -> return GroundBuildValue::Invalid
         }
     }
-    machine path(type_name: OmegaRelativeSpan, tag: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
-        transition (self.build_spelling(source, type_name, "Source") == 1) && (self.build_spelling(source, tag, "Path") == 1) &&
-            (self.read_query(source, type_name.start, tag.end) == 2) && (self.build_spelling(source, field.name, "location") == 1) {
-            true -> location(self.parser.expressions[field.value])
-            _ -> return 0
+}
+
+machine OmegaScalarCompiler::build_source_value(@mutable self, source: @[u8], index: i32) -> GroundBuildValue {
+    let value: OmegaStructLiteralSyntax = self.parser.struct_literals[index];
+    transition (value.type_member_count == 2) && (value.field_count == 1) && (value.has_omission == 0) {
+        true -> constructor(self.parser.members[value.first_type_member], self.parser.members[value.first_type_member + 1],
+            self.parser.struct_literal_fields[value.first_field])
+        _ -> return GroundBuildValue::Invalid
+    }
+    machine constructor(type_name: OmegaRelativeSpan, tag: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
+        transition (self.build_spelling(source, type_name, "Source") == 1) && (self.read_query(source, type_name.start, tag.end) == 2) {
+            true -> variant(tag, field)
+            _ -> return GroundBuildValue::Invalid
         }
     }
-    machine location(value: OmegaExpressionSyntax) {
-        transition value.kind {
-            OmegaExpressionKind::String -> retain(value.payload0 + 1, value.payload1 - 1)
-            _ -> return 0
+    machine variant(tag: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
+        transition self.build_spelling(source, tag, "Path") {
+            1 -> field_value(field, "location", 0)
+            _ -> bundled(tag, field)
         }
     }
-    machine retain(start: i32, end: i32) {
-        self.build.pending_location.start = start;
-        self.build.pending_location.end = end;
-        return start < end;
+    machine bundled(tag: OmegaRelativeSpan, field: OmegaStructLiteralFieldSyntax) {
+        transition self.build_spelling(source, tag, "Bundled") {
+            1 -> field_value(field, "name", 1)
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine field_value(field: OmegaStructLiteralFieldSyntax, expected: @[u8], bundled: i32) {
+        transition self.build_spelling(source, field.name, expected) {
+            1 -> literal(self.parser.expressions[field.value], field.name, bundled)
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine literal(row: OmegaExpressionSyntax, span: OmegaRelativeSpan, bundled: i32) {
+        transition row.kind { OmegaExpressionKind::String -> spelling(row, span, bundled) _ -> return GroundBuildValue::Invalid }
+    }
+    machine spelling(row: OmegaExpressionSyntax, span: OmegaRelativeSpan, bundled: i32) {
+        span.start = row.payload0 + 1;
+        span.end = row.payload1 - 1;
+        transition span.start < span.end { true -> selected(span, bundled) _ -> return GroundBuildValue::Invalid }
+    }
+    machine selected(span: OmegaRelativeSpan, bundled: i32) {
+        transition bundled {
+            0 -> return GroundBuildValue::Source(GroundSource::Path(span))
+            _ -> return GroundBuildValue::Source(GroundSource::Bundled(span))
+        }
     }
 }
