@@ -205,13 +205,13 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-NESTED-BORROW-QUALIFICATION.** In the nine valid `nested_borrow_qualification` projects, `attributes.name.words` is a shared array reference qualified with `Terminated`. Use the [explicit domain cast for indexing](wiki/spec/language/domains.md#operands). In the `local` program, `final_word((attributes.name.words as -Terminated)[3])` still fails its zero requirement. The same cast and read prove zero on a direct `@[u16; 4] in Terminated` parameter. Preserve this fact through both shared record fields, and keep the unqualified twins rejecting at `final_word`. Run the full family with native/Psi agreement.
 
 - **SAMPLE-SECTOR-UNCLAIMED-HEAD.** 330 failing samples. A session claimed this sector (unclaimed part 1: the larger half of the unclaimed groups, re-measured at `a6ad2d70`) on 2026-12-04. The split and gate report are in the project files under `samples-unclaimed/`. Groups whose family another sector already works (`named_const_callable_family`, `reference_recast_backing_footprint`, `core_float_representation`, the `checked_asm_*` families) stay with that sector.
-  - 19 samples: "root grant … must name a visible provider or allowed machine declaration". Families: `progress_selector` 9, `selected_value_application` 8, `write_only_reference_store` 1, `selected_crash_formal` 1.
+  - 1 sample: "root grant … must name a visible provider or allowed machine declaration". Families: `write_only_reference_store` 1.
   - 12 samples: "not supported yet: call a writable provider borrow needs its exact payload region". Families: `foreign_reference_result` 9, `computed_record_window` 2, `matched_field_windows` 1.
   - 10 samples: "boundary requirement … has no provider on target …: the Build selects none and the target package declares no default". Families: `foreign_indirect_float_record_result` 10.
   - 10 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site. (no proof found from the facts available here: the g…". Families: `build_target_provider` 9, `inferred_record_equation_call` 1.
   - 10 samples: "not supported yet: boundary call needs its structural qualification proof". Families: `opaque_closed_carrier_exchange` 9, `linear_routed_label` 1.
   - 10 samples: "not supported yet: machine generic machine read without arguments: …". Families: `indexed_recoverable_replacement_window` 9, `probes/selector_once` 1.
-  - 10 samples: "runtime value … cannot be bound to … in a static-only application". Families: `selected_value_application` 8, `runtime_count_index` 2.
+  - 18 samples: "runtime value … cannot be bound to … in a static-only application". Families: `selected_value_application` 16, `runtime_count_index` 2.
   - 10 samples: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `match_projected_product_custody` 9, `nested_machine_invocation` 1.
   - 9 samples: "not supported yet: declaration a selected static callback exceeds its authored reach bound". Families: `static_callback_reach` 9.
   - 9 samples: "not supported yet: declaration holding a call whose static arguments no pass specializes yet: closed requirement operand omits a nominal telescope". Families: `foreign_nested_record_backing` 9.
@@ -220,7 +220,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 8 samples: "call … has no observation-free, reach-free, crash-free value denotation". Families: `provider_contract_endpoint` 8.
   - 8 samples: "cannot prove the value of this cast is in the domain it adds". Families: `fixed_layout_bit_observation` 8.
   - 8 samples: "not supported yet: contract clause application has no record in scope". Families: `provider_contract_endpoint` 8.
-  - 8 samples: "not supported yet: contract termination under a progress premise". Families: `progress_selector` 8.
+  - 16 samples: "not supported yet: contract termination under a progress premise", 1 more: "contract requirement termination needs its actual progress premises". Families: `progress_selector` 17.
   - 8 samples: "not supported yet: machine a named default has no complete storage predicate theory". Families: `foreign_retained_shared_borrow` 8.
   - 8 samples: "source declaration-selection admission: selected local binding is outside its actual lexical context; lexical owner (\"read_at$specialized$runtime_nam…". Families: `runtime_count_index` 8.
   - 7 samples: "native syscall binding for … requires a calling policy with target SupervisorCall entry control". Families: `nominal_loan_backing_cleanup` 6, `probes/progress_provider` 1.
