@@ -47,7 +47,7 @@ pub(crate) use verification::{
     Hypotheses, derive_theorem_obligation, hypotheses, verify, verify_certificate,
 };
 
-use crate::calls::{entry_inputs, result_summaries, static_contracts};
+use crate::calls::{content_summaries, entry_inputs, result_summaries, static_contracts};
 use crate::control_flow::rankings;
 use crate::control_flow::rankings::FiniteIntegerRanking;
 use crate::effects::operational;
@@ -738,6 +738,7 @@ pub(crate) fn prepare_discharge<'l>(
         .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity"));
     let inhabitation = prepare_inhabitation(&elaboration.module, diagnostic)?;
     let mut unreached = Unreached::new(elaboration);
+    content_summaries::infer(&mut scope)?;
     scope.infer_results(&mut unreached, &inhabitation, activity)?;
     scope.infer_inputs(&mut unreached, &inhabitation, activity)?;
     result_summaries::infer(&mut scope, &mut unreached, &inhabitation, activity, true)?;
