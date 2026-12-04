@@ -265,25 +265,8 @@ def quoted_byte_cases(packet):
     # Read through the descriptor at runtime, including an empty view with no byte to read.
     first = (b"machine first(s:@[u8])->u8{transition s.length>0{true->yes(s),_->0}"
              b"machine yes(s:@[u8])->u8 requires s.length>0{s[0]}}")
-    for name, literal, expected in [
-        ("ascii", b'"."', 46), ("empty", b'""', 0), ("nul", br'"\0"', 0),
-        ("tab", br'"\t"', 9), ("hex", br'"\xFF"', 255), ("utf8", '"é"'.encode(), 195),
-        ("escaped-quote", br'"\""', 34), ("backslash", br'"\\"', 92),
-        ("carriage-return", br'"\r"', 13), ("newline", br'"\n"', 10),
-    ]:
-        source = b"machine main()->u8{first(" + literal + b")}" + first
-        yield "quoted-image-" + name, packet([source], ["main.omg"])[0], expected
-
-    # The descriptor and bytes of a literal can outlive its producer. Select a
-    # different literal in each activation and consume both returned views.
-    pair = (b'machine choose(left:@[u8],right:@[u8])->u8{'
-            b'match first(left)==42 && first(right)==65 {true->42,_->7}}')
-    main = b'use api.omg;machine main()->u8{choose(|api|::label(0),|api|::label(1))}' + pair + first
-    label = b'public machine label(n:u8)->@[u8]{transition n {0->"*",_->"A"}}'
-    yield "returned-image-distinct", packet([main, label], ["main.omg", "api.omg"])[0], 42
-    nested = (b'machine main()->u8{first(label())}machine label()->@[u8]{transition true{'
-              b'true->choose(0),_->""} machine choose(n:u8)->@[u8]{match n==0 {true->"*",_->"A"}}}')
-    yield "returned-image-transfer", packet([nested + first], ["main.omg"])[0], 42
+    # Returned literals remain readable after their producer returns or transfers.
+    yield from authored_cases("directory_quoted")
 
     messages = (ROOT / "source/application/diagnostics.omg").read_bytes()
     table = declaration(messages, b"public machine chk_message(")
