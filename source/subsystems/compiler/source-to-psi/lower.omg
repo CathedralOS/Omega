@@ -1083,7 +1083,8 @@ machine lower_contract_leaf(
         let store: |fir|::Inst = ir.insts[idx];
         let pid: u64 = store.dst;
         match store.op == |fir|::OP_STORE && store.arg0 == vid && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0
-            && pid > 0 && pid < 128 && ir.places[pid].kind == |fir|::PLACE_LOCAL && ir.places[pid].mutable_flag == 0 {
+            && pid > 0 && pid < 128 && (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0
+            && ir.places[pid].kind == |fir|::PLACE_LOCAL && ir.places[pid].mutable_flag == 0 {
             true -> pid, false -> 0
         }
     }

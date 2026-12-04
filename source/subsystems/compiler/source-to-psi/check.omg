@@ -2336,23 +2336,15 @@ machine check_move_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
     }
 }
 
-// An aggregate assignment copies the field intervals, including when the two places coincide.
-data RecordFieldBounds {
-    count: u64;
-    lo: [u64; 16];
-    hi: [u64; 16];
-    lo_neg: [u8; 16];
-    hi_neg: [u8; 16];
-}
-
-machine capture_record_fields(ir: @|fir|::FlatIR, cs: @CheckState, vid: u64, idx: u64, count: u64, fields: @mutable RecordFieldBounds)
+// Return the first source slot only while it still describes the aggregate value.
+machine record_source_slot(ir: @|fir|::FlatIR, vid: u64, idx: u64, count: u64) -> u64
 requires vid < 1024 terminates? {
     let def: u64 = ir.vals[vid].def_inst;
     transition def > 0 && def < idx && def < 1024 && idx < 1024 && count > 0 && count <= 16 {
-        true -> from_read(ir, cs, ir.insts[def], def, idx, count, fields),
-        false -> {}
+        true -> from_read(ir, ir.insts[def], def, idx, count),
+        false -> 0
     }
-    machine from_read(ir: @|fir|::FlatIR, cs: @CheckState, read: |fir|::Inst, def: u64, idx: u64, count: u64, fields: @mutable RecordFieldBounds)
+    machine from_read(ir: @|fir|::FlatIR, read: |fir|::Inst, def: u64, idx: u64, count: u64) -> u64
     requires def < 1024, count <= 16 terminates? {
         let whole: bool = read.op == |fir|::OP_READ || read.op == |fir|::OP_DEREF_READ
             || (read.op == |fir|::OP_MOVE && read.arg1 == |fir|::FIELD_WHOLE);
@@ -2364,34 +2356,17 @@ requires vid < 1024 terminates? {
             true -> {
                 let base: u64 = place_slot(ir, pid);
                 let fc: u64 = ir.places[pid].field_count;
-                // Parameter slots hold incoming referent facts. A local reference
-                // instead holds a loan and its pointer value.
+                // Local reference slots hold a pointer. Borrow parameters have
+                // separate checker slots for the fields of the incoming referent.
                 let deref: bool = read.op == |fir|::OP_DEREF_READ || read.op == |fir|::OP_DEREF_FIELD_READ;
                 match (!deref || ir.places[pid].kind == |fir|::PLACE_PARAM)
                     && fc <= 16 && first + count <= fc && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0
                     && base > 0 && base < 128 && base + first + count <= 128 {
-                    true -> { fields.count = count; collect(cs, base + first, count, 0, fields); },
-                    false -> {}
-                };
+                    true -> base + first, false -> 0
+                }
             },
-            false -> {}
+            false -> 0
         }
-    }
-    machine collect(cs: @CheckState, base: u64, count: u64, k: u64, fields: @mutable RecordFieldBounds)
-    requires base < 128 terminates? {
-        transition k < count && k < 16 && base + k < 128 {
-            true -> copy_slot(cs, base, count, k, base + k, fields),
-            false -> {}
-        }
-    }
-    machine copy_slot(cs: @CheckState, base: u64, count: u64, k: u64, s: u64, fields: @mutable RecordFieldBounds)
-    requires base < 128, k < 16, s < 128 terminates? {
-        let live: bool = cs.place_live[s] == 1;
-        fields.lo[k] = match live { true -> cs.place_lo[s], false -> U64_MAX };
-        fields.hi[k] = match live { true -> cs.place_hi[s], false -> U64_MAX };
-        fields.lo_neg[k] = match live { true -> cs.place_lo_neg[s], false -> 1 };
-        fields.hi_neg[k] = match live { true -> cs.place_hi_neg[s], false -> 0 };
-        collect(cs, base, count, k + 1, fields)
     }
 }
 
@@ -2405,21 +2380,33 @@ requires slot < 128, vid < 1024 terminates? {
     cs.place_hi_neg[slot] = cs.val_hi_neg[vid];
 }
 
-machine write_record_bounds(base: u64, fc: u64, k: u64, fields: @RecordFieldBounds, cs: @mutable CheckState) -> bool
-requires base < 128 terminates? {
-    transition k < fc && k < 16 && base + k < 128 {
-        true -> step_af(base, fc, k, base + k, fields, cs),
-        _ -> true
+// Each copied field owns its interval. Copy backwards for overlapping slots so
+// a write to the destination never supplies a later field of the same copy.
+machine write_record_bounds(dst: u64, source: u64, count: u64, k: u64, cs: @mutable CheckState) -> bool
+requires dst < 128 terminates? {
+    transition {
+        k == count -> true,
+        k < count && count <= 16 -> choose(dst, source, count, k, cs),
+        _ -> false
     }
-    machine step_af(base: u64, fc: u64, k: u64, s: u64, fields: @RecordFieldBounds, cs: @mutable CheckState) -> bool
-    requires base < 128, k < 16, s < 128 terminates? {
-        cs.place_live[s] = 1;
-        cs.place_val[s] = 0;
-        cs.place_lo[s] = match k < fields.count { true -> fields.lo[k], false -> U64_MAX };
-        cs.place_hi[s] = match k < fields.count { true -> fields.hi[k], false -> U64_MAX };
-        cs.place_lo_neg[s] = match k < fields.count { true -> fields.lo_neg[k], false -> 1 };
-        cs.place_hi_neg[s] = match k < fields.count { true -> fields.hi_neg[k], false -> 0 };
-        write_record_bounds(base, fc, k + 1, fields, cs)
+    machine choose(dst: u64, source: u64, count: u64, k: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, k < count, count <= 16 terminates? {
+        let field: u64 = match source > 0 && source < dst { true -> count - k - 1, false -> k };
+        transition field < 16 && dst + field < 128 {
+            true -> copy_field(dst, source, count, k, field, dst + field, cs), false -> false
+        }
+    }
+    machine copy_field(dst: u64, source: u64, count: u64, k: u64, field: u64, d: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, k < 16, field < 16, d < 128 terminates? {
+        let s: u64 = match source > 0 && source < 128 && source + field < 128 { true -> source + field, false -> 0 };
+        let live: bool = s > 0 && s < 128 && cs.place_live[s] == 1;
+        cs.place_lo[d] = match live && s < 128 { true -> cs.place_lo[s], false -> U64_MAX };
+        cs.place_hi[d] = match live && s < 128 { true -> cs.place_hi[s], false -> U64_MAX };
+        cs.place_lo_neg[d] = match live && s < 128 { true -> cs.place_lo_neg[s], false -> 1 };
+        cs.place_hi_neg[d] = match live && s < 128 { true -> cs.place_hi_neg[s], false -> 0 };
+        cs.place_live[d] = 1;
+        cs.place_val[d] = 0;
+        write_record_bounds(dst, source, count, k + 1, cs)
     }
 }
 
@@ -2551,14 +2538,13 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
     }
     machine store_record(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, slot: u64, vid: u64, idx: u64, count: u64, ty: u16, extent: bool, cs: @mutable CheckState) -> bool
     requires slot < 128, vid < 1024 terminates? {
-        let mutable fields: RecordFieldBounds;
-        match ty == |fir|::strip_domains(prog, ir.vals[vid].type_id) && !has_sum_cases(prog, ty) && data_rec_leaf_count(prog, ty, 0) == count {
-            true -> capture_record_fields(ir, cs, vid, idx, count, @mutable fields),
-            false -> {}
+        let source: u64 = match ty == |fir|::strip_domains(prog, ir.vals[vid].type_id) && !has_sum_cases(prog, ty) && data_rec_leaf_count(prog, ty, 0) == count {
+            true -> record_source_slot(ir, vid, idx, count),
+            false -> 0
         };
-        transition extent && fields.count == 0 && slot < 127 {
+        transition extent && source == 0 && slot < 127 {
             true -> seed_ext_pair(slot, cs),
-            false -> write_record_bounds(slot, count, 0, @fields, cs)
+            false -> write_record_bounds(slot, source, count, 0, cs)
         }
     }
     machine seed_ext_pair(slot: u64, cs: @mutable CheckState) -> bool
@@ -2850,9 +2836,8 @@ machine check_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
             && slot + span <= 128 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0;
         match record {
             true -> {
-                let mutable fields: RecordFieldBounds;
-                capture_record_fields(ir, cs, vid, idx, span, @mutable fields);
-                _ = write_record_bounds(slot, span, 0, @fields, cs);
+                let source: u64 = record_source_slot(ir, vid, idx, span);
+                _ = write_record_bounds(slot, source, span, 0, cs);
             },
             false -> {
                 store_scalar_bounds(slot, vid, cs);
