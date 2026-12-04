@@ -4,10 +4,15 @@
 
 This page specifies the source forms for the [mathematical foundation](foundation.md).
 Ordinary machines establish contracts, parameterized top-level `let` definitions
-name mathematical terms, and ordinary data plus squash carry witnesses and
-existence evidence. Omega has no `forall`, `exists`, `claim`, `proposition`, or
-`implies` keywords, no dedicated formula declarations, and no
-proposition-returning machines.
+name mathematical terms and predicates, and ordinary constrained records,
+domains, theorem parameters, and squash carry witnesses and existence evidence.
+Omega has no `forall`, `exists`, `claim`, `proposition`, or `implies` keywords,
+no dedicated formula declarations, and no proposition-returning machines.
+Formula-less `proposition` declarations and `proposition ... evidence ...`
+declarations with named evidence outputs are retired and rejected by the parser;
+assembly effects such as `|assembly_model|::port_written` are compiler-known
+declarations of the core library with no authored `proposition` syntax for other
+packages.
 
 Psi elaborates these forms into the common calculus, with independently checked
 terms, contracts, and assumption closure.

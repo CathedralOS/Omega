@@ -251,8 +251,10 @@ violation, not a compiler-invented recoverable error.
 Fresh content comes from only two places: selected admitted provider issuance
 with exact supply and custody evidence, or a statically enumerable installed
 parameter position with verifier-reconstructed finite capacity. In both cases,
-the domain must authorize the requirement. Checked transformations operate on
-existing accounts; constructors, result annotations, implementing a
+the domain must authorize the requirement. This holds for every content-bearing
+domain, whether or not it declares an access policy or backing storage: there is
+no proof-only content minting route. Checked transformations operate on existing
+accounts; constructors, `as +D` casts, result annotations, implementing a
 requirement, and ordinary calls cannot mint new capacity.
 
 Provider-backed introduction separates three obligations:

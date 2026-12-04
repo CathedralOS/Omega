@@ -323,8 +323,8 @@ policy cannot make an invalid proof valid.
 
 An arithmetic entailment engine's stand-down is not a final verdict: the
 checker can still prove the guarantee via another route, such as transparent
-propositions or explicit proof evidence. Source contract checking owns those
-engine-local questions; package review does not re-ask them.
+mathematical definitions or ordinary proof evidence. Source contract checking
+owns those engine-local questions; package review does not re-ask them.
 
 Reports separate mechanical checking from admissions and from
 producer/signature/audit metadata. A signature records custody, not review
