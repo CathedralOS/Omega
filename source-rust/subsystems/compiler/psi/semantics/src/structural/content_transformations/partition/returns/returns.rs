@@ -6,7 +6,7 @@ use semantic_vocabulary::{
     BlockId, CanonicalStructuralPathSegment as Segment, ContentAlgebra,
     ContentProjectionExpression, ContentProjectionIdentity, ContentProjectionScalar, EdgeId,
     IntegerMathTerm as Term, IntegerSign, IntegerValue, PlaceId, Proposition, ScalarTerm,
-    ScalarType, StructuralFieldId, StructuralTypeId, ValueId,
+    ScalarType, StructuralDomainId, StructuralFieldId, StructuralTypeId, ValueId,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -22,6 +22,18 @@ type Checked<T> = Result<T, &'static str>;
 /// A tracked record that does not descend from the law's inputs.
 pub(super) static OUTSIDE_CUSTODY: &str =
     "content law opens a record that does not descend from its inputs";
+
+pub(super) struct Input {
+    pub(super) place: PlaceId,
+    pub(super) projection: ContentProjectionIdentity,
+}
+
+pub(super) struct Output<'a> {
+    pub(super) path: Vec<Path>,
+    pub(super) domain: StructuralDomainId,
+    pub(super) projection: ContentProjectionIdentity,
+    pub(super) expression: &'a ContentProjectionExpression,
+}
 
 #[derive(Clone)]
 struct Rows<Id, T>(arena::IdTable<Id, Option<T>>);
@@ -76,11 +88,22 @@ enum Fields {
 /// The place and path that identify a received record through every move.
 type Key = (PlaceId, Vec<Segment>);
 
-/// The projection a conservation law is about. A call's own law applies to
-/// this proof only when it conserves the same projection in the same algebra.
-pub(super) struct Subject<'a> {
-    pub(super) identity: ContentProjectionIdentity,
-    pub(super) algebra: &'a ContentAlgebra,
+fn projection_expression<'a>(
+    module: &'a TerminalModule,
+    carrier: StructuralTypeId,
+    projection: ContentProjectionIdentity,
+    algebra: &ContentAlgebra,
+) -> Checked<&'a ContentProjectionExpression> {
+    crate::exactly_one::exactly_one(module.types.structural_domains.iter(), |domain| {
+        domain.carrier == carrier
+            && domain
+                .content_projection
+                .as_ref()
+                .is_some_and(|owner| owner.identity == projection && owner.algebra == *algebra)
+    })
+    .and_then(|domain| domain.content_projection.as_ref())
+    .map(|owner| &owner.expression)
+    .ok_or("content projection has no exact owner expression")
 }
 
 impl Record {
@@ -217,11 +240,12 @@ struct Flow {
     storage: Rows<PlaceId, Record>,
     bounds: Bounds,
     // Received records whose content this proof must still account for: the
-    // law's inputs, then the pieces each conserving call returns for them.
-    held: BTreeSet<Key>,
-    // Held records this body opened. Their content must reappear in the
-    // records it builds.
-    consumed: Vec<Record>,
+    // law's inputs, then the pieces each conserving call returns for them,
+    // each paired with its active content projection.
+    held: BTreeMap<Key, ContentProjectionIdentity>,
+    // Held records this body opened, paired with their active projection.
+    // Their content must reappear in the records it builds.
+    consumed: Vec<(Record, ContentProjectionIdentity)>,
     // The pieces each conserving call returned together. The callee's law
     // already proves them separate from one another.
     separated: Vec<Vec<Key>>,
@@ -265,10 +289,10 @@ impl Flow {
         let Some(key) = record.key() else {
             return Err("content partition opens a record it does not track");
         };
-        if !self.held.remove(&key) {
+        let Some(projection) = self.held.remove(&key) else {
             return Err(OUTSIDE_CUSTODY);
-        }
-        self.consumed.push(record);
+        };
+        self.consumed.push((record, projection));
         Ok(())
     }
 
@@ -281,7 +305,7 @@ impl Flow {
         &mut self,
         module: &TerminalModule,
         op: &Operation,
-        subject: &Subject<'_>,
+        algebra: &ContentAlgebra,
     ) -> Checked<()> {
         let callee = op
             .kind
@@ -296,9 +320,8 @@ impl Flow {
             .ensures
             .iter()
             .filter_map(|clause| match &clause.proposition {
-                Proposition::ContentConservation(law) if law.algebra() == subject.algebra => {
+                Proposition::ContentConservation(law) if law.algebra() == algebra => {
                     super::Exchange::read(law)
-                        .filter(|exchange| exchange.projection == subject.identity)
                 }
                 _ => None,
             })
@@ -309,7 +332,10 @@ impl Flow {
             if formal.access != StructuralAccess::Owned {
                 return Err("partition call does not take its argument by value");
             }
-            let Some(key) = record.key().filter(|key| self.held.contains(key)) else {
+            let Some((key, held_projection)) = record
+                .key()
+                .and_then(|key| self.held.get(&key).copied().map(|proj| (key, proj)))
+            else {
                 if matches!(record.fields, Fields::Built(..)) {
                     return Err("content partition passes a constructed record to a call");
                 }
@@ -317,11 +343,15 @@ impl Flow {
             };
             let conserving = laws
                 .iter()
-                .filter(|law| law.inputs.iter().any(|input| input.root == formal.place))
+                .filter(|law| {
+                    law.inputs.iter().any(|input| {
+                        input.place.root == formal.place && input.projection == held_projection
+                    })
+                })
                 .count();
             if conserving == 1 {
                 self.held.remove(&key);
-                exchanged.push(formal.place);
+                exchanged.push((formal.place, held_projection));
             } else if conserving == 0 && opens_parameter(module, callee, formal.place, 0)? {
                 self.open(record)?;
             } else {
@@ -339,7 +369,7 @@ impl Flow {
             let supplied = law
                 .inputs
                 .iter()
-                .filter(|input| exchanged.contains(&input.root))
+                .filter(|input| exchanged.contains(&(input.place.root, input.projection)))
                 .count();
             if supplied == 0 {
                 continue;
@@ -354,13 +384,13 @@ impl Flow {
             }
             let mut pieces = Vec::with_capacity(law.outputs.len());
             for output in &law.outputs {
-                let path = (output.root == declared.place)
+                let path = (output.place.root == declared.place)
                     .then(|| {
                         crate::content_transformations::structural_path(
                             module.types.structural_types.iter(),
                             &module.identities,
                             result.structural_type,
-                            &output.segments,
+                            &output.place.segments,
                         )
                     })
                     .flatten()
@@ -370,7 +400,7 @@ impl Flow {
                 };
                 let key = piece
                     .key()
-                    .filter(|key| self.held.insert(key.clone()))
+                    .filter(|key| self.held.insert(key.clone(), output.projection).is_none())
                     .ok_or("conserving call returns the same piece more than once")?;
                 pieces.push(key);
             }
@@ -471,7 +501,7 @@ impl Flow {
         &mut self,
         module: &TerminalModule,
         op: &Operation,
-        subject: &Subject<'_>,
+        algebra: &ContentAlgebra,
     ) -> Checked<()> {
         let scalar = |flow: &mut Self, value| -> Checked<()> {
             let result = op
@@ -499,7 +529,7 @@ impl Flow {
                 let record = self.argument(module, opened)?;
                 self.open(record)
             }
-            kind if kind.direct_callee().is_some() => self.call(module, op, subject),
+            kind if kind.direct_callee().is_some() => self.call(module, op, algebra),
             // A boundary call given only scalars and returning nothing can
             // neither receive nor produce a record.
             Op::BoundaryCall {
@@ -856,11 +886,10 @@ fn assume_all(
 pub(super) fn check(
     module: &TerminalModule,
     machine: &TerminalMachine,
-    inputs: &[PlaceId],
-    paths: &[Vec<Path>],
-    projection: &ContentProjectionExpression,
-    subject: &Subject<'_>,
-) -> Result<BTreeSet<(EdgeId, PlaceId)>, super::Failure> {
+    inputs: &[Input],
+    outputs: &[Output<'_>],
+    algebra: &ContentAlgebra,
+) -> Result<BTreeSet<(EdgeId, PlaceId, StructuralDomainId)>, super::Failure> {
     let mut initial = Flow::default();
     for param in &machine.parameters {
         if matches!(param.scalar_type, ScalarType::Integer(_)) {
@@ -886,7 +915,9 @@ pub(super) fn check(
     }
     let mut remaining = 65_536usize;
     for input in inputs {
-        initial.held.insert((*input, Vec::new()));
+        initial
+            .held
+            .insert((input.place, Vec::new()), input.projection);
     }
     let mut pending = assume_all(vec![initial], &machine.requires, 0, &mut remaining)?
         .into_iter()
@@ -906,7 +937,7 @@ pub(super) fn check(
             .checked_sub(block.operations.len() + 1)
             .ok_or("content partition exceeds its receiving work budget")?;
         for op in &block.operations {
-            flow.operation(module, op, subject)?;
+            flow.operation(module, op, algebra)?;
         }
         if block
             .terminator
@@ -921,20 +952,22 @@ pub(super) fn check(
                 returned_claims,
                 ..
             } => {
-                let mut pieces = Measurements::new(projection);
-                let mut origins = BTreeSet::new();
+                let mut pieces = Measurements::new(algebra.kind);
+                let mut origins = BTreeMap::new();
                 let mut leaving = flow.consumed.clone();
                 let mut forwarded = Vec::new();
-                for path in paths {
-                    if crate::exactly_one::exactly_one(returned_claims.iter(), |r| r.path == *path)
-                        .is_none()
+                for output in outputs {
+                    if crate::exactly_one::exactly_one(returned_claims.iter(), |r| {
+                        r.path == output.path
+                    })
+                    .is_none()
                     {
                         return Err("partition output lacks its actual returned claim".into());
                     }
-                    let record = flow.record(module, *source, path)?;
+                    let record = flow.record(module, *source, &output.path)?;
                     match &record.fields {
                         Fields::Built(origin, _) => {
-                            if !origins.insert(*origin) {
+                            if origins.insert(*origin, output.domain).is_some() {
                                 return Err(
                                     "partition returns the same constructed child more than once"
                                         .into(),
@@ -944,17 +977,30 @@ pub(super) fn check(
                         // A held record returned whole keeps its claim and
                         // fields, so it stands on both sides of the equation.
                         Fields::Stored(root, stored) => {
-                            if !flow.held.remove(&(*root, stored.clone())) {
+                            let Some(held_projection) = flow.held.remove(&(*root, stored.clone()))
+                            else {
                                 return Err(
                                     "partition output is neither built here nor held content"
                                         .into(),
                                 );
+                            };
+                            if held_projection != output.projection {
+                                return Err(
+                                    "partition forwards held content under a different projection"
+                                        .into(),
+                                );
                             }
                             forwarded.push((*root, stored.clone()));
-                            leaving.push(record.clone());
+                            leaving.push((record.clone(), held_projection));
                         }
                     }
-                    pieces.observe(&mut flow, module, &record, &mut remaining)?;
+                    pieces.observe(
+                        &mut flow,
+                        module,
+                        &record,
+                        output.expression,
+                        &mut remaining,
+                    )?;
                 }
                 if !flow.held.is_empty() {
                     return Err(
@@ -968,17 +1014,19 @@ pub(super) fn check(
                 let restated = flow.consumed.is_empty()
                     && origins.is_empty()
                     && flow.separated.contains(&forwarded);
-                let mut originals = Measurements::new(projection);
-                for record in leaving.iter().filter(|_| !restated) {
-                    originals.observe(&mut flow, module, record, &mut remaining)?;
+                let mut originals = Measurements::new(algebra.kind);
+                for (record, projection) in leaving.iter().filter(|_| !restated) {
+                    let expression =
+                        projection_expression(module, record.ty, *projection, algebra)?;
+                    originals.observe(&mut flow, module, record, expression, &mut remaining)?;
                 }
                 if restated {
-                    pieces = Measurements::new(projection);
+                    pieces = Measurements::new(algebra.kind);
                 }
                 originals.conserve(&pieces, &flow.bounds)?;
                 for (arrival, origin) in &flow.arrivals {
-                    if origins.contains(origin) {
-                        retained.insert(*arrival);
+                    if let Some(&domain) = origins.get(origin) {
+                        retained.insert((arrival.0, arrival.1, domain));
                     } else {
                         lost.insert(*arrival);
                     }
@@ -1070,6 +1118,6 @@ pub(super) fn check(
     if !returned {
         return Err("content partition has no checked normal return".into());
     }
-    retained.retain(|arrival| !lost.contains(arrival));
+    retained.retain(|(edge, place, _)| !lost.contains(&(*edge, *place)));
     Ok(retained)
 }
