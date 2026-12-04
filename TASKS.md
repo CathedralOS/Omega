@@ -53,6 +53,11 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Support `terminates by <register> -> <View>` on nested `asm machine` blocks across parsing, Stage 05 lowering, and Stage 06 backedge descent checking, keeping enclosing ordinary Omega machine headers free of assembly registers.
   - Move `terminates by` onto `asm machine loop` in `checked_asm_rank_decrease`, and add `terminates by` clauses on `asm machine loop` in `checked_asm_countdown` and `checked_asm_zero_branch`.
 
+- **ATOMIC-DOMAIN-RESIDENT.** Implement the ratified `Atomic<T>` domain-qualified resident-value contract in [atomic operations](wiki/spec/language/concurrency.md#atomic-operations) and [data constraints](wiki/spec/language/data_and_literals.md).
+  - Parameterize builtin atomics as `Atomic<T>` over admitted hardware atomic scalar carriers (`bool`, `i8`/`i16`/`i32`/`i64`, `u8`/`u16`/`u32`/`u64`, optionally qualified `in D`), keeping `AtomicBool`/`AtomicI8`–`AtomicI64`/`AtomicU8`–`AtomicU64` as unqualified shorthands and rejecting non-hardware widths (`u23`, `u69`) and non-atomic types.
+  - Enforce `T`'s domain on zero-initialization, `store`, `swap`, `compare_exchange`, and RMW `fetch_*` (requiring proof that the post-state stays in `T`'s domain for every prior `old: T`), and return `T` with its domain on `load` and prior-value results.
+  - Reject `data requires` scalar predicates written directly against atomic cell fields as ill-typed, and rewrite the 38 `atomic_bounded_fetch` and `atomic_bounded_resident` samples onto `Atomic<u32 in AtMost<100>>`.
+
 ## Rust compiler release closure
 
 - **WINDOWS-ARM64-TARGET.** The owner ruled on 2026-11-23 that `windows_arm64` (Windows on AArch64, PE/COFF) is the fifth hosted target. Make the compiler produce working Windows ARM64 programs by generalizing the existing AArch64 ([target-aarch64](source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64)) and Windows PE ([image-pe](source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-pe)) mechanisms, not by copying them. Follow [calling plans](wiki/spec/build/calling_plans.md), [entry roots](wiki/spec/build/entry_roots.md), [provider selection](wiki/spec/build/provider_selection.md#build-owned-target-selection) and [foreign bindings](wiki/spec/build/foreign_bindings.md).

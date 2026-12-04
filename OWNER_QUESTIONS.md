@@ -65,18 +65,7 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-### 1. Does a data `requires` over an atomic field bound the value the atomic cell holds?
-
-- **Customer:** Lock-free counters with a standing ceiling: a semaphore whose permit count never exceeds its capacity, a ring index that stays below the buffer length, a reference count with a maximum. Each wants a load to yield a bounded value (so `100 - observed` is Exact) and each store or read-modify-write to prove the bound, without a lock. The A–F facts families `atomic_bounded_fetch` and `atomic_bounded_resident` (38 programs) are written this way: `data Cell requires value <= 100 { value: AtomicU32; }`.
-- **Contracts checked:** [concurrency, atomic operations](wiki/spec/language/concurrency.md#atomic-operations) (atomics are dedicated core types, not implicitly atomic integers; operation contracts own every atomic event), [access policies](wiki/spec/resources/access.md) (atomic resident lifecycles and matching rules), [data and literals, case constraints](wiki/spec/language/data_and_literals.md) (default-domain clauses over fields), and `source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/bodies/atomics.rs` (an atomic cell is a record type in clause reading, so `value <= 100` has no scalar side and is refused as "anonymous integer literal without an expected type").
-- **Ambiguity:** No page says what a predicate over an atomic field means. Read as a standing bound on the resident value, every atomic event on that cell (store, swap, fetch, compare-exchange) must prove the new value keeps it, and every load may assume it. That gives atomic operations a proof obligation the concurrency page does not list. Read as a predicate over the cell itself, `value <= 100` compares a non-scalar and is ill-typed. The checker currently refuses these programs as unsupported, so neither reading is enforced.
-- **Options:**
-  1. **A data predicate over an atomic field bounds its resident value (recommended):** each atomic event that writes the cell proves the written value satisfies the clause. A load, and the prior value a fetch or swap returns, carries it. Zero initialization must satisfy it like any other construction.
-  2. **Bound the operand type instead:** reject predicates over atomic fields. A standing bound is spelled on the cell's value type, for example an atomic over `u32 in AtMost<100>`, and atomic operations take and return that qualified type.
-  3. **Reject both:** atomics carry no standing bounds. Programs prove ranges from each observation's own contract.
-- **Status:** Raised from the A–F facts shard (2026-12-03); awaiting Zac + Jarod ruling.
-
-### 2. Must a count/address `as` cast rest on a stated address model, or may the checker use the address width its route already has?
+### 1. Must a count/address `as` cast rest on a stated address model, or may the checker use the address width its route already has?
 
 - **Customer:** Code that turns a number into an address or back: a kernel building a physical address from a page-table entry, a memory scanner converting a scanned address to a `u64` to print or store it, an allocator computing a region's end. [Cathedral](https://github.com/CathedralOS/Cathedral)'s physical-address conversions and Squalr's scan results both do this. The probes `samples/cli/probes/exact_address_conversion` and `samples/cli/probes/address_model_package` write `requires address::Bound == 18446744073709551616` on every machine that converts, including the program entry.
 - **Contracts checked:** [counts and addresses, separate roles](wiki/spec/language/counts_and_addresses.md#separate-roles) ("No global width equality or ordering relates counts to addresses … Interpreting a count as address geometry requires an occurrence-specific fit proof"), [bounds and lowering](wiki/spec/language/counts_and_addresses.md#bounds-and-lowering) ("Exact narrowing requires positive evidence that the value fits"), [carrier casts](wiki/spec/language/domains.md#carrier-casts) ("exact widening, or narrowing with representability proved"), [integer certificates](wiki/spec/terminal-psi/integer_certificates.md) (`IntegerCarrierBound`: for an `address` value "accept `0 <= value` independently of target selection. Its mathematical form bounds `MathValue` by the exact retained carrier endpoints, including an address model's width"), and the checker's own contract test `a_clause_states_the_address_bound_as_a_mathematical_integer` ("true at the width the route gives `address`, false at any other").
@@ -87,7 +76,7 @@ it instantiates. A reviewer verifies those citations before the framing.
   3. **Counts and addresses never convert by `as`:** conversions go through named core machines with explicit contracts. The probes and the ports are rewritten.
 - **Status:** Raised from the address-cast work (2026-12-04). The compiler implements option 1 because it follows from the carrier the lowered form already has and accepts no conversion that changes a value; option 2 would later refuse programs option 1 accepts. Awaiting Zac + Jarod ruling.
 
-### 3. May a binding that holds a view be reassigned a view of a different input lifetime?
+### 2. May a binding that holds a view be reassigned a view of a different input lifetime?
 
 - **Customer:** Code that walks between borrowed inputs with one cursor: a parser that switches from a header buffer to a body buffer, a lookup that falls back from a primary table to a default table, a helper that picks the shorter of two slices and keeps reading through one name. The facts family `shared_byte_view_rebinding` (18 programs) is written this way: `machine replace(mutable selected: @[u8], replacement: @[u8]) -> u8 { selected = replacement; selected[0] }`, with each input carrying its own elided lifetime.
 - **Contracts checked:** [lifetimes, returned views](wiki/spec/language/lifetimes.md#returned-views) (elided input lifetimes are separate candidates; "Matching lifetime spellings never authorize returning unrelated storage"), [lifetimes, carried-loan transport](wiki/spec/language/lifetimes.md#carried-loan-transport) ("Assignment evaluates the replacement while old loans stay active, ends the overwritten field's carried loans, and installs the replacement's loans"), [state contracts, contract inputs and working values](wiki/spec/language/state_contracts.md#contract-inputs-and-working-values) (a `mutable` parameter is a working binding), and stage 05 `read/storage/regions/regions.rs` `agrees` ("An annotated local with an elided lifetime thus retains its initializer's region"), which refuses with "nothing relates two lifetimes of one machine".
@@ -99,7 +88,7 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 <a id="atomic-publication-sequences"></a>
 
-### 4. When a third participant advances an atomic flag, does the flag still publish the original payload?
+### 3. When a third participant advances an atomic flag, does the flag still publish the original payload?
 
 A producer fills a queue slot, then publishes its ready flag. A helper advances the flag to show that it claimed the slot. Can a consumer that sees the helper's change rely on the payload the producer wrote?
 
