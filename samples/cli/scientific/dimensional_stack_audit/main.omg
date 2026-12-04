@@ -14,19 +14,19 @@ data Main {
     assembly: |audit|::Assembly;
     audit: |audit|::Audit;
 }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
     |console|::Console::write_line("dimensional_stack_audit: profile 1..6, temperature low, temperature high (one integer per line)");
     blocks? |numbers|::read_integer(@mutable main.input);
     transition main.input.valid && main.input.value >= 1 && main.input.value <= 6 {
         true -> blocks? profile(main),
         false -> invalid(main)
     }
-    machine profile(main: @mutable Main) blocks? terminates? {
+    machine profile(main: @mutable Main) blocks? crashes? Trap terminates? {
         |profiles|::load(@mutable main.assembly, main.input.value);
         blocks? |numbers|::read_integer(@mutable main.input);
         transition main.input.valid { true -> blocks? temperature_low(main), false -> invalid(main) }
     }
-    machine temperature_low(main: @mutable Main) blocks? terminates? {
+    machine temperature_low(main: @mutable Main) blocks? crashes? Trap terminates? {
         main.assembly.temperature_low = main.input.value;
         blocks? |numbers|::read_integer(@mutable main.input);
         transition main.input.valid { true -> temperature_high(main), false -> invalid(main) }
@@ -107,7 +107,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

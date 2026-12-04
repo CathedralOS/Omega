@@ -138,10 +138,10 @@ public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inferenc
 }
 
 machine genotype_bit(genotype: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
-    transition genotype { 0 -> 1 as + |numeric_policy|::Wrapping, 1 -> 2, _ -> 4 }
+    transition genotype { 0 -> 1 as + |numeric_policy|::Wrapping, 1 -> 2 as + |numeric_policy|::Wrapping, _ -> 4 as + |numeric_policy|::Wrapping }
 }
 machine founder_weight(genotype: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
-    transition genotype { 1 -> 2 as + |numeric_policy|::Wrapping, _ -> 1 }
+    transition genotype { 1 -> 2 as + |numeric_policy|::Wrapping, _ -> 1 as + |numeric_policy|::Wrapping }
 }
 
 // Greedy deletion in ID order yields an irreducible (not minimum-cardinality)

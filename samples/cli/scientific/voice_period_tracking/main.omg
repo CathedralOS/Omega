@@ -35,7 +35,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.maximum = 0 as + |numeric_policy|::Wrapping;
     main.eof = false;
     transition { _ -> blocks? read(main) }
-    machine read(main: @mutable Main) blocks? terminates? {
+    machine read(main: @mutable Main) blocks? crashes? Trap terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> bad(main),
@@ -43,19 +43,19 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             |console|::ByteRead::Eof -> blocks? finish_input(main)
         }
     }
-    machine byte(main: @mutable Main, value: i32) blocks? terminates? {
+    machine byte(main: @mutable Main, value: i32) blocks? crashes? Trap terminates? {
         transition value == 10 {
             true -> blocks? close(main),
             _ -> blocks? validate(main, value)
         }
     }
-    machine validate(main: @mutable Main, value: i32) blocks? terminates? {
+    machine validate(main: @mutable Main, value: i32) blocks? crashes? Trap terminates? {
         transition value >= 48 && value <= 57 && main.length >= 0 && main.length < 32 && main.frame < 16 {
             true -> blocks? store(main, value),
             _ -> bad(main)
         }
     }
-    machine store(main: @mutable Main, value: i32) blocks? terminates? {
+    machine store(main: @mutable Main, value: i32) blocks? crashes? Trap terminates? {
         let sample: i32 in |numeric_policy|::Wrapping = (value as + |numeric_policy|::Wrapping) - 48;
         main.samples[main.length as - |numeric_policy|::Wrapping] = sample;
         main.minimum = match sample < main.minimum { true -> sample, _ -> main.minimum };
@@ -63,17 +63,17 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.length = main.length + 1;
         transition { _ -> blocks? read(main) }
     }
-    machine finish_input(main: @mutable Main) blocks? terminates? {
+    machine finish_input(main: @mutable Main) blocks? crashes? Trap terminates? {
         main.eof = true;
         transition main.length > 0 { true -> blocks? close(main), _ -> end(main) }
     }
-    machine close(main: @mutable Main) blocks? terminates? {
+    machine close(main: @mutable Main) blocks? crashes? Trap terminates? {
         transition main.length > 0 && main.frame < 16 {
             true -> blocks? begin_frame(main),
             _ -> bad(main)
         }
     }
-    machine begin_frame(main: @mutable Main) blocks? terminates? {
+    machine begin_frame(main: @mutable Main) blocks? crashes? Trap terminates? {
         |console|::Console::write("FRAME "); |report|::number(main.frame);
         |console|::Console::write(" "); |report|::number(main.length); |console|::Console::write_line("");
         main.best_lag = 0 as + |numeric_policy|::Wrapping;
@@ -84,13 +84,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.ties = 0 as + |numeric_policy|::Wrapping;
         transition main.length >= 12 { true -> blocks? score(main), _ -> blocks? track(main) }
     }
-    machine score(main: @mutable Main) blocks? terminates? {
+    machine score(main: @mutable Main) blocks? crashes? Trap terminates? {
         transition main.lag <= 8 {
             true -> blocks? calculate(main),
             _ -> blocks? classify(main)
         }
     }
-    machine calculate(main: @mutable Main) blocks? terminates? {
+    machine calculate(main: @mutable Main) blocks? crashes? Trap terminates? {
         main.sum = |scores|::lag_sum(@main.samples, main.length, main.lag);
         main.pairs = main.length - main.lag;
         |console|::Console::write("LAG "); |report|::number(main.lag);
@@ -101,22 +101,22 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> blocks? tie(main)
         }
     }
-    machine better(main: @mutable Main) blocks? terminates? {
+    machine better(main: @mutable Main) blocks? crashes? Trap terminates? {
         main.best_lag = main.lag;
         main.best_sum = main.sum;
         main.best_pairs = main.pairs;
         main.ties = 1 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? next_lag(main) }
     }
-    machine tie(main: @mutable Main) blocks? terminates? {
+    machine tie(main: @mutable Main) blocks? crashes? Trap terminates? {
         main.ties = match main.sum * main.best_pairs == main.best_sum * main.pairs { true -> main.ties + 1, _ -> main.ties };
         transition { _ -> blocks? next_lag(main) }
     }
-    machine next_lag(main: @mutable Main) blocks? terminates? {
+    machine next_lag(main: @mutable Main) blocks? crashes? Trap terminates? {
         main.lag = main.lag + 1;
         transition { _ -> blocks? score(main) }
     }
-    machine classify(main: @mutable Main) blocks? terminates? {
+    machine classify(main: @mutable Main) blocks? crashes? Trap terminates? {
         main.status = match main.minimum == main.maximum {
             true -> 0 as + |numeric_policy|::Wrapping,
             _ -> match main.best_sum > main.best_pairs {
@@ -127,47 +127,47 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.best_lag = match main.status == 0 || main.status == 4 { true -> 0 as + |numeric_policy|::Wrapping, _ -> main.best_lag };
         transition { _ -> blocks? track(main) }
     }
-    machine track(main: @mutable Main) blocks? terminates? {
+    machine track(main: @mutable Main) blocks? crashes? Trap terminates? {
         |console|::Console::write("TRACK "); |report|::number(main.frame);
         |console|::Console::write(" "); |report|::number(main.best_lag);
         |console|::Console::write(" ");
         transition main.best_lag > 0 { true -> blocks? pitch(main), _ -> blocks? no_pitch(main) }
     }
-    machine pitch(main: @mutable Main) blocks? terminates? {
+    machine pitch(main: @mutable Main) blocks? crashes? Trap terminates? {
         |report|::number(8000 / main.best_lag);
         transition { _ -> blocks? status(main) }
     }
-    machine no_pitch(main: @mutable Main) blocks? terminates? {
+    machine no_pitch(main: @mutable Main) blocks? crashes? Trap terminates? {
         |report|::number(0 as + |numeric_policy|::Wrapping);
         transition { _ -> blocks? status(main) }
     }
-    machine status(main: @mutable Main) blocks? terminates? {
+    machine status(main: @mutable Main) blocks? crashes? Trap terminates? {
         |console|::Console::write(" "); |report|::number(main.status); |console|::Console::write_line("");
         transition main.previous > 0 && main.best_lag > 0 && main.previous != main.best_lag {
             true -> blocks? change(main),
             _ -> blocks? uncertainty(main)
         }
     }
-    machine change(main: @mutable Main) blocks? terminates? {
+    machine change(main: @mutable Main) blocks? crashes? Trap terminates? {
         |console|::Console::write("CHANGE "); |report|::number(main.frame);
         |console|::Console::write(" "); |report|::number(main.previous);
         |console|::Console::write(" "); |report|::number(main.best_lag); |console|::Console::write_line("");
         transition { _ -> blocks? uncertainty(main) }
     }
-    machine uncertainty(main: @mutable Main) blocks? terminates? {
+    machine uncertainty(main: @mutable Main) blocks? crashes? Trap terminates? {
         main.previous = main.best_lag;
         transition main.status == 1 && main.uncertain_start >= 0 {
             true -> blocks? segment(main),
             _ -> blocks? remember(main)
         }
     }
-    machine segment(main: @mutable Main) blocks? terminates? {
+    machine segment(main: @mutable Main) blocks? crashes? Trap terminates? {
         |console|::Console::write("SEGMENT "); |report|::number(main.uncertain_start);
         |console|::Console::write(" "); |report|::number(main.frame); |console|::Console::write_line("");
         main.uncertain_start = (-1) as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? remember(main) }
     }
-    machine remember(main: @mutable Main) blocks? terminates? {
+    machine remember(main: @mutable Main) blocks? crashes? Trap terminates? {
         main.uncertain_start = match main.status != 1 && main.uncertain_start < 0 { true -> main.frame, _ -> main.uncertain_start };
         main.frame = main.frame + 1;
         main.length = 0 as + |numeric_policy|::Wrapping;

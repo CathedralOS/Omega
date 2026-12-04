@@ -15,7 +15,7 @@ public machine match_regions(spectrum: @|model|::Spectrum, regions: @mutable |mo
     }
     machine reset(spectrum: @|model|::Spectrum, regions: @mutable |model|::Regions, index: i32 in |numeric_policy|::Wrapping) terminates? {
         regions.candidates[index as - |numeric_policy|::Wrapping] = 0 as + |numeric_policy|::Wrapping;
-        regions.nearest[index as - |numeric_policy|::Wrapping] = 0;
+        regions.nearest[index as - |numeric_policy|::Wrapping] = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> line(spectrum, regions, index, 0 as + |numeric_policy|::Wrapping, 10000000.0) }
     }
     machine line(spectrum: @|model|::Spectrum, regions: @mutable |model|::Regions, index: i32 in |numeric_policy|::Wrapping,

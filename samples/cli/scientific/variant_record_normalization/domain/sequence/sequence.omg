@@ -11,7 +11,7 @@ public machine sequence_base(sequence: @Sequence, position: u64 in |numeric_poli
         _ -> 0 as + |numeric_policy|::Wrapping
     }
     machine read(sequence: @Sequence, position: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-        sequence.bases[position]
+        sequence.bases[position as - |numeric_policy|::Wrapping]
     }
 }
 public machine sequence_append(sequence: @mutable Sequence, value: u64 in |numeric_policy|::Wrapping) -> bool {
@@ -21,7 +21,7 @@ public machine sequence_append(sequence: @mutable Sequence, value: u64 in |numer
         _ -> false
     }
     machine store(sequence: @mutable Sequence, position: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> bool {
-        sequence.bases[position] = value;
+        sequence.bases[position as - |numeric_policy|::Wrapping] = value;
         sequence.length = position + 1;
         (true)
     }

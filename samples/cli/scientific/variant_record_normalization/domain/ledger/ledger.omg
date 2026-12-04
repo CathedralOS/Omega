@@ -29,7 +29,7 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
         }
     }
     machine compare(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-        let previous: |normalization|::Variant = ledger.variants[index];
+        let previous: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
         let same: bool = |sequence|::equal(@previous.inserted, @variant.inserted);
         transition previous.contig == variant.contig && previous.position == variant.position
             && previous.removed == variant.removed && same {
@@ -38,7 +38,7 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
         }
     }
     machine merge(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-        let previous: |normalization|::Variant = ledger.variants[index];
+        let previous: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
         let mutable combined: |normalization|::Variant = previous;
         combined.provenance = previous.provenance | variant.provenance;
         ledger.variants[index] = combined;
@@ -58,7 +58,7 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
         }
     }
     machine overlap(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-        let previous: |normalization|::Variant = ledger.variants[index];
+        let previous: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
         transition previous.contig == variant.contig
             && previous.position <= variant.position + variant.removed
             && variant.position <= previous.position + previous.removed {
@@ -78,7 +78,7 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
         }
     }
     machine write(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-        ledger.variants[index] = |normalization|::Variant {
+        ledger.variants[index as - |numeric_policy|::Wrapping] = |normalization|::Variant {
             contig: variant.contig, position: variant.position, removed: variant.removed,
             inserted: variant.inserted, provenance: variant.provenance
         };

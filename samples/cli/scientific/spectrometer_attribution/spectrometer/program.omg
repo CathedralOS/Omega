@@ -18,7 +18,7 @@ invokes |console|::Console
 blocks?
 crashes? Trap
 {
-    transition { _ -> blocks? input(application, 0) }
+    transition { _ -> blocks? input(application, 0 as + |numeric_policy|::Wrapping) }
     machine input(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? {
         transition index >= 0 && index < 27 {
             true -> blocks? token(application, index),
@@ -33,7 +33,7 @@ crashes? Trap
     }
     machine store(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
                 value: i32 in |numeric_policy|::Wrapping) blocks? {
-        application.raw[index] = value;
+        application.raw[index as - |numeric_policy|::Wrapping] = value;
         transition { _ -> blocks? input(application, index + 1) }
     }
     machine trailing(application: @mutable |model|::Spectrometer) blocks? {

@@ -11,7 +11,7 @@ public data Tokens {
 // Grammar: unsigned decimals <=99, separated by ASCII whitespace. Negative,
 // oversized, non-decimal and excess tokens fail before scheduling begins.
 public machine parse(text: @Input, length: i32 in |numeric_policy|::Wrapping, tokens: @mutable Tokens) -> bool terminates? {
-    tokens.values = [0 as + |numeric_policy|::Wrapping, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    tokens.values = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
     tokens.count = 0 as + |numeric_policy|::Wrapping;
     transition length >= 0 && length <= 256 {
         true -> scan(text, length, tokens, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false),
@@ -90,7 +90,7 @@ public machine decode(tokens: @Tokens, problem: @mutable |model|::Problem) -> bo
     problem.count = tokens.values[0];
     problem.capacity_a = tokens.values[1];
     problem.capacity_b = tokens.values[2];
-    problem.durations = [0 as + |numeric_policy|::Wrapping, 0, 0, 0];
+    problem.durations = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
     problem.demand_a = [0, 0, 0, 0];
     problem.demand_b = [0, 0, 0, 0];
     problem.predecessors = [0, 0, 0, 0];

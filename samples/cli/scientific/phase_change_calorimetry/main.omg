@@ -12,19 +12,19 @@ data Application { reader: |input|::Reader; parameters: [f64; 20]; observations:
 machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap blocks? terminates? {
     application.index = 0;
     transition { _ -> blocks? read_parameters(application) }
-    machine read_parameters(application: @mutable Application) blocks? terminates? {
+    machine read_parameters(application: @mutable Application) blocks? crashes? Trap terminates? {
         transition application.index >= 0 && application.index < 12 { true -> blocks? parameter(application), _ -> blocks? configure(application) }
     }
-    machine parameter(application: @mutable Application) blocks? terminates? {
+    machine parameter(application: @mutable Application) blocks? crashes? Trap terminates? {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid { true -> blocks? store_parameter(application, value.value), _ -> invalid(application) }
     }
-    machine store_parameter(application: @mutable Application, value: f64) blocks? terminates? {
+    machine store_parameter(application: @mutable Application, value: f64) blocks? crashes? Trap terminates? {
         application.parameters[application.index] = value;
         application.index = application.index + 1;
         transition { _ -> blocks? read_parameters(application) }
     }
-    machine configure(application: @mutable Application) blocks? terminates? {
+    machine configure(application: @mutable Application) blocks? crashes? Trap terminates? {
         let first: |model|::Material = |model|::Material { mass: application.parameters[0], capacity: application.parameters[1], latent: application.parameters[2], melting: application.parameters[3], initial: application.parameters[4] };
         let second: |model|::Material = |model|::Material { mass: application.parameters[5], capacity: application.parameters[6], latent: application.parameters[7], melting: application.parameters[8], initial: application.parameters[9] };
         let conductance: f64 = application.parameters[10];
@@ -33,30 +33,30 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
             true -> blocks? check_count(application, first, second, conductance, count), _ -> invalid(application)
         }
     }
-    machine check_count(application: @mutable Application, first: |model|::Material, second: |model|::Material, conductance: f64, count: f64) blocks? terminates? {
+    machine check_count(application: @mutable Application, first: |model|::Material, second: |model|::Material, conductance: f64, count: f64) blocks? crashes? Trap terminates? {
         let narrowed: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(count);
         transition |float_operations|::F64::from_i32(narrowed as - |numeric_policy|::Saturating) == count {
             true -> blocks? configured(application, first, second, conductance, narrowed as - |numeric_policy|::Saturating), _ -> invalid(application)
         }
     }
-    machine configured(application: @mutable Application, first: |model|::Material, second: |model|::Material, conductance: f64, count: i32) blocks? terminates? {
+    machine configured(application: @mutable Application, first: |model|::Material, second: |model|::Material, conductance: f64, count: i32) blocks? crashes? Trap terminates? {
         application.problem = |model|::Problem { first: first, second: second, conductance: conductance };
         application.count = count; application.index = 0; application.time = 0.0; application.energy = 0.0;
         transition { _ -> blocks? read_times(application) }
     }
-    machine read_times(application: @mutable Application) blocks? terminates? {
+    machine read_times(application: @mutable Application) blocks? crashes? Trap terminates? {
         transition application.index >= 0 && application.index < application.count && application.index < 8 { true -> blocks? observation(application), _ -> blocks? finish_input(application) }
     }
-    machine observation(application: @mutable Application) blocks? terminates? {
+    machine observation(application: @mutable Application) blocks? crashes? Trap terminates? {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid && value.value >= application.time && value.value >= 0.0 { true -> blocks? store_time(application, value.value), _ -> invalid(application) }
     }
-    machine store_time(application: @mutable Application, value: f64) blocks? terminates? {
+    machine store_time(application: @mutable Application, value: f64) blocks? crashes? Trap terminates? {
         application.observations[application.index] = value; application.time = value;
         application.index = application.index + 1;
         transition { _ -> blocks? read_times(application) }
     }
-    machine finish_input(application: @mutable Application) blocks? terminates? {
+    machine finish_input(application: @mutable Application) blocks? crashes? Trap terminates? {
         let complete: bool = blocks? |input|::ended(@mutable application.reader);
         application.index = 0; application.time = 0.0;
         transition complete { true -> next(application), _ -> invalid(application) }

@@ -50,7 +50,7 @@ crashes? Trap
 terminates?
 {
     transition { _ -> blocks? skip(reader) }
-    machine skip(reader: @mutable InputReader) -> Token blocks? terminates? {
+    machine skip(reader: @mutable InputReader) -> Token blocks? crashes? Trap terminates? {
         let byte: |console|::ByteRead = blocks? next_byte(reader);
         transition byte {
             |console|::ByteRead::Error -> Token::Invalid,
@@ -58,27 +58,27 @@ terminates?
             |console|::ByteRead::Byte { value } -> blocks? first(reader, value)
         }
     }
-    machine first(reader: @mutable InputReader, byte: i32) -> Token blocks? terminates? {
+    machine first(reader: @mutable InputReader, byte: i32) -> Token blocks? crashes? Trap terminates? {
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
             true -> blocks? skip(reader),
             _ -> blocks? sign(reader, byte)
         }
     }
-    machine sign(reader: @mutable InputReader, byte: i32) -> Token blocks? terminates? {
+    machine sign(reader: @mutable InputReader, byte: i32) -> Token blocks? crashes? Trap terminates? {
         transition byte == 45 {
             true -> blocks? next(reader, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, true),
             _ -> blocks? digit(reader, byte, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false)
         }
     }
     machine digit(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,
-                digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? terminates? {
+                digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? crashes? Trap terminates? {
         transition byte >= 48 && byte <= 57 && digits < 7 {
             true -> blocks? accumulate(reader, byte, magnitude, digits, negative),
             _ -> Token::Invalid
         }
     }
     machine accumulate(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,
-                     digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? terminates? {
+                     digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? crashes? Trap terminates? {
         let updated: i32 in |numeric_policy|::Wrapping = magnitude * 10 + (byte as i32 + |numeric_policy|::Wrapping) - 48;
         transition updated <= 1000000 {
             true -> blocks? next(reader, updated, digits + 1, negative),
@@ -86,7 +86,7 @@ terminates?
         }
     }
     machine next(reader: @mutable InputReader, magnitude: i32 in |numeric_policy|::Wrapping,
-               digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? terminates? {
+               digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? crashes? Trap terminates? {
         let byte: |console|::ByteRead = blocks? next_byte(reader);
         transition byte {
             |console|::ByteRead::Error -> Token::Invalid,
@@ -95,7 +95,7 @@ terminates?
         }
     }
     machine delimiter(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,
-                    digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? terminates? {
+                    digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? crashes? Trap terminates? {
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
             true -> finish(magnitude, digits, negative),
             _ -> blocks? digit(reader, byte, magnitude, digits, negative)

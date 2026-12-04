@@ -101,12 +101,12 @@ public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|:
     }
     machine negative(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool
     requires position >= 0 && position < 7 {
-        protocol.fields[position] = 0.0 - value;
+        protocol.fields[position as - |numeric_policy|::Wrapping] = 0.0 - value;
         transition { _ -> reset(protocol, final) }
     }
     machine positive(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool
     requires position >= 0 && position < 7 {
-        protocol.fields[position] = value;
+        protocol.fields[position as - |numeric_policy|::Wrapping] = value;
         transition { _ -> reset(protocol, final) }
     }
     machine reset(protocol: @mutable Protocol, final: bool) -> bool {
@@ -148,7 +148,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
         remainder: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
     requires divisor >= 1
     {
-        |console|::Console::write_byte((digit + 48) as i32);
+        |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping as i32);
         transition { _ -> next(protocol, remainder, divisor, true) }
     }
     machine next(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
@@ -205,7 +205,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
         remainder: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping)
     requires divisor >= 1 && digit >= 0 && digit <= 9
     {
-        |console|::Console::write_byte((digit + 48) as i32);
+        |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping as i32);
         transition { _ -> next(protocol, remainder, divisor, true) }
     }
     machine next(protocol: @mutable Protocol, value: i64 in |numeric_policy|::Wrapping,

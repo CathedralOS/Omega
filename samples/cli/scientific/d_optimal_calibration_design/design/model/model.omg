@@ -56,7 +56,7 @@ public machine solve(design: @mutable Design) terminates? {
     }
     machine clear(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping) terminates? {
         design.moments[0] = 0 as + |numeric_policy|::Wrapping; design.moments[1] = 0 as + |numeric_policy|::Wrapping;
-        design.moments[2] = 0; design.moments[3] = 0; design.moments[4] = 0;
+        design.moments[2] = 0 as + |numeric_policy|::Wrapping; design.moments[3] = 0; design.moments[4] = 0;
         transition { _ -> scan(design, mask, mask, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine scan(design: @mutable Design, mask: i64 in |numeric_policy|::Wrapping, remaining: i64 in |numeric_policy|::Wrapping,
