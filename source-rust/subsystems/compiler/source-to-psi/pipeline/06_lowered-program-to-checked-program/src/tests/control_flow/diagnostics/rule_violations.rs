@@ -157,6 +157,39 @@ fn a_case_pattern_that_misses_or_repeats_a_payload_field_is_rejected() {
     );
 }
 
+/// loans.md, "Reborrow lineage and access": a shared ("Read") parent rejects a
+/// mutable child, and "Attenuation never alters the parent's original access".
+/// A shared reference a call returns is an error with a verdict where a match
+/// arm, a local or a record field declares mutable access. The failing twins
+/// remove only `mutable` from `keep`'s result.
+#[test]
+fn a_shared_reference_cannot_supply_a_mutable_destination() {
+    let rule = "this value grants only shared access";
+    let program = |kept: &str, body: &str| {
+        format!(
+            "data Cell {{ value: u64; }}\n\
+             data Carrier<'a> {{ cell: @'a mutable Cell; }}\n\
+             machine keep<'a>(cell: @'a mutable Cell) -> @'a {kept}Cell {{ cell }}\n\
+             machine choose<'a>(cell: @'a mutable Cell, first: bool) -> @'a mutable Cell {{\n\
+                 match first {{ true -> keep(cell), false -> cell }}\n\
+             }}\n\
+             machine caller() -> u64 {{\n\
+                 let mutable cell: Cell = Cell {{ value: 1 }};\n\
+                 {body}\n\
+             }}\n"
+        )
+    };
+    for body in [
+        // The arm of `choose` that calls `keep`.
+        "let held: @mutable Cell = choose(@mutable cell, true); held.value",
+        "let held: @mutable Cell = keep(@mutable cell); held.value",
+        "let carrier: Carrier = Carrier { cell: keep(@mutable cell) }; carrier.cell.value",
+    ] {
+        accepted(&program("mutable ", body));
+        rejected(&program("", body), rule);
+    }
+}
+
 /// ownership.md, "Borrows and aliases": `@T` grants "Shared observation
 /// under its loan contract", and "Owned local mutability": "A callee cannot
 /// grant writable access that the caller's place lacks." Each failing twin
