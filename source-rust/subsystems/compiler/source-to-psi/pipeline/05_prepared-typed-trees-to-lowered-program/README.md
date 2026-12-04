@@ -137,11 +137,12 @@ owes the callee's premises at the machines and arguments it passes. A named prop
 one formula is read where a clause of such a machine applies it: the formula,
 with each parameter standing for the argument written for it, whether the
 formula compares plain numbers or mathematical data. Its declaration
-adds nothing to the signature. A proposition declared without a formula or
-with `evidence` is refused: the specification excludes `proposition`
-declarations and names no replacement for those two forms, which is the open
-[owner question](../../../../../../OWNER_QUESTIONS.md#open-questions) on
-formula-less and evidence-carrying propositions. A quotient of mathematical data
+adds nothing to the signature. The parser rejects formula-less `proposition`
+declarations and declarations with `evidence` outputs. Predicate definitions
+use a `let` binding with a body.
+See [mathematical bindings](../../../../../../wiki/spec/proofs/mathematical_bindings.md#scope).
+
+A quotient of mathematical data
 (`data Sign = Representative % same_sign requires same_sign satisfies
 MereEquivalence<Representative, same_sign> as SameSign;`) is mathematical data
 too. The signature defines the relation on two representatives and forms the

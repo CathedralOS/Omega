@@ -159,6 +159,10 @@ empty service contract, explicit provider selection and actual exit-zero
 agreements. Historical mask-control refusal is preserved as a conservative
 proof limitation; the current rejection controls test invalid establishment.
 
-## Open owner question
+## Resident bound migration
 
-Whether `requires value <= 100` over an `AtomicU32` field bounds the cell's resident value is [owner question 2](../../../../../OWNER_QUESTIONS.md#open-questions). Until it is ruled, the checker refuses these programs as unsupported.
+These programs still put a scalar bound on an `AtomicU32` field. The resident
+bound belongs on `Atomic<u32 in AtMost<100>>`. Loads return the qualified
+value. Stores must supply one, and a fetch must preserve the bound for every
+permitted prior value. `ATOMIC-DOMAIN-RESIDENT` tracks the checker and sample
+migration. [Atomic operations](../../../../../wiki/spec/language/concurrency.md#atomic-operations)
