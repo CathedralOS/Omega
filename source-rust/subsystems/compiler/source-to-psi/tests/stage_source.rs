@@ -1696,6 +1696,32 @@ machine other(values: @[u8; |west|::N]) -> u8 { triple(values) }";
 }
 
 #[test]
+fn a_generic_record_field_uses_the_product_of_its_const_arguments() {
+    let source = r"
+        public data Matrix<const Rows: u64, const Columns: u64> [copy]
+        requires Rows >= 1 && Rows <= 4 && Columns >= 1 && Columns <= 4 {
+            values: [u64; Rows * Columns];
+        }
+        machine six(values: @[u64; 6]) -> u64 { values.length }
+        machine read(matrix: @Matrix<2, 3>) -> u64 { six(@matrix.values) }
+        machine main() { let matrix: Matrix<2, 3>; _ = read(@matrix); }
+    ";
+    let publish = |text: &str| {
+        let package = PackageKeyIdentity::from_digest([0xd2; 32]).unwrap();
+        let (files, root) = captured(package, text);
+        compile(product(files, root, package, &[]).unwrap(), None)
+    };
+    assert!(!publish(source).unwrap().to_bytes().is_empty());
+    let errors = publish(&source.replace("[u64; 6]", "[u64; 5]")).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("[u64; 5]") && error.message.contains("[u64; 6]")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn parser_output_must_cover_the_exact_captured_files() {
     let package = PackageKeyIdentity::from_digest([0x73; 32]).unwrap();
     let original = "machine main() -> u32 { 3 }";
