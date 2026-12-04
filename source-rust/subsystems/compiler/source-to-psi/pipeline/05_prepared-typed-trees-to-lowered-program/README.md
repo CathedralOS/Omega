@@ -1287,6 +1287,13 @@ code and that carries no conserved claim: cleanup hooks, linear data, fields
 holding references, moving out of borrowed storage, and joins where the
 arriving paths disagree on what has been moved are refused.
 
+A read through a moved-from reference, or a payload borrowed in a case arm
+the subject does not select, has no descriptor origin, because the value it
+would come from was transferred. When publishing reference results or the
+storage plan refuses such a read as not supported, `references::results::moved_use_behind`
+asks the custody replay for the use after move in that machine and refuses
+the program for it instead, at its own site.
+
 A declaration may state lifetime parameters, `data Outer<'a>`, and a field
 may apply such data at them, `inner: Inner<'a>`. A lifetime argument selects
 nothing a value is made of
