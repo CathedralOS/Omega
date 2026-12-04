@@ -1,59 +1,47 @@
+// Plural witnesses: three readiness records each carry a checked fact in
+// their data `requires`. The caller passes all three through a generic
+// conformance, and keeps the first and third the producer returns.
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-trait Evidence { }
-proposition first_ready() evidence Evidence;
-proposition second_ready() evidence Evidence;
-proposition third_ready() evidence Evidence;
+data FirstReady [copy] requires level >= 1 && level <= 9 { level: u32; }
+data SecondReady [copy] requires level >= 2 && level <= 9 { level: u32; }
+data ThirdReady [copy] requires level >= 3 && level <= 9 { level: u32; }
+data Ready [copy] { first: FirstReady; second: SecondReady; third: ThirdReady; }
 trait Producer<T> {
-    machine produce(subject: @T)
-    requires first: first_ready()
-    requires second: second_ready()
-    requires third: third_ready()
-    ensures first_out: first_ready()
-    ensures second_out: second_ready()
-    ensures third_out: third_ready();
+    machine produce(subject: @T, first: FirstReady, second: SecondReady, third: ThirdReady) -> Ready;
 }
 data Token { }
 TokenProducer satisfies Producer<Token> {
-    machine produce(subject: @Token)
-    requires local_first: first_ready()
-    requires local_second: second_ready()
-    requires local_third: third_ready()
-    ensures first_out: first_ready()
-    ensures second_out: second_ready()
-    ensures third_out: third_ready()
+    machine produce(subject: @Token, first: FirstReady, second: SecondReady, third: ThirdReady) -> Ready
     {
-        first_out = local_first;
-        second_out = local_second;
-        third_out = local_third;
+        Ready { first: first, second: second, third: third }
     }
 }
-machine invoke<Element, const Order: Producer<Element>>(value: @Element)
-requires incoming_first: first_ready()
-requires incoming_second: second_ready()
-requires incoming_third: third_ready()
-{
-    let (; first_out: first, third_out: third) = Order::produce(
-        value;
-        incoming_first,
-        incoming_second,
-        incoming_third
-    );
+machine invoke<Element, const Order: Producer<Element>>(
+    value: @Element,
+    first: FirstReady,
+    second: SecondReady,
+    third: ThirdReady
+) -> u32 {
+    let produced: Ready = Order::produce(value, first, second, third);
+    produced.first.level + produced.third.level
 }
-machine caller(value: @Token)
-requires incoming_first: first_ready()
-requires incoming_second: second_ready()
-requires incoming_third: third_ready()
-{
+machine caller(value: @Token) -> u32 {
     invoke::<Token, TokenProducer>(
-        value;
-        incoming_first,
-        incoming_second,
-        incoming_third
-    );
+        value,
+        FirstReady { level: 1 },
+        SecondReady { level: 2 },
+        ThirdReady { level: 3 }
+    )
 }
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine main(main: @mutable Main) {
-    main.hits = main.hits + 1;
+    let token: Token;
+    transition caller(@token) == 4 {
+        true -> counted(main),
+        _ -> skipped()
+    }
+    machine counted(main: @mutable Main) { main.hits = main.hits + 1; }
+    machine skipped() { }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
