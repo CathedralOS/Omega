@@ -783,6 +783,38 @@ fn opening_an_input_needs_a_law_for_each_independent_qualification() {
     );
 }
 
+const GENERIC_TRANSFER: &str = r#"use {omega}/language/core/content.omg;
+use {omega}/language/core/foundation.omg as proof;
+data Units {}
+data Payload {}
+data Region [linear] dropped by cleanup_region { amount: u64; }
+machine cleanup_region(region: Region) { let Region { amount as _ } = move region; }
+domain Region::Owned;
+machine Owned::content(region: @Region) -> |content|::CountedQuantity<Units>
+satisfies |content|::Content<Region, |content|::CountedQuantity<Units>>::project {
+    |content|::CountedQuantity { magnitude: embed(region.amount) as Nat }
+}
+trait Transfer<T> {
+    machine transfer(region: Region in Owned) -> Region in Owned
+    ensures |proof|::Identity::<|content|::CountedQuantity<Units>>(
+        Owned::content(old(@region)),
+        Owned::content(@result)
+    );
+}
+ConservingTransfer satisfies Transfer<Payload> {
+    machine transfer(region: Region in Owned) -> Region in Owned
+    { region }
+}
+machine main() {}"#;
+
+/// A generic trait's content guarantee is read through each applied
+/// implementation, which must prove it even when it does not restate it.
+#[test]
+fn a_generic_trait_carries_its_content_guarantee_to_each_implementation() {
+    let (output, report) = program::invoke(GENERIC_TRANSFER, &["--check"]);
+    assert!(output.status.success(), "{report}");
+}
+
 fn with_transfer_contract() -> String {
     let transfer = r#"use {omega}/language/core/foundation.omg as proof;
 public boundary trait Transfer {

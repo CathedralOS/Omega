@@ -565,11 +565,6 @@ impl<'program> Program<'program> {
                     envelope: complete,
                     selection: None,
                 });
-            } else if !lowered.content_ensures.is_empty() {
-                return Err(crate::read::unavailable(
-                    context,
-                    "an abstract content guarantee needs its applied declaration contract",
-                ));
             }
             if formal_or_result_is_rigid && has_clauses && owns_binders && self.rigid {
                 self.owned_schema_requirements.push(signature.symbol);
