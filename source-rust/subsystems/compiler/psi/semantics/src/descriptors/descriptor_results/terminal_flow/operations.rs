@@ -102,6 +102,27 @@ impl FlowAdapter<'_> {
                         .push((slot, DescriptorCallOrigin::Empty));
                 }
             }
+            // A claim's bytes belong to activation storage that no place in
+            // the program names: its descriptor carries no lifetime debt and
+            // reaches no tracked backing (resources/activation_storage.md).
+            OperationKind::EstablishActivationClaim { .. } => {
+                let result = result?;
+                for slot in self
+                    .slot_kind
+                    .inventory_indexed(
+                        self.zeroed_cases.types(),
+                        result.place,
+                        result.structural_type,
+                    )?
+                    .slots
+                {
+                    self.graph
+                        .originations
+                        .entry(position)
+                        .or_default()
+                        .push((slot, DescriptorCallOrigin::Empty));
+                }
+            }
             OperationKind::EstablishByteSequenceLiteral { destination, .. } => {
                 self.graph.payload_producers.insert(position, *destination);
                 let destination = DescriptorLocation::whole(*destination);

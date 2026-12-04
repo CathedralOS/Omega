@@ -35,6 +35,7 @@ use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/emit_arm64.omg as arm64;
 use {compiler_psi_to_native}/pe64.omg as pe64;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use cli.omg as cli;
@@ -5449,10 +5450,12 @@ machine flush_batch_to_link(
         gpos: u32
     ) -> bool
     requires batch_base <= STREAM_CODE_CAP, k < 2048 terminates? {
-        let ok: bool = match f.kind == |emit|::FIXUP_CALL {
+        // Both encoders record a batch-local declaration ID for a call. Resolve
+        // it before storing the relocation beside calls from other files.
+        let ok: bool = match f.kind == |emit|::FIXUP_CALL || f.kind == |arm64|::FIXUP_A64_BL26 {
             true -> {
                 let tid: u32 = resolve_batch_decl_sym(src, prog, sidx, pkg_id, fhash, f.target_id as u64, link);
-                tid > 0 && |slab|::out_view_push_fixup(@mutable link.out_view, fk, fp, ft, |emit|::FIXUP_CALL, gpos, tid)
+                tid > 0 && |slab|::out_view_push_fixup(@mutable link.out_view, fk, fp, ft, f.kind, gpos, tid)
             },
             _ -> |slab|::out_view_push_fixup(@mutable link.out_view, fk, fp, ft, f.kind, gpos, f.target_id)
         };

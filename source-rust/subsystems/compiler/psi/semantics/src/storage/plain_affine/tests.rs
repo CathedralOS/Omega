@@ -366,7 +366,7 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
             custody(&mut installed, types[1].id),
             true,
         )?;
-        flow.operation(&mut state, &empty, &types, &[], true)?;
+        flow.operation(&mut state, &empty, &types, &[], None, true)?;
         flow.placed(
             &mut state,
             &refill,

@@ -3,18 +3,19 @@
 machine OmegaScalarCompiler::emit_word_operation(@mutable self, expression: i32) -> i32 {
     let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
     transition self.emit_word_operands(expression, row) {
-        1 -> operation(row.operator)
+        1 -> return self.emit_word_helper(row.operator)
         _ -> return 0
     }
-    machine operation(kind: OmegaBinaryOperatorKind) {
-        transition kind {
-            OmegaBinaryOperatorKind::BitwiseAnd -> helper(0)
-            OmegaBinaryOperatorKind::BitwiseOr -> helper(1)
-            OmegaBinaryOperatorKind::BitwiseXor -> helper(4)
-            OmegaBinaryOperatorKind::ShiftLeft -> helper(2)
-            OmegaBinaryOperatorKind::ShiftRight -> helper(3)
-            _ -> return 0
-        }
+}
+
+machine OmegaScalarCompiler::emit_word_helper(@mutable self, kind: OmegaBinaryOperatorKind) -> i32 {
+    transition kind {
+        OmegaBinaryOperatorKind::BitwiseAnd -> helper(0)
+        OmegaBinaryOperatorKind::BitwiseOr -> helper(1)
+        OmegaBinaryOperatorKind::BitwiseXor -> helper(4)
+        OmegaBinaryOperatorKind::ShiftLeft -> helper(2)
+        OmegaBinaryOperatorKind::ShiftRight -> helper(3)
+        _ -> return 0
     }
     machine helper(slot: i32) {
         transition self.word_helper_labels[slot] < 0 {

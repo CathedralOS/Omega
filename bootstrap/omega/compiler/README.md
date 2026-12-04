@@ -204,10 +204,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,831,114 bytes with SHA-256
-`3016243b53df8444b5e5caa151df08dfa50ce5dcee9ca788c6c4decec0e6dde0`.
-The manifest itself is 12,129 bytes, SHA-256
-`323c55943333f93e71558fe18e7829a4a330c259c5a1f7b7eb9a7c5c52058b6a`;
+The manifest materializes 1,855,451 bytes with SHA-256
+`236c8a993fad13af9d932f288b5de0a0129a3213838c369d415ef2d047d72457`.
+The manifest itself is 12,130 bytes, SHA-256
+`d3258d743f2c685b7d4181158551d3374e787b4e1e8a96813e41137d92436c99`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -364,7 +364,7 @@ nonzero. The implementation remains under construction; Epsilon source
 acceptance alone does not establish compilation of the Omega compiler closure.
 
 The emitted subset retains a nullary `u8` program entry. Free and nested
-machines may use plain unsigned `u1` through `u32`, `i32`, `u64`, `bool`, `u32 in Trapping`,
+machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
@@ -642,8 +642,11 @@ The acyclic emission profile uses fixed addresses. The
 execute recursive aggregate locals, overlapping evaluation of by-value arguments
 and loans through calls and transitions on Alpha.
 No admitted source operation converts these private addresses to numeric values.
-An `i32` value retains its sign through local storage, parameters, and returns.
-Comparisons between `i32` and `i32`, `u8`, or `u32` use signed Alpha word order.
+Signed `i32` and `i64` values retain their sign through storage, parameters and returns.
+They compare in signed Alpha word order with either signed carrier or an unsigned
+carrier through 32 bits. Widening `i32` or an unsigned carrier through 32 bits
+to `i64` preserves its mathematical value. Signed indices require both a
+nonnegative lower bound and an upper bound within the array. [Signed word cases](../../../tests/fixtures/bootstrap/compiler_cases/signed_words)
 Comparisons between unsigned words bias both operands by the high bit first.
 The construction writer can widen any output byte with `as i32`. A narrowing
 from an unrestricted `u32` has no such proof. The core output helper
@@ -656,8 +659,8 @@ explicit supported integer suffix
 retains that carrier through storage,
 calls, domain casts, and returns. A mismatched destination rejects at the
 literal. Other valid integer carriers retain their spelling in the parser and
-remain outside executable coverage. Signed literals cover
-`-2147483648..2147483647`. The compiler accepts unsigned literals through
+remain outside executable coverage. Signed literals cover the full ranges of `i32` and `i64`. Exact arithmetic
+on an unbounded `i64` input remains outside this construction profile. The compiler accepts unsigned literals through
 18446744073709551615 for `u64` and emits both words in one Alpha immediate.
 Narrow integer predicates and index bounds require the complete magnitude to
 fit their proof representation. For plain `u32` addition, the compiler tracks which bits may be set
@@ -684,6 +687,11 @@ For `u64` slice offsets, `count <= bytes.length - start` and
 establish the bound for the slice it actually passes. Within that range,
 `index < count` proves both that `start + index` fits and that it selects
 an element. See the [remaining slice capacity cases](../../../tests/fixtures/bootstrap/compiler_cases/residual_slice_extent).
+A fixed window such as `start + 3 <= bytes.length` also covers `bytes[start + 2]`.
+An earlier failed transition guard can bound `start` for the next guard when
+its value is immutable. The lexer uses both facts to classify integer suffixes.
+[Production lexer check](../../../tests/bootstrap/independent/lexer_suffixes.py)
+
 A `u64` count can also equal the length of a specific slice. A call checks
 that equality in both directions. Inside the callee, `index < count` then
 suffices to read the slice. See the [slice length equality cases](../../../tests/fixtures/bootstrap/compiler_cases/slice_length_equality).
@@ -1228,7 +1236,7 @@ The parser rejects the retired subject binder and brace body. The compiler
 reports incomplete at the domain keyword until it checks the carrier and its
 proof obligations.
 
-Domains, ordinary traits, free machines and nested states use the same ordered
+Domains, ordinary traits, conformances, free machines and nested states use the same ordered
 parameter list. A bare type binder such as `T` and a typed `const` binder
 have distinct kinds and share duplicate-name checking. Each type binder retains
 its own optional `[copy]` or `[linear]` requirement, independently of the
@@ -1239,6 +1247,10 @@ declarations own separate parameter ranges and may reuse a name. A duplicate
 within a list and the retired `Policy satisfies CallingPolicy` binder are syntax
 errors. Executable construction reports incomplete at a machine's first
 static binder until it can check and instantiate its arguments.
+A conformance such as `CAbiPolicy<T> satisfies |layout|::FixedLayout<T>`
+owns its parameter range. A `public machine` inside its body belongs to that
+conformance. Selecting a service provider requires a concrete implementation.
+An unapplied family is refused even when its target service has no parameters.
 [Typed static parameters](../../../wiki/spec/language/generics.md#typed-static-parameters)
 
 Free and nested machines use the same parser for a ranking subject and its
@@ -1718,7 +1730,7 @@ input and the 284-unit source graph at `0b29148fc65e`. The latter contains
 `94895e169fd2f36b6a2b0c93f5db3a3911432d5de63d6210bd8bd9a762387d38`.
 Both runs passed the `read_byte()` header and ordinary call syntax, then
 returned `Incomplete` at packed byte 2,571 / unit byte 2,441. On line 71,
-`read_input()` uses `true -> block rows(...)` to enter a nested machine.
+`read_input()` uses `true -> blocks? rows(...)` to enter a nested machine.
 That transfer needs its own checked envelope. Both observations ended at the
 refusal coordinate. The source graph has yet to reach checking of the
 `ByteRead` payload and the Console and ProcessExit services.

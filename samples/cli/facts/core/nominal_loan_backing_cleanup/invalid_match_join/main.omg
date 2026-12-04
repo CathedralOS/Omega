@@ -4,6 +4,8 @@
 // This fixture explicitly assumes finite, normal completion of one byte write
 // from its reviewed external provider. It does not strengthen Console in {system}/console.omg.
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {system}/calling.omg;
+use {system}/posix_byte_view_calling.omg as byte_views;
 public boundary trait Console {
     machine write_byte(byte: i32)
     reaches Console
@@ -16,6 +18,20 @@ boundary trait PosixConsoleIo {
 ;
 }
 
+// A Linux syscall enters the kernel through `syscall` or `svc`, so its leaf
+// needs a calling policy with SupervisorCall entry control.
+boundary trait LinuxX86ConsoleIo: |calling|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    reaches Console
+;
+}
+
+boundary trait LinuxArm64ConsoleIo: |calling|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    reaches Console
+;
+}
+
 // All bound targets are little-endian: the low byte is the first byte.
 boundary trait WindowsConsoleIo {
     machine write(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
@@ -23,20 +39,26 @@ boundary trait WindowsConsoleIo {
 ;
 }
 
-data Room dropped by drop_room { count: u32 in |numeric_policy|::Wrapping; }
-machine drop_room(mutable room: Room)
-requires room.count == 10
-reaches Console
-{
- Console::write_byte(68);
- room.count = 99;
- let Room { count as _ } = move room;
+data Transcript { first: i32; second: i32; length: u32 in |numeric_policy|::Saturating; }
+machine append(log: @mutable Transcript, byte: i32) {
+ log.first = log.second;
+ log.second = byte;
+ log.length = log.length + 1;
 }
-machine scope(choice: bool) reaches Console crashes? Trap {
- let mutable room: Room = match choice { true -> Room { count: 11 }, false -> Room { count: 11 } };
+data Room<'log> dropped by drop_room { count: u32 in |numeric_policy|::Wrapping; output: @'log mutable Transcript; }
+machine drop_room<'log>(mutable room: Room<'log>)
+requires room.count == 10
+{
+ append(room.output, 68);
+ room.count = 99u32 as + |numeric_policy|::Wrapping;
+ let Room { count, output } = move room;
+}
+machine scope<'log>(choice: bool, log: @'log mutable Transcript) reaches Console crashes? Trap {
+ let mutable room: Room<'log> = Room { count: match choice { true -> 11u32 as + |numeric_policy|::Wrapping, false -> 11u32 as + |numeric_policy|::Wrapping }, output: log };
  transition { _ -> observe(@mutable room) }
- machine observe(room: @mutable Room) {
-  Console::write_byte(79);
+ machine observe(room: @mutable Room<'log>)
+ ensures room.count == old(room.count) {
+  append(room.output, 79);
   transition room.count == 11 { true -> seen(), false -> bad() }
  }
  machine seen() {}
@@ -44,7 +66,20 @@ machine scope(choice: bool) reaches Console crashes? Trap {
 
 }
 data Main {}
-machine exercise(main: @mutable Main) reaches Console crashes? Trap { scope(true); scope(false); }
+machine exercise(main: @mutable Main) reaches Console crashes? Trap {
+ let mutable first: Transcript = Transcript { first: 0, second: 0, length: 0u32 as + |numeric_policy|::Saturating };
+ let mutable second: Transcript = Transcript { first: 0, second: 0, length: 0u32 as + |numeric_policy|::Saturating };
+ scope(true, @mutable first);
+ scope(false, @mutable second);
+ transition first.length == 2 && second.length == 2 {
+  true -> flush(@first, @second), false -> bad()
+ }
+ machine flush(first: @Transcript, second: @Transcript) {
+  Console::write_byte(first.first); Console::write_byte(first.second);
+  Console::write_byte(second.first); Console::write_byte(second.second);
+ }
+ machine bad() crashes Trap { crash Trap; }
+}
 
 PosixConsoleWrite satisfies Console {
     machine write_byte(byte: i32)
@@ -53,6 +88,26 @@ reaches Console
 {
     let mutable cell: i32 = byte;
     let written: i64 = PosixConsoleIo::write(1, @mutable cell, 1);
+}
+}
+
+LinuxX86ConsoleWrite satisfies Console {
+    machine write_byte(byte: i32)
+
+reaches Console
+{
+    let mutable cell: i32 = byte;
+    let written: i64 = LinuxX86ConsoleIo::write(1, @mutable cell, 1);
+}
+}
+
+LinuxArm64ConsoleWrite satisfies Console {
+    machine write_byte(byte: i32)
+
+reaches Console
+{
+    let mutable cell: i32 = byte;
+    let written: i64 = LinuxArm64ConsoleIo::write(1, @mutable cell, 1);
 }
 }
 

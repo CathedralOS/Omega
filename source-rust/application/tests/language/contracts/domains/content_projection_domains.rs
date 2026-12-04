@@ -125,6 +125,46 @@ fn interval_projection_orders_proof_naturals_before_qualifying_the_resource() {
     );
 }
 
+const REBUILT_RESULT: &str = r#"use {omega}/language/core/content.omg as algebra;
+use {omega}/language/core/nat.omg as nat;
+use {omega}/language/core/foundation.omg as proof;
+data Bytes {}
+data Region [linear] dropped by drop_region { length: u64; }
+domain Region::Owned;
+machine Owned::measure(subject: @Region) -> |algebra|::CountedQuantity<Bytes>
+satisfies |algebra|::Content<Region, |algebra|::CountedQuantity<Bytes>>::project {
+    |algebra|::CountedQuantity { magnitude: embed(subject.length) as |nat|::Nat }
+}
+machine drop_region(region: Region) { let Region { length as _ } = move region; }
+machine retain(input: Region in Owned) -> Region in Owned
+ensures |proof|::Identity::<|algebra|::CountedQuantity<Bytes>>(Owned::measure(old(@input)), Owned::measure(@result))
+{ input }
+machine rebuild(input: Region in Owned) -> Region
+ensures result in Owned,
+    |proof|::Identity::<|algebra|::CountedQuantity<Bytes>>(Owned::measure(old(@input)), Owned::measure(@result))
+{
+    let kept: Region in Owned = retain(input);
+    let { length } = kept;
+    Region { length: length }
+}
+machine main() {}"#;
+
+#[test]
+fn a_conservation_law_keeps_the_promised_membership_of_a_rebuilt_result() {
+    let (output, report) = program::invoke(REBUILT_RESULT, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    // The same promise over a rebuilt region of other content breaks the law.
+    let other = REBUILT_RESULT.replace(
+        "let { length } = kept;\n    Region { length: length }",
+        "let { length as _ } = kept;\n    Region { length: 7u64 }",
+    );
+    assert_ne!(other, REBUILT_RESULT);
+    let (output, report) = program::invoke(&other, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(!report.contains("internal compiler error"), "{report}");
+    assert!(!report.contains("not supported yet"), "{report}");
+}
+
 #[test]
 fn promising_content_membership_requires_a_qualified_returned_value() {
     let promise = FIELD_PROJECTION.replace(
@@ -528,6 +568,26 @@ fn a_split_may_bind_its_pieces_and_drop_the_consumed_input() {
         !accepted && report.contains("neither conserves nor opens it"),
         "{report}"
     );
+}
+
+#[test]
+fn a_split_reads_a_helper_endpoint_through_its_scalar_guarantee() {
+    let helper = AUTHORED_INTERVAL_LAWS
+        .replace(
+            "machine keep(region: Region in Owned)",
+            "machine boundary(base: u64, count: u64) -> u64\nrequires base <= 1000 && count <= 1000\nensures embed(result) == embed(base) + embed(count)\n{ base + count }\nmachine keep(region: Region in Owned)",
+        )
+        .replace(
+            "Region { base: whole.base + cut, length: whole.length - cut }",
+            "Region { base: boundary(whole.base, cut), length: whole.length - cut }",
+        );
+    let (accepted, report) = check_authored_law(&helper, "split");
+    assert!(accepted, "{report}");
+
+    // A helper that promises nothing about its result leaves the gap open.
+    let silent = helper.replace("ensures embed(result) == embed(base) + embed(count)\n", "");
+    let (accepted, report) = check_authored_law(&silent, "split");
+    assert!(!accepted, "{report}");
 }
 
 #[test]

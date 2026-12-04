@@ -52,7 +52,12 @@ machine main(main: @mutable Main, view: @mutable RegisterStorage in Registers::P
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start(view: @mutable RegisterStorage in Registers::Placed) reaches |process_authority|::StandardOutput {
+machine entry_start() reaches |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
+    let mutable storage: Registers = Registers { status: 41u32, transmit: 3u8 };
+    let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(@mutable storage);
     main(@mutable entry_storage, view);
+    transition storage.status == 41u32 && storage.transmit == 9u8 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
 }

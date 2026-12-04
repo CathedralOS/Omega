@@ -730,3 +730,39 @@ fn a_whole_collection_reborrow_reads_the_cells_the_entry_clause_names() {
     let twin = rejected(&program("output[other].count = 9;"));
     assert!(unproved(&twin), "{twin}");
 }
+
+/// A const array argument reaches a specialized implementation as the closed
+/// value `[3, 7]`, so `Setting[1]` in its contract and body is that value's
+/// element, not storage (evaluation.md, "Canonical static identities": a
+/// fixed array is a canonical const atom). The trait's `Required[1]` reads
+/// the same element. Returning the first element instead breaks the
+/// implementation's own guarantee, which a reader of the wrong element
+/// would accept.
+#[test]
+fn a_clause_reads_an_element_of_a_const_array_argument() {
+    let source = r#"
+trait Reading<const Required: [u64; 2]> {
+    machine read() -> u64 ensures result >= Required[1];
+}
+Selected<const Setting: [u64; 2]> satisfies Reading<Setting> {
+    machine read() -> u64 ensures result == Setting[1] { Setting[1] }
+}
+machine selected<const Required: [u64; 2], const Implementation: Reading<Required>>() -> u64
+ensures result >= Required[1]
+{ Implementation::read() }
+machine construct<const Base: u64>() -> u64
+requires Base <= 100
+ensures result >= Base + 4
+{
+    selected::<([Base, Base + 4]), Selected<([Base, Base + 4])>>()
+}
+machine main() -> u64 {
+    let value: u64 = construct::<3>();
+    value - 7
+}
+"#;
+    accepted(source);
+    let first = source.replace("{ Setting[1] }", "{ Setting[0] }");
+    let reason = rejected(&first);
+    assert!(unproved(&reason), "{reason}");
+}

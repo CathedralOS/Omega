@@ -74,6 +74,7 @@ ensures result.base == whole.base, result.length == whole.length,
 machine merge(left: Region in Owned, right: Region in Owned) -> Region in Owned
 requires left.base <= 58 && left.length <= 58 - left.base
     && right.base == left.base + left.length && right.length <= 58 - right.base
+    && left.length <= 58 && right.length <= 58
 ensures result.base == left.base, result.length == left.length + right.length,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
         separate(Owned::content(old(@left)), Owned::content(old(@right))),
@@ -123,7 +124,7 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 }
 
 boundary trait SelectedRejoin {
-    machine rejoin(whole: Region in Owned, requested: u64) -> Region in Owned
+    machine rejoin(whole: Region in Owned, requested: u64) -> Region
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires whole.base == 10 && whole.length == 48 && requested <= whole.length ensures result in Owned, result.base == whole.base, result.length == whole.length, |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
             Owned::content(old(@whole)),
             Owned::content(@result)
@@ -131,7 +132,7 @@ boundary trait SelectedRejoin {
 }
 
 X86Rejoin satisfies SelectedRejoin {
-    machine rejoin(whole: Region in Owned, requested: u64) -> Region in Owned
+    machine rejoin(whole: Region in Owned, requested: u64) -> Region
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires whole.base == 10 && whole.length == 48 && requested <= whole.length ensures result in Owned, result.base == whole.base, result.length == whole.length, |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
             Owned::content(old(@whole)),
             Owned::content(@result)
@@ -150,7 +151,7 @@ X86Rejoin satisfies SelectedRejoin {
 }
 
 ArmRejoin satisfies SelectedRejoin {
-    machine rejoin(whole: Region in Owned, requested: u64) -> Region in Owned
+    machine rejoin(whole: Region in Owned, requested: u64) -> Region
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires whole.base == 10 && whole.length == 48 && requested <= whole.length ensures result in Owned, result.base == whole.base, result.length == whole.length, |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
             Owned::content(old(@whole)),
             Owned::content(@result)

@@ -363,14 +363,48 @@ pub fn visit_static_machine_bindings(
     retained: &mut impl TypedReferences,
     application: StaticMachineApplicationHandle,
 ) {
-    visit_static_machine_bindings_inner(program, retained, application, &mut HashSet::default());
+    visit_static_machine_bindings_inner(
+        program,
+        retained,
+        application,
+        &mut HashSet::default(),
+        RuntimeValues::Operand,
+    );
 }
 
-pub(super) fn visit_static_machine_bindings_inner(
+/// Visits the application that formed a specialized instance. A runtime value
+/// binder contributes only its type: the instance takes the value as an
+/// ordinary argument, so the supplying caller's binding and expression stay
+/// that caller's own references (generics.md, "Value binders and const
+/// requirements"). Every caller's call visits them in its own scope.
+pub fn visit_specialization_bindings(
+    program: &TypedTrees,
+    retained: &mut impl TypedReferences,
+    application: StaticMachineApplicationHandle,
+) {
+    visit_static_machine_bindings_inner(
+        program,
+        retained,
+        application,
+        &mut HashSet::default(),
+        RuntimeValues::TypeOnly,
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RuntimeValues {
+    /// The supplying call site: its runtime value is one of its own operands.
+    Operand,
+    /// A specialized instance shared by every runtime value of that type.
+    TypeOnly,
+}
+
+fn visit_static_machine_bindings_inner(
     program: &TypedTrees,
     retained: &mut impl TypedReferences,
     application: StaticMachineApplicationHandle,
     visited: &mut HashSet<StaticMachineApplicationHandle>,
+    runtime_values: RuntimeValues,
 ) {
     if !retained.derived_declaration_references()
         || !application.is_valid()
@@ -392,6 +426,7 @@ pub(super) fn visit_static_machine_bindings_inner(
         retained,
         source.callable_contract_source,
         visited,
+        runtime_values,
     );
     if !program
         .static_machine_application_lifetimes(application)
@@ -415,7 +450,13 @@ pub(super) fn visit_static_machine_bindings_inner(
         visit_closed_conformance_inner(program, retained, selected, visited);
     }
     for applied in program.applied_machine_callables(application) {
-        visit_static_machine_bindings_inner(program, retained, applied.provider, visited);
+        visit_static_machine_bindings_inner(
+            program,
+            retained,
+            applied.provider,
+            visited,
+            runtime_values,
+        );
         visit_signature(program, retained, applied.required);
         visit_signature(program, retained, applied.selected);
     }
@@ -438,8 +479,10 @@ pub(super) fn visit_static_machine_bindings_inner(
                 expression,
             } => {
                 visit_type_reference(program, retained, *type_reference);
-                visit_symbol(retained, *subject);
-                visit_expression(program, retained, *expression);
+                if runtime_values == RuntimeValues::Operand {
+                    visit_symbol(retained, *subject);
+                    visit_expression(program, retained, *expression);
+                }
             }
             StaticMachineBindingValue::Machine(argument)
             | StaticMachineBindingValue::Proof(argument)
@@ -473,6 +516,7 @@ pub(super) fn visit_closed_conformance_inner(
         retained,
         application.callable_application,
         visited,
+        RuntimeValues::Operand,
     );
     for argument in &application.const_arguments {
         use crate::source_state::ClosedConformanceConstArgument;
