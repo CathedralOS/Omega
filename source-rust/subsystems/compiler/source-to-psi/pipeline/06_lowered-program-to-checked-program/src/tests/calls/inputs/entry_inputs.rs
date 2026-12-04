@@ -534,6 +534,7 @@ fn a_private_call_without_normal_return_still_owes_its_inferred_input() {
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: vec![u32_type().into()],
@@ -596,6 +597,7 @@ fn a_private_helper_that_returns_nothing_receives_its_inferred_input() {
             signatures.push(Signature {
                 membership_requires: Vec::new(),
                 membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
                 content_ensures: Vec::new(),
                 operational: Default::default(),
                 parameters: vec![u32_type().into()],
@@ -1292,6 +1294,58 @@ fn a_private_helper_with_guarded_crash_route_discharges_or_refuses_at_caller() {
 }
 
 #[test]
+fn a_nested_state_with_a_written_ceiling_gives_its_caller_the_route_its_body_proves() {
+    // effects.md, "Guarded crashes": "Only a body in the same fingerprinted
+    // verification unit may supply a local summary". `step` writes
+    // `crashes? Trap`, but its body crashes only through `maybe_zero`, where
+    // `value == 0`. The caller reads that summary: `requires value != 0`
+    // disproves it, so `entry` needs no crash ceiling of its own. Without the
+    // requirement the summarized route still reaches `entry` and is refused.
+    // `step` keeps its written ceiling as its published contract either way.
+    for (requires, accepted) in [("requires value != 0", true), ("", false)] {
+        let source = format!(
+            "machine maybe_zero(value: u64) -> u64
+            crashes? Trap value == 0
+            {{
+                transition value == 0 {{ true -> bad(), false -> (value) }}
+                machine bad() -> u64 crashes Trap {{ crash Trap; }}
+            }}
+            public machine entry(value: u64) -> u64
+            {requires}
+            {{
+                transition {{ _ -> step(value) }}
+                machine step(value: u64) -> u64 crashes? Trap {{ maybe_zero(value) }}
+            }}"
+        );
+        match judge_source_arrivals(&source, &["bad", "maybe_zero", "step"]) {
+            RouteVerdict::Accepted(proved) if accepted => {
+                let publication = proved.publish_invocation().unwrap();
+                let module = publication.artifact.view().module();
+                assert!(
+                    module
+                        .machines
+                        .iter()
+                        .any(|machine| machine
+                            .contract
+                            .crash_routes
+                            .iter()
+                            .any(|bucket| bucket.alternatives
+                                == [terminal_psi::CrashRouteGuard::Truth])),
+                    "the written `crashes? Trap` stays published"
+                );
+            }
+            RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                unproved.iter().any(|row| row
+                    .statement
+                    .contains("call from `entry` to `step` has an uncovered Trap crash route")),
+                "{unproved:?}"
+            ),
+            verdict => panic!("{requires:?} decides the summarized nested state: {verdict:?}"),
+        }
+    }
+}
+
+#[test]
 fn oversized_inferred_disjunction_is_omitted_while_common_facts_survive() {
     // A private helper with many distinct arrivals can accumulate a disjunction
     // larger than the proof kernel's predicate evaluation budget (4096 nodes).
@@ -1931,4 +1985,53 @@ machine read(value: i64) -> i64 requires value == 17 { value }
             .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
         "{unproved:?}"
     );
+}
+
+#[test]
+fn recursive_mutable_record_loop_infers_satisfiable_entry_inputs() {
+    let program = r"
+data Main requires self.i >= 0 && self.i <= 8000 {
+    buffer: [u8; 8044];
+    i: i32;
+    byte: u8;
+}
+machine render(main: @mutable Main) terminates? {
+    main.buffer[0] = 82;
+    main.i = 0;
+    transition { _ -> fill(main) }
+
+    machine fill(main: @mutable Main) terminates? {
+        transition main.i >= 0 && main.i < 8000 { true -> sample(main), _ -> done(main) }
+    }
+    machine sample(main: @mutable Main) terminates? {
+        main.byte = match (main.i % 18) < 9 { true -> 192, _ -> 64 };
+        main.buffer[main.i + 44] = main.byte;
+        main.i = main.i + 1;
+        transition { _ -> fill(main) }
+    }
+    machine done(main: @mutable Main) {}
+}
+machine entry() terminates? {
+    let mutable state: Main;
+    render(@mutable state);
+}
+";
+    let result = judge_source_arrivals(program, &["done", "fill", "render", "sample"]);
+    let RouteVerdict::Accepted(accepted) = result else {
+        panic!("recursive mutable record loop must check: {result:?}");
+    };
+    accepted.publish_invocation().unwrap();
+
+    // Negative twin: removing the upper guard in `fill` leaves `main.buffer[main.i + 44]`
+    // and `main.i + 1` unproved and must still reject.
+    let unguarded = program.replace(
+        "transition main.i >= 0 && main.i < 8000",
+        "transition main.i >= 0 && main.i <= 8000",
+    );
+    let RouteVerdict::Rejected { unproved, .. } =
+        judge_source_arrivals(&unguarded, &["done", "fill", "render", "sample"])
+    else {
+        panic!("unguarded loop must still reject");
+    };
+    assert!(!unproved.is_empty());
 }

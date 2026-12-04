@@ -1,6 +1,9 @@
 //! Builds proof goals, dispatches identity and case checks, and caches verified arrivals.
 
-use super::knowledge_index::{KnowledgeIndex, NarrowedKnowledge, connected, search_certificate};
+use super::knowledge_index::{
+    KnowledgeIndex, NarrowedKnowledge, connected, search_certificate,
+    search_certificate_with_witnesses,
+};
 use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
 use super::verification::{Hypotheses, hypotheses, verify, verify_compacted};
 use super::{Evidence, refusal};
@@ -240,7 +243,11 @@ pub(crate) fn stated_goal<'a>(
                 (invocation, row, &call),
                 id,
                 concerns,
-                |bindings| substitute_goal(clause, bindings),
+                |bindings| {
+                    let clause =
+                        crate::static_contracts::forwarded_at_site(tables, row.site, clause);
+                    substitute_goal(&clause, bindings)
+                },
             )
         }
         ObligationKind::DataDomain { operation, clause } => {
@@ -553,6 +560,7 @@ pub(crate) fn decide_indexed_with_arrivals(
             point,
             goal,
             unreached,
+            &[],
             activity,
             counterexamples,
         )
@@ -712,6 +720,7 @@ pub(crate) fn decide_indexed(
     point: ProgramPoint,
     goal: Proposition,
     unreached: &[ValueId],
+    call_witnesses: &[prove::CallResultWitness],
     activity: &mut ProofSearchActivity,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
 ) -> Checked<Evidence> {
@@ -737,7 +746,7 @@ pub(crate) fn decide_indexed(
                 return verify(context, id, obligation, goal, narrowed, certificate);
             }
             let full = knowledge.full(graph, tables, id, concerns, point)?;
-            let certificate = search_certificate(
+            let certificate = search_certificate_with_witnesses(
                 context,
                 &tables.values,
                 id,
@@ -746,6 +755,7 @@ pub(crate) fn decide_indexed(
                 &full.assumptions,
                 &full.axioms_for(&goal),
                 unreached,
+                call_witnesses,
                 activity,
                 counterexamples,
                 true,
@@ -753,7 +763,7 @@ pub(crate) fn decide_indexed(
             verify(context, id, obligation, goal, full, certificate)
         }
         NarrowedKnowledge::All(hypotheses) => {
-            let certificate = search_certificate(
+            let certificate = search_certificate_with_witnesses(
                 context,
                 &tables.values,
                 id,
@@ -762,6 +772,7 @@ pub(crate) fn decide_indexed(
                 &hypotheses.assumptions,
                 &hypotheses.axioms_for(&goal),
                 unreached,
+                call_witnesses,
                 activity,
                 counterexamples,
                 true,

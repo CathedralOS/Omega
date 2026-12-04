@@ -437,6 +437,50 @@ pub struct MachineTables {
     /// Index equalities required by same-family record transport
     /// (`wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport`).
     pub record_index_equalities: Vec<semantic_vocabulary::Proposition>,
+    /// Crash routes proved from the bodies of machines in this verification
+    /// unit that are narrower than their authored ceilings, sorted by machine:
+    /// this machine's own, which its crash sites must stay within, and those
+    /// of the machines it calls, which its call sites read in place of the
+    /// callee's ceiling. effects.md, "Guarded crashes": "Only a body in the
+    /// same fingerprinted verification unit may supply a local summary". The
+    /// published contract keeps the authored ceiling.
+    pub crash_summaries: Vec<(
+        semantic_vocabulary::MachineId,
+        Vec<terminal_psi::CrashRouteBucket>,
+    )>,
+    /// Callee record binders a generic call forwards from this machine's own,
+    /// by call site: `(site, callee binder, caller binder)`. A call's clauses
+    /// read with the callee binder renamed to the caller's.
+    pub forwarded_suppliers: Vec<(semantic_vocabulary::InvocationSite, (u32, u32), (u32, u32))>,
+}
+
+impl MachineTables {
+    /// The crash routes this machine's checks read for `machine`: its local
+    /// summary when one was proved, otherwise `published`.
+    pub fn crash_routes<'a>(
+        &'a self,
+        machine: semantic_vocabulary::MachineId,
+        published: &'a [terminal_psi::CrashRouteBucket],
+    ) -> &'a [terminal_psi::CrashRouteBucket] {
+        self.crash_summaries
+            .binary_search_by_key(&machine, |(id, _)| *id)
+            .map_or(published, |found| &self.crash_summaries[found].1)
+    }
+
+    /// Records `routes` as the local crash summary of `machine`.
+    pub fn summarize_crashes(
+        &mut self,
+        machine: semantic_vocabulary::MachineId,
+        routes: Vec<terminal_psi::CrashRouteBucket>,
+    ) {
+        match self
+            .crash_summaries
+            .binary_search_by_key(&machine, |(id, _)| *id)
+        {
+            Ok(found) => self.crash_summaries[found].1 = routes,
+            Err(position) => self.crash_summaries.insert(position, (machine, routes)),
+        }
+    }
 }
 
 /// One checked mathematical-evidence field citation in a record or

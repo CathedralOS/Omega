@@ -11,7 +11,7 @@ machine OmegaScalarCompiler::decode_term_ceiling(@mutable self, source: @[u8], s
         }
     }
     machine capture(maximum: i32) {
-        let term: i32 = self.capture_equation_term(source, state, expression, 0);
+        let term: i32 = self.capture_equation_term(source, state, expression, 32, 0);
         transition term >= 0 { true -> save(term, maximum) _ -> unsupported() }
     }
     machine save(term: i32, maximum: i32) {

@@ -556,6 +556,20 @@ pub(crate) fn declaration_contract(
         .ensures
         .iter()
         .enumerate()
+        // A trait law states an Identity over the trait's own operations,
+        // such as `multiply(a, add(b, c)) == add(multiply(a, b), multiply(a,
+        // c))`, before any implementation selects them. Psi names only
+        // selected operations, so the published requirement keeps no such
+        // law. Each implementation's member proves it over its own selected
+        // operations, and a generic body reads it from its check form's
+        // Identity table. Dropping a guarantee only publishes less.
+        .filter(|(_, proposition)| {
+            !matches!(
+                proposition,
+                Proposition::DeclarationIdentity(identity)
+                    if identity.has_abstract_operation()
+            )
+        })
         .map(|(position, proposition)| {
             let obligation = u64::try_from(position)
                 .ok()
@@ -1132,6 +1146,10 @@ impl<'a> Lowering<'a> {
             (
                 &self.signature.membership_ensures,
                 &mut contract.membership_ensures,
+            ),
+            (
+                &self.signature.termination_premises,
+                &mut contract.termination_premises,
             ),
         ] {
             *target = source

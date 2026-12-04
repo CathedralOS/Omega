@@ -33,43 +33,95 @@ impl Program<'_> {
         {
             return Ok(None);
         }
-        let TypeReferenceNode::Named { symbol, .. } =
-            self.typed.type_reference_table.type_reference(reference)
-        else {
-            return Ok(None);
-        };
-        let cell = match self.typed.symbols.builtin_type_atom(*symbol) {
-            Some(BuiltinTypeAtom::AtomicBool) => AtomicCellType::Boolean,
-            Some(BuiltinTypeAtom::AtomicI8) => {
-                AtomicCellType::Integer(IntegerType::new(IntegerSign::Signed, 8).expect("i8 width"))
+        let (cell, qualification) = match self.typed.type_reference_table.type_reference(reference)
+        {
+            TypeReferenceNode::Named { symbol, .. } => {
+                let Some(atom) = self.typed.symbols.builtin_type_atom(*symbol) else {
+                    return Ok(None);
+                };
+                if atom == BuiltinTypeAtom::Atomic {
+                    return Err(refuse_at(
+                        machine,
+                        Unserved::Type(
+                            "`Atomic` names its resident value type, as in `Atomic<u32>`",
+                        ),
+                    ));
+                }
+                let Some(resident) = atom.atomic_shorthand_resident() else {
+                    return Ok(None);
+                };
+                let scalar = match resident {
+                    BuiltinTypeAtom::Bool => ScalarType::Boolean,
+                    BuiltinTypeAtom::Integer(carrier) => ScalarType::Integer(
+                        IntegerType::new(
+                            if carrier.is_signed() {
+                                IntegerSign::Signed
+                            } else {
+                                IntegerSign::Unsigned
+                            },
+                            u16::try_from(carrier.width()).expect("hardware width"),
+                        )
+                        .expect("an atomic shorthand names a hardware width"),
+                    ),
+                    _ => return Ok(None),
+                };
+                (
+                    AtomicCellType::from_scalar(scalar).expect("an atomic shorthand is admitted"),
+                    crate::body::Qualification::NONE,
+                )
             }
-            Some(BuiltinTypeAtom::AtomicI16) => AtomicCellType::Integer(
-                IntegerType::new(IntegerSign::Signed, 16).expect("i16 width"),
-            ),
-            Some(BuiltinTypeAtom::AtomicI32) => AtomicCellType::Integer(
-                IntegerType::new(IntegerSign::Signed, 32).expect("i32 width"),
-            ),
-            Some(BuiltinTypeAtom::AtomicI64) => AtomicCellType::Integer(
-                IntegerType::new(IntegerSign::Signed, 64).expect("i64 width"),
-            ),
-            Some(BuiltinTypeAtom::AtomicU8) => AtomicCellType::Integer(
-                IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 width"),
-            ),
-            Some(BuiltinTypeAtom::AtomicU16) => AtomicCellType::Integer(
-                IntegerType::new(IntegerSign::Unsigned, 16).expect("u16 width"),
-            ),
-            Some(BuiltinTypeAtom::AtomicU32) => AtomicCellType::Integer(
-                IntegerType::new(IntegerSign::Unsigned, 32).expect("u32 width"),
-            ),
-            Some(BuiltinTypeAtom::AtomicU64) => AtomicCellType::Integer(
-                IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 width"),
-            ),
+            TypeReferenceNode::Generic {
+                base_symbol,
+                arguments,
+                lifetime_arguments,
+                ..
+            } if self.typed.symbols.builtin_type_atom(*base_symbol)
+                == Some(BuiltinTypeAtom::Atomic) =>
+            {
+                let source = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+                let [argument] = self
+                    .typed
+                    .type_reference_table
+                    .type_reference_handles(*arguments)
+                else {
+                    return Err(reject(
+                        machine,
+                        source,
+                        "`Atomic` takes exactly one resident value type",
+                    ));
+                };
+                if !lifetime_arguments.is_empty() {
+                    return Err(reject(
+                        machine,
+                        source,
+                        "`Atomic` takes exactly one resident value type",
+                    ));
+                }
+                let argument = *argument;
+                let resident = self.value_type(machine, argument)?;
+                let admitted = match resident {
+                    ValueType::Scalar(scalar, qualification) if qualification.policy.is_none() => {
+                        AtomicCellType::from_scalar(scalar)
+                            .filter(|cell| cell.is_supported())
+                            .map(|cell| (cell, qualification))
+                    }
+                    _ => None,
+                };
+                admitted.ok_or_else(|| {
+                    reject(
+                        machine,
+                        source,
+                        "`Atomic<T>` needs a hardware atomic carrier (`bool`, `i8`-`i64`, \
+                         `u8`-`u64`), optionally qualified by domains",
+                    )
+                })?
+            }
             _ => return Ok(None),
         };
         if let Some((id, _)) = self
             .records
             .iter()
-            .find(|(_, row)| row.shape == StorageShape::AtomicCell(cell))
+            .find(|(_, row)| row.shape == StorageShape::AtomicCell(cell, qualification))
         {
             return Ok(Some(ValueType::record(id)));
         }
@@ -87,7 +139,7 @@ impl Program<'_> {
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             cleanup: None,
             identity,
-            shape: StorageShape::AtomicCell(cell),
+            shape: StorageShape::AtomicCell(cell, qualification),
             requires: Vec::new(),
             authored_layout: None,
             has_erased_lifetimes: false,
@@ -104,7 +156,7 @@ impl Program<'_> {
         target: ExpressionHandle,
         read: bool,
         write: bool,
-    ) -> Checked<(Expression, ScalarType)> {
+    ) -> Checked<(Expression, ValueType)> {
         let mut place = self.place(
             machine,
             slots,
@@ -130,7 +182,8 @@ impl Program<'_> {
                 "an atomic event requires dedicated atomic storage",
             ));
         };
-        let StorageShape::AtomicCell(cell) = self.data_type(machine, record)?.shape else {
+        let StorageShape::AtomicCell(cell, resident) = self.data_type(machine, record)?.shape
+        else {
             return Err(reject(
                 machine,
                 place.source,
@@ -162,14 +215,14 @@ impl Program<'_> {
             self.authorized(machine, value_type, Access::Write)?;
             self.written_through(machine, &place)?;
         }
-        Ok((place, cell.scalar_type()))
+        Ok((place, ValueType::Scalar(cell.scalar_type(), resident)))
     }
 
     fn atomic_outcome(
         &self,
         machine: MachineId,
         expected: Option<ValueType>,
-        resident: ScalarType,
+        resident: ValueType,
         outcome: AtomicCompareExchangeOutcomeIdentity,
         source: SourceOrigin,
     ) -> Checked<ValueType> {
@@ -223,8 +276,7 @@ impl Program<'_> {
                     && match (&case.fields[..], expected.payload) {
                         ([], None) => true,
                         ([field], Some(payload)) => {
-                            field.identity == payload.field_name()
-                                && field.value_type == ValueType::plain(resident)
+                            field.identity == payload.field_name() && field.value_type == resident
                         }
                         _ => false,
                     }
@@ -280,17 +332,18 @@ impl Program<'_> {
                 }
                 _ => return Err(invalid()),
             };
-            let (place, scalar) = self.atomic_place(machine, slots, atomic.value, true, true)?;
-            let result = self.atomic_outcome(machine, expected, scalar, identity, source)?;
+            let (place, resident) = self.atomic_place(machine, slots, atomic.value, true, true)?;
+            let result = self.atomic_outcome(machine, expected, resident, identity, source)?;
             let operands = vec![
-                self.atomic_operand(machine, slots, compare, scalar)?,
-                self.atomic_operand(machine, slots, replace, scalar)?,
+                self.atomic_operand(machine, slots, compare, resident)?,
+                self.atomic_operand(machine, slots, replace, resident)?,
             ];
             return Ok(Expression {
                 call_context: None,
                 kind: ExpressionKind::Atomic(crate::body::AtomicOperation::Access(
                     crate::body::AtomicAccess {
                         result: atomic.result_custody,
+                        installs: None,
                         place: Box::new(place),
                         event,
                         operands,
@@ -317,18 +370,19 @@ impl Program<'_> {
                 "malformed atomic load or illegal ordering",
             ));
         }
-        let (place, scalar) = self.atomic_place(machine, slots, atomic.value, true, false)?;
+        let (place, resident) = self.atomic_place(machine, slots, atomic.value, true, false)?;
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Atomic(crate::body::AtomicOperation::Access(
                 crate::body::AtomicAccess {
                     result: atomic.result_custody,
+                    installs: None,
                     place: Box::new(place),
                     event: AtomicAccessEvent::Load { ordering },
                     operands: Vec::new(),
                 },
             )),
-            result: Some(ValueType::plain(scalar)),
+            result: Some(resident),
             source,
         })
     }
@@ -465,14 +519,15 @@ impl Program<'_> {
                 "malformed atomic store or illegal ordering",
             ));
         }
-        let (place, scalar) = self.atomic_place(machine, slots, target, false, true)?;
-        let operand = self.atomic_operand(machine, slots, atomic.value, scalar)?;
+        let (place, resident) = self.atomic_place(machine, slots, target, false, true)?;
+        let operand = self.atomic_operand(machine, slots, atomic.value, resident)?;
         Ok(Statement::Evaluate {
             expression: Expression {
                 call_context: None,
                 kind: ExpressionKind::Atomic(crate::body::AtomicOperation::Access(
                     crate::body::AtomicAccess {
                         result: atomic.result_custody,
+                        installs: None,
                         place: Box::new(place),
                         event: AtomicAccessEvent::Store { value: 0, ordering },
                         operands: vec![operand],
@@ -485,23 +540,28 @@ impl Program<'_> {
         })
     }
 
+    /// Read an operand that must have `expected` exactly: the resident type
+    /// of a written or compared value, or the bare carrier of a
+    /// read-modify-write operand. Expected types never attach a domain
+    /// (domains.md, "Literals and expected types").
     fn atomic_operand(
         &mut self,
         machine: MachineId,
         slots: &[Slot],
         handle: ExpressionHandle,
-        scalar: ScalarType,
+        expected: ValueType,
     ) -> Checked<Expression> {
-        let value = self.expression(machine, slots, handle, Some(ValueType::plain(scalar)))?;
-        if value.result != Some(ValueType::plain(scalar)) {
-            if let Some(ValueType::Scalar(actual, _)) = value.result
+        let value = self.expression(machine, slots, handle, Some(expected))?;
+        if value.result != Some(expected) {
+            if let (Some(ValueType::Scalar(actual, _)), ValueType::Scalar(scalar, _)) =
+                (value.result, expected)
                 && actual != scalar
             {
                 return Err(self.mistyped(
                     machine,
                     value.source,
                     crate::read::rejections::Destination::AtomicOperand,
-                    Some(ValueType::plain(scalar)),
+                    Some(expected),
                     value.result,
                     "atomic operand carrier",
                 ));
@@ -509,10 +569,44 @@ impl Program<'_> {
             return Err(reject(
                 machine,
                 value.source,
-                "atomic operand must have the cell's exact resident type",
+                "atomic operand must have the cell's exact resident type, including its domains",
             ));
         }
         Ok(value)
+    }
+
+    /// What installing a resident of `carrier` with `qualification`'s
+    /// domains must establish, as a cast adding those domains reads it.
+    fn resident_establishment(
+        &mut self,
+        machine: MachineId,
+        carrier: ScalarType,
+        qualification: crate::body::Qualification,
+    ) -> Checked<crate::body::ResidentEstablishment> {
+        let mut predicates = false;
+        for domain in qualification.domains.members() {
+            predicates |=
+                crate::read::authority::has_predicates(self.domain_theory(machine, domain)?);
+        }
+        let added = crate::body::Qualification {
+            policy: None,
+            domains: qualification.domains,
+        };
+        if !predicates {
+            return Ok(crate::body::ResidentEstablishment {
+                clauses: Vec::new(),
+                const_values: Vec::new(),
+                stated: None,
+            });
+        }
+        let (clauses, stated, const_values) = self.cast_predicates(machine, added, carrier)?;
+        Ok(crate::body::ResidentEstablishment {
+            clauses,
+            const_values,
+            stated: Some(
+                terminal_check_tables::program::EstablishedCondition::AtomicResident(stated),
+            ),
+        })
     }
 
     pub(in crate::read) fn atomic_binding(
@@ -599,10 +693,12 @@ impl Program<'_> {
                 ));
             }
         };
-        let (place, scalar) = self.atomic_place(machine, slots, assignment.target, true, true)?;
-        if matches!(event, AtomicAccessEvent::ReadModifyWrite { .. })
-            && !matches!(scalar, ScalarType::Integer(_))
-        {
+        let (place, resident) = self.atomic_place(machine, slots, assignment.target, true, true)?;
+        let ValueType::Scalar(scalar, _) = resident else {
+            unreachable!("an atomic resident is a scalar");
+        };
+        let read_modify_write = matches!(event, AtomicAccessEvent::ReadModifyWrite { .. });
+        if read_modify_write && !matches!(scalar, ScalarType::Integer(_)) {
             return Err(reject(
                 machine,
                 source,
@@ -610,26 +706,46 @@ impl Program<'_> {
             ));
         }
         let declared = self.local_type(machine, local.type_reference)?;
-        if declared != ValueType::plain(scalar) {
+        if declared != resident {
             return Err(reject(
                 machine,
                 source,
-                "atomic observed result must have the cell's exact resident type",
+                "atomic observed result must have the cell's exact resident type, including its \
+                 domains",
             ));
         }
-        let operand = self.atomic_operand(machine, slots, atomic.value, scalar)?;
+        // A swap installs a resident; a read-modify-write combines the
+        // resident with a bare carrier operand, and its checked result must
+        // stay in the resident's domains (concurrency.md, "Atomic operations").
+        let operand_type = if read_modify_write {
+            ValueType::plain(scalar)
+        } else {
+            resident
+        };
+        let operand = self.atomic_operand(machine, slots, atomic.value, operand_type)?;
+        let installs = match resident {
+            ValueType::Scalar(carrier, qualification)
+                if read_modify_write && !qualification.domains.is_empty() =>
+            {
+                Some(self.resident_establishment(machine, carrier, qualification)?)
+            }
+            _ => None,
+        };
         let value = Expression {
             call_context: None,
             kind: ExpressionKind::Atomic(crate::body::AtomicOperation::Access(
                 crate::body::AtomicAccess {
                     result: atomic.result_custody,
+                    installs,
                     place: Box::new(place),
                     event,
                     operands: vec![operand],
                 },
             )),
             result: Some(declared),
-            source,
+            // The event, not its synthetic binding, is where the update is
+            // written.
+            source: SourceOrigin::of(self.typed.expression_table.source_span(assignment.value)),
         };
         Ok((
             Slot {

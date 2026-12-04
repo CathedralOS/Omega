@@ -508,6 +508,14 @@ impl<'a> Prover<'a> {
                     .by_transport(goal)
                     .or_else(|| self.lifted_scalar_math_relation(goal))
                     .or_else(|| self.quotient_or_remainder_order(goal))
+                    .or_else(|| self.bounded_product_order(goal))
+                {
+                    return Ok(proof);
+                }
+                if !self.floor_only()
+                    && let Some(proof) = self
+                        .summand_product_order(left, right)
+                        .or_else(|| self.product_premise_order(goal, left, right))
                 {
                     return Ok(proof);
                 }

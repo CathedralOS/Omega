@@ -755,6 +755,7 @@ impl<'a> Storage<'a> {
                 | OperationKind::ElementViewRead { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanStructuralField { .. }
+                | OperationKind::AtomicAccess { .. }
         ) {
             return Ok(Vec::new());
         }
@@ -784,53 +785,20 @@ impl<'a> Storage<'a> {
         Ok(premises)
     }
 
-    /// What one scalar observation of `leaf` learns from the types of the
-    /// storage it lies in: each `requires` clause of a data type the leaf
-    /// lies in, stated on the observed value `observed`, with every name of
-    /// the clause read at the point `at` (a block and a position in it, as
-    /// `Graph::locate` orders points). structural_access.md: "A validated
-    /// field read or selected-case payload copy instantiates that invariant
-    /// on its fresh scalar snapshot; other fields and unselected cases
-    /// provide no premise. The snapshot survives later writes".
-    ///
-    /// A clause is stated only when both hold.
-    ///
-    /// - What the leaf holds arrived, on every path, inside a value another
-    ///   machine established: a formal's entry content, however it was
-    ///   copied since, or a leaf of the root a call returned. The clause
-    ///   must belong to a type inside that value, on the path from its
-    ///   root to the leaf. dependent_values.md: "no
-    ///   consumption sees the value outside its required domain", and a
-    ///   call and a return each consume the value they pass. A leaf this
-    ///   machine wrote gets no premise here: its `DataDomain` obligation
-    ///   proved the clause of the written value where it was written, and
-    ///   the read equation names that value, so a store that broke the
-    ///   clause can never lend it to a later read.
-    /// - The clause names that one leaf and no other. A clause that relates
-    ///   it to a sibling cannot be stated on one read's value; it is known
-    ///   instead of the values the record arrived with
-    ///   (`Storage::entry_type_premises`), which the read equation reaches
-    ///   while no store intervenes. A case
-    ///   the clause tests must be established at `at` by structure, on the
-    ///   place the observation goes through (a copy of what arrived, or
-    ///   the place it arrived in): by a construction, a dominating true
-    ///   edge of a membership test, or the dispatch edge that entered the
-    ///   block.
-    ///
-    /// A clause that cannot be stated is no premise; nothing is assumed in
-    /// its place. A clause that structure alone decides adds nothing and is
-    /// left out.
-    pub(in crate::storage::places) fn premises(
+    /// Where the value `leaf` holds at `at` arrived from another machine:
+    /// the place it arrived in, the length of the path above which that
+    /// value began, and how far beneath it the current path is shared.
+    /// `None` when this machine built what `leaf` holds, or the walk
+    /// cannot tell.
+    fn established_arrival(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
         leaf: &Lineage,
-        observed: (ValueId, ScalarType, Option<StructuralCaseId>),
-        at: (BlockId, usize),
+        (block, before): (BlockId, usize),
+        selected_case: Option<StructuralCaseId>,
         concerns: Construct,
-    ) -> Checked<Vec<Proposition>> {
-        let (block, before) = at;
-        let (observed, scalar_type, selected_case) = observed;
+    ) -> Checked<Option<(Lineage, usize, usize)>> {
         // Follow the storage to the value that was established. Named
         // contents retain their original path. With no single name, the
         // trace retains only the part of the current path established on
@@ -849,7 +817,7 @@ impl<'a> Storage<'a> {
             BoundaryDepth::Established(depth) => Some(depth),
             BoundaryDepth::Cycle | BoundaryDepth::Local => None,
         };
-        let arrived = match reached {
+        Ok(match reached {
             Reached::Established(depth) => leaf
                 .segments
                 .len()
@@ -904,8 +872,59 @@ impl<'a> Storage<'a> {
             | Reached::Cycle
             | Reached::Open
             | Reached::Closed => None,
-        };
-        let Some((arrived, start, shared)) = arrived else {
+        })
+    }
+
+    /// What one scalar observation of `leaf` learns from the types of the
+    /// storage it lies in: each `requires` clause of a data type the leaf
+    /// lies in, stated on the observed value `observed`, with every name of
+    /// the clause read at the point `at` (a block and a position in it, as
+    /// `Graph::locate` orders points). structural_access.md: "A validated
+    /// field read or selected-case payload copy instantiates that invariant
+    /// on its fresh scalar snapshot; other fields and unselected cases
+    /// provide no premise. The snapshot survives later writes".
+    ///
+    /// A clause is stated only when both hold.
+    ///
+    /// - What the leaf holds arrived, on every path, inside a value another
+    ///   machine established: a formal's entry content, however it was
+    ///   copied since, or a leaf of the root a call returned. The clause
+    ///   must belong to a type inside that value, on the path from its
+    ///   root to the leaf. dependent_values.md: "no
+    ///   consumption sees the value outside its required domain", and a
+    ///   call and a return each consume the value they pass. A leaf this
+    ///   machine wrote gets no premise here: its `DataDomain` obligation
+    ///   proved the clause of the written value where it was written, and
+    ///   the read equation names that value, so a store that broke the
+    ///   clause can never lend it to a later read.
+    /// - The clause names that one leaf and no other. A clause that relates
+    ///   it to a sibling cannot be stated on one read's value; it is known
+    ///   instead of the values the record arrived with
+    ///   (`Storage::entry_type_premises`), which the read equation reaches
+    ///   while no store intervenes. A case
+    ///   the clause tests must be established at `at` by structure, on the
+    ///   place the observation goes through (a copy of what arrived, or
+    ///   the place it arrived in): by a construction, a dominating true
+    ///   edge of a membership test, or the dispatch edge that entered the
+    ///   block.
+    ///
+    /// A clause that cannot be stated is no premise; nothing is assumed in
+    /// its place. A clause that structure alone decides adds nothing and is
+    /// left out.
+    pub(in crate::storage::places) fn premises(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        leaf: &Lineage,
+        observed: (ValueId, ScalarType, Option<StructuralCaseId>),
+        at: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<Vec<Proposition>> {
+        let (block, before) = at;
+        let (observed, scalar_type, selected_case) = observed;
+        let Some((arrived, start, shared)) =
+            self.established_arrival(references, tables, leaf, at, selected_case, concerns)?
+        else {
             return Ok(Vec::new());
         };
         let mut premises = Vec::new();
@@ -1241,6 +1260,23 @@ impl<'a> Storage<'a> {
                         continue;
                     };
                     let edge_concerns = Construct::Edge(edge.edge);
+                    // These clauses hold of the payload only when the subject
+                    // arrived established from another machine. A value this
+                    // machine built proved them where it was built, and the
+                    // payload's read equation already names those values.
+                    if self
+                        .established_arrival(
+                            references,
+                            tables,
+                            &subject,
+                            (edge.target, 0),
+                            Some(edge.case),
+                            edge_concerns,
+                        )?
+                        .is_none()
+                    {
+                        continue;
+                    }
                     // Bind couplings to the arm's simultaneous observations. Recording the
                     // subject makes this dispatch consume any open invariant window
                     // before its edge can use the resulting premise.
@@ -1339,7 +1375,17 @@ impl<'a> Storage<'a> {
                 }
             }
         }
-        Ok(premises)
+        // A one-field clause of the sum reaches the payload both ways.
+        let mut unique: Vec<(EdgeId, Lineage, Proposition)> = Vec::with_capacity(premises.len());
+        for row in premises {
+            if !unique
+                .iter()
+                .any(|(edge, _, premise)| *edge == row.0 && *premise == row.2)
+            {
+                unique.push(row);
+            }
+        }
+        Ok(unique)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1470,6 +1516,55 @@ impl<'a> Storage<'a> {
                 _ => Ok(None),
             };
         };
+        if let (ScalarType::Integer(from), ScalarType::Integer(to)) = (*stored_scalar, result_type)
+            && from != to
+            && !from.is_address()
+            && !to.is_address()
+            && from.bits().is_some()
+            && from.bits() == to.bits()
+        {
+            // An equal-width integer view reads the held value itself
+            // whenever that value fits the view's carrier.
+            let underlying = Lineage {
+                root: single.root,
+                segments: prefix.to_vec(),
+            };
+            let mut budget = self.snapshot_budget();
+            let reached = self.reaching(
+                references,
+                tables,
+                Asked::Contents(&underlying),
+                point,
+                &mut budget,
+                concerns,
+            )?;
+            let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)?
+            else {
+                return Ok(None);
+            };
+            if held_type != *stored_scalar {
+                return Ok(None);
+            }
+            let cast = ScalarTerm::IntegerExactCast {
+                source_type: from,
+                target_type: to,
+                operand: Box::new(held),
+            };
+            let Ok(Some(goal)) = terminal_semantics::CanonicalScalarGoal::for_term(&cast) else {
+                return Ok(None);
+            };
+            let Ok(fits) = goal.kernel_proposition() else {
+                return Ok(None);
+            };
+            let equal = Proposition::Equal(ScalarTerm::value(result_id, result_type), cast);
+            return Ok(Some(Proposition::Disjunction(vec![
+                Proposition::Conjunction(vec![fits.clone(), equal]),
+                Proposition::Implication {
+                    premise: Box::new(fits),
+                    conclusion: Box::new(Proposition::Falsehood),
+                },
+            ])));
+        }
         let Some(pair) =
             terminal_semantics::ScalarRepresentationViewPair::classify(*stored_scalar, result_type)
         else {
@@ -1478,7 +1573,20 @@ impl<'a> Storage<'a> {
         let integer = match pair {
             terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { integer }
             | terminal_semantics::ScalarRepresentationViewPair::BooleanByte { integer } => integer,
-            _ => return Ok(None),
+            terminal_semantics::ScalarRepresentationViewPair::FloatBits { format, integer }
+            | terminal_semantics::ScalarRepresentationViewPair::BitsFloat { integer, format } => {
+                return self.float_bits_view_read_equation(
+                    references,
+                    tables,
+                    single.root,
+                    prefix,
+                    *stored_scalar,
+                    (format, integer),
+                    ScalarTerm::value(result_id, result_type),
+                    point,
+                    concerns,
+                );
+            }
         };
         let underlying = Lineage {
             root: single.root,
@@ -1547,6 +1655,61 @@ impl<'a> Storage<'a> {
                 conclusion: Box::new(is_zero),
             },
         ])))
+    }
+
+    /// A same-width view between a float and an unsigned integer reads the
+    /// stored representation unchanged (recasts.md): the bits the float
+    /// presents are the integer. Reading `@value as @u32` over a stored
+    /// `f32` gives `read == bits(stored)`; reading `@bits as @f32` over a
+    /// stored `u32` gives `bits(read) == stored`. A signed integer view
+    /// reads the same bits as a two's complement value, which this
+    /// equation does not state, so it gets none.
+    #[allow(clippy::too_many_arguments)]
+    fn float_bits_view_read_equation(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        root: PlaceId,
+        prefix: &[Segment],
+        stored_scalar: ScalarType,
+        (format, integer): (
+            semantic_vocabulary::IeeeFloatFormat,
+            semantic_vocabulary::IntegerType,
+        ),
+        observed: ScalarTerm,
+        point: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<Option<Proposition>> {
+        if integer != format.bits_type() {
+            return Ok(None);
+        }
+        let underlying = Lineage {
+            root,
+            segments: prefix.to_vec(),
+        };
+        let mut budget = self.snapshot_budget();
+        let reached = self.reaching(
+            references,
+            tables,
+            Asked::Contents(&underlying),
+            point,
+            &mut budget,
+            concerns,
+        )?;
+        let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)? else {
+            return Ok(None);
+        };
+        if held_type != stored_scalar {
+            return Ok(None);
+        }
+        let (float, bits) = if stored_scalar == ScalarType::IeeeFloat(format) {
+            (held, observed)
+        } else {
+            (observed, held)
+        };
+        let presented = ScalarTerm::ieee_float_bits(format, float)
+            .map_err(|_| self.foreign(concerns, "a float bits view reads another format"))?;
+        Ok(Some(Proposition::Equal(bits, presented)))
     }
 
     /// Each proof-gated shared or mutable `@bool` view over an 8-bit integer

@@ -1,7 +1,7 @@
 //! A view a boundary returned, handed on by the machine that called it.
 //! Read from source, as the Build prelude's `RequiredOutput::path` is: a
 //! one-line machine around `BuildFilesystemOperations::required_path`
-//! (`samples/cli/facts/extended/required_output_path`).
+//! (`samples/spec/language/required_output_path`).
 //!
 //! A boundary requirement has no body and may return provider-owned bytes
 //! outside every input object (foreign_storage.md, "Provider-owned views and
@@ -119,6 +119,41 @@ machine entry() -> u64 {
             .contains("normal edge affine disposal differs from its canonical schedule"),
         "{refusal:?}"
     );
+}
+
+/// A write through one element of a borrowed slice forms a short reborrow of
+/// that element. Its last use comes before the return, so its loan has ended
+/// when the machine returns a fresh reborrow of the same element
+/// (ownership.md: a local's loan closes after its last use). Using the
+/// earlier reborrow after the returned one is formed still conflicts.
+#[test]
+fn an_element_written_before_its_returned_reborrow_has_ended_its_loan() {
+    let source = r#"
+data Cell [copy] { bytes: [u8; 4]; }
+data Table [copy] { cells: [Cell; 2]; }
+machine choose(table: @mutable Table, index: u64) -> @mutable Cell
+requires index < 2 {
+    let cells: @mutable [Cell] = @mutable table.cells[..];
+    cells[index].bytes[1] = 67u8;
+    @mutable cells[index]
+}
+machine entry() -> u8 {
+    let mutable table: Table;
+    let cell: @mutable Cell = choose(@mutable table, 1u64);
+    cell.bytes[1]
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    let named = source.replace(
+        "    cells[index].bytes[1] = 67u8;",
+        "    let bytes: @mutable [u8; 4] = @mutable cells[index].bytes;\n    bytes[1] = 67u8;",
+    );
+    assert_eq!(verdict(&named), "accepted");
+    let used_after = source.replace(
+        "    cells[index].bytes[1] = 67u8;\n    @mutable cells[index]",
+        "    let bytes: @mutable [u8; 4] = @mutable cells[index].bytes;\n    let picked: @mutable Cell = @mutable cells[index];\n    bytes[1] = 67u8;\n    picked",
+    );
+    assert_ne!(verdict(&used_after), "accepted");
 }
 
 #[test]
@@ -718,10 +753,59 @@ fn mutable_provider_record_store_requires_its_own_live_permission() {
     let exclusive_input = verdict(&exclusive_input);
     assert!(shared_access.starts_with("rejected:"), "{shared_access}");
     assert_ne!(retained_access, "accepted");
+    // The result reborrows the writable input, which stays frozen while the
+    // result lives (wiki/spec/terminal-psi/loans.md, "Reborrow lineage and
+    // access").
+    assert_eq!(exclusive_input, "accepted");
+}
+
+/// A mutable provider result tied to a mutable input may be that input's
+/// storage, so a write through the result can change what the caller reads
+/// from the input after the result's last use.
+const WRITABLE_INPUT_REBORROW: &str = r#"
+data Cell { value: u64; }
+boundary trait Memory {
+    machine fill<'source>(cell: @'source mutable Cell) -> @'source mutable Cell reaches none;
+}
+machine need(value: u64) requires value == 5 { }
+machine entry(cell: @mutable Cell) reaches Memory invokes Memory {
+    cell.value = 5;
+    let selected: @mutable Cell = Memory::fill(cell);
+    selected.value = 0;
+    need(cell.value);
+}
+"#;
+
+#[test]
+fn a_write_through_a_reborrowed_provider_result_reaches_its_input() {
+    // The call forgets the input's earlier value, so the stale 5 proves nothing.
+    assert_ne!(verdict(WRITABLE_INPUT_REBORROW), "accepted");
+    // A guarantee about the input after the call could outlive the write, so
+    // that boundary still needs the result's exact payload region.
+    let promised = WRITABLE_INPUT_REBORROW
+        .replace(
+            "-> @'source mutable Cell reaches none;",
+            "-> @'source mutable Cell reaches none ensures cell.value == 5;",
+        )
+        .replace("    cell.value = 5;\n", "");
     assert!(
-        exclusive_input.contains("a writable provider borrow needs its exact payload region"),
-        "{exclusive_input}"
+        verdict(&promised).contains("a writable provider borrow needs its exact payload region"),
+        "{}",
+        verdict(&promised)
     );
+    // The input stays frozen while the result lives.
+    let overlapping = WRITABLE_INPUT_REBORROW.replace(
+        "    selected.value = 0;\n    need(cell.value);\n",
+        "    cell.value = 1;\n    selected.value = 0;\n",
+    );
+    assert!(
+        verdict(&overlapping).starts_with("rejected:"),
+        "{}",
+        verdict(&overlapping)
+    );
+    // Without the stale read, the write through the result checks.
+    let plain = WRITABLE_INPUT_REBORROW.replace("    need(cell.value);\n", "");
+    assert_eq!(verdict(&plain), "accepted");
 }
 
 #[test]
@@ -1703,4 +1787,66 @@ machine entry() -> u64 reaches Reader {
         "reading buffer while mutable Pending<'source> is live must reject: {}",
         verdict(&read_while_live)
     );
+}
+
+#[test]
+fn a_successor_that_returns_its_view_keeps_the_view_length() {
+    let source = r#"
+machine window<'samples>(samples: @'samples mutable [f64; 4]) -> @'samples mutable [f64]
+ensures result.length == 2
+{
+    let selected: @mutable [f64] = @mutable samples[2..4];
+    transition { _ -> carry(selected) }
+    machine carry(selected: @'samples mutable [f64]) -> @'samples mutable [f64]
+    requires selected.length == 2
+    { selected }
+}
+"#;
+    let verdict = crate::tests::entryless::judged(source, false);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let longer = source.replace("samples[2..4]", "samples[1..4]").replace(
+        "requires selected.length == 2",
+        "requires selected.length == 3",
+    );
+    let verdict = crate::tests::entryless::judged(&longer, false);
+    assert!(
+        matches!(&verdict, RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))),
+        "{verdict:?}"
+    );
+}
+
+/// A provider that takes a holder of a stored view may replace that view
+/// (`wiki/spec/build/foreign_storage.md`, "Provider-owned views"). Its
+/// declared reference output names the slot it writes, so the caller keeps a
+/// usable view, and only the loans retained by its result stay live.
+const PROVIDER_STORED_VIEW: &str = r#"
+data Holder<'v> { marker: u64; view: @'v mutable [u64; 2]; }
+data Pending<'s> { slot: u64; }
+boundary trait Writer {
+    machine register<'v, 's>(holder: @'s mutable Holder<'v>) -> Pending<'s> reaches none;
+    machine complete<'s>(pending: Pending<'s>) reaches none;
+}
+machine entry() -> u64 reaches Writer invokes Writer {
+    let mutable cells: [u64; 2] = [1, 2];
+    let mutable holder: Holder = Holder { marker: 9, view: @mutable cells };
+    let pending: Pending = Writer::register(@mutable holder);
+    Writer::complete(pending);
+    let read: u64 = holder.view[1];
+    read
+}
+"#;
+
+#[test]
+fn a_provider_written_view_is_read_only_after_its_retaining_result_ends() {
+    assert_eq!(verdict(PROVIDER_STORED_VIEW), "accepted");
+    // Reading through the holder's view slot reads the holder itself, which
+    // `pending` still lends exclusively.
+    let early = PROVIDER_STORED_VIEW.replace(
+        "    Writer::complete(pending);\n    let read: u64 = holder.view[1];",
+        "    let read: u64 = holder.view[1];\n    Writer::complete(pending);",
+    );
+    assert_ne!(early, PROVIDER_STORED_VIEW);
+    let early = verdict(&early);
+    assert!(early.starts_with("rejected:"), "{early}");
 }

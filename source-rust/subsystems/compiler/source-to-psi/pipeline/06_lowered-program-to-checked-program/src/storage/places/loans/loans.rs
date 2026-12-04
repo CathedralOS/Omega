@@ -189,6 +189,10 @@ struct Formed {
     /// For the narrower region a returned reference retains, the call that
     /// formed it. That call's own argument loans cover it only for the call.
     returned_by: Option<InvocationId>,
+    /// For a loan an edge forms into a successor's parameter, that parameter.
+    /// Until the successor first names it, the loan only reserves its storage
+    /// (`reserved_before_use`).
+    holder: Option<semantic_vocabulary::PlaceId>,
 }
 
 #[derive(Clone, Copy)]
@@ -513,6 +517,8 @@ pub(crate) enum IndexRelation {
     Distinct,
     /// Two index selectors evaluate to the same element at this prestate.
     Equal,
+    /// Left captured endpoint is less than or equal to right captured endpoint.
+    LessOrEqual,
 }
 
 type IndexProof<'p> =
@@ -529,15 +535,40 @@ impl<'a> super::Storage<'a> {
         let (LoanRegion::Storage(a), LoanRegion::Storage(b)) = (a, b) else {
             return Ok(false);
         };
-        let Some((left, right)) = a.competing_indices(b) else {
-            return Ok(false);
-        };
-        prove(
-            self.block_point(at.0, at.1 as usize)?,
-            IndexRelation::Distinct,
-            left,
-            right,
-        )
+        let point = self.block_point(at.0, at.1 as usize)?;
+        if let Some((left, right)) = a.competing_indices(b)
+            && prove(point, IndexRelation::Distinct, left, right)?
+        {
+            return Ok(true);
+        }
+        if let Some(((left_start, left_end), (right_start, right_end), captured)) =
+            a.competing_windows(b)
+        {
+            // Inline range endpoints (for example `items[2..4]`) are evaluated
+            // between `EstablishMutableElementView` and `ElementViewSubslice` in
+            // the same block, with only pure length/constant ops in between.
+            let mut proof_pos = at;
+            for pos in captured.into_iter().flatten() {
+                if pos.0 == at.0 && pos.1 > proof_pos.1 {
+                    proof_pos = pos;
+                }
+            }
+            let window_point = self.block_point(proof_pos.0, proof_pos.1 as usize)?;
+            if prove(
+                window_point,
+                IndexRelation::LessOrEqual,
+                IndexSelector::Runtime(left_end),
+                IndexSelector::Runtime(right_start),
+            )? || prove(
+                window_point,
+                IndexRelation::LessOrEqual,
+                IndexSelector::Runtime(right_end),
+                IndexSelector::Runtime(left_start),
+            )? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The verdict on every `Loan` row, and each conflict found. A loan
@@ -619,6 +650,18 @@ impl<'a> super::Storage<'a> {
                         terminal_semantics::plain_affine::Error::unconsumed_message(at_join),
                     )
                 }
+                terminal_semantics::plain_affine::Error::Violation { detail, site } => {
+                    let concerns = match site {
+                        Some(terminal_semantics::plain_affine::Site::Operation(at)) => {
+                            Construct::Operation(at)
+                        }
+                        Some(terminal_semantics::plain_affine::Site::Edge(at)) => {
+                            Construct::Edge(at)
+                        }
+                        None => Construct::Machine,
+                    };
+                    crate::refusal(RefusalReason::Violation, self.machine, concerns, detail)
+                }
                 terminal_semantics::plain_affine::Error::Malformed { detail, .. } => {
                     self.foreign(Construct::Machine, detail)
                 }
@@ -667,7 +710,7 @@ impl<'a> super::Storage<'a> {
 
         let active_loans = ActiveLoanIndex::build(&formed, tables.obligations.len());
         self.parents(references, module, &mut formed, &active_loans)?;
-        self.successor_borrows(references, &formed, &active_loans)?;
+        self.successor_borrows(references, &formed, &active_loans, prove_index)?;
         self.reference_completions(
             references,
             module,
@@ -794,6 +837,8 @@ impl<'a> super::Storage<'a> {
                                 &formed,
                                 post_loans.by_obligation,
                             )
+                            || self.write_only_call_spares(loan, earlier)
+                            || self.write_only_call_spares(earlier, loan)
                         {
                             continue;
                         }

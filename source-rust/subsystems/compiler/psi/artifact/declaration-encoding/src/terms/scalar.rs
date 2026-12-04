@@ -232,6 +232,10 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
         }
         ScalarTerm::BooleanNot { .. } => writer.u8(10),
         ScalarTerm::BooleanEqual { .. } => writer.u8(11),
+        ScalarTerm::IeeeFloatBits { format, .. } => {
+            writer.u8(46);
+            encode_ieee_float_format(writer, *format);
+        }
         ScalarTerm::IntegerBitwiseNot { scalar_type, .. } => {
             writer.u8(20);
             encode_integer_type(writer, *scalar_type)?;
@@ -435,6 +439,12 @@ fn read_scalar_row(
             let scalar_type = decode_integer_type(reader)?;
             let operand = one(reader, children)?;
             ScalarTerm::integer_bitwise_not(scalar_type, operand)
+                .map_err(CodecError::MalformedProposition)?
+        }
+        46 => {
+            let format = decode_ieee_float_format(reader)?;
+            let operand = one(reader, children)?;
+            ScalarTerm::ieee_float_bits(format, operand)
                 .map_err(CodecError::MalformedProposition)?
         }
         21 => typed_pair_unary_row(reader, children, ScalarTerm::integer_widen)?,
@@ -668,6 +678,24 @@ mod scalar_read_projection_tests {
         let end = forged.len();
         forged[end - 8..].fill(0);
         assert!(decode_scalar_term(&mut Reader::new(&forged)).is_err());
+    }
+
+    #[test]
+    fn float_representation_bits_roundtrip_with_their_format() {
+        use semantic_vocabulary::{IeeeFloatFormat, ValueId};
+        for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
+            let float = ScalarTerm::value(ValueId::FIRST, ScalarType::IeeeFloat(format));
+            let term = ScalarTerm::ieee_float_bits(format, float).unwrap();
+            let mut row = Writer::default();
+            write_scalar_row(&mut row, &term).unwrap();
+            assert_eq!(row.finish()[0], 46);
+            let mut writer = Writer::default();
+            encode_scalar_term(&mut writer, &term).unwrap();
+            let bytes = writer.finish();
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(decode_scalar_term(&mut reader).unwrap(), term);
+            assert_eq!(reader.remaining(), 0);
+        }
     }
 
     #[test]

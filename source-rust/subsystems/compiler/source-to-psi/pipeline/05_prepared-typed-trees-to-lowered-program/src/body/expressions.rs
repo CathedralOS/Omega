@@ -107,6 +107,8 @@ pub(crate) fn scalar_clause_value(
             | ClauseOperand::ProjectedInput(_)
             | ClauseOperand::Formal(_)
             | ClauseOperand::MathematicalApplication { .. }
+            | ClauseOperand::Construction { .. }
+            | ClauseOperand::CaseTest { .. }
             | ClauseOperand::FloatMeaning(_) => {
                 return None;
             }
@@ -128,6 +130,19 @@ pub struct AtomicAccess {
     pub event: terminal_psi::AtomicAccessEvent<usize>,
     pub operands: Vec<Expression>,
     pub result: language_core::atomic::AtomicExpressionResultCustody,
+    /// What a read-modify-write on a cell whose resident has domains must
+    /// establish of the value it installs: the predicates a cast adding
+    /// those domains would check (concurrency.md, "Atomic operations").
+    pub installs: Option<ResidentEstablishment>,
+}
+
+/// The predicate clauses of a resident's domains, read as a cast that adds
+/// them reads them (`establish_domains`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResidentEstablishment {
+    pub clauses: Vec<Proposition>,
+    pub const_values: Vec<ValueId>,
+    pub stated: Option<terminal_check_tables::program::EstablishedCondition>,
 }
 
 impl AtomicOperation {
@@ -144,6 +159,7 @@ impl AtomicOperation {
 pub enum PackedIntegerOperation {
     Unary(semantic_vocabulary::PackedIntegerUnaryOperation),
     Binary(semantic_vocabulary::PackedIntegerBinaryOperation),
+    FloatUnary(semantic_vocabulary::PackedFloatUnaryOperation),
     FloatBinary(semantic_vocabulary::PackedFloatBinaryOperation),
     FloatTernary(semantic_vocabulary::PackedFloatTernaryOperation),
 }
@@ -480,6 +496,11 @@ pub enum ExpressionKind {
         access: language_core::ReferenceAccess,
         place: Box<Expression>,
         home: Option<String>,
+        /// `@items[start..end] as @T`: the literal element window of the
+        /// fixed-array `place` that a same-backing recast presents
+        /// (recasts.md, "Slices and fixed-array references"). The loan
+        /// captures `place`; the formed reference starts at `start`.
+        window: Option<(u64, u64)>,
     },
     /// Borrows RAM or a resident extent into an `AccessView` without copying
     /// (`view`, `view_mut`, `view_resident_mut`).
@@ -495,6 +516,21 @@ pub enum ExpressionKind {
         operation: language_core::sealed_intrinsics::NativeBorrow,
         operand: Box<Expression>,
         services: Vec<semantic_vocabulary::ServiceReachId>,
+    },
+    /// `Activation::try_claim::<Bound>(committed)`: claims `committed`
+    /// zero-initialized bytes of the calling activation's storage under the
+    /// closed `bound`, or rejects a request above it
+    /// (resources/activation_storage.md, "The bounded claim"). `backing` is
+    /// the owned byte row that reserves the whole bound.
+    EstablishActivationClaim {
+        bound: u64,
+        committed: Box<Expression>,
+        backing: StructuralTypeId,
+    },
+    /// `ActivationClaim::release(claim)`: consumes the newest live claim of
+    /// this activation (resources/activation_storage.md, "Custody").
+    ReleaseActivationClaim {
+        claim: Box<Expression>,
     },
     /// Late-native code-layout query (`code_layout::<SelectedMachine<Args>>()`).
     NativeCodeLayout {

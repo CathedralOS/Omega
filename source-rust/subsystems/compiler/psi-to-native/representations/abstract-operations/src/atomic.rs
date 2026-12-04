@@ -359,6 +359,133 @@ impl AbstractAtomicEvent {
             Self::Load { .. } | Self::Fence { .. } => false,
         }
     }
+
+    /// True for atomic read-modify-write operations (`fetch_*`, `swap`,
+    /// `compare_exchange`, `try_exchange` / single-attempt variants).
+    pub const fn is_read_modify_write(&self) -> bool {
+        matches!(
+            self,
+            Self::ReadModifyWrite { .. }
+                | Self::Swap { .. }
+                | Self::CompareExchange { .. }
+                | Self::CompareExchangeOnce { .. }
+        )
+    }
+
+    /// True when this write heads a publication sequence on its own
+    /// (`Publish`, `ReceivePublish`, or `GlobalOrder` store or RMW).
+    pub const fn heads_publication_sequence(&self) -> bool {
+        match self {
+            Self::Store { ordering, .. }
+            | Self::ReadModifyWrite { ordering, .. }
+            | Self::Swap { ordering, .. } => ordering.publishes(),
+            Self::CompareExchange { success, .. } | Self::CompareExchangeOnce { success, .. } => {
+                success.publishes()
+            }
+            Self::Load { .. } | Self::Fence { .. } => false,
+        }
+    }
+
+    /// True when this write extends an active publication sequence on the same
+    /// location. Under the ratified rule (`concurrency.md#fences-and-participants`),
+    /// any successful RMW of any ordering (including `NoOrdering`) extends a
+    /// publication sequence; a separate plain `NoOrdering` store breaks it.
+    pub const fn extends_publication_sequence(&self) -> bool {
+        self.is_read_modify_write()
+    }
+
+    /// True when this observation directly receives a publication sequence
+    /// (`Receive`, `ReceivePublish`, or `GlobalOrder` load or RMW).
+    pub const fn receives_publication(&self) -> bool {
+        match self {
+            Self::Load { ordering, .. }
+            | Self::ReadModifyWrite { ordering, .. }
+            | Self::Swap { ordering, .. } => ordering.receives(),
+            Self::CompareExchange { success, .. } | Self::CompareExchangeOnce { success, .. } => {
+                success.receives()
+            }
+            Self::Store { .. } | Self::Fence { .. } => false,
+        }
+    }
+}
+
+/// One atomic event in a per-location trace for checking the ratified
+/// publication-sequence rule (`wiki/spec/language/concurrency.md#fences-and-participants`).
+pub struct PublicationTraceEvent<'a> {
+    pub id: OperationId,
+    pub event: &'a AbstractAtomicEvent,
+    /// The write this event reads from (`None` for initial residency or plain stores).
+    pub reads_from: Option<OperationId>,
+    /// True when a `Publish` / `ReceivePublish` fence is sequenced before this
+    /// `NoOrdering` store on the same participant, heading a publication sequence.
+    pub preceded_by_publish_fence: bool,
+    /// True when a `Receive` / `ReceivePublish` fence is sequenced after this
+    /// `NoOrdering` load on the same participant, completing synchronization.
+    pub followed_by_receive_fence: bool,
+}
+
+/// Returns `true` when `observer` synchronizes with `publisher` under the
+/// ratified publication-sequence rule:
+/// - `publisher` is a `Publish`/`ReceivePublish`/`GlobalOrder` store or RMW,
+///   or a `NoOrdering` store preceded by a `Publish`/`ReceivePublish` fence.
+/// - `observer` is a `Receive`/`ReceivePublish`/`GlobalOrder` load or RMW, or
+///   a `NoOrdering` load followed by a `Receive`/`ReceivePublish` fence.
+/// - `observer` reads from `publisher` or from a maximal contiguous chain of
+///   successful atomic RMWs (of any ordering, including `NoOrdering`) on the
+///   same location starting at `publisher`. A separate plain `NoOrdering` store
+///   does not extend the sequence and breaks synchronization with `publisher`.
+pub fn publication_synchronizes_with(
+    trace: &[PublicationTraceEvent<'_>],
+    publisher: OperationId,
+    observer: OperationId,
+) -> bool {
+    let find = |id: OperationId| trace.iter().find(|entry| entry.id == id);
+    let Some(obs) = find(observer) else {
+        return false;
+    };
+    let observer_receives = obs.event.receives_publication()
+        || (matches!(
+            obs.event,
+            AbstractAtomicEvent::Load {
+                ordering: MemoryOrdering::NoOrdering,
+                ..
+            }
+        ) && obs.followed_by_receive_fence);
+    if !observer_receives {
+        return false;
+    }
+    let Some(location) = obs.event.location() else {
+        return false;
+    };
+    let mut visited = Vec::new();
+    let mut current = obs.reads_from;
+    while let Some(write_id) = current {
+        if visited.contains(&write_id) {
+            return false;
+        }
+        visited.push(write_id);
+        let Some(entry) = find(write_id) else {
+            return false;
+        };
+        if entry.event.location() != Some(location) || !entry.event.joins_modification_order() {
+            return false;
+        }
+        if write_id == publisher {
+            return entry.event.heads_publication_sequence()
+                || (matches!(
+                    entry.event,
+                    AbstractAtomicEvent::Store {
+                        ordering: MemoryOrdering::NoOrdering,
+                        ..
+                    }
+                ) && entry.preceded_by_publish_fence);
+        }
+        if !entry.event.extends_publication_sequence() {
+            return false;
+        }
+        current = entry.reads_from;
+    }
+    false
 }
 
 pub fn happens_before_atomic_coherence_violation(

@@ -49,7 +49,7 @@ pub(super) fn zero_eligibility(
                     "opaque initialization requires boundary-supplied contents",
                 ));
             }
-            StorageShape::AtomicCell(_) => return Ok(Vec::new()),
+            StorageShape::AtomicCell(..) => return Ok(Vec::new()),
             StorageShape::PrimitiveScalar {
                 scalar_type: ScalarType::Callable(_),
                 ..
@@ -252,7 +252,7 @@ pub(crate) fn declare<'a, 'b>(
                         // Shared byte views use inline byte fields; mutable views
                         // use structural descriptors to preserve affine ownership.
                         match types.get(nested).map(|row| &row.shape) {
-                            Some(crate::StorageShape::AtomicCell(cell)) => {
+                            Some(crate::StorageShape::AtomicCell(cell, _)) => {
                                 inline_carrier = Some(nested);
                                 StructuralFieldType::from(*cell)
                             }
@@ -333,7 +333,7 @@ pub(crate) fn declare<'a, 'b>(
         field_identities.push(indexes);
         payload_identities.push(case_indexes);
         let shape = match &record.shape {
-            crate::StorageShape::AtomicCell(cell) => StructuralTypeShape::AtomicCell(*cell),
+            crate::StorageShape::AtomicCell(cell, _) => StructuralTypeShape::AtomicCell(*cell),
             crate::StorageShape::Opaque => StructuralTypeShape::Opaque,
             crate::StorageShape::BorrowingOpaque { lifetime_count } => {
                 StructuralTypeShape::BorrowingOpaque {
@@ -469,6 +469,17 @@ pub(crate) fn declare<'a, 'b>(
             contains_claim |= potential_claims[raw];
             no_code &= child.no_code_affine_cleanup;
             descriptor_cleanup &= child.descriptor_cleanup;
+        }
+        // Bounded owned bytes are only ever an activation claim's backing,
+        // which the claim alone releases: no descriptor cleanup retires it
+        // (resources/activation_storage.md, "Custody").
+        if matches!(
+            shape,
+            StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+            )
+        ) {
+            descriptor_cleanup = false;
         }
         // Keep member claims for composites; only declared linear leaves create
         // new intrinsic claims (never generated arrays or borrowed descriptors).
@@ -1055,6 +1066,10 @@ fn expression_homes<'b>(
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. }
         | ExpressionKind::NativeBorrow { operand, .. }
+        | ExpressionKind::EstablishActivationClaim {
+            committed: operand, ..
+        }
+        | ExpressionKind::ReleaseActivationClaim { claim: operand }
         | ExpressionKind::EstablishAccessReference { place: operand, .. }
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Field { base: operand, .. }

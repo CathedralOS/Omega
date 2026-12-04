@@ -1205,7 +1205,7 @@ fn a_float_field_refuses_a_synthesized_law() {
     for kind in ["EqualImpliesIdentity", "IdentityImpliesEqual"] {
         refused_before_checking(
             &synthesized("value: i32; weight: f64;", kind, ""),
-            "field `weight` compares IEEE floats",
+            "field `weight` is a float",
         );
     }
     refused_before_checking(
@@ -1215,7 +1215,7 @@ InnerEq satisfies Equatable<Inner> {{ }}
 {}",
             synthesized("inner: Inner;", "EqualImpliesIdentity", "")
         ),
-        "field `inner.weight` compares IEEE floats",
+        "field `inner.weight` is a float",
     );
 }
 

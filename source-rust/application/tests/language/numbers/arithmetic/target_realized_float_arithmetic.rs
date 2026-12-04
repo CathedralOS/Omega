@@ -554,3 +554,111 @@ machine entry_start() { let _v: f64 = bad(4.0); }
         );
     }
 }
+
+#[test]
+fn scalar_smoother_and_branchless_clamp_agree_between_native_and_psi_with_all_optimizations() {
+    let project = stage(
+        "scalar_smoother_branchless_clamp_gate",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "scalar_smoother_clamp_gate" };
+    builder.x86_deployment_features = X86DeploymentFeatures::AvxFma3;
+    Optimizations::enable(@mutable builder.optimizations, Optimization::UnsignedPowerOfTwoRemainderMask);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::X86ScaledIndexedLoad);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::X86RelaxConditionalBranchesToRel8);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+}
+"#,
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process_exit_native.omg;
+
+machine smooth_step(x: f32, target: f32, alpha: f32) -> f32 terminates? {
+    let lo: f32 = -1.0f32;
+    let hi: f32 = 3.0f32;
+    let c1: f32 = match target < lo { true -> lo, _ -> target };
+    let c2: f32 = match hi < c1 { true -> hi, _ -> c1 };
+    let next: f32 = x + (c2 - x) * alpha;
+    transition { _ -> (next) }
+}
+
+machine run_loop(x: f32, alpha: f32, acc: f32, i: u64) -> u32 terminates? {
+    transition i < 64u64 {
+        true -> step(x, alpha, acc, i),
+        _ -> done(acc)
+    }
+    machine step(x: f32, alpha: f32, acc: f32, i: u64) -> u32 terminates?
+    requires i < 64u64
+    {
+        let target: f32 = match (i & 1u64) == 0u64 { true -> 5.0f32, _ -> -2.0f32 };
+        let nx: f32 = smooth_step(x, target, alpha);
+        let nacc: f32 = acc + nx;
+        transition { _ -> run_loop(nx, alpha, nacc, i + 1u64) }
+    }
+    machine done(acc: f32) -> u32 terminates? {
+        // After 64 steps alternating clamped targets +3.0 and -1.0 with alpha=0.25,
+        // acc is well above 30.0 and below 80.0.
+        transition acc > 30.0f32 && acc < 80.0f32 {
+            true -> (0u32),
+            _ -> (1u32)
+        }
+    }
+}
+
+machine entry_start() reaches |process_exit|::ProcessExit terminates? {
+    let rc: u32 = run_loop(0.25f32, 0.25f32, 0.0f32, 0u64);
+    transition rc == 0u32 {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() { |process_exit_native|::ProcessExitPrimitive(0); }
+    machine fail() { |process_exit_native|::ProcessExitPrimitive(1); }
+}
+"#,
+            ),
+        ],
+    );
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .args(["--every-validator", "build.omg"])
+        .current_dir(project.path())
+        .stdin(Stdio::null());
+    let built = build_and_run_command(&mut command);
+    assert!(
+        built.compiler.status.success(),
+        "native build with --every-validator failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&built.compiler.stdout),
+        String::from_utf8_lossy(&built.compiler.stderr),
+    );
+    let native = built
+        .execution
+        .expect("native executable must run when build succeeds");
+    assert!(
+        native.status.success(),
+        "native executable failed with {:?}:\nstdout: {}\nstderr: {}",
+        native.status.code(),
+        String::from_utf8_lossy(&native.stdout),
+        String::from_utf8_lossy(&native.stderr),
+    );
+
+    let psi = omega(project.path(), &["run", "build.omg"]);
+    assert!(
+        psi.status.success(),
+        "Psi execution failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&psi.stdout),
+        String::from_utf8_lossy(&psi.stderr),
+    );
+    assert_eq!(native.status.code(), psi.status.code());
+}

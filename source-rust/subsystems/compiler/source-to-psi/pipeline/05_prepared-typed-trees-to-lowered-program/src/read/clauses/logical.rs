@@ -165,8 +165,19 @@ impl<'a> MathematicalAddressContext<'a> {
     }
 }
 
+/// The ordinary value carrier a mathematical type binder stands for: either a
+/// concrete scalar type at an instantiation, or an uninstantiated type
+/// parameter while checking the generic definition under its own formals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::read) enum MathematicalCarrier {
+    Scalar(ScalarType),
+    Abstract(SymbolHandle),
+}
+
 pub(in crate::read) struct MathematicalInputs {
     type_arguments: Vec<(SymbolHandle, terminal_psi::MathematicalPredicateBody)>,
+    carrier_arguments: Vec<(SymbolHandle, MathematicalCarrier)>,
+    abstract_values: Vec<(SymbolHandle, SymbolHandle)>,
     inputs: Inputs,
     members: Arena<SymbolHandle>,
 }
@@ -196,6 +207,8 @@ impl MathematicalInputs {
         let mut inputs = Inputs::default();
         let member_arena = Arena::new();
         let mut type_arguments = Vec::new();
+        let mut carrier_arguments = Vec::new();
+        let mut abstract_values = Vec::new();
         let mut level_binders = Vec::new();
         let mut next_ordinal = 0usize;
         for binder in binders {
@@ -222,6 +235,7 @@ impl MathematicalInputs {
                         symbol,
                         terminal_psi::MathematicalPredicateBody::TypeParameter(slot),
                     ));
+                    carrier_arguments.push((symbol, MathematicalCarrier::Abstract(symbol)));
                     next_ordinal += 1;
                 }
             }
@@ -267,6 +281,18 @@ impl MathematicalInputs {
                     Unserved::Contract("higher-order mathematical premise input"),
                 ));
             };
+            if typed
+                .type_reference_table
+                .contains_type_reference(*reference)
+                && let TypeReferenceNode::Named { symbol, .. } =
+                    typed.type_reference_table.type_reference(*reference)
+                && let Some((_, MathematicalCarrier::Abstract(type_binder))) = carrier_arguments
+                    .iter()
+                    .find(|(formal, _)| *formal == *symbol)
+            {
+                abstract_values.push((parameter.symbol, *type_binder));
+                continue;
+            }
             inputs.leaves.push(Leaf {
                 path: SymbolPath {
                     root: parameter.symbol,
@@ -293,7 +319,17 @@ impl MathematicalInputs {
                     .iter()
                     .any(|(other, _)| other == symbol)
                     || inputs.leaves.iter().any(|leaf| leaf.path.root == *symbol)
+                    || abstract_values.iter().any(|(other, _)| other == symbol)
             })
+            || abstract_values
+                .iter()
+                .enumerate()
+                .any(|(index, (symbol, _))| {
+                    abstract_values[..index]
+                        .iter()
+                        .any(|(other, _)| other == symbol)
+                        || inputs.leaves.iter().any(|leaf| leaf.path.root == *symbol)
+                })
             || inputs.lookup.windows(2).any(|pair| {
                 path_order(
                     &member_arena,
@@ -310,6 +346,8 @@ impl MathematicalInputs {
         }
         Ok(Self {
             type_arguments,
+            carrier_arguments,
+            abstract_values,
             inputs,
             members: member_arena,
         })
@@ -321,6 +359,32 @@ impl MathematicalInputs {
         body: terminal_psi::MathematicalPredicateBody,
     ) {
         self.type_arguments.push((symbol, body));
+    }
+
+    pub(in crate::read) fn bind_carrier(
+        &mut self,
+        symbol: SymbolHandle,
+        carrier: MathematicalCarrier,
+    ) {
+        self.carrier_arguments.push((symbol, carrier));
+    }
+
+    pub(in crate::read) fn carrier_argument(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<MathematicalCarrier> {
+        self.carrier_arguments
+            .iter()
+            .find(|(formal, _)| *formal == symbol)
+            .map(|(_, carrier)| *carrier)
+    }
+
+    pub(in crate::read) fn bind_abstract_value(
+        &mut self,
+        symbol: SymbolHandle,
+        type_binder: SymbolHandle,
+    ) {
+        self.abstract_values.push((symbol, type_binder));
     }
 
     pub(in crate::read) fn type_parameter_ordinals(&self) -> Vec<u32> {
@@ -336,6 +400,8 @@ impl MathematicalInputs {
     pub(in crate::read) fn empty() -> Self {
         Self {
             type_arguments: Vec::new(),
+            carrier_arguments: Vec::new(),
+            abstract_values: Vec::new(),
             inputs: Inputs::default(),
             members: Arena::new(),
         }
@@ -349,6 +415,8 @@ impl MathematicalInputs {
     ) -> LogicalScope<'a> {
         LogicalScope {
             type_arguments: &self.type_arguments,
+            carrier_arguments: &self.carrier_arguments,
+            abstract_values: &self.abstract_values,
             inputs: &self.inputs,
             members: &self.members,
             subject: None,
@@ -406,6 +474,8 @@ impl MathematicalInputs {
 #[derive(Clone, Copy)]
 pub(in crate::read) struct LogicalScope<'a> {
     type_arguments: &'a [(SymbolHandle, terminal_psi::MathematicalPredicateBody)],
+    carrier_arguments: &'a [(SymbolHandle, MathematicalCarrier)],
+    abstract_values: &'a [(SymbolHandle, SymbolHandle)],
     inputs: &'a Inputs,
     members: &'a Arena<SymbolHandle>,
     subject: Option<(SymbolHandle, &'a SymbolPath)>,
@@ -451,6 +521,58 @@ impl<'a> LogicalScope<'a> {
             .iter()
             .find(|(formal, _)| *formal == symbol)
             .map(|(_, body)| body)
+    }
+
+    pub(in crate::read) fn carrier_argument(
+        self,
+        symbol: SymbolHandle,
+    ) -> Option<MathematicalCarrier> {
+        self.carrier_arguments
+            .iter()
+            .find(|(formal, _)| *formal == symbol)
+            .map(|(_, carrier)| *carrier)
+    }
+
+    pub(in crate::read) fn abstract_value(self, symbol: SymbolHandle) -> Option<SymbolHandle> {
+        self.abstract_values
+            .iter()
+            .find(|(formal, _)| *formal == symbol)
+            .map(|(_, type_binder)| *type_binder)
+    }
+
+    /// Resolves a bare formal symbol (such as a forwarded `const` binder) to
+    /// its logical input value ID and scalar type.
+    pub(in crate::read) fn symbol_input(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Checked<Option<(ValueId, ScalarType)>> {
+        let root = self.subject_root(symbol);
+        let prefix = span(
+            |span| self.members.span(span),
+            root.members,
+            self.machine,
+            "logical source subject members",
+        )?;
+        let Ok(found) = self.inputs.lookup.binary_search_by(|position| {
+            let stored = self.inputs.leaves[*position].path;
+            symbol_order(stored.root, root.root).then_with(|| {
+                symbol_members(self.members, stored)
+                    .iter()
+                    .map(|s| (s.arena_index(), s.generation()))
+                    .cmp(prefix.iter().map(|s| (s.arena_index(), s.generation())))
+            })
+        }) else {
+            return Ok(None);
+        };
+        let position = self.inputs.lookup[found];
+        let leaf = &self.inputs.leaves[position];
+        let value = ValueId::new(position as u64 + 1).ok_or_else(|| {
+            refuse_at(
+                self.machine,
+                Unserved::Contract("logical value identity overflow"),
+            )
+        })?;
+        Ok(Some((value, leaf.scalar)))
     }
 
     pub(in crate::read) fn normal_return(self) -> Self {
@@ -720,6 +842,7 @@ impl<'a> LogicalScope<'a> {
                 result: None,
                 membership_requires: Vec::new(),
                 membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
                 content_ensures: Vec::new(),
                 requires,
                 ensures,
@@ -1474,6 +1597,8 @@ pub(crate) fn projected_arrival(
     let required_contracts: Vec<_> = typed.state_signature_contracts(required).iter().collect();
     let (entry_signature, mut entry_names) = LogicalScope {
         type_arguments: &[],
+        carrier_arguments: &[],
+        abstract_values: &[],
         inputs: &required_inputs,
         members: &member_arena,
         subject: None,
@@ -1486,6 +1611,8 @@ pub(crate) fn projected_arrival(
     .signature(&mut program, required.symbol, &required_contracts)?;
     let (callee_signature, mut callee_names) = LogicalScope {
         type_arguments: &[],
+        carrier_arguments: &[],
+        abstract_values: &[],
         inputs: &supplied_inputs,
         members: &member_arena,
         subject: None,

@@ -82,8 +82,9 @@ data OmegaConstructionDirectory {
     max_nested_parameters: i32;
     parameter_rows: [i32; 16384];
     parameter_states: [i32; 16384];
-    // The field, payload field and parameter each own a disjoint range of 16384 rows.
-    arrays: [OmegaConstructionArray; 49152];
+    // Persistent array shapes by owner: 32768 field and payload rows, then
+    // 16384 parameters, 4096 constants and 16384 state results.
+    arrays: [OmegaConstructionArray; 69632];
     machines: [OmegaConstructionDeclaration; 4096];
     types: [OmegaConstructionDeclaration; 4096];
     data_empty: [i32; 4096];
@@ -317,7 +318,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         }
     }
     machine field_type(unit: i32, index: i32, type_index: i32) {
-        transition self.construction_field_type_supported(source, type_index) == 1 {
+        transition self.construction_stored_type_supported(source, type_index) == 1 {
             true -> field(unit, index + 1)
             _ -> mark_ineligible(unit, self.parser.data_fields[index].start)
         }
@@ -329,7 +330,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         }
     }
     machine payload_type(unit: i32, index: i32, type_index: i32) {
-        transition self.construction_field_type_supported(source, type_index) == 1 {
+        transition self.construction_stored_type_supported(source, type_index) == 1 {
             true -> payload(unit, index + 1)
             _ -> mark_ineligible(unit, self.parser.data_payload_fields[index].start)
         }
@@ -402,7 +403,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         }
     }
     machine result_signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
-        transition (row.has_return_type == 0) || (self.construction_value_type(source, row.return_type) == 1) ||
+        transition (row.has_return_type == 0) || (self.construction_stored_type_supported(source, row.return_type) == 1) ||
             (self.construction_slice(source, row.return_type) == 1) {
             true -> retain_state(unit, index, self.construction.total.state_count + index, row)
             _ -> mark_ineligible(unit, row.name.start)
@@ -776,12 +777,19 @@ machine OmegaScalarCompiler::construction_field_array(@mutable self, source: @[u
     }
 }
 
-machine OmegaScalarCompiler::construction_field_type_supported(@mutable self, source: @[u8], index: i32) -> i32 {
+machine OmegaScalarCompiler::construction_stored_type_supported(@mutable self, source: @[u8], index: i32) -> i32 {
     let array: i32 = self.construction_field_array(source, index);
     transition array >= 0 {
         true -> return self.construction_value_type(source, self.parser.type_references[array].payload0)
         _ -> return self.construction_value_type(source, index)
     }
+}
+
+// A signature or field that outlives its file retains the resolved element and extent.
+machine OmegaScalarCompiler::retain_array_shape(@mutable self, source: @[u8], slot: i32, array: i32) -> i32 {
+    self.construction.arrays[slot].element = self.array_element_kind(source, array);
+    self.construction.arrays[slot].count = self.array_count(source, array);
+    return 16384 + slot;
 }
 
 machine OmegaScalarCompiler::retain_construction_field(@mutable self, source: @[u8], slot: i32, index: i32) {
@@ -791,9 +799,8 @@ machine OmegaScalarCompiler::retain_construction_field(@mutable self, source: @[
         _ -> ordinary()
     }
     machine retain(array: i32) {
-        self.construction.arrays[slot].element = self.array_element_kind(source, array);
-        self.construction.arrays[slot].count = self.array_count(source, array);
-        self.field_types[slot] = omega_fixed_array_type(16384 + slot, index != array);
+        let retained: i32 = self.retain_array_shape(source, slot, array);
+        self.field_types[slot] = omega_fixed_array_type(retained, index != array);
     }
     machine ordinary() { self.field_types[slot] = self.scalar_type(source, index); }
 }

@@ -198,6 +198,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedDot1F32x8
             | SelectedInstructionKind::PackedDot1F32x64
             | SelectedInstructionKind::PackedDot4F32x1024x2048
+            | SelectedInstructionKind::PackedStepUpF32x64
+            | SelectedInstructionKind::PackedSincDot2F32x8
             | SelectedInstructionKind::PackedWidenI16x4ToI32x4
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
@@ -262,6 +264,16 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedBitOrU32x4Reg
             | SelectedInstructionKind::PackedAddU32x4Reg
             | SelectedInstructionKind::PackedCopy128Reg
+            | SelectedInstructionKind::VZeroUpper
+            | SelectedInstructionKind::PackedLoad256 { .. }
+            | SelectedInstructionKind::PackedStore256 { .. }
+            | SelectedInstructionKind::PackedCopy256Reg
+            | SelectedInstructionKind::PackedSplatF32x8Reg
+            | SelectedInstructionKind::PackedAddF32x8Reg
+            | SelectedInstructionKind::PackedSubF32x8Reg
+            | SelectedInstructionKind::PackedMulF32x8Reg
+            | SelectedInstructionKind::PackedFmaF32x8Reg
+            | SelectedInstructionKind::PackedHsumF32x8ToF32Reg
     )
 }
 

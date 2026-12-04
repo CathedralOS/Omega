@@ -516,7 +516,7 @@ machine build(builder: @mutable BuildPlan) {{
 #[test]
 fn saved_case_predicate_survives_separate_consumption() {
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../samples/cli/facts/core/saved_case_predicate");
+        .join("../../samples/spec/verification/saved_case_predicate");
     let consumer = TemporaryDirectory::create("saved-case-consumer", false).unwrap();
     let publish = |case: &str, name: &str| {
         let producer = TemporaryDirectory::create("saved-case-producer", false).unwrap();

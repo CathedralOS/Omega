@@ -1,0 +1,2 @@
+use {kernel}/math_kernel_test.omg;
+machine main() -> u8 terminates? { match |math_kernel_test|::run_all() { true -> 42, _ -> 7 } }

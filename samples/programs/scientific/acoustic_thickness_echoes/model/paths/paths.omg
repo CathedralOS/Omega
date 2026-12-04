@@ -1,0 +1,66 @@
+// Normal-incidence sample model: each layer contributes floor(2000*d/v)
+// nanoseconds. Enumerate primary, double and triple round trips at each
+// boundary. A match window is inclusive; overlapping paths retain all matches.
+use model/records/records.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public machine build_boundaries(acquisition: @mutable |records|::Acquisition) terminates? {
+    transition { _ -> step(acquisition, 0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating) }
+    machine step(acquisition: @mutable |records|::Acquisition, layer: u64 in |numeric_policy|::Saturating, cumulative: i64 in |numeric_policy|::Saturating) terminates? {
+        transition layer < acquisition.layers && layer < 4 {
+            true -> store(acquisition, layer, cumulative),
+            false -> done()
+        }
+    }
+    machine store(acquisition: @mutable |records|::Acquisition, layer: u64 in |numeric_policy|::Saturating, cumulative: i64 in |numeric_policy|::Saturating)
+    requires layer < 4 terminates? {
+        let speed: i64 in |numeric_policy|::Saturating = acquisition.speeds[layer as - |numeric_policy|::Saturating];
+        transition speed > 0 {
+            true -> calculate(acquisition, layer, cumulative, speed),
+            false -> done()
+        }
+    }
+    machine calculate(acquisition: @mutable |records|::Acquisition, layer: u64 in |numeric_policy|::Saturating, cumulative: i64 in |numeric_policy|::Saturating, speed: i64 in |numeric_policy|::Saturating)
+    requires layer < 4
+    requires speed > 0 terminates? {
+        let duration: i64 in |numeric_policy|::Saturating = acquisition.thicknesses[layer as - |numeric_policy|::Saturating] * 2000 / speed;
+        let next: i64 in |numeric_policy|::Saturating = cumulative + duration;
+        acquisition.boundaries[layer as - |numeric_policy|::Saturating] = next;
+        transition { _ -> step(acquisition, layer + 1, next) }
+    }
+    machine done() {}
+}
+public machine match_echo(acquisition: @|records|::Acquisition, arrival: i64 in |numeric_policy|::Saturating) -> |records|::EchoResult terminates? {
+    let result: |records|::EchoResult = |records|::EchoResult { matches: 0 as + |numeric_policy|::Saturating, layer: 0 as + |numeric_policy|::Saturating, order: 0 as + |numeric_policy|::Saturating, thickness: 0 as + |numeric_policy|::Saturating };
+    let relative: i64 in |numeric_policy|::Saturating = arrival - acquisition.reference;
+    transition { _ -> boundary(acquisition, relative, 0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating, result) }
+    machine boundary(acquisition: @|records|::Acquisition, relative: i64 in |numeric_policy|::Saturating, layer: u64 in |numeric_policy|::Saturating, previous: i64 in |numeric_policy|::Saturating, result: |records|::EchoResult) -> |records|::EchoResult terminates? {
+        transition layer < acquisition.layers && layer < 4 {
+            true -> path(acquisition, relative, layer, previous, 1 as + |numeric_policy|::Saturating, result),
+            false -> (result)
+        }
+    }
+    machine path(acquisition: @|records|::Acquisition, relative: i64 in |numeric_policy|::Saturating, layer: u64 in |numeric_policy|::Saturating, previous: i64 in |numeric_policy|::Saturating, order: i64 in |numeric_policy|::Saturating, result: |records|::EchoResult) -> |records|::EchoResult
+    requires layer < 4 terminates? {
+        let predicted: i64 in |numeric_policy|::Saturating = acquisition.boundaries[layer as - |numeric_policy|::Saturating] * order;
+        let residual: i64 in |numeric_policy|::Saturating = relative - predicted;
+        transition residual >= 0 - acquisition.window && residual <= acquisition.window {
+            true -> matched(acquisition, relative, layer, previous, order, result),
+            false -> advance(acquisition, relative, layer, previous, order, result)
+        }
+    }
+    machine matched(acquisition: @|records|::Acquisition, relative: i64 in |numeric_policy|::Saturating, layer: u64 in |numeric_policy|::Saturating, previous: i64 in |numeric_policy|::Saturating, order: i64 in |numeric_policy|::Saturating, result: |records|::EchoResult) -> |records|::EchoResult
+    requires layer < 4 terminates? {
+        // A unique primary has nonnegative delta: any arrival before the
+        // previous boundary would also match that earlier primary path.
+        let estimate: i64 in |numeric_policy|::Saturating = (relative - previous) * acquisition.speeds[layer as - |numeric_policy|::Saturating] / 2000;
+        let next: |records|::EchoResult = |records|::EchoResult { matches: result.matches + 1, layer: (layer as - |numeric_policy|::Saturating as i64 + |numeric_policy|::Saturating) + 1, order: order, thickness: estimate };
+        transition { _ -> advance(acquisition, relative, layer, previous, order, next) }
+    }
+    machine advance(acquisition: @|records|::Acquisition, relative: i64 in |numeric_policy|::Saturating, layer: u64 in |numeric_policy|::Saturating, previous: i64 in |numeric_policy|::Saturating, order: i64 in |numeric_policy|::Saturating, result: |records|::EchoResult) -> |records|::EchoResult
+    requires layer < 4 terminates? {
+        transition order < 3 {
+            true -> path(acquisition, relative, layer, previous, order + 1, result),
+            false -> boundary(acquisition, relative, layer + 1, acquisition.boundaries[layer as - |numeric_policy|::Saturating], result)
+        }
+    }
+}

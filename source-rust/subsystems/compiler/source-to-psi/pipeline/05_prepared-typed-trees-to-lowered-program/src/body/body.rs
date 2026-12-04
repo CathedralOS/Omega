@@ -26,8 +26,8 @@ pub(crate) use expressions::scalar_clause_value;
 pub use expressions::{
     AppliedHead, AtomicAccess, AtomicOperation, CallTarget, CaseSelector, CollectionContract,
     DescriptorControlOperation, DesignatedOperands, Expression, ExpressionKind, MatchOperand,
-    PackedIntegerOperation, PassedMachine, ProofSupply, ReadResidentReference, Selector,
-    ValueIndexExpectation,
+    PackedIntegerOperation, PassedMachine, ProofSupply, ReadResidentReference,
+    ResidentEstablishment, Selector, ValueIndexExpectation,
 };
 pub use signatures::{
     Axis, Borrowed, BorrowedReferent, OperationalCeilings, RankRange, Ranking, RuntimeMembership,
@@ -434,7 +434,11 @@ pub enum StorageShape {
         qualification: Qualification,
         length: terminal_psi::ArrayExtent,
     },
-    AtomicCell(semantic_vocabulary::AtomicCellType),
+    /// A dedicated atomic cell and the complete qualification of its
+    /// resident: an `Atomic<u32 in D>` holds only `u32 in D` values, so
+    /// every event writes and observes that exact type
+    /// (concurrency.md, "Atomic operations").
+    AtomicCell(semantic_vocabulary::AtomicCellType, Qualification),
     /// Addressable storage of one scalar, such as an array element. It keeps
     /// the scalar's complete qualification: an element of `[u8 in Mark; 4]`
     /// is a `u8 in Mark` wherever it is read, and only such a value may be

@@ -1,0 +1,129 @@
+use controller/model/model.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+// Mirrored input fixtures.
+public machine load_case(problem: @mutable |model|::Problem, selector: i32) terminates? {
+    transition selector {
+        0 -> case_0(problem),
+        1 -> case_1(problem),
+        2 -> case_2(problem),
+        3 -> case_3(problem),
+        4 -> case_4(problem),
+        5 -> case_5(problem),
+        6 -> case_6(problem),
+        7 -> case_7(problem),
+        _ -> done()
+    }
+    machine case_0(problem: @mutable |model|::Problem) terminates? {
+        problem.horizon = 4 as + |numeric_policy|::Wrapping;
+        problem.initial = (3) as + |numeric_policy|::Wrapping;
+        problem.target = (0) as + |numeric_policy|::Wrapping;
+        problem.lower = (0 - 3) as + |numeric_policy|::Wrapping;
+        problem.upper = (3) as + |numeric_policy|::Wrapping;
+        problem.action_lower = (0 - 1) as + |numeric_policy|::Wrapping;
+        problem.action_upper = (1) as + |numeric_policy|::Wrapping;
+        problem.state_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.action_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.terminal_weight = (4) as + |numeric_policy|::Wrapping;
+        problem.drift = (0) as + |numeric_policy|::Wrapping;
+        problem.exact_terminal = false;
+    }
+    machine case_1(problem: @mutable |model|::Problem) terminates? {
+        problem.horizon = 4 as + |numeric_policy|::Wrapping;
+        problem.initial = (0) as + |numeric_policy|::Wrapping;
+        problem.target = (3) as + |numeric_policy|::Wrapping;
+        problem.lower = (0) as + |numeric_policy|::Wrapping;
+        problem.upper = (2) as + |numeric_policy|::Wrapping;
+        problem.action_lower = (0 - 1) as + |numeric_policy|::Wrapping;
+        problem.action_upper = (1) as + |numeric_policy|::Wrapping;
+        problem.state_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.action_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.terminal_weight = (4) as + |numeric_policy|::Wrapping;
+        problem.drift = (0) as + |numeric_policy|::Wrapping;
+        problem.exact_terminal = false;
+    }
+    machine case_2(problem: @mutable |model|::Problem) terminates? {
+        problem.horizon = 2 as + |numeric_policy|::Wrapping;
+        problem.initial = (0) as + |numeric_policy|::Wrapping;
+        problem.target = (0) as + |numeric_policy|::Wrapping;
+        problem.lower = (0 - 2) as + |numeric_policy|::Wrapping;
+        problem.upper = (2) as + |numeric_policy|::Wrapping;
+        problem.action_lower = (0 - 1) as + |numeric_policy|::Wrapping;
+        problem.action_upper = (1) as + |numeric_policy|::Wrapping;
+        problem.state_weight = (0) as + |numeric_policy|::Wrapping;
+        problem.action_weight = (0) as + |numeric_policy|::Wrapping;
+        problem.terminal_weight = (0) as + |numeric_policy|::Wrapping;
+        problem.drift = (0) as + |numeric_policy|::Wrapping;
+        problem.exact_terminal = false;
+    }
+    machine case_3(problem: @mutable |model|::Problem) terminates? {
+        problem.horizon = 2 as + |numeric_policy|::Wrapping;
+        problem.initial = (0) as + |numeric_policy|::Wrapping;
+        problem.target = (3) as + |numeric_policy|::Wrapping;
+        problem.lower = (0 - 3) as + |numeric_policy|::Wrapping;
+        problem.upper = (3) as + |numeric_policy|::Wrapping;
+        problem.action_lower = (0 - 1) as + |numeric_policy|::Wrapping;
+        problem.action_upper = (1) as + |numeric_policy|::Wrapping;
+        problem.state_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.action_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.terminal_weight = (4) as + |numeric_policy|::Wrapping;
+        problem.drift = (0) as + |numeric_policy|::Wrapping;
+        problem.exact_terminal = true;
+    }
+    machine case_4(problem: @mutable |model|::Problem) terminates? {
+        problem.horizon = 5 as + |numeric_policy|::Wrapping;
+        problem.initial = (0) as + |numeric_policy|::Wrapping;
+        problem.target = (1) as + |numeric_policy|::Wrapping;
+        problem.lower = (0 - 1) as + |numeric_policy|::Wrapping;
+        problem.upper = (2) as + |numeric_policy|::Wrapping;
+        problem.action_lower = (0 - 1) as + |numeric_policy|::Wrapping;
+        problem.action_upper = (0) as + |numeric_policy|::Wrapping;
+        problem.state_weight = (2) as + |numeric_policy|::Wrapping;
+        problem.action_weight = (3) as + |numeric_policy|::Wrapping;
+        problem.terminal_weight = (5) as + |numeric_policy|::Wrapping;
+        problem.drift = (1) as + |numeric_policy|::Wrapping;
+        problem.exact_terminal = true;
+    }
+    machine case_5(problem: @mutable |model|::Problem) terminates? {
+        problem.horizon = 3 as + |numeric_policy|::Wrapping;
+        problem.initial = (0) as + |numeric_policy|::Wrapping;
+        problem.target = (0) as + |numeric_policy|::Wrapping;
+        problem.lower = (0) as + |numeric_policy|::Wrapping;
+        problem.upper = (0) as + |numeric_policy|::Wrapping;
+        problem.action_lower = (0) as + |numeric_policy|::Wrapping;
+        problem.action_upper = (1) as + |numeric_policy|::Wrapping;
+        problem.state_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.action_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.terminal_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.drift = (1) as + |numeric_policy|::Wrapping;
+        problem.exact_terminal = false;
+    }
+    machine case_6(problem: @mutable |model|::Problem) terminates? {
+        problem.horizon = 6 as + |numeric_policy|::Wrapping;
+        problem.initial = (0) as + |numeric_policy|::Wrapping;
+        problem.target = (0) as + |numeric_policy|::Wrapping;
+        problem.lower = (0 - 1) as + |numeric_policy|::Wrapping;
+        problem.upper = (1) as + |numeric_policy|::Wrapping;
+        problem.action_lower = (0 - 1) as + |numeric_policy|::Wrapping;
+        problem.action_upper = (1) as + |numeric_policy|::Wrapping;
+        problem.state_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.action_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.terminal_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.drift = (0) as + |numeric_policy|::Wrapping;
+        problem.exact_terminal = false;
+    }
+    machine case_7(problem: @mutable |model|::Problem) terminates? {
+        problem.horizon = 3 as + |numeric_policy|::Wrapping;
+        problem.initial = (0) as + |numeric_policy|::Wrapping;
+        problem.target = (0) as + |numeric_policy|::Wrapping;
+        problem.lower = (2) as + |numeric_policy|::Wrapping;
+        problem.upper = (0 - 2) as + |numeric_policy|::Wrapping;
+        problem.action_lower = (0 - 1) as + |numeric_policy|::Wrapping;
+        problem.action_upper = (1) as + |numeric_policy|::Wrapping;
+        problem.state_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.action_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.terminal_weight = (1) as + |numeric_policy|::Wrapping;
+        problem.drift = (0) as + |numeric_policy|::Wrapping;
+        problem.exact_terminal = false;
+    }
+    machine done() terminates? { }
+}

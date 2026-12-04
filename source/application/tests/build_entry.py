@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 
-FIXTURES = Path(__file__).resolve().parents[3] / "samples/cli/facts/extended/required_output_path"
+FIXTURES = Path(__file__).resolve().parents[3] / "samples/spec/language/required_output_path"
 ENTRY = """use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "example" };

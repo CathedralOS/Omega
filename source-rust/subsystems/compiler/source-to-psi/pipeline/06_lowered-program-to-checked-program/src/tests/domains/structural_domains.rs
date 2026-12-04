@@ -1357,22 +1357,35 @@ machine entry() -> u64 reaches Service { Service::tick() }
         matches!(positive.unwrap(), RouteVerdict::Accepted(_)),
         "{positive_name}"
     );
-    let refusal = match negative {
-        Err(crate::CompilationRefusal::Elaboration(refusal)) => refusal,
-        other => panic!("{negative_name}: {other:?}"),
-    };
-    assert!(
-        refusal
-            .detail
-            .contains("normal completion does not establish its promised runtime membership"),
-        "{negative_name}: {refusal:?}"
-    );
+    // A body that breaks its own routed result contract is rejected as a
+    // rule violation at that body, not reported as a checker failure.
+    let violation = routed_result_violation(negative, negative_name);
     let selected_name = text.rfind("machine tick()").unwrap() + "machine ".len();
     assert_eq!(
-        refusal.source_span.unwrap().span.start,
+        violation.site.unwrap().span.start,
         selected_name,
-        "the error must identify the selected body: {refusal:?}"
+        "the error must identify the selected body: {violation:?}"
     );
+}
+
+/// The one rule violation a routed result its body never established gets.
+fn routed_result_violation(
+    verdict: Result<RouteVerdict, crate::CompilationRefusal>,
+    name: &str,
+) -> crate::RuleViolation {
+    let Ok(RouteVerdict::Rejected { violations, .. }) = verdict else {
+        panic!("{name}: {verdict:?}");
+    };
+    let [violation] = violations.as_slice() else {
+        panic!("{name}: {violations:?}");
+    };
+    assert!(
+        violation
+            .statement
+            .contains("normal completion does not establish its promised runtime membership"),
+        "{name}: {violation:?}"
+    );
+    violation.clone()
 }
 
 #[test]
@@ -2043,4 +2056,147 @@ machine entry() -> u32 {
         ),
         "passing a value with broken default domain to a repair helper must still reject"
     );
+}
+
+#[test]
+fn provider_boundary_checked_result_provenance_admits_unconditional_issuer_domains_and_refuses_predicated_domains()
+ {
+    // Positive 1: a provider boundary returning an unconditional structural
+    // domain owned by another issuer (`classify`) is admitted at the call site
+    // because `requires_checked_result` gates native/host admission.
+    let direct_issuer = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Ticket { number: u32; }
+domain Ticket::Classified access |layout|::IssuedBy<|reflect|::callable(classify)>;
+machine classify(ticket: Ticket) -> Ticket in Classified { ticket as +Ticket::Classified }
+boundary trait TicketBridge {
+    machine make(number: u32) -> Ticket in Classified reaches none;
+}
+machine entry() -> u32 reaches TicketBridge {
+    let ticket: Ticket in Ticket::Classified = TicketBridge::make(7u32);
+    ticket.number
+}
+"#;
+    let accepted = match checked_invocation(direct_issuer).unwrap() {
+        RouteVerdict::Accepted(accepted) => accepted,
+        verdict => panic!("expected unconditional issuer-gated result to check: {verdict:?}"),
+    };
+    let module = &accepted.elaboration.module;
+    let boundary = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .find(|row| {
+            module
+                .identities
+                .text(row.identity)
+                .is_some_and(|text| text.contains("TicketBridge") && text.contains("make"))
+        })
+        .expect("TicketBridge::make boundary");
+    assert!(
+        boundary.requires_checked_result(
+            &module.types.structural_domains,
+            &module.types.scalar_qualifications.domains,
+        ),
+        "native/host admission must still require a checked provider"
+    );
+
+    // Positive 2: an inherited child domain (`Classified::Ready`) inherits
+    // `Classified`'s issuer route and is likewise gated by `requires_checked_result`.
+    let inherited_issuer = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Ticket { number: u32; }
+domain Ticket::Classified access |layout|::IssuedBy<|reflect|::callable(classify)>;
+domain Ticket::Classified::Ready;
+machine classify(ticket: Ticket) -> Ticket in Classified { ticket as +Ticket::Classified }
+boundary trait TicketBridge {
+    machine make(number: u32) -> Ticket in Classified::Ready reaches none;
+}
+machine entry() -> u32 reaches TicketBridge {
+    let ticket: Ticket in Ticket::Classified::Ready = TicketBridge::make(7u32);
+    ticket.number
+}
+"#;
+    let accepted = match checked_invocation(inherited_issuer).unwrap() {
+        RouteVerdict::Accepted(accepted) => accepted,
+        verdict => panic!("expected inherited issuer-gated result to check: {verdict:?}"),
+    };
+    let module = &accepted.elaboration.module;
+    let boundary = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .find(|row| {
+            module
+                .identities
+                .text(row.identity)
+                .is_some_and(|text| text.contains("TicketBridge") && text.contains("make"))
+        })
+        .expect("TicketBridge::make boundary");
+    assert!(boundary.requires_checked_result(
+        &module.types.structural_domains,
+        &module.types.scalar_qualifications.domains,
+    ));
+
+    // Negative twin: a non-trivial predicate domain without an issuer-only
+    // unconditional closure is still refused at the boundary call site.
+    let predicated_domain = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Ticket { number: u32; }
+domain Ticket::Positive requires self.number > 0u32 access |layout|::IssuedBy<|reflect|::callable(classify)>;
+machine classify(ticket: Ticket) -> Ticket in Positive requires ticket.number > 0u32 { ticket as +Ticket::Positive }
+boundary trait TicketBridge {
+    machine make(number: u32) -> Ticket in Positive reaches none;
+}
+machine entry() -> u32 reaches TicketBridge {
+    let ticket: Ticket in Ticket::Positive = TicketBridge::make(7u32);
+    ticket.number
+}
+"#;
+    let RouteVerdict::FallBack(refusal) = checked_invocation(predicated_domain).unwrap() else {
+        panic!("predicated structural result domain must still be refused");
+    };
+    assert!(
+        refusal
+            .detail
+            .contains("boundary call needs its structural qualification proof"),
+        "{refusal:?}"
+    );
+}
+
+/// An exact-machine issuer establishes its result only through a written
+/// cast (authority.md, "Establishment routes"): its `ensures` is an
+/// obligation, not evidence, and a body without the cast is rejected.
+#[test]
+fn a_routed_result_without_its_cast_is_rejected() {
+    let text = r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Folder { id: u32; }
+domain Folder::Writable access |layout|::IssuedBy<|reflect|::callable(default_folder)>;
+machine default_folder() -> Folder ensures result in Writable {
+    let issued: Folder in Writable = Folder { id: 3u32 } as +Writable;
+    issued as -Writable
+}
+machine entry() -> u32 { default_folder().id }
+"#;
+    let typed = boundary_calls::typed(text);
+    let accepted = entryless::judged_typed_result(&typed, false);
+    assert!(
+        matches!(accepted, Ok(RouteVerdict::Accepted(_))),
+        "{accepted:?}"
+    );
+    let uncast = text.replace(
+        "let issued: Folder in Writable = Folder { id: 3u32 } as +Writable;\n    issued as -Writable",
+        "Folder { id: 3u32 }",
+    );
+    assert_ne!(uncast, text);
+    let typed = boundary_calls::typed(&uncast);
+    let violation =
+        routed_result_violation(entryless::judged_typed_result(&typed, false), "uncast issuer");
+    let issuer = uncast.find("machine default_folder").unwrap() + "machine ".len();
+    assert_eq!(violation.site.unwrap().span.start, issuer, "{violation:?}");
 }

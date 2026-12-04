@@ -1,3 +1,0 @@
-machine build(builder: @Build) {
-    builder.product = BuildProduct::Application { name: "invalid_param_immutable" };
-}

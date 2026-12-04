@@ -664,6 +664,13 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedMulAddI32x4Reg
         | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
         | SelectedInstructionKind::PackedCopy128Reg
+        | SelectedInstructionKind::PackedCopy256Reg
+        | SelectedInstructionKind::PackedSplatF32x8Reg
+        | SelectedInstructionKind::PackedAddF32x8Reg
+        | SelectedInstructionKind::PackedSubF32x8Reg
+        | SelectedInstructionKind::PackedMulF32x8Reg
+        | SelectedInstructionKind::PackedFmaF32x8Reg
+        | SelectedInstructionKind::PackedHsumF32x8ToF32Reg
         | SelectedInstructionKind::PackedConcatU8x8Reg
         | SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. } => Some(false),
         _ => None,
@@ -678,6 +685,7 @@ pub(super) fn pointer_access(kind: &SelectedInstructionKind) -> Option<(bool, u3
         SelectedInstructionKind::Load16 { byte_offset } => (false, byte_offset, 2),
         SelectedInstructionKind::Load32 { byte_offset } => (false, byte_offset, 4),
         SelectedInstructionKind::Load64 { byte_offset } => (false, byte_offset, 8),
+        SelectedInstructionKind::PackedLoad256 { byte_offset } => (false, byte_offset, 32),
         SelectedInstructionKind::PackedLoad128 { byte_offset } => (false, byte_offset, 16),
         SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } => (false, byte_offset, 8),
         SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset } => (false, byte_offset, 4),
@@ -685,6 +693,7 @@ pub(super) fn pointer_access(kind: &SelectedInstructionKind) -> Option<(bool, u3
             byte_offset,
             byte_size,
         } => (true, byte_offset, byte_size as usize),
+        SelectedInstructionKind::PackedStore256 { byte_offset } => (true, byte_offset, 32),
         SelectedInstructionKind::PackedStore128 { byte_offset } => (true, byte_offset, 16),
         SelectedInstructionKind::PackedStore64 { byte_offset } => (true, byte_offset, 8),
         SelectedInstructionKind::PackedStore32 { byte_offset } => (true, byte_offset, 4),

@@ -1,0 +1,152 @@
+use model/audit/audit.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+// Authored fixture data, independent of the reference and expected outputs.
+public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numeric_policy|::Saturating) {
+    transition profile {
+        1 -> profile_1(assembly),
+        2 -> profile_2(assembly),
+        3 -> profile_3(assembly),
+        4 -> profile_4(assembly),
+        5 -> profile_5(assembly),
+        6 -> profile_6(assembly),
+        _ -> profile_1(assembly)
+    }
+    machine profile_1(assembly: @mutable |audit|::Assembly) {
+        assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].tolerance = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].thermal = 3 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_a = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_b = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].nominal = (-100) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].tolerance = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].thermal = (-3) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_a = (-1) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_b = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].nominal = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].tolerance = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].thermal = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_a = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_b = 0 as + |numeric_policy|::Saturating;
+        assembly.gauge_a_low = (-2) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 1 as + |numeric_policy|::Saturating;
+        assembly.fit_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.fit_high = 1 as + |numeric_policy|::Saturating;
+    }
+    machine profile_2(assembly: @mutable |audit|::Assembly) {
+        assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].tolerance = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].thermal = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_a = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_b = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].nominal = (-80) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].tolerance = 2 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].thermal = (-1) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_a = (-1) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_b = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].nominal = 5 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].tolerance = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].thermal = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_a = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_b = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_low = (-2) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 1 as + |numeric_policy|::Saturating;
+        assembly.fit_low = 18 as + |numeric_policy|::Saturating;
+        assembly.fit_high = 32 as + |numeric_policy|::Saturating;
+    }
+    machine profile_3(assembly: @mutable |audit|::Assembly) {
+        assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].tolerance = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].thermal = 2 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_a = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_b = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].nominal = (-80) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].tolerance = 2 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].thermal = (-1) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_a = (-1) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_b = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].nominal = 5 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].tolerance = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].thermal = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_a = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_b = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_low = (-2) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 1 as + |numeric_policy|::Saturating;
+        assembly.fit_low = 20 as + |numeric_policy|::Saturating;
+        assembly.fit_high = 40 as + |numeric_policy|::Saturating;
+    }
+    machine profile_4(assembly: @mutable |audit|::Assembly) {
+        assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].tolerance = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].thermal = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_a = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_b = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].nominal = (-50) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].tolerance = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].thermal = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_a = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_b = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].nominal = 10 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].tolerance = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].thermal = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_a = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_b = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_low = (-2) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 1 as + |numeric_policy|::Saturating;
+        assembly.fit_low = 0 as + |numeric_policy|::Saturating;
+        assembly.fit_high = 40 as + |numeric_policy|::Saturating;
+    }
+    machine profile_5(assembly: @mutable |audit|::Assembly) {
+        assembly.contributors[0].nominal = 30 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].tolerance = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].thermal = (-1) as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_a = 2 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_b = (-1) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].nominal = 10 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].tolerance = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].thermal = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_a = (-1) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_b = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].nominal = (-5) as + |numeric_policy|::Saturating;
+        assembly.contributors[2].tolerance = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].thermal = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_a = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_b = 0 as + |numeric_policy|::Saturating;
+        assembly.gauge_a_low = (-3) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 1 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 4 as + |numeric_policy|::Saturating;
+        assembly.fit_low = 5 as + |numeric_policy|::Saturating;
+        assembly.fit_high = 47 as + |numeric_policy|::Saturating;
+    }
+    machine profile_6(assembly: @mutable |audit|::Assembly) {
+        assembly.contributors[0].nominal = 90 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].tolerance = 3 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].thermal = 4 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_a = 2 as + |numeric_policy|::Saturating;
+        assembly.contributors[0].gauge_b = 1 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].nominal = (-90) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].tolerance = 3 as + |numeric_policy|::Saturating;
+        assembly.contributors[1].thermal = (-4) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_a = (-2) as + |numeric_policy|::Saturating;
+        assembly.contributors[1].gauge_b = (-1) as + |numeric_policy|::Saturating;
+        assembly.contributors[2].nominal = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].tolerance = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].thermal = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_a = 0 as + |numeric_policy|::Saturating;
+        assembly.contributors[2].gauge_b = 0 as + |numeric_policy|::Saturating;
+        assembly.gauge_a_low = (-2) as + |numeric_policy|::Saturating;
+        assembly.gauge_a_high = 2 as + |numeric_policy|::Saturating;
+        assembly.gauge_b_low = (-1) as + |numeric_policy|::Saturating;
+        assembly.gauge_b_high = 1 as + |numeric_policy|::Saturating;
+        assembly.fit_low = (-5) as + |numeric_policy|::Saturating;
+        assembly.fit_high = 5 as + |numeric_policy|::Saturating;
+    }
+}

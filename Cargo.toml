@@ -221,7 +221,7 @@ members = [
     "source-rust/subsystems/package-manager/source-acquisition",
     "tools/xtask",
     "tools/benchmark",
-    "samples/cli/scientific/capture-check",
+    "samples/programs/scientific/capture-check",
 ]
 resolver = "3"
 

@@ -1,0 +1,41 @@
+// ADD17 owns all search storage. Subjects are exchangeable: sorting sequence
+// identifiers removes only subject relabelings, preserving every count constraint.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public data Request {
+    treatments: i32 in |numeric_policy|::Wrapping;
+    subjects: i32 in |numeric_policy|::Wrapping;
+    cap: i32 in |numeric_policy|::Wrapping;
+    forbidden: i32 in |numeric_policy|::Wrapping;
+}
+public data Allocation {
+    sequences: [i32 in |numeric_policy|::Wrapping; 6];
+    cells: [i32 in |numeric_policy|::Wrapping; 18];
+    periods: [i32 in |numeric_policy|::Wrapping; 9];
+    carryover: [i32 in |numeric_policy|::Wrapping; 9];
+}
+
+public machine treatment(treatments: i32 in |numeric_policy|::Wrapping, sequence: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+    transition treatments == 2 {
+        true -> two(sequence, period),
+        false -> three(sequence, period)
+    }
+    machine two(sequence: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+        transition sequence == 0 { true -> period, false -> (1 - period) }
+    }
+    machine three(sequence: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+        transition sequence {
+            0 -> first(period, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping),
+            1 -> first(period, 0 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping),
+            2 -> first(period, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping),
+            3 -> first(period, 1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
+            4 -> first(period, 2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping),
+            _ -> first(period, 2 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine first(period: i32 in |numeric_policy|::Wrapping, a: i32 in |numeric_policy|::Wrapping, b: i32 in |numeric_policy|::Wrapping, c: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+        transition period { 0 -> a, 1 -> b, _ -> c }
+    }
+}
+public machine edge_code(a: i32 in |numeric_policy|::Wrapping, b: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+    transition a * 3 + b { 1 -> 1 as + |numeric_policy|::Wrapping, 2 -> 2 as + |numeric_policy|::Wrapping, 3 -> 3 as + |numeric_policy|::Wrapping, 5 -> 4 as + |numeric_policy|::Wrapping, 6 -> 5 as + |numeric_policy|::Wrapping, 7 -> 6 as + |numeric_policy|::Wrapping, _ -> 0 as + |numeric_policy|::Wrapping }
+}

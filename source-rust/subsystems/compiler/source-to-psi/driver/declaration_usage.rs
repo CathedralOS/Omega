@@ -19,6 +19,9 @@ use symbols::{SymbolHandle, SymbolKind};
 #[derive(Clone, Default)]
 pub struct DeclarationUsageAdvisories(
     BTreeMap<(PathBuf, usize, Arc<str>), (&'static str, String, bool)>,
+    /// Each own-package admission claim, by the same identity, and whether a
+    /// root grant of some stage accepts it.
+    BTreeMap<(PathBuf, usize, Arc<str>), (String, bool)>,
 );
 
 impl DeclarationUsageAdvisories {
@@ -127,6 +130,50 @@ impl DeclarationUsageAdvisories {
         Ok(())
     }
 
+    /// Observe every admission claim in `subjects` for `purpose`: a bodyless
+    /// boundary machine whose `ensures` is an axiom claim until admitted
+    /// (contracts.md, "Axioms and receiving policy"). An own-package claim
+    /// works during development with a standing warning until granted.
+    pub(crate) fn observe_claims(
+        &mut self,
+        program: &TypedTrees,
+        subjects: &[Option<PackageKeyIdentity>],
+        purpose: DependencyScope,
+        grants: &[symbols::root_grants::AuthoredRootGrant],
+    ) -> Result<(), String> {
+        if subjects.is_empty() {
+            return Ok(());
+        }
+        for machine in program.machines() {
+            if machine.supply_mode != source_declarations::MachineSupplyMode::AdmissionClaim
+                || machine.body_is_present
+                || program.symbols.authored_origin(machine.symbol) != machine.symbol
+                || !source_subjects::contains(program, machine.symbol, subjects, purpose)
+                    .map_err(str::to_owned)?
+            {
+                continue;
+            }
+            let Some(span) = program.symbols.symbol_provenance_source_span(machine.symbol) else {
+                continue;
+            };
+            let Some(file) = program.symbols.source_file(span) else {
+                continue;
+            };
+            let granted = grants.iter().any(|grant| {
+                matches!(
+                    grant.subject,
+                    symbols::root_grants::RootGrantSubject::AcceptedMachine { machine: granted, .. }
+                        if granted == machine.symbol
+                )
+            });
+            self.1
+                .entry((file.path.clone(), span.span.start, Arc::clone(&file.source)))
+                .or_insert_with(|| (machine.name.as_str().to_owned(), false))
+                .1 |= granted;
+        }
+        Ok(())
+    }
+
     pub fn extend(&mut self, other: &Self) {
         for (key, (kind, name, used)) in &other.0 {
             self.0
@@ -134,23 +181,44 @@ impl DeclarationUsageAdvisories {
                 .or_insert_with(|| (*kind, name.clone(), false))
                 .2 |= used;
         }
+        for (key, (name, granted)) in &other.1 {
+            self.1
+                .entry(key.clone())
+                .or_insert_with(|| (name.clone(), false))
+                .1 |= granted;
+        }
     }
 
     pub fn warnings(&self) -> Vec<Diagnostic> {
-        self.0
+        let located = |(path, at, source): &(PathBuf, usize, Arc<str>), text: String| {
+            let position = source_text::SourcePosition::of(source, *at);
+            let mut warning = Diagnostic::warning(text);
+            warning.resolved_location = Some(ResolvedSourceLocation {
+                path: path.clone(),
+                package: None,
+                line: position.line as u32,
+                column: position.column as u32,
+            });
+            warning
+        };
+        let unused = self
+            .0
             .iter()
             .filter(|(_, (_, _, used))| !used)
-            .map(|((path, at, source), (kind, name, _))| {
-                let position = source_text::SourcePosition::of(source, *at);
-                let mut warning = Diagnostic::warning(format!("unused {kind} `{name}`"));
-                warning.resolved_location = Some(ResolvedSourceLocation {
-                    path: path.clone(),
-                    package: None,
-                    line: position.line as u32,
-                    column: position.column as u32,
-                });
-                warning
-            })
-            .collect()
+            .map(|(key, (kind, name, _))| located(key, format!("unused {kind} `{name}`")));
+        let claims = self
+            .1
+            .iter()
+            .filter(|(_, (_, granted))| !granted)
+            .map(|(key, (name, _))| {
+                located(
+                    key,
+                    format!(
+                        "boundary claim `{name}` is an unproved axiom until Build grants it \
+                         with `Build::accept_boundary`"
+                    ),
+                )
+            });
+        unused.chain(claims).collect()
     }
 }

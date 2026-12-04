@@ -585,7 +585,7 @@ impl<'t> Program<'t> {
                     | StorageShape::ByteSequence(_)
                     | StorageShape::Reference { .. }
                     | StorageShape::ElementView { .. }
-                    | StorageShape::AtomicCell(_) => {
+                    | StorageShape::AtomicCell(..) => {
                         visiting.pop();
                         return Err(unserved(
                             "executable quotient carrier with unsupported or custody-bearing storage",

@@ -1004,17 +1004,15 @@ fn a_generic_operator_retains_an_inferred_const_argument_with_its_carrier() {
         .expression_table
         .static_machine_application_arguments(call.authored_machine_application);
     assert_eq!(arguments.len(), 2);
-    let crate::source_state::types::TypeReferenceNode::Named { name, .. } = program
-        .type_reference_table
-        .type_reference(arguments[1].type_reference)
-    else {
-        panic!("canonical const operand")
-    };
-    let value = application_identity::const_value::CanonicalConstValue::from_atom(name.as_str())
-        .expect("canonical constant, not re-parsed literal syntax");
-    assert!(
-        matches!(value.decode_encoding(), Some(application_identity::const_value::DecodedCanonicalConstValue::Integer { value, .. }) if value.to_string() == "3")
+    let value =
+        crate::source_state::canonical_const_argument_value(&program, arguments[1].type_reference)
+            .expect("the inferred array extent retains its typed constant value");
+    let expected = application_identity::const_value::CanonicalConstIdentity::integer(
+        numeric_literals::LandedIntegerType::U64,
+        3u64,
     );
+    assert_eq!(value.type_name, expected.type_name);
+    assert_eq!(value.encoding, expected.encoding);
 }
 
 #[test]

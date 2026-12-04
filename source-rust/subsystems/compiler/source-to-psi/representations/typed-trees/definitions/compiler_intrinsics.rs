@@ -799,9 +799,17 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
             | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
-            PackedIntegerPrimitive::Dot1F32x8 => (f32_atom, 8),
+            PackedIntegerPrimitive::Dot1F32x8
+            | PackedIntegerPrimitive::AddF32x8
+            | PackedIntegerPrimitive::SubF32x8
+            | PackedIntegerPrimitive::MulF32x8
+            | PackedIntegerPrimitive::FmaF32x8
+            | PackedIntegerPrimitive::HsumF32x8 => (f32_atom, 8),
+            PackedIntegerPrimitive::SplatF32x8 => (f32_atom, 1),
             PackedIntegerPrimitive::Dot1F32x64 => (f32_atom, 64),
             PackedIntegerPrimitive::Dot4F32x1024x2048 => (f32_atom, 1024),
+            PackedIntegerPrimitive::StepUpF32x64 => (f32_atom, 65),
+            PackedIntegerPrimitive::SincDot2F32x8 => (f32_atom, 4096),
             PackedIntegerPrimitive::WrappingAddI32x4
             | PackedIntegerPrimitive::WrappingMulI32x4
             | PackedIntegerPrimitive::WrappingSubI32x4
@@ -852,7 +860,16 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::MulF32x4
             | PackedIntegerPrimitive::FmaF32x4
             | PackedIntegerPrimitive::Dot4F32x1024x2048 => (f32_atom, 4),
-            PackedIntegerPrimitive::Dot1F32x8 | PackedIntegerPrimitive::Dot1F32x64 => (f32_atom, 1),
+            PackedIntegerPrimitive::AddF32x8
+            | PackedIntegerPrimitive::SubF32x8
+            | PackedIntegerPrimitive::MulF32x8
+            | PackedIntegerPrimitive::FmaF32x8
+            | PackedIntegerPrimitive::SplatF32x8 => (f32_atom, 8),
+            PackedIntegerPrimitive::Dot1F32x8
+            | PackedIntegerPrimitive::Dot1F32x64
+            | PackedIntegerPrimitive::HsumF32x8 => (f32_atom, 1),
+            PackedIntegerPrimitive::StepUpF32x64 => (f32_atom, 65),
+            PackedIntegerPrimitive::SincDot2F32x8 => (f32_atom, 2),
             PackedIntegerPrimitive::WrappingAddI32x4
             | PackedIntegerPrimitive::WrappingMulI32x4
             | PackedIntegerPrimitive::WrappingSubI32x4
@@ -900,6 +917,11 @@ fn packed_integer_header(
                 (PackedIntegerPrimitive::Dot4F32x1024x2048, 0) => (f32_atom, 1024),
                 (PackedIntegerPrimitive::Dot4F32x1024x2048, 1) => (f32_atom, 2048),
                 (PackedIntegerPrimitive::Dot4F32x1024x2048, 2) => (u64_atom, 2),
+                (PackedIntegerPrimitive::StepUpF32x64, 0) => (f32_atom, 65),
+                (PackedIntegerPrimitive::StepUpF32x64, 1) => (u64_atom, 1),
+                (PackedIntegerPrimitive::SincDot2F32x8, 0) => (f32_atom, 4096),
+                (PackedIntegerPrimitive::SincDot2F32x8, 1) => (f32_atom, 2056),
+                (PackedIntegerPrimitive::SincDot2F32x8, 2) => (u64_atom, 1),
                 _ => (input, input_lanes),
             };
             lane_array(*referee, formal_atom, formal_lanes)

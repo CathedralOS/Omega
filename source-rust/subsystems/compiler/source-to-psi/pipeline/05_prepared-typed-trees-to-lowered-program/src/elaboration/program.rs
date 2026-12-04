@@ -472,7 +472,19 @@ pub(super) fn lower_program_with_parallel<'source>(
             .iter()
             .chain(record.cases().iter().flat_map(|case| &case.fields))
         {
-            if let ValueType::Scalar(scalar_type, qualifier) = field.value_type {
+            // An atomic field is stored inline; its resident's domains are
+            // the field's, as a scalar field's are.
+            let resident = match field.value_type {
+                ValueType::Record(cell, _, _) => match records.get(cell).map(|row| &row.shape) {
+                    Some(crate::StorageShape::AtomicCell(cell, qualifier)) => {
+                        Some((cell.scalar_type(), *qualifier))
+                    }
+                    _ => None,
+                },
+                ValueType::Scalar(scalar_type, qualifier) => Some((scalar_type, qualifier)),
+                ValueType::Rigid(_) => None,
+            };
+            if let Some((scalar_type, qualifier)) = resident {
                 let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
                 if !set.is_empty() {
                     qualifications
@@ -496,6 +508,55 @@ pub(super) fn lower_program_with_parallel<'source>(
     for (value_type, structural_type) in declared.records.primitive_types() {
         if let ValueType::Scalar(scalar_type, qualifier) = value_type {
             let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
+            if !set.is_empty() {
+                qualifications.catalog.primitives.push(
+                    terminal_psi::ScalarPrimitiveQualification {
+                        structural_type,
+                        value_type: semantic_vocabulary::QualifiedScalarType {
+                            scalar_type,
+                            qualifications: set,
+                        },
+                    },
+                );
+            }
+        }
+    }
+    // A standalone atomic cell is a primitive home of its resident. Every
+    // atomic cell starts at zero, so each resident domain must hold of zero
+    // (concurrency.md, "Atomic operations").
+    for (structural_type, record) in records.iter() {
+        if let crate::StorageShape::AtomicCell(cell, qualifier) = record.shape {
+            let scalar_type = cell.scalar_type();
+            let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
+            let domains = &qualifications.catalog.domains;
+            let admits_zero = qualifications
+                .catalog
+                .sets
+                .iter()
+                .filter(|row| row.id == set)
+                .flat_map(|row| row.domains.iter())
+                .all(|id| {
+                    domains
+                        .iter()
+                        .find(|domain| domain.id == *id)
+                        .and_then(|domain| domain.required_domain_closure(domains))
+                        .is_some_and(|closure| {
+                            closure
+                                .iter()
+                                .all(|domain| terminal_semantics::scalar_domain_admits_zero(domain))
+                        })
+                });
+            if !admits_zero {
+                return Err(crate::reject(
+                    diagnostic,
+                    crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    format!(
+                        "an atomic cell starts at zero, but zero is not in every domain of the \
+                         resident of `{}`; an atomic resident's domains must admit zero",
+                        record.identity
+                    ),
+                ));
+            }
             if !set.is_empty() {
                 qualifications.catalog.primitives.push(
                     terminal_psi::ScalarPrimitiveQualification {
@@ -1035,6 +1096,7 @@ pub(super) fn lower_program_with_parallel<'source>(
         prepared_applications: Vec::new(),
         forwarded_calls,
         callback_witnesses: Vec::new(),
+        selected_boundary_providers: Default::default(),
         installed_interrupt_sites,
         pending_publication: None,
         program: Elaboration {
@@ -1112,6 +1174,7 @@ mod publication_scope_tests {
             ensures: Vec::new(),
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             reaches: crate::Ceiling::Inferred,
             invokes: crate::Ceiling::Inferred,

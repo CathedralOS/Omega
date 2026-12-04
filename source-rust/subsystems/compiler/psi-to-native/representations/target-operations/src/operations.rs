@@ -529,6 +529,12 @@ pub enum TargetUnitOperation {
         left: terminal_psi::StructuralArgument,
         right: terminal_psi::StructuralArgument,
     },
+    PackedFloatUnary {
+        psi_operation: OperationId,
+        result_home: TargetStructuralHomeRequirement,
+        operation: semantic_vocabulary::PackedFloatUnaryOperation,
+        source: terminal_psi::StructuralArgument,
+    },
     PackedFloatBinary {
         psi_operation: OperationId,
         result_home: TargetStructuralHomeRequirement,
@@ -837,6 +843,11 @@ impl TargetUnitOperation {
                 ..
             }
             | Self::PackedIntegerBinary {
+                psi_operation,
+                result_home,
+                ..
+            }
+            | Self::PackedFloatUnary {
                 psi_operation,
                 result_home,
                 ..

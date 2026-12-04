@@ -63,7 +63,7 @@ pub(crate) fn derive_runtime_spill<'source>(
     let mut scanned = uses::collect_victim_uses(function, register)?;
     let checked =
         constraints::verify_spill_constraints(environment, scanned.victim, scanned.width)?;
-    let packed = scanned.width == SpillWidth::Packed128;
+    let packed = scanned.width.is_packed();
     let function_scan = crate::allocation::rewrites::function_scan(function)
         .ok_or(RuntimeSpillError::IdentityOverflow)?;
     let mut steps =

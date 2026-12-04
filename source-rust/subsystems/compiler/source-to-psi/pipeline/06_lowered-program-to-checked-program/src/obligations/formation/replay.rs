@@ -234,6 +234,16 @@ pub fn prepare_replay<'source>(
                         detail,
                     ));
                 }
+                // An issuer that never casts, or a machine that forges a routed
+                // result, breaks its own contract: a rejection of that body.
+                ScalarQualificationError::UnmetResultMembership { machine, detail } => {
+                    return Err(crate::refusal(
+                        RefusalReason::Violation,
+                        machine,
+                        Construct::Machine,
+                        &format!("domain guarantee on normal completion: {detail}"),
+                    ));
+                }
                 ScalarQualificationError::NormalResultMembership { machine, detail } => (
                     machine.unwrap_or_else(fallback),
                     format!("domain guarantee on normal completion: {detail}"),
@@ -576,6 +586,7 @@ impl ReplayScope<'_> {
     pub(crate) fn publish_crash_routes(
         &mut self,
         machine: MachineId,
+        narrowing: crate::crashes::Narrowing,
         routes: Vec<terminal_psi::CrashRouteBucket>,
         incoming: &crate::crashes::IncomingCalls,
         activity: &mut crate::ProofSearchActivity,
@@ -583,7 +594,14 @@ impl ReplayScope<'_> {
         // Crash route publication only updates `contract.crash_routes` and
         // caller `crash_continuations`. None of `MachineProofInputs`,
         // `JoinPlan`, or `ModuleAnalyses` depend on crash routes.
-        crate::crashes::publish(self.elaboration, machine, routes, incoming, activity)
+        crate::crashes::publish(
+            self.elaboration,
+            machine,
+            narrowing,
+            routes,
+            incoming,
+            activity,
+        )
     }
 
     pub(crate) fn require(

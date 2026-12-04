@@ -1,0 +1,59 @@
+// Equivalence lemma trio: `proposition equivalent(a, b) = Identity(a, b)`
+// declares a proposition WITH a definitional body; reflexive/
+// symmetric/transitive lemma machines give it the equivalence
+// structure {omega}/language/core/relation.omg traits consume.
+//
+//   * `proposition p(a, b) = <expr>` — body, not just a signature.
+//   * `Representative` is recursive, so it has no executable `==`;
+//     the laws use core identity `|proof|::Identity::<T>` (contracts.md).
+//   * Three machines whose ensures spell the equivalence laws.
+//
+// Compile-checked only: declaration surface (lemma bodies are
+// proof objects), no standard-library dependency.
+
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Representative {
+    case Zero;
+    case Next(previous: Representative);
+}
+
+proposition equivalent(a: Representative, b: Representative) = |proof|::Identity::<Representative>(a, b);
+
+machine equivalent_reflexive(a: Representative)
+ensures |proof|::Identity::<Representative>(a, a)
+{
+}
+
+machine equivalent_symmetric(a: Representative, b: Representative)
+requires
+    |proof|::Identity::<Representative>(a, b)
+ensures |proof|::Identity::<Representative>(b, a)
+{
+}
+
+machine equivalent_transitive(
+    a: Representative,
+    b: Representative,
+    c: Representative
+)
+requires
+    |proof|::Identity::<Representative>(a, b),
+    |proof|::Identity::<Representative>(b, c)
+ensures |proof|::Identity::<Representative>(a, c)
+{
+}
+
+data Main {
+    hits: i32 in |numeric_policy|::Wrapping;
+}
+
+machine main(main: @mutable Main) {
+    main.hits = (1i32) as + |numeric_policy|::Wrapping;
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() {
+    let mutable entry_storage: Main;
+    main(@mutable entry_storage);
+}

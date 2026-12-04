@@ -140,6 +140,18 @@ impl PolicySource<'_> {
                     PackagePolicyCallableRole::Boundary,
                     PackageReviewCallableSupply::TopLevelRequirement,
                 ),
+                // An admission claim is an axiom the package states until a
+                // consumer grants it (contracts.md, "Axioms and receiving
+                // policy"): a public claim is part of the boundary, and a
+                // private one is the package's own assumption.
+                source_declarations::MachineSupplyMode::AdmissionClaim => (
+                    if exposes_machine_interface(declaration) {
+                        PackagePolicyCallableRole::Boundary
+                    } else {
+                        PackagePolicyCallableRole::PrivateAssumption
+                    },
+                    PackageReviewCallableSupply::AdmissionClaim,
+                ),
                 _ => return Err(unavailable("this callable's supply and authority contract")),
             };
             let identity = self.nominal(declaration.symbol)?;
@@ -305,9 +317,15 @@ impl PolicySource<'_> {
                                 == Some(exact.as_str())
                         })
                     });
-                let header = matching
-                    .next()
-                    .ok_or_else(|| unavailable("the accepted bodyless contract"))?;
+                let Some(header) = matching.next() else {
+                    // A claim over mathematical data is stated by the
+                    // mathematical signature as an assumed law, so no
+                    // runtime contract carries it.
+                    if supply == PackageReviewCallableSupply::AdmissionClaim {
+                        return self.mathematical_claim(inventory, original, identity, role);
+                    }
+                    return Err(unavailable("the accepted bodyless contract"));
+                };
                 if matching.next().is_some() {
                     return Err(unavailable("an unambiguous bodyless contract application"));
                 }
@@ -909,6 +927,135 @@ fn contribution(
 /// Write frames use module-local field numbers. Review retains the formal's
 /// authored position and the exact type/field identities instead, so another
 /// compilation's numbering cannot change which sibling storage may be written.
+impl PolicySource<'_> {
+    /// The row of an admission claim over mathematical data: an axiom the
+    /// package states, which the mathematical signature records as an
+    /// assumed law (contracts.md, "Axioms and receiving policy"). A claim
+    /// does no work, so its row is complete only when its header promises
+    /// none: `reaches none`, no suspension, blocking or crash route.
+    fn mathematical_claim(
+        &self,
+        inventory: &CallableInventory<'_>,
+        original: symbols::SymbolHandle,
+        identity: PackageReviewNominalIdentity,
+        role: PackagePolicyCallableRole,
+    ) -> Result<PackagePolicyCallable, Vec<Diagnostic>> {
+        let source = inventory.source;
+        let declaration = source
+            .machine(original)
+            .ok_or_else(|| unavailable("the claim's approved source machine"))?;
+        let state = source
+            .machine_states(declaration)
+            .first()
+            .ok_or_else(|| unavailable("the claim's source entry signature"))?;
+        let mut reach = source.authored_service_reach_rows_for(original);
+        let reaches_none = matches!(
+            (reach.next(), reach.next()),
+            (Some(row), None) if row.targets.is_empty() && !row.installation_bound
+        );
+        let has_crash_route = source
+            .machine_contracts(declaration)
+            .iter()
+            .chain(source.state_contracts(state))
+            .any(|clause| {
+                matches!(
+                    clause.kind,
+                    source_compiler::representations::source_state::signature::SignatureContractKind::Crashes { .. }
+                )
+            });
+        if !reaches_none
+            || declaration.suspends
+            || declaration.blocks
+            || !declaration.suspends_keyword_source_spans.is_empty()
+            || !declaration.blocks_keyword_source_spans.is_empty()
+            || has_crash_route
+            || !declaration.lifetime_parameters.is_empty()
+            || !source.machine_type_parameters(declaration).is_empty()
+        {
+            return Err(unavailable(
+                "a mathematical claim whose header promises some effect or binder",
+            ));
+        }
+        for reference in source
+            .state_parameters(state)
+            .iter()
+            .map(|parameter| parameter.type_reference)
+            .chain(state.return_type.is_valid().then_some(state.return_type))
+        {
+            self.require_type_dependencies(
+                original,
+                reference,
+                PackageReviewSemanticDependencyExposure::PublicInterface,
+            )?;
+        }
+        let (parameter_types, result, elided_lifetimes) = source
+            .exact_machine_definition_types(declaration, inventory.exact_sources)
+            .ok_or_else(|| unavailable("the claim's complete declared signature"))?;
+        let parameters = source
+            .state_parameters(state)
+            .iter()
+            .zip(parameter_types)
+            .map(|(parameter, canonical)| PackageReviewSignatureParameter {
+                name: parameter.name.as_str().to_owned(),
+                type_identity: PackageReviewTypeIdentity { canonical },
+                is_const: parameter.is_const,
+                is_mutable: parameter.is_mutable,
+            })
+            .collect();
+        let contracts = self.callable_contracts(declaration, state)?;
+        let terminates = PackagePolicyTermination::Terminates {
+            premises: Vec::new(),
+        };
+        Ok(PackagePolicyCallable {
+            target_context: PackagePolicyTargetContext::TargetIndependent,
+            role,
+            identity,
+            supply: PackageReviewCallableSupply::AdmissionClaim,
+            spelling: declaration.spelling,
+            lifetime_parameter_count: elided_lifetimes,
+            type_parameters: Vec::new(),
+            conformance_bounds: Vec::new(),
+            parameters,
+            native_callback_parameters: Vec::new(),
+            return_type: state
+                .return_type
+                .is_valid()
+                .then_some(PackageReviewTypeIdentity { canonical: result }),
+            conformances: Vec::new(),
+            operator_realizations: Vec::new(),
+            requirement_realizations: Vec::new(),
+            contracts,
+            declared_service_reach: Some(Vec::new()),
+            service_reach_dependency: PackagePolicyServiceReachDependency {
+                concrete: Vec::new(),
+                parameters: Vec::new(),
+            },
+            checked_service_reach: PackageReviewCheckedServiceReach::NoCheckedBody,
+            unresolved_installation_reaches: Vec::new(),
+            declared_synchronous_invocations: Some(Vec::new()),
+            realized_synchronous_invocations: Vec::new(),
+            capability_flows: Vec::new(),
+            reachable_capability_flows: Vec::new(),
+            checked_may_suspend: false,
+            checked_may_block: false,
+            declared_may_suspend: Some(false),
+            declared_may_block: Some(false),
+            declared_termination: Some(terminates.clone()),
+            checked_termination: terminates,
+            checked_crash: PackagePolicyCrash {
+                interface: PackageReviewCrashInterface::PublishedCeiling,
+                published: Vec::new(),
+                structural_runtime_requirements: None,
+                inferred: PackagePolicyInferredCrash::Unknown,
+            },
+            mutation: PackagePolicyMutation {
+                completeness: PackageReviewWriteFrameCompleteness::Complete,
+                paths: Vec::new(),
+            },
+        })
+    }
+}
+
 fn mutation(
     module: &TerminalModule,
     header: &MachineContract,

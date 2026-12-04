@@ -1,0 +1,6 @@
+machine write(cell: @mutable u32) { $cell = 42u32; }
+machine main() -> u8 {
+    let mutable byte: u8;
+    write(@mutable byte);
+    byte
+}

@@ -1,2 +1,0 @@
-cannot prove requires clause 1 of the called machine
-the bounds do not decide the comparison

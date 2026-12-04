@@ -1540,3 +1540,622 @@ public machine main() crashes? Trap {{
         }
     }
 }
+
+#[test]
+fn packed_f32x8_arithmetic_fma_splat_and_hsum_agree_across_engines_and_targets() {
+    let a: [f32; 8] = [1.0, -2.0, 3.5, 4.0, -0.5, 6.0, 7.25, -8.0];
+    let b: [f32; 8] = [2.0, 3.0, 4.0, -1.0, 8.0, 0.5, 4.0, -0.25];
+    let c: [f32; 8] = [0.25, 1.5, -2.0, 3.0, 4.5, -1.25, 0.5, 2.0];
+    let splat_val: f32 = 1.75;
+
+    let exp_add: [f32; 8] = std::array::from_fn(|i| a[i] + b[i]);
+    let exp_sub: [f32; 8] = std::array::from_fn(|i| a[i] - b[i]);
+    let exp_mul: [f32; 8] = std::array::from_fn(|i| a[i] * b[i]);
+    let exp_fma: [f32; 8] = std::array::from_fn(|i| a[i].mul_add(b[i], c[i]));
+    let exp_hsum: f32 = {
+        let s = [a[0] + a[4], a[1] + a[5], a[2] + a[6], a[3] + a[7]];
+        (s[0] + s[1]) + (s[2] + s[3])
+    };
+
+    // Multi-iteration fma_f32x8 dot-product loop: 4 iterations accumulating into acc.
+    let exp_loop_hsum: f32 = {
+        let mut acc = [0.0f32; 8];
+        let mut cur_a = a;
+        let step = [0.5f32; 8];
+        for _ in 0..4 {
+            for i in 0..8 {
+                acc[i] = cur_a[i].mul_add(b[i], acc[i]);
+                cur_a[i] += step[i];
+            }
+        }
+        let s = [
+            acc[0] + acc[4],
+            acc[1] + acc[5],
+            acc[2] + acc[6],
+            acc[3] + acc[7],
+        ];
+        (s[0] + s[1]) + (s[2] + s[3])
+    };
+
+    let fmt_f32_slice = |xs: &[f32]| -> String {
+        let body = xs
+            .iter()
+            .map(|v| format!("{v:?}f32"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("[{body}]")
+    };
+
+    let source = format!(
+        r#"
+public machine main() crashes? Trap terminates? {{
+    let a: [f32; 8] = {a_lit};
+    let b: [f32; 8] = {b_lit};
+    let c: [f32; 8] = {c_lit};
+    let s_in: [f32; 1] = [{splat_val:?}f32];
+    let zero_in: [f32; 1] = [0.0f32];
+    let half_in: [f32; 1] = [0.5f32];
+
+    let mutable v_splat: [f32; 8];
+    let mutable v_add: [f32; 8];
+    let mutable v_sub: [f32; 8];
+    let mutable v_mul: [f32; 8];
+    let mutable v_fma: [f32; 8];
+    let mutable v_hsum: [f32; 1];
+
+    asm {{ splat_f32x8 v_splat, s_in }}
+    asm {{ add_f32x8 v_add, a, b }}
+    asm {{ sub_f32x8 v_sub, a, b }}
+    asm {{ mul_f32x8 v_mul, a, b }}
+    asm {{ fma_f32x8 v_fma, c, a, b }}
+    asm {{ hsum_f32x8 v_hsum, a }}
+
+    let mutable acc0: [f32; 8];
+    let mutable step: [f32; 8];
+    let cur_a0: [f32; 8] = {a_lit};
+    asm {{ splat_f32x8 acc0, zero_in }}
+    asm {{ splat_f32x8 step, half_in }}
+
+    let acc: [f32; 8] = dot_loop(acc0, cur_a0, b, step);
+
+    let mutable loop_hsum: [f32; 1];
+    asm {{ hsum_f32x8 loop_hsum, acc }}
+
+    let ok_splat: bool =
+        v_splat[0] == {splat_val:?}f32 && v_splat[1] == {splat_val:?}f32 &&
+        v_splat[2] == {splat_val:?}f32 && v_splat[3] == {splat_val:?}f32 &&
+        v_splat[4] == {splat_val:?}f32 && v_splat[5] == {splat_val:?}f32 &&
+        v_splat[6] == {splat_val:?}f32 && v_splat[7] == {splat_val:?}f32;
+    let ok_add: bool =
+        v_add[0] == {add0:?}f32 && v_add[1] == {add1:?}f32 &&
+        v_add[2] == {add2:?}f32 && v_add[3] == {add3:?}f32 &&
+        v_add[4] == {add4:?}f32 && v_add[5] == {add5:?}f32 &&
+        v_add[6] == {add6:?}f32 && v_add[7] == {add7:?}f32;
+    let ok_sub: bool =
+        v_sub[0] == {sub0:?}f32 && v_sub[1] == {sub1:?}f32 &&
+        v_sub[2] == {sub2:?}f32 && v_sub[3] == {sub3:?}f32 &&
+        v_sub[4] == {sub4:?}f32 && v_sub[5] == {sub5:?}f32 &&
+        v_sub[6] == {sub6:?}f32 && v_sub[7] == {sub7:?}f32;
+    let ok_mul: bool =
+        v_mul[0] == {mul0:?}f32 && v_mul[1] == {mul1:?}f32 &&
+        v_mul[2] == {mul2:?}f32 && v_mul[3] == {mul3:?}f32 &&
+        v_mul[4] == {mul4:?}f32 && v_mul[5] == {mul5:?}f32 &&
+        v_mul[6] == {mul6:?}f32 && v_mul[7] == {mul7:?}f32;
+    let ok_fma: bool =
+        v_fma[0] == {fma0:?}f32 && v_fma[1] == {fma1:?}f32 &&
+        v_fma[2] == {fma2:?}f32 && v_fma[3] == {fma3:?}f32 &&
+        v_fma[4] == {fma4:?}f32 && v_fma[5] == {fma5:?}f32 &&
+        v_fma[6] == {fma6:?}f32 && v_fma[7] == {fma7:?}f32;
+    let ok_hsum: bool = v_hsum[0] == {exp_hsum:?}f32;
+    let ok_loop: bool = loop_hsum[0] == {exp_loop_hsum:?}f32;
+
+    transition ok_splat && ok_add && ok_sub && ok_mul && ok_fma && ok_hsum && ok_loop {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+
+machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) -> [f32; 8] terminates? {{
+    transition {{ _ -> iter(0u64, acc0, cur_a0, b, step) }}
+    machine iter(k: u64, acc_cur: [f32; 8], a_cur: [f32; 8], b_in: [f32; 8], step_in: [f32; 8]) -> [f32; 8]
+    requires k <= 4u64
+    terminates?
+    {{
+        transition k < 4u64 {{
+            true -> body(k, acc_cur, a_cur, b_in, step_in),
+            false -> finish(acc_cur)
+        }}
+        machine body(k: u64, acc_cur: [f32; 8], a_cur: [f32; 8], b_in: [f32; 8], step_in: [f32; 8]) -> [f32; 8]
+        requires k < 4u64
+        terminates?
+        {{
+            let mutable next_acc: [f32; 8];
+            let mutable next_a: [f32; 8];
+            asm {{ fma_f32x8 next_acc, acc_cur, a_cur, b_in }}
+            asm {{ add_f32x8 next_a, a_cur, step_in }}
+            transition {{ _ -> iter(k + 1u64, next_acc, next_a, b_in, step_in) }}
+        }}
+        machine finish(acc_cur: [f32; 8]) -> [f32; 8] {{
+            acc_cur
+        }}
+    }}
+}}
+"#,
+        a_lit = fmt_f32_slice(&a),
+        b_lit = fmt_f32_slice(&b),
+        c_lit = fmt_f32_slice(&c),
+        splat_val = splat_val,
+        add0 = exp_add[0],
+        add1 = exp_add[1],
+        add2 = exp_add[2],
+        add3 = exp_add[3],
+        add4 = exp_add[4],
+        add5 = exp_add[5],
+        add6 = exp_add[6],
+        add7 = exp_add[7],
+        sub0 = exp_sub[0],
+        sub1 = exp_sub[1],
+        sub2 = exp_sub[2],
+        sub3 = exp_sub[3],
+        sub4 = exp_sub[4],
+        sub5 = exp_sub[5],
+        sub6 = exp_sub[6],
+        sub7 = exp_sub[7],
+        mul0 = exp_mul[0],
+        mul1 = exp_mul[1],
+        mul2 = exp_mul[2],
+        mul3 = exp_mul[3],
+        mul4 = exp_mul[4],
+        mul5 = exp_mul[5],
+        mul6 = exp_mul[6],
+        mul7 = exp_mul[7],
+        fma0 = exp_fma[0],
+        fma1 = exp_fma[1],
+        fma2 = exp_fma[2],
+        fma3 = exp_fma[3],
+        fma4 = exp_fma[4],
+        fma5 = exp_fma[5],
+        fma6 = exp_fma[6],
+        fma7 = exp_fma[7],
+        exp_hsum = exp_hsum,
+        exp_loop_hsum = exp_loop_hsum,
+    );
+
+    assert_silent_return_under_each_selection(&source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn packed_f32x8_vec256_promotion_loop_and_chain_pass_every_validator() {
+    let a: [f32; 8] = [1.0, -2.5, 3.25, 4.0, -0.5, 6.0, 7.5, -8.0];
+    let b: [f32; 8] = [0.25, 0.5, -1.0, 2.0, 1.5, -0.75, 0.5, 1.25];
+    let gain: f32 = 1.5;
+    let bias: f32 = 0.25;
+
+    // Chain: splat(gain) -> mul(a, g) -> sub(m, splat(bias)) -> fma(s, b, g) -> hsum
+    let exp_chain: f32 = {
+        let mut out = [0.0f32; 8];
+        for i in 0..8 {
+            let m = a[i] * gain;
+            let s = m - bias;
+            out[i] = b[i].mul_add(gain, s);
+        }
+        let s = [
+            out[0] + out[4],
+            out[1] + out[5],
+            out[2] + out[6],
+            out[3] + out[7],
+        ];
+        (s[0] + s[1]) + (s[2] + s[3])
+    };
+
+    // 16-iteration dual-accumulator fma_f32x8 loop.
+    let exp_loop: f32 = {
+        let mut acc0 = [0.0f32; 8];
+        let mut acc1 = [0.0f32; 8];
+        let mut cur = a;
+        let step = [0.125f32; 8];
+        for _ in 0..16 {
+            for i in 0..8 {
+                acc0[i] = cur[i].mul_add(b[i], acc0[i]);
+                acc1[i] = b[i].mul_add(step[i], acc1[i]);
+                cur[i] += step[i];
+            }
+        }
+        let mut combined = [0.0f32; 8];
+        for i in 0..8 {
+            combined[i] = acc0[i] - acc1[i];
+        }
+        let s = [
+            combined[0] + combined[4],
+            combined[1] + combined[5],
+            combined[2] + combined[6],
+            combined[3] + combined[7],
+        ];
+        (s[0] + s[1]) + (s[2] + s[3])
+    };
+
+    let fmt_f32_slice = |xs: &[f32]| -> String {
+        let body = xs
+            .iter()
+            .map(|v| format!("{v:?}f32"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("[{body}]")
+    };
+
+    let source = format!(
+        r#"
+public machine main() crashes? Trap terminates? {{
+    let a: [f32; 8] = {a_lit};
+    let b: [f32; 8] = {b_lit};
+    let gain_in: [f32; 1] = [{gain:?}f32];
+    let bias_in: [f32; 1] = [{bias:?}f32];
+    let zero_in: [f32; 1] = [0.0f32];
+    let step_in: [f32; 1] = [0.125f32];
+
+    let mutable g: [f32; 8];
+    let mutable bi: [f32; 8];
+    let mutable m: [f32; 8];
+    let mutable s: [f32; 8];
+    let mutable f: [f32; 8];
+    let mutable chain_hsum: [f32; 1];
+
+    asm {{ splat_f32x8 g, gain_in }}
+    asm {{ splat_f32x8 bi, bias_in }}
+    asm {{ mul_f32x8 m, a, g }}
+    asm {{ sub_f32x8 s, m, bi }}
+    asm {{ fma_f32x8 f, s, b, g }}
+    asm {{ hsum_f32x8 chain_hsum, f }}
+
+    let mutable z: [f32; 8];
+    let mutable step: [f32; 8];
+    asm {{ splat_f32x8 z, zero_in }}
+    asm {{ splat_f32x8 step, step_in }}
+
+    let combined: [f32; 8] = dual_fma_loop(z, z, a, b, step);
+    let mutable loop_hsum: [f32; 1];
+    asm {{ hsum_f32x8 loop_hsum, combined }}
+
+    let ok_chain: bool = chain_hsum[0] == {exp_chain:?}f32;
+    let ok_loop: bool = loop_hsum[0] == {exp_loop:?}f32;
+    transition ok_chain && ok_loop {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+
+machine dual_fma_loop(
+    acc0_init: [f32; 8],
+    acc1_init: [f32; 8],
+    cur_init: [f32; 8],
+    b: [f32; 8],
+    step: [f32; 8]
+) -> [f32; 8] terminates? {{
+    transition {{ _ -> iter(0u64, acc0_init, acc1_init, cur_init, b, step) }}
+    machine iter(
+        k: u64,
+        acc0: [f32; 8],
+        acc1: [f32; 8],
+        cur: [f32; 8],
+        b_in: [f32; 8],
+        step_in: [f32; 8]
+    ) -> [f32; 8]
+    requires k <= 16u64
+    terminates?
+    {{
+        transition k < 16u64 {{
+            true -> body(k, acc0, acc1, cur, b_in, step_in),
+            false -> finish(acc0, acc1)
+        }}
+        machine body(
+            k: u64,
+            acc0: [f32; 8],
+            acc1: [f32; 8],
+            cur: [f32; 8],
+            b_in: [f32; 8],
+            step_in: [f32; 8]
+        ) -> [f32; 8]
+        requires k < 16u64
+        terminates?
+        {{
+            let mutable next0: [f32; 8];
+            let mutable next1: [f32; 8];
+            let mutable next_cur: [f32; 8];
+            asm {{ fma_f32x8 next0, acc0, cur, b_in }}
+            asm {{ fma_f32x8 next1, acc1, b_in, step_in }}
+            asm {{ add_f32x8 next_cur, cur, step_in }}
+            transition {{ _ -> iter(k + 1u64, next0, next1, next_cur, b_in, step_in) }}
+        }}
+        machine finish(acc0: [f32; 8], acc1: [f32; 8]) -> [f32; 8] {{
+            let mutable out: [f32; 8];
+            asm {{ sub_f32x8 out, acc0, acc1 }}
+            out
+        }}
+    }}
+}}
+"#,
+        a_lit = fmt_f32_slice(&a),
+        b_lit = fmt_f32_slice(&b),
+        gain = gain,
+        bias = bias,
+        exp_chain = exp_chain,
+        exp_loop = exp_loop,
+    );
+
+    assert_silent_return_under_each_selection(&source);
+
+    let scratch = selected_project_source(&source, &["SelectedPackedVectorPromotion"]);
+    let (output, report) = observations::run(&scratch, &["--every-validator"], &["build.omg"]);
+    assert!(
+        output.status.success(),
+        "--every-validator build failed: {report}"
+    );
+}
+
+#[test]
+fn vstepup_f32x64_matches_reference_bit_for_bit_across_orders_engines_and_targets() {
+    let refl: [f32; 65] = std::array::from_fn(|i| {
+        if i == 0 {
+            999.0_f32 // must be ignored
+        } else {
+            let sign = if i % 2 == 0 { -1.0_f32 } else { 1.0_f32 };
+            sign * ((i as f32) * 0.0137_f32 + 0.0713_f32) * 0.45_f32
+        }
+    });
+    let reference = |order_u64: u64| -> [f32; 65] {
+        let order = order_u64.min(64) as usize;
+        let mut out_a = [0.0_f32; 65];
+        out_a[0] = 1.0_f32;
+        for m in 1..=order {
+            let km = refl[m];
+            let pairs = (m - 1) / 2;
+            for j in 1..=pairs {
+                let aj = out_a[j];
+                let amj = out_a[m - j];
+                out_a[j] = aj - km * amj;
+                out_a[m - j] = amj - km * aj;
+            }
+            if m % 2 == 0 {
+                let half = m / 2;
+                out_a[half] = out_a[half] - km * out_a[half];
+            }
+            out_a[m] = km;
+        }
+        out_a
+    };
+
+    let fmt_f32_slice = |xs: &[f32]| -> String {
+        let body = xs
+            .iter()
+            .map(|v| format!("{v:?}f32"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("[{body}]")
+    };
+
+    let orders: [u64; 7] = [0, 1, 2, 16, 24, 64, 99];
+    let mut checks = String::new();
+    let mut conds = Vec::new();
+    for (idx, &ord) in orders.iter().enumerate() {
+        let exp = reference(ord);
+        checks.push_str(&format!(
+            "    let ord_{idx}: [u64; 1] = [{ord}u64];\n\
+             \x20   let mutable out_{idx}: [f32; 65];\n\
+             \x20   asm {{ vstepup_f32x64 out_{idx}, refl, ord_{idx} }}\n\
+             \x20   let exp_{idx}: [f32; 65] = {exp_lit};\n\
+             \x20   let ok_{idx}: bool = arrays_bit_equal(out_{idx}, exp_{idx});\n",
+            exp_lit = fmt_f32_slice(&exp),
+        ));
+        conds.push(format!("ok_{idx}"));
+    }
+
+    let source = format!(
+        r#"
+public machine arrays_bit_equal(a: [f32; 65], b: [f32; 65]) -> bool
+terminates?
+{{
+    transition {{ _ -> step(0u64, a, b) }}
+    machine step(i: u64, a: [f32; 65], b: [f32; 65]) -> bool
+    terminates?
+    {{
+        transition i < 65u64 {{
+            false -> yes(),
+            true -> check(i, a, b)
+        }}
+    }}
+    machine check(i: u64, a: [f32; 65], b: [f32; 65]) -> bool
+    requires i < 65u64
+    terminates?
+    {{
+        transition a[i] == b[i] {{
+            true -> step(i + 1u64, a, b),
+            false -> no()
+        }}
+    }}
+    machine yes() -> bool {{ true }}
+    machine no() -> bool {{ false }}
+}}
+
+public machine main() crashes? Trap
+terminates?
+{{
+    let refl: [f32; 65] = {refl_lit};
+{checks}
+    transition {all_ok} {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        refl_lit = fmt_f32_slice(&refl),
+        checks = checks,
+        all_ok = conds.join(" && "),
+    );
+
+    assert_silent_return_under_each_selection(&source);
+
+    let scratch = selected_project_source(&source, &[]);
+    let (output, report) = observations::run(&scratch, &["--every-validator"], &["build.omg"]);
+    assert!(
+        output.status.success(),
+        "--every-validator build failed: {report}"
+    );
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+
+#[test]
+fn vsincdot2_f32x8_matches_reference_bit_for_bit_across_cases_engines_and_targets() {
+    let buf: [f32; 4096] = std::array::from_fn(|i| {
+        let sign = if i % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
+        sign * (((i % 97) as f32) * 0.0173_f32 + 0.113_f32)
+    });
+    let sinc: [f32; 2056] = std::array::from_fn(|i| {
+        let sign = if i % 3 == 0 { -1.0_f32 } else { 1.0_f32 };
+        sign * (((i % 83) as f32) * 0.0119_f32 + 0.071_f32)
+    });
+    let reference = |packed: u64| -> [f32; 2] {
+        let raw_base = (packed & 0xFFFF_FFFF) as usize;
+        let base = raw_base.clamp(4, 4092);
+        let pi = ((packed >> 32) & 0xFF) as usize;
+        let b8: [f32; 8] = std::array::from_fn(|k| buf[base + 3 - k]);
+        let row_sum = |row_off: usize| -> f32 {
+            let p: [f32; 8] = std::array::from_fn(|k| sinc[row_off + k] * b8[k]);
+            let q0 = p[0] + p[4];
+            let q1 = p[1] + p[5];
+            let q2 = p[2] + p[6];
+            let q3 = p[3] + p[7];
+            (q0 + q1) + (q2 + q3)
+        };
+        [row_sum(pi * 8), row_sum(pi * 8 + 8)]
+    };
+
+    let fmt_f32_slice = |xs: &[f32]| -> String {
+        let body = xs
+            .iter()
+            .map(|v| format!("{v:?}f32"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("[{body}]")
+    };
+
+    let cases: [u64; 7] = [
+        4,                              // base=4, pi=0
+        (255u64 << 32) | 4092,          // base=4092, pi=255
+        0,                              // base=0 -> clamp to 4, pi=0
+        (13u64 << 32) | 3,              // base=3 -> clamp to 4, pi=13
+        (255u64 << 32) | 4093,          // base=4093 -> clamp to 4092, pi=255
+        (0x1234u64 << 32) | 999_999,    // base=999999 -> 4092, pi masked to 0x34
+        (127u64 << 32) | 1234,          // interior typical case
+    ];
+    let mut checks = String::new();
+    let mut conds = Vec::new();
+    for (idx, &packed) in cases.iter().enumerate() {
+        let exp = reference(packed);
+        checks.push_str(&format!(
+            "    let idx_{idx}: [u64; 1] = [{packed}u64];\n\
+             \x20   let mutable out_{idx}: [f32; 2];\n\
+             \x20   asm {{ vsincdot2_f32x8 out_{idx}, buf, sinc, idx_{idx} }}\n\
+             \x20   let ok_{idx}: bool = out_{idx}[0] == {e0:?}f32 && out_{idx}[1] == {e1:?}f32;\n",
+            e0 = exp[0],
+            e1 = exp[1],
+        ));
+        conds.push(format!("ok_{idx}"));
+    }
+
+    let source = format!(
+        r#"
+public machine main() crashes? Trap
+terminates?
+{{
+    let buf: [f32; 4096] = {buf_lit};
+    let sinc: [f32; 2056] = {sinc_lit};
+{checks}
+    transition {all_ok} {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        buf_lit = fmt_f32_slice(&buf),
+        sinc_lit = fmt_f32_slice(&sinc),
+        checks = checks,
+        all_ok = conds.join(" && "),
+    );
+
+    assert_silent_return_under_each_selection(&source);
+
+    let scratch = selected_project_source(&source, &[]);
+    let (output, report) = observations::run(&scratch, &["--every-validator"], &["build.omg"]);
+    assert!(
+        output.status.success(),
+        "--every-validator build failed: {report}"
+    );
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

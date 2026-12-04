@@ -196,6 +196,56 @@ impl<'a> Lowering<'a> {
             ExpressionKind::RegisterAccess { .. } | ExpressionKind::DescriptorControl(_) => {
                 Err(self.internal("a scalar hardware control operation is used as storage"))
             }
+            ExpressionKind::ReleaseActivationClaim { .. } => {
+                Err(self.internal("an activation release has no result"))
+            }
+            ExpressionKind::EstablishActivationClaim {
+                bound,
+                committed,
+                backing,
+            } => {
+                let committed = continuing!(self.scalar(committed));
+                // The attempt's declared outcomes are the operation's ABI:
+                // `Established(claim)` first, then the empty `Rejected`.
+                let (established_case, rejected_case) = match &self.record_type(record)?.shape {
+                    StorageShape::Sum(cases) => match cases.as_slice() {
+                        [established, rejected]
+                            if established.fields.len() == 1 && rejected.fields.is_empty() =>
+                        {
+                            (established.id, rejected.id)
+                        }
+                        _ => {
+                            return Err(self
+                                .internal("an activation attempt lost its two declared outcomes"));
+                        }
+                    },
+                    _ => return Err(self.internal("an activation attempt is not a sum")),
+                };
+                let operation = self.operation_identity(expression.source);
+                let (root, place) = self.produce(
+                    operation,
+                    value_type,
+                    OperationKind::EstablishActivationClaim {
+                        bound: *bound,
+                        committed,
+                        backing_type: *backing,
+                        established_case,
+                        rejected_case,
+                    },
+                )?;
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
             ExpressionKind::Block { statements, value } => {
                 for statement in statements {
                     continuing!(self.statement(statement));
@@ -833,6 +883,15 @@ impl<'a> Lowering<'a> {
                             right,
                         }
                     }
+                    crate::body::PackedIntegerOperation::FloatUnary(primitive) => {
+                        let [source] = arguments.try_into().map_err(|_| {
+                            self.internal("packed float unary operation requires one array")
+                        })?;
+                        OperationKind::PackedFloatUnary {
+                            operation: *primitive,
+                            source,
+                        }
+                    }
                     crate::body::PackedIntegerOperation::FloatTernary(primitive) => {
                         let [a, b, c] = arguments.try_into().map_err(|_| {
                             self.internal("packed float ternary operation requires three arrays")
@@ -955,7 +1014,12 @@ impl<'a> Lowering<'a> {
             ExpressionKind::RequireValueIndices { operand, indices } => {
                 self.require_value_indices(operand, indices, expression)
             }
-            ExpressionKind::Borrow { access, place, .. } => {
+            ExpressionKind::Borrow {
+                access,
+                place,
+                window,
+                ..
+            } => {
                 let StorageShape::Reference {
                     referent,
                     access: declared,
@@ -966,8 +1030,9 @@ impl<'a> Lowering<'a> {
                 if declared != borrowed_access(*access) {
                     return Err(self.internal("a reference formation changed its source access"));
                 }
-                let reinterpret = place.result.map(ValueType::erased)
-                    != Some(self.storage_value_type(referent, qualification)?.erased());
+                let reinterpret = window.is_some()
+                    || place.result.map(ValueType::erased)
+                        != Some(self.storage_value_type(referent, qualification)?.erased());
                 // A persistent reference borrows the original storage. The
                 // descriptor snapshot used for a call argument expires with
                 // that call and cannot become this reference's backing.
@@ -1007,7 +1072,7 @@ impl<'a> Lowering<'a> {
                     Some(terminal_psi::ReferenceStorageView {
                         byte_offset,
                         stored_scalar: match self.record_type(referent)?.shape {
-                            StorageShape::PrimitiveScalar { .. } => {
+                            StorageShape::PrimitiveScalar { .. } if window.is_none() => {
                                 place.result.and_then(ValueType::scalar)
                             }
                             _ => None,
@@ -1027,13 +1092,19 @@ impl<'a> Lowering<'a> {
                     before,
                     expression.source,
                 );
+                let mut path = self.storage_path(
+                    &lent.argument.1,
+                    ExecutionSite::Operation(operation),
+                    expression.source,
+                )?;
+                // The view covers only the window's elements of the captured
+                // array; Psi judges that region's geometry against the target.
+                if let Some((start, end)) = *window {
+                    path.push(StructuralPathSegment::FixedRange { start, end });
+                }
                 let source = StructuralArgument {
                     place: lent.argument.0,
-                    path: self.storage_path(
-                        &lent.argument.1,
-                        ExecutionSite::Operation(operation),
-                        expression.source,
-                    )?,
+                    path,
                     access: lent.argument.2,
                 };
                 let (root, place) = self.produce(

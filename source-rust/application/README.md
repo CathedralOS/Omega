@@ -51,7 +51,7 @@ The [manifest](Cargo.toml) maps each test target to its source file. Grouped
 suites use a `main.rs` that lists their test modules.
 
 For repository samples with application entry points, run
-`mbx xtask sample-gate --filter samples/cli/basics/cli_mvp`. To inspect an
+`mbx xtask sample-gate --filter samples/programs/basics/cli_mvp`. To inspect an
 individual interpreted program, use `omega run --outputs <new-dir> app.omg`.
 The directory contains `termination.tsv`, guest stdout and stderr, and any
 requested private entry RAM.
@@ -149,8 +149,8 @@ supply confined mapped-directory filesystem adapters; targets without one (such
 as macOS or cross-target filesystem runs) are refused before guest effects.
 
 ```bash
-mbx run -p omega -- packages update --project samples/cli/basics/cli_mvp --target macos_arm64
-mbx run -p omega -- --check samples/cli/basics/cli_mvp/main.omg
+mbx run -p omega -- packages update --project samples/programs/basics/cli_mvp --target macos_arm64
+mbx run -p omega -- --check samples/programs/basics/cli_mvp/main.omg
 ```
 
 A hosted sample gets its target entry contract from std, an ordinary
@@ -159,7 +159,7 @@ binding that `omega packages update` reviews (accept the pending decisions, then
 rerun with `--resume`). Without it, the entry is rejected with a message naming
 that review.
 
-`--entry-ram <position>=<hex-bytes>` supplies initial bytes for a borrowed scalar record at a position declared by the installed entry contract. The standard hosted `ProgramEntry` has zero visible arguments. Passing `--entry-ram 0=29000000` to a parameterless hosted program therefore fails with “private entry RAM initializer answers no declared entry position”. Adding a parameter to the source machine also fails the hosted signature check. The [entry contract](../../wiki/spec/build/entry_roots.md#entry-shape-and-arrival-bridge) describes when a platform or embedding caller can supply arguments. The [placed entry RAM probe](../../samples/cli/probes/placed_entry_ram/README.md) records the expected bytes for an explicitly lent allocation.
+`--entry-ram <position>=<hex-bytes>` supplies initial bytes for a borrowed scalar record at a position declared by the installed entry contract. The standard hosted `ProgramEntry` has zero visible arguments. Passing `--entry-ram 0=29000000` to a parameterless hosted program therefore fails with “private entry RAM initializer answers no declared entry position”. Adding a parameter to the source machine also fails the hosted signature check. The [entry contract](../../wiki/spec/build/entry_roots.md#entry-shape-and-arrival-bridge) describes when a platform or embedding caller can supply arguments. The [placed entry RAM probe](../../samples/spec/build/placed_entry_ram/README.md) records the expected bytes for an explicitly lent allocation.
 
 Startup and dispatch live in `src/main.rs`; typed invocations are parsed in
 `src/arguments/` and run in `src/commands/`. Full surface:

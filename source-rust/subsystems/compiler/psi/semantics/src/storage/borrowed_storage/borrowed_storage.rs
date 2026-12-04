@@ -1190,7 +1190,73 @@ impl Projection {
             && self.captured_window_input_path(|_| true) == Some(&[])
     }
 
-    pub(crate) fn with_window(mut self, start: ValueId, end: ValueId, position: Position) -> Self {
+    /// Two captured subslice projections from the same deterministic base
+    /// sequence that diverge at non-repeated windows and stay inline afterward.
+    pub fn competing_windows(
+        &self,
+        other: &Self,
+    ) -> Option<((ValueId, ValueId), (ValueId, ValueId))> {
+        if self.indirect
+            || other.indirect
+            || self.is_native_enclosing_storage()
+            || other.is_native_enclosing_storage()
+            || self.within_region_enclosing_storage
+            || other.within_region_enclosing_storage
+            || self.resident_extent_view
+            || other.resident_extent_view
+        {
+            return None;
+        }
+        let a = self.address.as_deref()?;
+        let b = other.address.as_deref()?;
+        let i = a.iter().zip(b).position(|(left, right)| left != right)?;
+        let prefix_is_deterministic = |step: &AddressStep| match step {
+            AddressStep::Path(segments, _) => segments.iter().all(|segment| {
+                matches!(
+                    segment,
+                    StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::Case(_)
+                        | StructuralPathSegment::FixedIndex(_)
+                )
+            }),
+            AddressStep::Window { repeated, .. } => !*repeated,
+            AddressStep::ErasedElement { .. } | AddressStep::ErasedWindow { .. } => false,
+        };
+        if !a[..i].iter().all(prefix_is_deterministic) {
+            return None;
+        }
+        let (
+            AddressStep::Window {
+                start: left_start,
+                end: left_end,
+                repeated: false,
+                ..
+            },
+            AddressStep::Window {
+                start: right_start,
+                end: right_end,
+                repeated: false,
+                ..
+            },
+        ) = (&a[i], &b[i])
+        else {
+            return None;
+        };
+        let stays_inline = |step: &AddressStep| match step {
+            AddressStep::Path(segments, _) => !segments
+                .iter()
+                .any(|segment| matches!(segment, StructuralPathSegment::Referent)),
+            AddressStep::Window { .. }
+            | AddressStep::ErasedElement { .. }
+            | AddressStep::ErasedWindow { .. } => true,
+        };
+        if !a[i + 1..].iter().all(stays_inline) || !b[i + 1..].iter().all(stays_inline) {
+            return None;
+        }
+        Some(((*left_start, *left_end), (*right_start, *right_end)))
+    }
+
+    pub fn with_window(mut self, start: ValueId, end: ValueId, position: Position) -> Self {
         if self.original_descriptor_path().is_none() {
             self.descriptor = DescriptorPrefix::Unknown;
         }

@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "expects an array with 5 elements",
+    "the supplied array has 4"
+  ]
+}

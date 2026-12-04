@@ -465,6 +465,8 @@ pub(crate) struct Program<'t> {
     )>,
     /// Synthetic `StorageShape::ByteSequence` records without a valid declaration symbol.
     byte_sequence_records: Vec<(terminal_psi::ByteSequenceCarrier, StructuralTypeId)>,
+    /// One owned backing row per closed activation claim bound.
+    activation_backings: Vec<(u64, StructuralTypeId)>,
     /// Synthetic `StorageShape::ElementView` records.
     element_view_records: Vec<(
         StructuralTypeId,
@@ -552,6 +554,11 @@ pub(crate) struct Program<'t> {
     /// The machine each chosen provider gives each requirement it supplies,
     /// recorded by `supplied_slots`.
     pub supplied: Vec<crate::SuppliedRequirement>,
+    /// Unique realizing machine symbol for each boundary requirement with one
+    /// unambiguous fused Build-selected provider across this compilation's
+    /// provider selections (`None` marks ambiguity or independent composition).
+    pub(crate) selected_boundary_providers:
+        std::collections::BTreeMap<(u32, u32), Option<SymbolHandle>>,
     pub witness_boundary_requirement: Option<(MachineId, SymbolHandle)>,
     /// `Some` when collecting all read refusals across a compilation
     /// (`elaborate_source_for`); `None` stops at the first refusal.
@@ -763,6 +770,7 @@ impl<'t> Program<'t> {
             records_by_identity: Default::default(),
             primitive_scalar_records: Vec::new(),
             byte_sequence_records: Vec::new(),
+            activation_backings: Vec::new(),
             element_view_records: Vec::new(),
             fixed_array_records: Vec::new(),
             package_witnesses: Default::default(),
@@ -790,6 +798,7 @@ impl<'t> Program<'t> {
             conformance_witnesses: Vec::new(),
             callback_witnesses: Vec::new(),
             supplied: Vec::new(),
+            selected_boundary_providers: Default::default(),
             witness_boundary_requirement: None,
             collected: None,
             refused_signatures: Vec::new(),

@@ -520,8 +520,11 @@ impl<'a> MachineCalls<'a> {
 }
 
 /// A checked provider boundary may forward memberships that already appear on
-/// an owned structural parameter of the same carrier type. Every candidate
-/// realization proves those exact result memberships in `static_contracts/static_contracts.rs`.
+/// an owned or shared structural parameter of the same carrier type, or return
+/// unconditional structural memberships whose provenance is either authorized
+/// on this boundary directly or gated by `requires_checked_result` so only a
+/// checked provider candidate (proved in `static_contracts/static_contracts.rs`)
+/// may supply it.
 fn provider_forwards_result_memberships(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
@@ -533,31 +536,12 @@ fn provider_forwards_result_memberships(
     if !is_provider {
         return false;
     }
-    result.qualifications.iter().all(|id| {
-        let Some(domain) = module.structural_domain(*id) else {
-            return false;
-        };
-        if domain.carrier != result.structural_type {
-            return false;
-        }
-        let forwarded = boundary.structural_parameters.iter().any(|formal| {
-            matches!(
-                formal.access,
-                terminal_psi::StructuralAccess::Owned
-                    | terminal_psi::StructuralAccess::SharedBorrow
-            ) && formal.structural_type == result.structural_type
-                && formal.qualifications.contains(id)
-        });
-        if forwarded {
-            return true;
-        }
-        let unconditional = domain.complete_predicate_theory
-            && domain
-                .predicate
-                .as_ref()
-                .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
-            && domain.byte_predicate.is_none();
-        let authorized = domain.authorizes_boundary_requirement(
+    let checked_result = boundary.requires_checked_result(
+        &module.types.structural_domains,
+        &module.types.scalar_qualifications.domains,
+    );
+    let authorizes = |domain: &terminal_psi::StructuralDomainDeclaration| {
+        domain.authorizes_boundary_requirement(
             boundary.identity,
             boundary
                 .declaration
@@ -579,12 +563,48 @@ fn provider_forwards_result_memberships(
                         )
                     })
                 })
-            });
+            })
+    };
+    let is_unconditional = |domain: &terminal_psi::StructuralDomainDeclaration| {
+        domain.carrier == result.structural_type
+            && domain.complete_predicate_theory
+            && domain
+                .predicate
+                .as_ref()
+                .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+            && domain.byte_predicate.is_none()
+            && domain.content_projection.is_none()
+    };
+    result.qualifications.iter().all(|id| {
+        let Some(domain) = module.structural_domain(*id) else {
+            return false;
+        };
+        if domain.carrier != result.structural_type {
+            return false;
+        }
+        let forwarded = boundary.structural_parameters.iter().any(|formal| {
+            matches!(
+                formal.access,
+                terminal_psi::StructuralAccess::Owned
+                    | terminal_psi::StructuralAccess::SharedBorrow
+            ) && formal.structural_type == result.structural_type
+                && formal.qualifications.contains(id)
+        });
+        if forwarded {
+            return true;
+        }
+        if checked_result {
+            return domain
+                .required_domain_closure(&module.types.structural_domains)
+                .is_some_and(|closure| closure.into_iter().all(is_unconditional));
+        }
         let prerequisites = domain.missing_membership_requirements(
             &module.types.structural_domains,
             &result.qualifications,
         );
-        unconditional && authorized && prerequisites.is_some_and(|missing| missing.is_empty())
+        is_unconditional(domain)
+            && authorizes(domain)
+            && prerequisites.is_some_and(|missing| missing.is_empty())
     })
 }
 

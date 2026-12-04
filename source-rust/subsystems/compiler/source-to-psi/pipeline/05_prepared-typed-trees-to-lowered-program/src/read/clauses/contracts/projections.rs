@@ -207,6 +207,14 @@ impl Program<'_> {
                 let Some((root, mut path, receiver)) =
                     self.read_projection(id, scope, indexed.collection, location_query)?
                 else {
+                    // A closed array value has no storage place; its element
+                    // is read as a value, as a called record's field is.
+                    if matches!(
+                        self.typed.expression_table.expression(indexed.collection),
+                        ExpressionNode::ArrayLiteral(_)
+                    ) {
+                        return Ok(None);
+                    }
                     return Err(unavailable("index of something that is not storage"));
                 };
                 let Some(array) = self.opened(id, Some(receiver), Access::Read)? else {
@@ -392,6 +400,23 @@ impl Program<'_> {
                 }
             }
         };
+        // An atomic cell is concurrently mutable storage, not a scalar a
+        // predicate can name (data_and_literals.md; concurrency.md, "Atomic
+        // operations"). Its standing bounds belong on its resident type.
+        if location_query.is_none()
+            && let ValueType::Record(cell, _, _) = value_type
+            && matches!(
+                self.data_type(id, cell)?.shape,
+                StorageShape::AtomicCell(..)
+            )
+        {
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(self.typed.expression_table.source_span(expression)),
+                "a predicate cannot read an atomic cell as a scalar; put the cell's standing \
+                 bound on its resident type, as in `Atomic<u32 in D>`",
+            ));
+        }
         Ok(Some((root, path, value_type)))
     }
 

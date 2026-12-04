@@ -393,6 +393,140 @@ impl<'a> Prover<'a> {
         }
         None
     }
+
+    /// Prove a mathematical product inequality `a * b <= c * d` (including
+    /// unit-factor forms `a <= a * d` and `a * b <= a`, and cross-oriented
+    /// shared factors `b * a <= a * c`) via `IntegerMultiplyOrder`.
+    pub(in crate::proofs::prove) fn bounded_product_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let Proposition::IntegerMathLessOrEqual(left, right) = goal else {
+            return None;
+        };
+        let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+        let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
+        let prove_nonneg = |this: &mut Self, factor: &IntegerMathTerm| -> Option<ProofNode> {
+            this.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                zero.clone(),
+                factor.clone(),
+            ))
+            .ok()
+        };
+        let prove_le = |this: &mut Self,
+                        a: &IntegerMathTerm,
+                        b: &IntegerMathTerm|
+         -> Option<ProofNode> {
+            this.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(a.clone(), b.clone()))
+                .ok()
+        };
+        let mul_step =
+            |nonneg: ProofNode, rel: ProofNode, l: IntegerMathTerm, r: IntegerMathTerm| {
+                node(
+                    Proposition::IntegerMathLessOrEqual(l, r),
+                    ProofRule::IntegerMultiplyOrder {
+                        nonnegative: Box::new(nonneg),
+                        relation: Box::new(rel),
+                    },
+                )
+            };
+        match (left, right) {
+            (IntegerMathTerm::Multiply(a, b), IntegerMathTerm::Multiply(c, d)) => {
+                if a == c
+                    && let Some(nonneg) = prove_nonneg(self, a)
+                    && let Some(rel) = prove_le(self, b, d)
+                {
+                    return Some(mul_step(nonneg, rel, left.clone(), right.clone()));
+                }
+                if b == d
+                    && let Some(nonneg) = prove_nonneg(self, b)
+                    && let Some(rel) = prove_le(self, a, c)
+                {
+                    return Some(mul_step(nonneg, rel, left.clone(), right.clone()));
+                }
+                if a == d
+                    && let Some(nonneg) = prove_nonneg(self, a)
+                    && let Some(rel) = prove_le(self, b, c)
+                {
+                    let mid = IntegerMathTerm::Multiply(a.clone(), c.clone());
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+                if b == c
+                    && let Some(nonneg) = prove_nonneg(self, b)
+                    && let Some(rel) = prove_le(self, a, d)
+                {
+                    let mid = IntegerMathTerm::Multiply(d.clone(), b.clone());
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+                if let Some(nonneg_a) = prove_nonneg(self, a)
+                    && let Some(rel_bd) = prove_le(self, b, d)
+                    && let Some(nonneg_d) = prove_nonneg(self, d)
+                    && let Some(rel_ac) = prove_le(self, a, c)
+                {
+                    let mid = IntegerMathTerm::Multiply(a.clone(), d.clone());
+                    let first = mul_step(nonneg_a, rel_bd, left.clone(), mid.clone());
+                    let second = mul_step(nonneg_d, rel_ac, mid, right.clone());
+                    return chain_math(first, second);
+                }
+            }
+            (x, IntegerMathTerm::Multiply(c, d)) => {
+                if x == c.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, c)
+                    && let Some(rel) = prove_le(self, &one, d)
+                {
+                    let mid = IntegerMathTerm::Multiply(c.clone(), Box::new(one.clone()));
+                    let open = self.closed(Proposition::IntegerMathLessOrEqual(
+                        left.clone(),
+                        mid.clone(),
+                    ))?;
+                    let step = mul_step(nonneg, rel, mid, right.clone());
+                    return chain_math(open, step);
+                }
+                if x == d.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, d)
+                    && let Some(rel) = prove_le(self, &one, c)
+                {
+                    let mid = IntegerMathTerm::Multiply(Box::new(one.clone()), d.clone());
+                    let open = self.closed(Proposition::IntegerMathLessOrEqual(
+                        left.clone(),
+                        mid.clone(),
+                    ))?;
+                    let step = mul_step(nonneg, rel, mid, right.clone());
+                    return chain_math(open, step);
+                }
+            }
+            (IntegerMathTerm::Multiply(a, b), y) => {
+                if y == a.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, a)
+                    && let Some(rel) = prove_le(self, b, &one)
+                {
+                    let mid = IntegerMathTerm::Multiply(a.clone(), Box::new(one.clone()));
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+                if y == b.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, b)
+                    && let Some(rel) = prove_le(self, a, &one)
+                {
+                    let mid = IntegerMathTerm::Multiply(Box::new(one.clone()), b.clone());
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
     /// Preserve a strict remaining-capacity relation that separate literal
     /// operand ranges lose. Search only existing order edges and equations;
     /// the requested sum is never a premise of that search.
@@ -596,6 +730,129 @@ impl<'a> Prover<'a> {
     /// Chain a literal-bounded mathematical order with an existing mathematical
     /// order premise (for example, `1 <= embed(remaining)` and
     /// `embed(remaining) <= embed(addr)` prove `embed(one) <= embed(addr)`).
+    /// `left <= right` where a product summand of `right` bounds one summand
+    /// of `left` and the other summands agree by ring normalization: `acc + 2
+    /// * n <= acc + (n + 1) * n` translates `2 * n <= (n + 1) * n` by the
+    /// rest of `right`.
+    pub(in crate::proofs::prove) fn summand_product_order(
+        &mut self,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        let order = |low: &IntegerMathTerm, high: &IntegerMathTerm| {
+            Proposition::IntegerMathLessOrEqual(low.clone(), high.clone())
+        };
+        let sum = |first: &IntegerMathTerm, second: &IntegerMathTerm| {
+            IntegerMathTerm::Add(Box::new(first.clone()), Box::new(second.clone()))
+        };
+        let mut right_parts = Vec::new();
+        summands(right, &mut right_parts);
+        if right_parts.len() < 2 {
+            return None;
+        }
+        let mut left_parts = Vec::new();
+        summands(left, &mut left_parts);
+        for product in right_parts {
+            if !matches!(product, IntegerMathTerm::Multiply(..)) {
+                continue;
+            }
+            let rest =
+                IntegerMathTerm::Subtract(Box::new(right.clone()), Box::new(product.clone()));
+            for part in &left_parts {
+                // The regrouping must close before the product step is searched.
+                let Some(into) = self.closed(order(left, &sum(part, &rest))) else {
+                    continue;
+                };
+                let Some(out) = self.closed(order(&sum(product, &rest), right)) else {
+                    continue;
+                };
+                let Some(step) = self.bounded_product_order(&order(part, product)) else {
+                    continue;
+                };
+                return chain_math(chain_math(into, translate(step, rest.clone())?)?, out);
+            }
+        }
+        None
+    }
+
+    /// `left <= right` through an order premise `p <= q` whose `p` holds a
+    /// product and whose `q` is at most `right` by ring normalization: the
+    /// premise closes the chain once `left <= p` is proved, typically by a
+    /// product step such as `acc + 2 * n <= acc + (n + 1) * n`. The lower
+    /// half is searched once, without nesting another such step.
+    pub(in crate::proofs::prove) fn product_premise_order(
+        &mut self,
+        goal: &Proposition,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        if self.slack_search {
+            return None;
+        }
+        let order = |low: &IntegerMathTerm, high: &IntegerMathTerm| {
+            Proposition::IntegerMathLessOrEqual(low.clone(), high.clone())
+        };
+        let candidates: Vec<(usize, Proposition, IntegerMathTerm)> = self
+            .facts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, fact)| {
+                let premise = fact.proposition();
+                let lifted = match premise {
+                    Proposition::IntegerMathLessOrEqual(..) => premise.clone(),
+                    Proposition::LessOrEqual(..) => {
+                        proof_admission::lift_fixed_integer_relation(premise)?
+                    }
+                    _ => return None,
+                };
+                let Proposition::IntegerMathLessOrEqual(low, _) = &lifted else {
+                    return None;
+                };
+                let expanded = expand_exact(low);
+                (low != left && contains_product(&expanded)).then_some((index, lifted, expanded))
+            })
+            .collect();
+        for (index, lifted, expanded) in candidates {
+            let Proposition::IntegerMathLessOrEqual(low, high) = &lifted else {
+                continue;
+            };
+            let Some(closing) = self.closed(order(high, right)) else {
+                continue;
+            };
+            self.slack_search = true;
+            let first = self.prove_direct_subgoal(&order(left, &expanded));
+            self.slack_search = false;
+            let Ok(mut first) = first else {
+                continue;
+            };
+            if &expanded != low {
+                let Some(regrouped) = self
+                    .closed(order(&expanded, low))
+                    .and_then(|bridge| chain_math(first, bridge))
+                else {
+                    continue;
+                };
+                first = regrouped;
+            }
+            let premise = self.facts[index].proof(&self.facts);
+            let premise = if premise.conclusion == lifted {
+                premise
+            } else {
+                proof_admission::restate_integer_relation(
+                    lifted.clone(),
+                    premise,
+                    self.assumptions.len(),
+                )
+            };
+            if let Some(chained) = chain_math(chain_math(first, premise)?, closing)
+                && chained.conclusion == *goal
+            {
+                return Some(chained);
+            }
+        }
+        None
+    }
+
     pub(in crate::proofs::prove) fn mathematical_transitive_order(
         &mut self,
         goal: &Proposition,
@@ -822,5 +1079,52 @@ impl<'a> Prover<'a> {
                 endpoint: 1,
             },
         ))
+    }
+}
+
+/// `term` with each embedded exact add, subtract, or multiply read as its
+/// mathematical operation, which the closed relation identifies with the
+/// embedding: an exact operation exists only once representable.
+fn expand_exact(term: &IntegerMathTerm) -> IntegerMathTerm {
+    let IntegerMathTerm::Embed(scalar) = term else {
+        return term.clone();
+    };
+    let both = |left: &ScalarTerm, right: &ScalarTerm| {
+        Some((
+            expand_exact(&IntegerMathTerm::embed(left.clone())?),
+            expand_exact(&IntegerMathTerm::embed(right.clone())?),
+        ))
+    };
+    let expanded = match scalar.as_ref() {
+        ScalarTerm::ExactIntegerAdd { left, right, .. } => both(left, right)
+            .map(|(left, right)| IntegerMathTerm::Add(Box::new(left), Box::new(right))),
+        ScalarTerm::ExactIntegerSubtract { left, right, .. } => both(left, right)
+            .map(|(left, right)| IntegerMathTerm::Subtract(Box::new(left), Box::new(right))),
+        ScalarTerm::ExactIntegerMultiply { left, right, .. } => both(left, right)
+            .map(|(left, right)| IntegerMathTerm::Multiply(Box::new(left), Box::new(right))),
+        _ => None,
+    };
+    expanded.unwrap_or_else(|| term.clone())
+}
+
+/// The operands of the additions at the root of `term`, left to right.
+fn summands<'a>(term: &'a IntegerMathTerm, parts: &mut Vec<&'a IntegerMathTerm>) {
+    if let IntegerMathTerm::Add(first, second) = term {
+        summands(first, parts);
+        summands(second, parts);
+    } else {
+        parts.push(term);
+    }
+}
+
+/// Whether `term` multiplies anywhere, so an order premise over it may need a
+/// product step to reach.
+fn contains_product(term: &IntegerMathTerm) -> bool {
+    match term {
+        IntegerMathTerm::Multiply(..) => true,
+        IntegerMathTerm::Add(first, second) | IntegerMathTerm::Subtract(first, second) => {
+            contains_product(first) || contains_product(second)
+        }
+        _ => false,
     }
 }

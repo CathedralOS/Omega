@@ -1,0 +1,184 @@
+// Each cell retains a decimal scale. An update aligns only its two operands;
+// global mass scales independently. CFL zero/one copy entire representations,
+// preserving mixed-magnitude identity and exact shifts without underflow.
+use io/input/input.omg;
+use model/courant/courant.omg;
+use model/scale/scale.omg;
+use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public data Field {
+ count:u32 in |numeric_policy|::Saturating; steps:u32 in |numeric_policy|::Saturating; local_weight:f64; spacing_mantissa:f64; spacing_power:i32 in |numeric_policy|::Wrapping; cfl:f64; exact:bool;
+ current:[f64;64]; powers:[i32 in |numeric_policy|::Wrapping;64]; next:[f64;64]; next_powers:[i32 in |numeric_policy|::Wrapping;64];
+ coefficients:[u64 in |numeric_policy|::Wrapping;64]; original_powers:[i32 in |numeric_policy|::Wrapping;64];
+ next_coefficients:[u64 in |numeric_policy|::Wrapping;64]; next_original_powers:[i32 in |numeric_policy|::Wrapping;64];
+ lower_coefficient:u64 in |numeric_policy|::Wrapping; lower_power:i32 in |numeric_policy|::Wrapping; lower_value:f64; lower_value_power:i32 in |numeric_policy|::Wrapping;
+ upper_coefficient:u64 in |numeric_policy|::Wrapping; upper_power:i32 in |numeric_policy|::Wrapping; upper_value:f64; upper_value_power:i32 in |numeric_policy|::Wrapping;
+ mass:f64; mass_exponent:i32 in |numeric_policy|::Wrapping;
+ minimum:f64; minimum_exponent:i32 in |numeric_policy|::Wrapping; minimum_index:u32 in |numeric_policy|::Saturating;
+ maximum:f64; maximum_exponent:i32 in |numeric_policy|::Wrapping; maximum_index:u32 in |numeric_policy|::Saturating;
+}
+public machine finite(value:f64) -> bool terminates? { value == value && value-value == 0.0 }
+machine integer(coefficient:u64 in |numeric_policy|::Wrapping,power:i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+ transition power >= 0 || coefficient == 0 { true -> good(), false -> fraction_step(coefficient,power) }
+ machine fraction_step(coefficient:u64 in |numeric_policy|::Wrapping,power:i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+  transition coefficient%10 == 0 { true -> integer(coefficient/10,power+1), false -> bad() }
+ }
+ machine good() -> bool terminates? { true }
+ machine bad() -> bool terminates? { false }
+}
+public machine initialize(input:@|input|::Input,field:@mutable Field) -> bool terminates? {
+ transition input.count >= 9 && input.values[0] == input.values[0] && input.values[1] == input.values[1]
+  && input.values[0] >= 4.0 && input.values[0] <= 64.0 && input.values[1] >= 0.0 && input.values[1] <= 256.0
+  && integer(input.coefficients[0],input.powers[0]) && integer(input.coefficients[1],input.powers[1])
+  && finite(input.values[2]) && finite(input.values[3]) && finite(input.values[4])
+  && input.values[3] > 0.0 && input.values[4] > 0.0 {
+  true -> dimensions(input,field), false -> bad()
+ }
+ machine dimensions(input:@|input|::Input,field:@mutable Field) -> bool terminates?
+ requires input.values[0] == input.values[0] && input.values[1] == input.values[1] && input.values[0] >= 4.0 && input.values[0] <= 64.0 && input.values[1] >= 0.0 && input.values[1] <= 256.0 {
+  let count:u32 in |numeric_policy|::Saturating=|float_operations|::U32::from_f64(input.values[0]);
+  field.count=count;
+  let steps:u32 in |numeric_policy|::Saturating=|float_operations|::U32::from_f64(input.values[1]);
+  field.steps=steps;
+  field.spacing_mantissa=input.mantissas[3]; field.spacing_power=input.powers[3];
+  transition input.count == field.count+5 { true -> stability(input,field), false -> bad() }
+ }
+ machine stability(input:@|input|::Input,field:@mutable Field) -> bool terminates? {
+  let relation:i32 in |numeric_policy|::Wrapping=|courant|::classify(input);
+  transition relation <= 0 { true -> fraction_step(input,field,relation), false -> bad() }
+ }
+ machine fraction_step(input:@|input|::Input,field:@mutable Field,relation:i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+  let magnitude:f64=match relation == 0 { true -> 1.0, false -> |scale|::courant(input.mantissas[2],input.powers[2],input.mantissas[3],input.powers[3],input.mantissas[4],input.powers[4]) };
+  // Exact classification decides admission. A rounded interior quotient may
+  // reach an endpoint; clamp only that already-proven stable approximation.
+  let bounded:f64=match magnitude > 1.0 { true -> 1.0, false -> match magnitude < -1.0 { true -> -1.0, false -> magnitude } };
+  field.cfl=match relation == 0 && input.negative[2] { true -> -1.0, false -> bounded };
+  field.local_weight=match relation == 0 { true -> 0.0, false -> |courant|::complement(input,bounded) };
+  field.exact=field.steps == 0 || input.coefficients[2] == 0 || relation == 0;
+  transition finite(field.cfl) && finite(field.local_weight) && field.local_weight >= 0.0 && field.local_weight <= 1.0 { true -> scan(input,field,(0 as + |numeric_policy|::Saturating)), false -> bad() }
+ }
+ machine scan(input:@|input|::Input,field:@mutable Field,index:u32 in |numeric_policy|::Saturating) -> bool terminates? {
+  transition index < field.count { true -> check(input,field,index), false -> good() }
+ }
+ machine check(input:@|input|::Input,field:@mutable Field,index:u32 in |numeric_policy|::Saturating) -> bool terminates? {
+  let value:f64=input.values[((index+5)%69) as - |numeric_policy|::Saturating];
+  transition finite(value) && (!input.negative[((index+5)%69) as - |numeric_policy|::Saturating] || input.coefficients[((index+5)%69) as - |numeric_policy|::Saturating] == 0) { true -> copy(input,field,index), false -> bad() }
+ }
+ machine copy(input:@|input|::Input,field:@mutable Field,index:u32 in |numeric_policy|::Saturating) -> bool terminates? {
+  let mutable parts:|scale|::Scale;
+  |scale|::normalize(input.mantissas[((index+5)%69) as - |numeric_policy|::Saturating],@mutable parts);
+  field.current[(index%64) as - |numeric_policy|::Saturating]=parts.mantissa;
+  field.powers[(index%64) as - |numeric_policy|::Saturating]=parts.exponent+input.powers[((index+5)%69) as - |numeric_policy|::Saturating];
+  field.coefficients[(index%64) as - |numeric_policy|::Saturating]=input.coefficients[((index+5)%69) as - |numeric_policy|::Saturating];
+  field.original_powers[(index%64) as - |numeric_policy|::Saturating]=input.powers[((index+5)%69) as - |numeric_policy|::Saturating];
+  transition index == 0 { true -> bounds(input,field,index), false -> lower(input,field,index) }
+ }
+ machine bounds(input:@|input|::Input,field:@mutable Field,index:u32 in |numeric_policy|::Saturating) -> bool terminates? {
+  field.lower_coefficient=input.coefficients[((index+5)%69) as - |numeric_policy|::Saturating]; field.lower_power=input.powers[((index+5)%69) as - |numeric_policy|::Saturating];
+  field.lower_value=field.current[(index%64) as - |numeric_policy|::Saturating]; field.lower_value_power=field.powers[(index%64) as - |numeric_policy|::Saturating];
+  field.upper_coefficient=field.lower_coefficient; field.upper_power=field.lower_power;
+  field.upper_value=field.lower_value; field.upper_value_power=field.lower_value_power;
+  transition { _ -> scan(input,field,index+1) }
+ }
+ machine lower(input:@|input|::Input,field:@mutable Field,index:u32 in |numeric_policy|::Saturating) -> bool terminates? {
+  let order:i32 in |numeric_policy|::Wrapping=|courant|::compare_decimal(input.coefficients[((index+5)%69) as - |numeric_policy|::Saturating],input.powers[((index+5)%69) as - |numeric_policy|::Saturating],field.lower_coefficient,field.lower_power);
+  transition order < 0 { true -> set_lower(input,field,index), false -> upper(input,field,index) }
+ }
+ machine set_lower(input:@|input|::Input,field:@mutable Field,index:u32 in |numeric_policy|::Saturating) -> bool terminates? {
+  field.lower_coefficient=input.coefficients[((index+5)%69) as - |numeric_policy|::Saturating]; field.lower_power=input.powers[((index+5)%69) as - |numeric_policy|::Saturating];
+  field.lower_value=field.current[(index%64) as - |numeric_policy|::Saturating]; field.lower_value_power=field.powers[(index%64) as - |numeric_policy|::Saturating];
+  transition { _ -> upper(input,field,index) }
+ }
+ machine upper(input:@|input|::Input,field:@mutable Field,index:u32 in |numeric_policy|::Saturating) -> bool terminates? {
+  let order:i32 in |numeric_policy|::Wrapping=|courant|::compare_decimal(input.coefficients[((index+5)%69) as - |numeric_policy|::Saturating],input.powers[((index+5)%69) as - |numeric_policy|::Saturating],field.upper_coefficient,field.upper_power);
+  transition order > 0 { true -> set_upper(input,field,index), false -> scan(input,field,index+1) }
+ }
+ machine set_upper(input:@|input|::Input,field:@mutable Field,index:u32 in |numeric_policy|::Saturating) -> bool terminates? {
+  field.upper_coefficient=input.coefficients[((index+5)%69) as - |numeric_policy|::Saturating]; field.upper_power=input.powers[((index+5)%69) as - |numeric_policy|::Saturating];
+  field.upper_value=field.current[(index%64) as - |numeric_policy|::Saturating]; field.upper_value_power=field.powers[(index%64) as - |numeric_policy|::Saturating];
+  transition { _ -> scan(input,field,index+1) }
+ }
+ machine good() -> bool terminates? { true }
+ machine bad() -> bool terminates? { false }
+}
+public machine evolve(field:@mutable Field) terminates? {
+ transition { _ -> step(field,(0 as + |numeric_policy|::Saturating)) }
+ machine step(field:@mutable Field,iteration:u32 in |numeric_policy|::Saturating) terminates? {
+  transition iteration < field.steps && field.cfl != 0.0 { true -> cells(field,iteration,(0 as + |numeric_policy|::Saturating)), false -> summarize(field) }
+ }
+ machine cells(field:@mutable Field,iteration:u32 in |numeric_policy|::Saturating,index:u32 in |numeric_policy|::Saturating) terminates? {
+  transition index < field.count { true -> update(field,iteration,index), false -> commit(field,iteration,(0 as + |numeric_policy|::Saturating)) }
+ }
+ machine update(field:@mutable Field,iteration:u32 in |numeric_policy|::Saturating,index:u32 in |numeric_policy|::Saturating) terminates? {
+  let left:u32 in |numeric_policy|::Saturating=match index == 0 { true -> field.count-1, false -> index-1 };
+  let right:u32 in |numeric_policy|::Saturating=match index+1 == field.count { true -> (0 as + |numeric_policy|::Saturating), false -> index+1 };
+  let upstream:u32 in |numeric_policy|::Saturating=match field.cfl >= 0.0 { true -> left, false -> right };
+  let fraction:f64=match field.cfl >= 0.0 { true -> field.cfl, false -> -field.cfl };
+  // Zero steps and zero transport cannot reach this update. Only the exact
+  // source CFL-one classification may shift the complete representations.
+  transition field.exact && fraction == 1.0 { true -> shift(field,iteration,index,upstream), false -> convex(field,iteration,index,upstream,fraction) }
+ }
+ machine shift(field:@mutable Field,iteration:u32 in |numeric_policy|::Saturating,index:u32 in |numeric_policy|::Saturating,upstream:u32 in |numeric_policy|::Saturating) terminates? {
+  field.next[(index%64) as - |numeric_policy|::Saturating]=field.current[(upstream%64) as - |numeric_policy|::Saturating]; field.next_powers[(index%64) as - |numeric_policy|::Saturating]=field.powers[(upstream%64) as - |numeric_policy|::Saturating];
+  field.next_coefficients[(index%64) as - |numeric_policy|::Saturating]=field.coefficients[(upstream%64) as - |numeric_policy|::Saturating]; field.next_original_powers[(index%64) as - |numeric_policy|::Saturating]=field.original_powers[(upstream%64) as - |numeric_policy|::Saturating];
+  transition { _ -> cells(field,iteration,index+1) }
+ }
+ machine convex(field:@mutable Field,iteration:u32 in |numeric_policy|::Saturating,index:u32 in |numeric_policy|::Saturating,upstream:u32 in |numeric_policy|::Saturating,fraction:f64) terminates? {
+  let power:i32 in |numeric_policy|::Wrapping=match field.current[(index%64) as - |numeric_policy|::Saturating] == 0.0 { true -> field.powers[(upstream%64) as - |numeric_policy|::Saturating], false -> match field.current[(upstream%64) as - |numeric_policy|::Saturating] == 0.0 { true -> field.powers[(index%64) as - |numeric_policy|::Saturating], false -> match field.powers[(index%64) as - |numeric_policy|::Saturating] > field.powers[(upstream%64) as - |numeric_policy|::Saturating] { true -> field.powers[(index%64) as - |numeric_policy|::Saturating], false -> field.powers[(upstream%64) as - |numeric_policy|::Saturating] } } };
+  let local:f64=|scale|::apply(field.current[(index%64) as - |numeric_policy|::Saturating],field.powers[(index%64) as - |numeric_policy|::Saturating]-power);
+  let incoming:f64=|scale|::apply(field.current[(upstream%64) as - |numeric_policy|::Saturating],field.powers[(upstream%64) as - |numeric_policy|::Saturating]-power);
+  let value:f64=field.local_weight*local+fraction*incoming;
+  let mutable parts:|scale|::Scale; |scale|::normalize(value,@mutable parts);
+  field.next[(index%64) as - |numeric_policy|::Saturating]=parts.mantissa; field.next_powers[(index%64) as - |numeric_policy|::Saturating]=power+parts.exponent;
+  transition { _ -> cells(field,iteration,index+1) }
+ }
+ machine commit(field:@mutable Field,iteration:u32 in |numeric_policy|::Saturating,index:u32 in |numeric_policy|::Saturating) terminates? {
+  transition index < field.count { true -> replace(field,iteration,index), false -> step(field,iteration+1) }
+ }
+ machine replace(field:@mutable Field,iteration:u32 in |numeric_policy|::Saturating,index:u32 in |numeric_policy|::Saturating) terminates? {
+  field.current[(index%64) as - |numeric_policy|::Saturating]=field.next[(index%64) as - |numeric_policy|::Saturating]; field.powers[(index%64) as - |numeric_policy|::Saturating]=field.next_powers[(index%64) as - |numeric_policy|::Saturating];
+  field.coefficients[(index%64) as - |numeric_policy|::Saturating]=field.next_coefficients[(index%64) as - |numeric_policy|::Saturating]; field.original_powers[(index%64) as - |numeric_policy|::Saturating]=field.next_original_powers[(index%64) as - |numeric_policy|::Saturating];
+  transition { _ -> commit(field,iteration,index+1) }
+ }
+}
+machine summarize(field:@mutable Field) terminates? {
+ field.mass=0.0; field.mass_exponent=(0 as + |numeric_policy|::Wrapping);
+ field.minimum=field.current[0]; field.minimum_exponent=field.powers[0]; field.minimum_index=(0 as + |numeric_policy|::Saturating);
+ field.maximum=field.current[0]; field.maximum_exponent=field.powers[0]; field.maximum_index=(0 as + |numeric_policy|::Saturating);
+ transition { _ -> scan(field,(0 as + |numeric_policy|::Saturating)) }
+ machine scan(field:@mutable Field,index:u32 in |numeric_policy|::Saturating) terminates? {
+  transition index < field.count { true -> cell(field,index), false -> mass(field) }
+ }
+ machine cell(field:@mutable Field,index:u32 in |numeric_policy|::Saturating) terminates? {
+  transition |scale|::less(field.current[(index%64) as - |numeric_policy|::Saturating],field.powers[(index%64) as - |numeric_policy|::Saturating],field.minimum,field.minimum_exponent) { true -> minimum(field,index), false -> upper(field,index) }
+ }
+ machine minimum(field:@mutable Field,index:u32 in |numeric_policy|::Saturating) terminates? {
+  field.minimum=field.current[(index%64) as - |numeric_policy|::Saturating]; field.minimum_exponent=field.powers[(index%64) as - |numeric_policy|::Saturating]; field.minimum_index=index;
+  transition { _ -> upper(field,index) }
+ }
+ machine upper(field:@mutable Field,index:u32 in |numeric_policy|::Saturating) terminates? {
+  transition |scale|::less(field.maximum,field.maximum_exponent,field.current[(index%64) as - |numeric_policy|::Saturating],field.powers[(index%64) as - |numeric_policy|::Saturating]) { true -> maximum(field,index), false -> scan(field,index+1) }
+ }
+ machine maximum(field:@mutable Field,index:u32 in |numeric_policy|::Saturating) terminates? {
+  field.maximum=field.current[(index%64) as - |numeric_policy|::Saturating]; field.maximum_exponent=field.powers[(index%64) as - |numeric_policy|::Saturating]; field.maximum_index=index;
+  transition { _ -> scan(field,index+1) }
+ }
+ machine mass(field:@mutable Field) terminates? {
+  transition field.maximum > 0.0 { true -> begin_mass(field), false -> done() }
+ }
+ machine begin_mass(field:@mutable Field) terminates? {
+  let mutable spacing:|scale|::Scale; |scale|::normalize(field.spacing_mantissa,@mutable spacing);
+  field.mass_exponent=field.maximum_exponent+spacing.exponent+field.spacing_power;
+  let factor:f64=field.maximum*spacing.mantissa;
+  transition { _ -> mass_cells(field,(0 as + |numeric_policy|::Saturating),0.0,factor) }
+ }
+ machine mass_cells(field:@mutable Field,index:u32 in |numeric_policy|::Saturating,total:f64,factor:f64) terminates? {
+  transition index < field.count { true -> mass_cell(field,index,total,factor), false -> finish_mass(field,total,factor) }
+ }
+ machine mass_cell(field:@mutable Field,index:u32 in |numeric_policy|::Saturating,total:f64,factor:f64) terminates? {
+  let relative:f64=|scale|::apply(field.current[(index%64) as - |numeric_policy|::Saturating],field.powers[(index%64) as - |numeric_policy|::Saturating]-field.maximum_exponent)/field.maximum;
+  transition { _ -> mass_cells(field,index+1,total+relative,factor) }
+ }
+ machine finish_mass(field:@mutable Field,total:f64,factor:f64) terminates? { field.mass=total*factor; }
+ machine done() terminates? { }
+}

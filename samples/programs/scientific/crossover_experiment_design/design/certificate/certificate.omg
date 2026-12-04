@@ -1,0 +1,102 @@
+use design/model/model.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+// Recount cells, not sequence identifiers. Enforce each subject's permutation,
+// period balance, the directed edge cap, and the declared forbidden edge.
+public machine certify(request: @|model|::Request, allocation: @mutable |model|::Allocation) -> bool terminates? {
+    allocation.periods = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
+    allocation.carryover = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
+    transition { _ -> scan_subject(request, allocation, 0 as + |numeric_policy|::Wrapping) }
+    machine scan_subject(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition subject >= 0 && subject < 6 && subject < request.subjects {
+            true -> scan_period(request, allocation, subject, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
+            false -> balance(request, allocation, 0 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine scan_period(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition period >= 0 && period < 3 && period < request.treatments {
+            true -> guard_index(request, allocation, subject, period, seen, subject * 3 + period),
+            false -> scan_subject(request, allocation, subject + 1)
+        }
+    }
+    machine guard_index(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition index >= 0 && index < 18 {
+            true -> read_value(request, allocation, subject, period, seen, index),
+            false -> false
+        }
+    }
+    machine read_value(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let observed: i32 in |numeric_policy|::Wrapping = allocation.cells[index as - |numeric_policy|::Wrapping];
+        transition { _ -> value(request, allocation, subject, period, seen, index, observed) }
+    }
+    machine value(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition value >= 0 && value < request.treatments && value < 3 {
+            true -> unique(request, allocation, subject, period, seen, index, value, treatment_bit(value)),
+            false -> false
+        }
+    }
+    machine unique(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition (seen & bit) == 0 {
+            true -> count_index(request, allocation, subject, period, seen | bit, index, value, period * 3 + value),
+            false -> false
+        }
+    }
+    machine count_index(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping, count_index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition count_index >= 0 && count_index < 9 {
+            true -> count(request, allocation, subject, period, seen, index, value, count_index),
+            false -> false
+        }
+    }
+    machine count(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping, count_index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        allocation.periods[count_index as - |numeric_policy|::Wrapping] = allocation.periods[count_index as - |numeric_policy|::Wrapping] + 1;
+        transition period > 0 && index > 0 && index < 18 {
+            true -> previous(request, allocation, subject, period, seen, value, index - 1),
+            false -> scan_period(request, allocation, subject, period + 1, seen)
+        }
+    }
+    machine previous(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping, previous_index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition previous_index >= 0 && previous_index < 18 {
+            true -> read_previous(request, allocation, subject, period, seen, value, previous_index),
+            false -> false
+        }
+    }
+    machine read_previous(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping, previous_index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let previous: i32 in |numeric_policy|::Wrapping = allocation.cells[previous_index as - |numeric_policy|::Wrapping];
+        transition { _ -> edge(request, allocation, subject, period, seen, value, previous) }
+    }
+    machine edge(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping, previous: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let code: i32 in |numeric_policy|::Wrapping = |model|::edge_code(previous, value);
+        transition request.forbidden == 0 || code != request.forbidden {
+            true -> edge_index(request, allocation, subject, period, seen, previous * 3 + value),
+            false -> false
+        }
+    }
+    machine edge_index(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, edge: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition edge >= 0 && edge < 9 {
+            true -> edge_count(request, allocation, subject, period, seen, edge),
+            false -> false
+        }
+    }
+    machine edge_count(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, edge: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        allocation.carryover[edge as - |numeric_policy|::Wrapping] = allocation.carryover[edge as - |numeric_policy|::Wrapping] + 1;
+        transition allocation.carryover[edge as - |numeric_policy|::Wrapping] <= request.cap {
+            true -> scan_period(request, allocation, subject, period + 1, seen),
+            false -> false
+        }
+    }
+    machine balance(request: @|model|::Request, allocation: @mutable |model|::Allocation, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition index >= 0 && index < 9 {
+            true -> balanced(request, allocation, index),
+            false -> true
+        }
+    }
+    machine balanced(request: @|model|::Request, allocation: @mutable |model|::Allocation, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+        transition index / 3 >= request.treatments || index % 3 >= request.treatments || allocation.periods[index as - |numeric_policy|::Wrapping] * request.treatments == request.subjects {
+            true -> balance(request, allocation, index + 1),
+            false -> false
+        }
+    }
+}
+machine treatment_bit(value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+    transition value { 0 -> 1 as + |numeric_policy|::Wrapping, 1 -> 2 as + |numeric_policy|::Wrapping, _ -> 4 as + |numeric_policy|::Wrapping }
+}

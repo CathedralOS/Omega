@@ -1,0 +1,75 @@
+use domain/input/input.omg;
+use domain/model/model.omg;
+use domain/report/report.omg;
+use domain/solver/solver.omg;
+use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+// Synthetic survival analysis; empty stdin is refused.
+// Expected exit: 2.
+// Expected output contains: ERROR invalid input
+
+data Main { reader: |input|::Reader; records: |model|::Records; table: |model|::Table; logrank: |model|::Logrank; }
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap blocks? terminates? {
+    let count: |input|::Number = blocks? |input|::number(@mutable main.reader);
+    let integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(count.value);
+    transition count.valid && count.value >= 1.0 && count.value <= 32.0 && |float_operations|::F64::from_i32(integer as - |numeric_policy|::Saturating) == count.value {
+        true -> blocks? configure(main, integer as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping),
+        false -> invalid(main)
+    }
+    machine configure(main: @mutable Main, count: i32 in |numeric_policy|::Wrapping) blocks? crashes? Trap terminates? {
+        main.records.count = count;
+        transition { _ -> blocks? read(main, 0 as + |numeric_policy|::Wrapping) }
+    }
+    machine read(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) blocks? crashes? Trap terminates? {
+        transition index >= 0 && index < 32 && index < main.records.count {
+            true -> blocks? record(main, index),
+            false -> blocks? end(main)
+        }
+    }
+    machine record(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping)
+    requires index >= 0 && index < 32
+    blocks? crashes? Trap terminates?
+    {
+        let time: |input|::Number = blocks? |input|::number(@mutable main.reader);
+        let event: |input|::Number = blocks? |input|::number(@mutable main.reader);
+        let group: |input|::Number = blocks? |input|::number(@mutable main.reader);
+        transition time.valid && event.valid && group.valid && time.value >= 0.0 && (event.value == 0.0 || event.value == 1.0) && (group.value == 0.0 || group.value == 1.0) {
+            true -> blocks? store(main, index, time.value, event.value, group.value),
+            false -> invalid(main)
+        }
+    }
+    machine store(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, time: f64, event: f64, group: f64)
+    requires index >= 0 && index < 32
+    blocks? crashes? Trap terminates?
+    {
+        main.records.time[index as - |numeric_policy|::Wrapping] = time;
+        let event_integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(event);
+        let group_integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(group);
+        main.records.event[index as - |numeric_policy|::Wrapping] = event_integer as - |numeric_policy|::Saturating;
+        main.records.group[index as - |numeric_policy|::Wrapping] = group_integer as - |numeric_policy|::Saturating;
+        transition { _ -> blocks? read(main, index + 1) }
+    }
+    machine end(main: @mutable Main) blocks? crashes? Trap terminates? {
+        let complete: bool = blocks? |input|::ended(@mutable main.reader);
+        transition complete { true -> calculate(main, -1 as + |numeric_policy|::Wrapping), false -> invalid(main) }
+    }
+    machine calculate(main: @mutable Main, group: i32 in |numeric_policy|::Wrapping) terminates? {
+        |solver|::analyze(@main.records, group, @mutable main.table, @mutable main.logrank);
+        |report|::report(@mutable main.reader, group, @main.table);
+        transition group < 1 { true -> calculate(main, group + 1), false -> done(main) }
+    }
+    machine done(main: @mutable Main) terminates? {
+        |report|::logrank_report(@mutable main.reader, @main.logrank);
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+    machine invalid(main: @mutable Main) { |console|::Console::write_line("ERROR invalid input"); |process_exit|::ProcessExit::exit_process(2); }
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap blocks? terminates? {
+    let mutable entry_storage: Main;
+    blocks? main(@mutable entry_storage);
+}

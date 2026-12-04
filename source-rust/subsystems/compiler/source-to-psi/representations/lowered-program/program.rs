@@ -89,6 +89,11 @@ pub enum EstablishedCondition {
     /// the stated condition, such as "the float value is exactly
     /// representable in f32".
     ExactRepresentation(String),
+    /// An atomic read-modify-write installs a resident that must stay in the
+    /// cell's domains for every prior value the cell can hold
+    /// (`wiki/spec/language/concurrency.md`, "Atomic operations"). Holds
+    /// the domain's stated requirement.
+    AtomicResident(String),
     /// The normalized measure must lie inside its declared interval.
     RankRange,
     /// A recursive IncreasingTo transfer must preserve the declared bound.
@@ -428,6 +433,93 @@ pub fn self_place() -> Option<semantic_vocabulary::PlaceId> {
 }
 
 impl Elaboration {
+    /// The callee binder whose requirement row is `callee` and the caller
+    /// binder whose requirement row is `caller`, when they differ: a clause
+    /// over the callee's binder reads as the same clause over the caller's.
+    pub fn binder_renaming(
+        &self,
+        callee: MachineId,
+        caller: MachineId,
+    ) -> Option<((u32, u32), (u32, u32))> {
+        let binder = |machine: MachineId| {
+            self.static_schemas
+                .iter()
+                .flat_map(|schema| &schema.bindings)
+                .find(|binding| {
+                    binding.members.iter().any(|member| {
+                        member
+                            .instances
+                            .iter()
+                            .any(|instance| instance.machine == machine)
+                    })
+                })
+                .map(|binding| binding.parameter)
+        };
+        let (callee, caller) = (binder(callee)?, binder(caller)?);
+        (callee != caller).then(|| {
+            (
+                (callee.arena_index(), callee.generation()),
+                (caller.arena_index(), caller.generation()),
+            )
+        })
+    }
+
+    /// Each generic call that forwards one of the caller's own record binders
+    /// to a callee binder: `(caller, site, callee binder, caller binder)`.
+    /// The callee's clauses state over the forwarded binder what they state
+    /// over its own.
+    pub fn forwarded_binders(
+        &self,
+    ) -> Vec<(
+        MachineId,
+        semantic_vocabulary::InvocationSite,
+        (u32, u32),
+        (u32, u32),
+    )> {
+        let mut rows = Vec::new();
+        for application in &self.static_reach_applications {
+            for argument in &application.arguments {
+                let Some(question) = self.static_conformances.get(argument.conformance as usize)
+                else {
+                    continue;
+                };
+                let crate::contracts::StaticImplementation::Parameter(parameter) =
+                    question.implementation
+                else {
+                    continue;
+                };
+                if let Some((from, to)) =
+                    self.binder_renaming(argument.requirement, parameter.requirement)
+                {
+                    let row = (application.caller, application.site, from, to);
+                    if !rows.contains(&row) {
+                        rows.push(row);
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    /// Use a service's source name in diagnostics when it identifies one
+    /// application. Distinct applications of the same trait keep their
+    /// portable identities so an error can distinguish them.
+    pub fn service_display_name(&self, service: semantic_vocabulary::ServiceId) -> Option<&str> {
+        let services = &self.module.interfaces.services;
+        let position = services.iter().position(|row| row.id == service)?;
+        let names = &self.reach.names;
+        if let Some(name) = names.get(position)
+            && !name.is_empty()
+            && !names
+                .iter()
+                .enumerate()
+                .any(|(other, candidate)| other != position && candidate == name)
+        {
+            return Some(name);
+        }
+        self.module.identities.text(services[position].identity)
+    }
+
     /// Total lowered operations across all machines in this elaboration.
     pub fn lowered_instruction_count(&self) -> u64 {
         if !self.sources.is_empty() {

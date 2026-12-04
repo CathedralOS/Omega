@@ -1,5 +1,0 @@
-public boundary trait Sink { machine emit() -> i32 reaches none; }
-
-public Provider satisfies Sink {
-    machine emit() -> i32 reaches none { 37 }
-}

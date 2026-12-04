@@ -47,7 +47,8 @@ pub(super) use uses::{
 pub(crate) use arguments::{
     DomainCarrier, DomainHead, closed_argument_identity, closed_parameter_argument_identity,
     domain_application_head, domain_index_telescope, monomorphizable_argument_slugs,
-    normalize_domain_head_positions, selected_domain_family, type_reference_slug,
+    normalize_domain_head_positions, normalize_machine_domain_heads, selected_domain_family,
+    type_reference_slug,
 };
 pub(in crate::declarations::generic_data) use arguments::{
     canonicalize_monomorphizable_argument_handles, complete_argument_tuple,

@@ -260,6 +260,27 @@ fn the_converted_count_must_fit_u64() {
 }
 
 #[test]
+fn an_equal_width_integer_view_reads_the_held_value_when_it_fits() {
+    // A `u64` read through an `@i64` view is the same number whenever it fits
+    // `i64`, so a caller that knows the bits learns the read value.
+    let program = |requires: &str| {
+        format!(
+            "machine needs(v: i64) -> i64 requires v != 0 {{ (v) }}
+machine read_bits(value: u64) -> i64 {requires} {{
+    let view: @i64 = @value as @i64;
+    let observed: i64 = $view;
+    needs(observed)
+}}"
+        )
+    };
+    assert_eq!(verdict(&program("requires value == 7")), "accepted");
+    // Zero bits read as zero.
+    assert_eq!(verdict(&program("requires value == 0")), "rejected");
+    // Nothing about the bits is known.
+    assert_eq!(verdict(&program("")), "rejected");
+}
+
+#[test]
 fn a_re_view_that_does_not_tile_or_writes_is_refused() {
     const UNTILED: &str =
         "a whole-representation view whose target elements do not exactly tile its source elements";
@@ -367,7 +388,12 @@ machine entry() crashes? Trap {
         )
         .replace("stat_buf: [u8; 8]", "stat_buf: Padded")
         .replace("[42, 0, 0, 0, 0, 0, 0, 0]", "Padded { tag: 42, value: 0 }");
-    for program in [single_byte, unaligned, padded] {
+    let refused = judge_source(&single_byte);
+    assert!(
+        format!("{refused:?}").contains("views only that element"),
+        "{refused:?}"
+    );
+    for program in [unaligned, padded] {
         let refused = judge_source(&program);
         assert!(
             format!("{refused:?}")
@@ -525,4 +551,32 @@ machine take(bytes: @[u8]) { }";
         }
         Ok(other) => panic!("the altered element has a different verdict: {other:?}"),
     }
+}
+
+/// recasts.md, "Slices and fixed-array references": `@bytes[1..3] as @Pair`
+/// names the window the view covers. The window of an owned array becomes one
+/// shared loan whose reference starts at byte 1, so a write inside it while
+/// the view lives conflicts, and a window that does not match the target's
+/// size is the author's error.
+#[test]
+fn a_literal_window_of_an_owned_array_recasts_to_a_record_of_its_size() {
+    let source = |window: &str, write: &str| {
+        format!(
+            r#"
+data Pair [copy] {{ first: u8; second: u8; }}
+machine probe() -> bool {{
+    let mutable bytes: [u8; 4] = [11u8, 23u8, 37u8, 41u8];
+    let view: @Pair = @bytes[{window}] as @Pair;
+    {write}
+    view.first == 23u8 && view.second == 37u8
+}}"#
+        )
+    };
+    assert_eq!(verdict(&source("1..3", "")), "accepted");
+    assert_eq!(verdict(&source("1..3", "bytes[2] = 99u8;")), "rejected");
+    let misfit = verdict(&source("1..4", ""));
+    assert!(
+        misfit == "rejected" || misfit.contains("recast window"),
+        "{misfit}"
+    );
 }

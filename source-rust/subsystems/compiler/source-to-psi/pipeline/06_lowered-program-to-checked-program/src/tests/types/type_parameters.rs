@@ -28,18 +28,37 @@ fn parameter_form(text: &str) -> crate::lowering::Elaboration {
         .expect("the generic body must retain its declared storage carrier")
 }
 
+// An unbounded `T` is affine (ownership.md, multiplicity table): its generic
+// body may discard a value of it. A `[linear]` argument still carries its
+// obligation into the closed program, which must account for it.
 #[test]
-fn an_unused_owned_parameter_keeps_its_possible_linear_debt() {
+fn an_unused_owned_parameter_is_discarded_only_where_its_argument_allows() {
     let source = crate::tests::boundary_calls::typed("machine entry<T>(value: T) {}");
     let form =
         crate::lowering::elaborate_generic(&source, crate::tests::boundary_calls::entry(&source));
     let verdict = judge(form).unwrap();
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let closed = |argument: &str| {
+        crate::tests::build_purpose::judge_build(&format!(
+            r#"
+            data Ticket [linear] {{ number: u64; }}
+            data Stub {{ number: u64; }}
+            machine discard<T>(value: T) {{}}
+            machine build_entry() {{ discard::<{argument}>({argument} {{ number: 7u64 }}); }}
+        "#
+        ))
+    };
+    let affine = closed("Stub");
     assert!(
-        matches!(verdict, RouteVerdict::FallBack(ref refusal)
-        if refusal.reason == RefusalReason::Unsupported
-        && matches!(refusal.site.in_machine().unwrap().1, Construct::Edge(_))
-        && refusal.detail.contains("normal edge cannot implicitly dispose storage without an authorized disposition")),
-        "the normal return must account for the whole unknown value: {verdict:?}"
+        matches!(affine, Ok(RouteVerdict::Accepted(_))),
+        "{affine:?}"
+    );
+    let linear = closed("Ticket");
+    assert!(
+        matches!(linear, Ok(RouteVerdict::Rejected { ref violations, .. })
+            if violations.iter().any(|violation| violation.statement.contains("a linear value is still held"))),
+        "a linear argument must not be dropped by an unbounded binder: {linear:?}"
     );
 }
 
@@ -200,6 +219,53 @@ fn unknown_contents_keep_their_exact_declared_binder() {
     );
 }
 
+/// generics.md, "Static type equality": "Unspecialized bodies check every
+/// admitted alternative; one caller never rescues an invalid generic body."
+/// With no type equation on `T`, a concrete value where the template
+/// requires `T` (or `@T`) is wrong for every instantiation, so the generic
+/// check form rejects it instead of calling the comparison unsupported. Each
+/// rejected body differs from the accepted one in the one value it supplies.
+#[test]
+fn a_concrete_value_is_rejected_where_the_template_requires_its_parameter() {
+    let detail = |text: &str| {
+        let source = crate::tests::boundary_calls::typed(text);
+        match crate::lowering::elaborate_generic(
+            &source,
+            crate::tests::boundary_calls::entry(&source),
+        ) {
+            Err(refusal) => Some((refusal.reason, refusal.detail)),
+            Ok(form) => match judge(Ok(form)).unwrap() {
+                RouteVerdict::FallBack(refusal) => Some((refusal.reason, refusal.detail)),
+                _ => None,
+            },
+        }
+    };
+    assert_eq!(detail("machine entry<T>(value: T) -> T { value }"), None);
+    assert_eq!(
+        detail(
+            "machine entry<T>(value: @T, label: u64) { take::<T>(value); }
+             machine take<T>(item: @T) {}"
+        ),
+        None
+    );
+    for (text, wanted) in [
+        (
+            "machine entry<T>(value: T) -> T { true }",
+            "this value has type `bool` but the machine's result requires the type parameter `T`",
+        ),
+        (
+            "machine entry<T>(value: @T, label: u64) { take::<T>(@label); }
+             machine take<T>(item: @T) {}",
+            "this value has type `u64` but the parameter it is passed for requires the type \
+             parameter `T`",
+        ),
+    ] {
+        let (reason, detail) = detail(text).expect(text);
+        assert_eq!(reason, RefusalReason::Violation, "{text}: {detail}");
+        assert!(detail.contains(wanted), "{text}: {detail}");
+    }
+}
+
 #[test]
 fn an_unknown_carrier_cannot_upgrade_a_shared_argument() {
     let source = crate::tests::boundary_calls::typed(
@@ -313,6 +379,7 @@ fn lowered(machines: Vec<Shape>, contracts: &[u64]) -> crate::lowering::Elaborat
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: machine.parameters,
@@ -634,6 +701,7 @@ fn rigid_result_transport(
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: vec![input_type],
@@ -973,6 +1041,7 @@ fn a_real_helper_cannot_supply_an_unresolved_requirements_service_reach() {
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: Vec::new(),
@@ -1267,7 +1336,7 @@ fn a_forwarded_open_record_uses_the_callers_actual_type() {
 }
 
 #[test]
-fn an_open_record_cannot_silently_discard_its_unknown_field() {
+fn an_open_record_discards_its_affine_unknown_field() {
     let source = crate::tests::boundary_calls::typed(
         r#"
         data Envelope<T> { value: T; }
@@ -1277,11 +1346,7 @@ fn an_open_record_cannot_silently_discard_its_unknown_field() {
     let form =
         crate::lowering::elaborate_generic(&source, crate::tests::boundary_calls::entry(&source));
     let verdict = judge(form).unwrap();
-    assert!(
-        matches!(verdict, RouteVerdict::FallBack(ref refusal)
-        if refusal.detail.contains("normal edge cannot implicitly dispose storage without an authorized disposition")),
-        "the field's possible linear debt must survive: {verdict:?}"
-    );
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 }
 
 #[test]
@@ -1439,8 +1504,10 @@ fn closed_callback_applications_prove_the_full_termination_contract() {
                     && refusal.detail == "selected machine has no published callable termination guarantee"
         ) || matches!(
             &results[1],
-            Ok(RouteVerdict::FallBack(refusal))
-                if refusal.detail.contains("omits `terminates`, and its binder promises termination")
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|row| row.statement.contains(
+                    "omits `terminates`, and its binder promises termination"
+                ))
         ),
         "the selected callback must prove the binder's progress promise: {:?}",
         results[1]
@@ -1544,6 +1611,32 @@ const CALLBACK_REACH: &str = r#"
     machine relay<T>(value: @T) -> u64 { invoke::<T, measure<T>>(value) }
     machine entry<T>(value: @T) -> u64 reaches none { relay::<T>(value) }
 "#;
+
+#[test]
+fn an_unused_selected_callback_must_fit_its_authored_service_ceiling() {
+    let source = r#"
+        boundary trait Console {}
+        boundary trait Extra {}
+        data Transform = machine(value: u64) -> u64 reaches Console;
+        machine selected(value: u64) -> u64 reaches Console { value }
+        machine invoke<const F: Transform>(value: u64) -> u64 { value }
+        machine main() -> u64 { invoke::<selected>(7u64) }
+    "#;
+    let accepted = crate::tests::entryless::whole_subject_result(judge_prepared_source(source));
+    assert!(
+        matches!(accepted, Ok(RouteVerdict::Accepted(_))),
+        "{accepted:?}"
+    );
+
+    let negative = source.replace("reaches Console { value }", "reaches Extra { value }");
+    let rejected = crate::tests::entryless::whole_subject_result(judge_prepared_source(&negative));
+    assert!(
+        matches!(&rejected, Ok(RouteVerdict::Rejected { violations, .. })
+            if violations.iter().any(|row| row.statement ==
+                "a selected static callback exceeds its authored reach bound: it reaches `Extra` but the requirement permits `Console`")),
+        "{rejected:?}"
+    );
+}
 
 #[test]
 fn a_static_callback_uses_its_published_reach_at_the_call() {
@@ -1996,7 +2089,7 @@ fn a_generic_empty_case_has_no_live_payload_contents() {
 }
 
 #[test]
-fn an_empty_result_case_does_not_retire_an_unknown_argument() {
+fn an_empty_result_case_discards_an_affine_unknown_argument() {
     let source = crate::tests::boundary_calls::typed(
         r#"
         data Outcome<T> { case Missing; case Present(item: T); }
@@ -2006,11 +2099,7 @@ fn an_empty_result_case_does_not_retire_an_unknown_argument() {
     let form =
         crate::lowering::elaborate_generic(&source, crate::tests::boundary_calls::entry(&source));
     let verdict = judge(form).unwrap();
-    assert!(
-        matches!(verdict, RouteVerdict::FallBack(ref refusal)
-        if refusal.detail.contains("normal edge cannot implicitly dispose storage without an authorized disposition")),
-        "{verdict:?}"
-    );
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 }
 
 #[test]
@@ -3891,5 +3980,50 @@ fn const_conformance_parameter_mismatch_rejects_with_selected_implementations() 
                 .detail
                 .contains("these types select different implementations"),
         "{refusal:?}"
+    );
+}
+
+#[test]
+fn an_explicit_instance_fills_a_callback_binder_sized_by_its_owners_const() {
+    // `CountedCallback<Count>` sizes the binder by `apply`'s own `Count`. The
+    // binder header resolves that argument, the explicit `measure::<FOUR>`
+    // matches it, and `apply`'s generic body reads it as the form's input.
+    let source = r#"
+const FOUR: u64 = 4;
+const TWO: u64 = 2;
+machine measure<'borrow, const Length: u64>(value: @'borrow [u8; Length]) -> u64 { Length }
+data CountedCallback<const Count: u64> = machine(value: @[u8; Count]) -> u64;
+machine apply<const Count: u64, const Callback: CountedCallback<Count>>(value: @[u8; Count]) -> u64
+{ Callback(value) }
+machine main() -> bool {
+    let four: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let two: [u8; 2] = [5u8, 6u8];
+    let first: u64 = apply::<FOUR, measure::<FOUR>>(@four);
+    let second: u64 = apply::<TWO, measure::<TWO>>(@two);
+    first == second
+}
+"#;
+    let verdicts = judge_prepared_source(source);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "{verdicts:?}"
+    );
+    let unapplied = source
+        .replace("measure::<FOUR>>", "measure>")
+        .replace("measure::<TWO>>", "measure>");
+    let errors = crate::preparation::prepare_typed_trees(
+        crate::tests::boundary_calls::typed(&unapplied),
+        &[],
+        &[],
+    )
+    .expect_err("a generic machine does not fill a non-generic binder unapplied");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("its static parameters do not match")),
+        "{errors:?}"
     );
 }

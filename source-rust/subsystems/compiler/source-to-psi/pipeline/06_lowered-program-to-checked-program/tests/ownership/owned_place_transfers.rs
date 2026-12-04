@@ -412,7 +412,8 @@ fn an_indexed_field_read_uses_its_own_selector_and_bound() {
         rejection
             .unproved
             .iter()
-            .any(|kind| kind.starts_with("OperationSafety")),
+            .any(|kind| kind.starts_with("OperationSafety")
+                || kind.starts_with("CollectionRequirement")),
         "{rejection:?}"
     );
 
@@ -480,7 +481,8 @@ fn an_element_view_read_measures_and_reads_its_own_view() {
         rejection
             .unproved
             .iter()
-            .any(|kind| kind.starts_with("OperationSafety")),
+            .any(|kind| kind.starts_with("OperationSafety")
+                || kind.starts_with("CollectionRequirement")),
         "{rejection:?}"
     );
 

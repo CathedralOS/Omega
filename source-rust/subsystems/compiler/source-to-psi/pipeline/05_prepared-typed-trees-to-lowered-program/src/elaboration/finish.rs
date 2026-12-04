@@ -317,7 +317,7 @@ pub(super) fn finish_reading_into<'source>(
         parallel_machines,
         &mut caller_entries,
     )
-    .map_err(|error| error.into_refusal(diagnostic, &program))?;
+    .map_err(|error| error.into_refusal(diagnostic, &program, &elaboration))?;
     let mut requirements = elaboration.requirements.clone();
     requirements.sort_unstable();
     for slot in &mut elaboration.module.execution.callables.machine_envelopes {
@@ -473,6 +473,7 @@ pub(super) fn finish_reading_into<'source>(
         prepared_applications,
         forwarded_calls,
         callback_witnesses: program.callback_witnesses,
+        selected_boundary_providers: program.selected_boundary_providers,
         installed_interrupt_sites,
         pending_publication,
     })

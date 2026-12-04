@@ -305,7 +305,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                                         self.execute_packed_integer(operation)?;
                                         OperationFlow::Advance
                                     }
-                                    OperationKind::PackedFloatBinary { .. } | OperationKind::PackedFloatTernary { .. } => {
+                                    OperationKind::PackedFloatUnary { .. }
+                                    | OperationKind::PackedFloatBinary { .. }
+                                    | OperationKind::PackedFloatTernary { .. } => {
                                         self.execute_packed_float(operation)?;
                                         OperationFlow::Advance
                                     }

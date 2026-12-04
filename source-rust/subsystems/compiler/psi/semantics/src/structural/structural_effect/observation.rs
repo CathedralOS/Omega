@@ -36,6 +36,11 @@ pub enum StructuralEffectObservation {
         destination: PlaceId,
         source: StructuralArgument,
     },
+    PackedFloatUnary {
+        operation: semantic_vocabulary::PackedFloatUnaryOperation,
+        destination: PlaceId,
+        source: StructuralArgument,
+    },
     PackedIntegerBinary {
         operation: semantic_vocabulary::PackedIntegerBinaryOperation,
         destination: PlaceId,
@@ -720,6 +725,23 @@ pub(crate) fn structural_effect_leaf_observation_in(
                 .structural()
                 .ok_or(OperationSemanticError::StructuralEffectSchemaMismatch(tag))?;
             StructuralEffectObservation::PackedIntegerUnary {
+                operation: *packed,
+                destination: result.place,
+                source: source.clone(),
+            }
+        }
+        (
+            StructuralEffectAction::PackedFloatUnary,
+            OperationKind::PackedFloatUnary {
+                operation: packed,
+                source,
+            },
+        ) => {
+            let result = operation
+                .result
+                .structural()
+                .ok_or(OperationSemanticError::StructuralEffectSchemaMismatch(tag))?;
+            StructuralEffectObservation::PackedFloatUnary {
                 operation: *packed,
                 destination: result.place,
                 source: source.clone(),

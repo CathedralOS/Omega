@@ -251,13 +251,19 @@ fn a_remainder_by_a_value_that_may_be_zero_or_minus_one_gets_no_bound() {
     for clause in [
         // Admits zero.
         Proposition::LessOrEqual(signed(0), divisor.clone()),
-        // Admits minus one.
-        Proposition::LessOrEqual(divisor.clone(), signed(-1)),
         // Says nothing about the divisor.
         Proposition::Truth,
     ] {
         let (elaboration, result) = run(vec![signed_remainder(clause, Strict::Add, fits)]);
         assert_unproved(verdicts(&elaboration, &result, 1, safety).last().unwrap().1);
+    }
+    // A divisor that may be minus one excludes zero, and minus one
+    // overflows only the dividend `i32::MIN`, which `-7 <= a` rules out:
+    // `a % b` stays between -7 and 7 and the sum fits.
+    let admits_minus_one = Proposition::LessOrEqual(divisor.clone(), signed(-1));
+    let (elaboration, result) = run(vec![signed_remainder(admits_minus_one, Strict::Add, fits)]);
+    for (obligation, verdict) in verdicts(&elaboration, &result, 1, safety) {
+        assert_kernel_accepted(&elaboration, 1, obligation, certificate(verdict));
     }
     // Unsigned, with no `1 <= b`.
     let program = after(
@@ -653,64 +659,64 @@ fn an_exact_polynomial_multiple_has_zero_remainder_and_refuses_odd_twins() {
         (
             "local",
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/local/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/local/main.omg"
             ),
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/invalid_local/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/invalid_local/main.omg"
             ),
         ),
         (
             "field",
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/field/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/field/main.omg"
             ),
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/invalid_field/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/invalid_field/main.omg"
             ),
         ),
         (
             "parameter",
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/parameter/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/parameter/main.omg"
             ),
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/invalid_parameter/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/invalid_parameter/main.omg"
             ),
         ),
         (
             "match_join",
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/match_join/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/match_join/main.omg"
             ),
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/invalid_match_join/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/invalid_match_join/main.omg"
             ),
         ),
         (
             "const_name",
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/const_name/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/const_name/main.omg"
             ),
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/invalid_const_name/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/invalid_const_name/main.omg"
             ),
         ),
         (
             "other_state",
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/other_state/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/other_state/main.omg"
             ),
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/invalid_other_state/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/invalid_other_state/main.omg"
             ),
         ),
         (
             "other_machine",
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/other_machine/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/other_machine/main.omg"
             ),
             include_str!(
-                "../../../../../../../../../samples/cli/facts/core/integer_multiple_remainder/invalid_other_machine/main.omg"
+                "../../../../../../../../../samples/spec/language/integer_multiple_remainder/invalid_other_machine/main.omg"
             ),
         ),
     ] {

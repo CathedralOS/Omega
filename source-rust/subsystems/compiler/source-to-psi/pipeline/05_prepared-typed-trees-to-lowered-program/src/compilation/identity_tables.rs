@@ -78,6 +78,30 @@ fn of_form(elaboration: &Elaboration, form: (u32, u32)) -> Option<IdentityTable>
                 .map(|instance| (instance.machine, binding.parameter))
         }));
     }
+    // A call that forwards this form's binder to a callee's states the
+    // callee's clauses over the forwarded binder, so the operations the
+    // callee's clauses apply are this binder's operations too.
+    for (_, _, from, to) in elaboration.forwarded_binders() {
+        let renamed: Vec<_> = table
+            .operations
+            .iter()
+            .filter_map(|applied| {
+                let mut applied = applied.clone();
+                match &mut applied.declaration {
+                    semantic_vocabulary::ClauseDeclaration::Source { supplier, .. }
+                        if *supplier == Some(from) =>
+                    {
+                        *supplier = Some(to);
+                        Some(applied)
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        for applied in renamed {
+            operation(&mut table, applied);
+        }
+    }
     instances.sort_unstable_by_key(|(machine, supplier)| {
         (*machine, supplier.arena_index(), supplier.generation())
     });
@@ -177,6 +201,33 @@ fn copy_identity_value(
             });
             position
         }
+        ClauseOperand::Construction { case, arguments } => {
+            let mut mapped_args = Vec::with_capacity(arguments.len());
+            for &argument in arguments {
+                mapped_args.push(copy_identity_value(identity, argument, values, remap)?);
+            }
+            let position = u32::try_from(values.len()).ok()?;
+            values.push(semantic_vocabulary::ClauseValue {
+                carrier: value.carrier,
+                operand: ClauseOperand::Construction {
+                    case: *case,
+                    arguments: mapped_args,
+                },
+            });
+            position
+        }
+        ClauseOperand::CaseTest { case, subject } => {
+            let subject = copy_identity_value(identity, *subject, values, remap)?;
+            let position = u32::try_from(values.len()).ok()?;
+            values.push(semantic_vocabulary::ClauseValue {
+                carrier: value.carrier,
+                operand: ClauseOperand::CaseTest {
+                    case: *case,
+                    subject,
+                },
+            });
+            position
+        }
         operand => {
             let position = u32::try_from(values.len()).ok()?;
             values.push(semantic_vocabulary::ClauseValue {
@@ -260,6 +311,11 @@ fn add_identity(table: &mut IdentityTable, identity: &ClauseIdentity) {
             | ClauseOperand::Formal(_)
             | ClauseOperand::MathematicalApplication { .. }
             | ClauseOperand::FloatMeaning(_) => {}
+            // A construction's carrier is the value's own, already added; its
+            // fields are earlier values with their own carriers.
+            ClauseOperand::Construction { .. } => {}
+            // A case test is a Boolean of an earlier sum value.
+            ClauseOperand::CaseTest { .. } => {}
         }
     }
 }
@@ -292,7 +348,25 @@ fn law(
     identity: &ClauseIdentity,
 ) -> Option<IdentityLaw> {
     let structural = contract.structural_parameters.len();
-    let count = structural + contract.parameters.len();
+    // A law instance read inside a generic form also takes that form's
+    // const parameters after its own formals. A scalar formal the law never
+    // names quantifies over an inhabited carrier, so the law holds without
+    // it; the law keeps only the scalar formals its equality names, in
+    // declaration order (`Declarations::cite` in stage 06 does the same).
+    let scalars: Vec<_> = contract
+        .parameters
+        .iter()
+        .filter(|formal| {
+            identity.values.iter().any(|value| {
+                matches!(
+                    &value.operand,
+                    ClauseOperand::Scalar(ScalarTerm::Value { id, .. }) if *id == formal.id
+                )
+            })
+        })
+        .map(|formal| formal.id)
+        .collect();
+    let count = structural + scalars.len();
     let mut formals: Vec<Option<ClauseCarrier>> = vec![None; count];
     let mut statement = identity.clone();
     for value in &mut statement.values {
@@ -308,11 +382,7 @@ fn law(
                 position
             }
             ClauseOperand::Scalar(ScalarTerm::Value { id, .. }) => {
-                structural
-                    + contract
-                        .parameters
-                        .iter()
-                        .position(|formal| formal.id == *id)?
+                structural + scalars.iter().position(|formal| formal == id)?
             }
             ClauseOperand::Scalar(term) if mentions_value(term) => return None,
             ClauseOperand::Formal(_) | ClauseOperand::ProjectedInput(_) => return None,

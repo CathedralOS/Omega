@@ -405,7 +405,7 @@ impl Program<'_> {
             | StorageShape::BorrowingOpaque { .. }
             | StorageShape::TypeParameter(_)
             | StorageShape::ByteSequence(_)
-            | StorageShape::AtomicCell(_)
+            | StorageShape::AtomicCell(..)
             | StorageShape::PrimitiveScalar { .. } => {}
         }
         Ok(owner)
@@ -867,7 +867,17 @@ impl Program<'_> {
         {
             return Err(unserved("copy data with an owned field"));
         }
-        let shape = if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
+        // Core `ActivationClaim` is the exclusive byte descriptor of one live
+        // activation-storage claim (resources/activation_storage.md). Its
+        // storage is a mutable byte view that no source lifetime bounds: the
+        // claim itself is the loan's owner.
+        let activation_claim = typed.symbols.sealed_intrinsic(symbol)
+            == Some(language_core::sealed_intrinsics::SealedIntrinsic::ActivationClaimData);
+        let shape = if activation_claim {
+            crate::StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+            })
+        } else if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
             match std::num::NonZeroU32::new(
                 u32::try_from(data.lifetime_parameters.len())
                     .map_err(|_| unserved("opaque lifetime binder count exceeds u32"))?,

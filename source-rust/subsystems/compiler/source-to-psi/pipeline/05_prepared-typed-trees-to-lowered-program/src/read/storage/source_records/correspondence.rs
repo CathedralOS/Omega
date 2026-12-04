@@ -598,6 +598,28 @@ impl Program<'_> {
             if self.is_access_projection_record(record) {
                 continue;
             }
+            // Activation storage has two compiler-owned byte rows: the sealed
+            // core `ActivationClaim` descriptor and each claim bound's owned
+            // backing (resources/activation_storage.md).
+            if let crate::StorageShape::ByteSequence(carrier) = declaration.shape
+                && source.fields.is_empty()
+                && source.cases.is_empty()
+                && match carrier {
+                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                        access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+                    } => self.typed.symbols.sealed_intrinsic(source.declaration)
+                        == Some(
+                            language_core::sealed_intrinsics::SealedIntrinsic::ActivationClaimData,
+                        ),
+                    terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity } => {
+                        !source.declaration.is_valid()
+                            && self.activation_backings.contains(&(capacity, record))
+                    }
+                    _ => false,
+                }
+            {
+                continue;
+            }
             if let crate::StorageShape::ByteSequence(_) = declaration.shape {
                 if !crate::read::bytes::byte_record_source_matches(
                     self.typed,
@@ -793,7 +815,7 @@ impl Program<'_> {
                 declaration.shape,
                 crate::StorageShape::FixedArray { .. }
                     | crate::StorageShape::PrimitiveScalar { .. }
-                    | crate::StorageShape::AtomicCell(_)
+                    | crate::StorageShape::AtomicCell(..)
             ) {
                 // These physical shapes have no nominal declaration or
                 // field schema; a builtin atomic cell such as `AtomicU32`

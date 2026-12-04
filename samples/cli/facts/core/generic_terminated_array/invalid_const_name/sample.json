@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "constant `FIRST` evaluation: cannot prove requires clause 1 of a data type"
-  ]
-}

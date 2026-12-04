@@ -1,2 +1,0 @@
-stage.omg may not load dependency build file
-/dep/build.omg

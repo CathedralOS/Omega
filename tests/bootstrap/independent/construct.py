@@ -9,7 +9,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import struct
 import subprocess
 import tempfile
@@ -134,44 +134,61 @@ def _encode(packages, edges, units, entry_unit, entry_name, paths, build_sources
     return wire, package_rows, edge_rows, unit_rows, build_rows
 
 
-def compiler_source_paths(base):
+def owned_directory(package, relative, has_build):
+    # A nested Build starts a separate package. The bundled core default is
+    # a selectable Build source owned by core itself.
+    return (relative.name != '.git' and relative != PurePosixPath('build') and
+            (not has_build or package / relative == PurePosixPath('source/library/core/defaults')))
+
+
+def working_sources(snapshot, package):
+    base = snapshot / package
+    if not base.is_dir():
+        raise FileNotFoundError(base)
     paths = []
     for directory, children, files in os.walk(base):
         parent = Path(directory)
-        # An independently buildable application nested under the CLI (for
-        # example selfhost/) owns its sources. core/defaults/build.omg is the
-        # bundled Build fallback and belongs to the core package.
-        children[:] = [name for name in children
-                       if name != '.git' and parent / name != base / 'build'
-                       and (not (parent / name / 'build.omg').is_file()
-                            or parent / name == ROOT / 'source/library/core/defaults')]
-        paths.extend(parent / name for name in files if name.endswith('.omg'))
-    return sorted(paths)
+        relative = PurePosixPath(parent.relative_to(base))
+        children[:] = [name for name in children if owned_directory(
+            package, relative / name, (parent / name / 'build.omg').is_file())]
+        paths.extend(relative / name for name in files if name.endswith('.omg'))
+    for path in sorted(paths):
+        yield path, (base / path).read_bytes()
 
 
-def compiler_input(with_build_sources=False, *, product_cli=False):
+def committed_sources(snapshot, revision, package):
+    from deployment_origins import git_object, package_blobs
+    blobs = {PurePosixPath(path.decode('ascii')): oid for path, oid in
+             package_blobs(snapshot, revision, package.as_posix().encode('ascii')).items()}
+    for path, oid in sorted(blobs.items()):
+        if all(owned_directory(package, parent, parent / 'build.omg' in blobs)
+               for parent in path.parents if parent.parts):
+            yield path, git_object(snapshot, 'cat-file', 'blob', oid)
+
+
+def compiler_input(with_build_sources=False, *, product_cli=False, revision=None, snapshot=ROOT):
+    if revision is not None:
+        from deployment_origins import check_revision
+        check_revision(snapshot, revision)
     package_specs, dependency_edges = package_graph(product_cli)
     entry = package_specs[0][1] + '/main.omg'
     sources = []
     declarations = []
     build_sources = []
     for package, (_, directory, role) in enumerate(package_specs):
-        base = ROOT / directory
-        if not base.is_dir():
-            raise FileNotFoundError(base)
-        build_inputs = {base / 'build.omg'}
+        root = PurePosixPath(directory)
+        files = (working_sources(snapshot, root) if revision is None else
+                 committed_sources(snapshot, revision, root))
+        build_inputs = {PurePosixPath('build.omg')}
         if role == 1:
-            # The Rust driver admits the core default Build in build scope.
-            build_inputs.add(base / 'defaults/build.omg')
-        for path in compiler_source_paths(base):
-            relative = path.relative_to(base)
-            data = path.read_bytes()
-            if path in build_inputs:
+            build_inputs.add(PurePosixPath('defaults/build.omg'))
+        for relative, data in files:
+            path = (root / relative).as_posix()
+            if relative in build_inputs:
                 build_sources.append((package, relative.as_posix(), data))
-                declarations.append({'path': path.relative_to(ROOT).as_posix(),
-                                     'sha256': digest(data)})
-                continue
-            sources.append((package, path.relative_to(ROOT).as_posix(), data))
+                declarations.append({'path': path, 'sha256': digest(data)})
+            else:
+                sources.append((package, path, data))
     paths = [path for _, path, _ in sources]
     entry_unit = paths.index(entry)
     build_entries = []
@@ -211,6 +228,8 @@ def compiler_input(with_build_sources=False, *, product_cli=False):
             {'id': index, 'supplier': supplier, 'path': path, 'sha256': digest(data),
              'source_start': row[1], 'source_end': row[2], 'path_start': row[3], 'path_end': row[4]}
             for index, ((supplier, path, data), row) in enumerate(zip(build_sources, build_rows, strict=True))]
+    if revision is not None:
+        manifest['source_revision'] = revision
     return wire, manifest
 
 

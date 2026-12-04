@@ -23,6 +23,9 @@ pub(super) struct CallInput {
         crate::source_state::static_applications::StaticMachineApplicationHandle,
     pub(super) explicit: bool,
     pub(super) ordinary: bool,
+    /// A nominal call whose only non-positional operands are written type
+    /// arguments (`quiet::<f32>(value)`).
+    pub(super) explicit_nominal: bool,
     pub(super) selection: Option<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
     pub(super) source_span: source_text::SourceSpan,
     pub(super) arguments: Vec<ExpressionHandle>,
@@ -57,6 +60,10 @@ impl CallInput {
             application: call.authored_machine_application,
             explicit: !call.machine_arguments.is_empty(),
             ordinary: call.is_ordinary_positional_call(),
+            explicit_nominal: !call.receiver.is_valid()
+                && !call.static_machine_parameter.is_valid()
+                && call.selects_only_nominal_route()
+                && call.evidence_arguments.is_empty(),
             selection: call.authored_call_selection,
             source_span: program.expression_table.source_span(expression),
             expected_result,
@@ -386,12 +393,50 @@ fn ordinary_call_target(
             owner.trait_default_origin.trait_source.is_empty()
                 && !owner.trait_default_origin.declaring_trait.is_valid()
         });
+    // `quiet::<f32>(value)` over a family of generic overloads: the written
+    // type arguments do not name one declaration, so the operand types do.
+    let explicit_arity = if call.application.is_valid() {
+        let application = program
+            .expression_table
+            .static_machine_application(call.application);
+        if application.registration_operation.is_valid() {
+            return Ok(None);
+        }
+        Some(
+            program
+                .expression_table
+                .static_machine_application_arguments(call.application)
+                .len(),
+        )
+    } else {
+        None
+    };
     if !call.target.is_valid()
-        && !call.application.is_valid()
         && call.binding.is_none()
-        && (call.trait_receiver.is_valid() || (call.ordinary && ordinary_scope))
+        && match explicit_arity {
+            None => call.trait_receiver.is_valid() || (call.ordinary && ordinary_scope),
+            Some(_) => call.explicit_nominal && ordinary_scope,
+        }
     {
-        return select_overload(program, call, caller, call.expected_result, mutated);
+        let selected = select_overload(
+            program,
+            call,
+            caller,
+            call.expected_result,
+            explicit_arity,
+            mutated,
+        )?;
+        // The written application now names its declaration, as it does
+        // when the name resolves to one machine.
+        if let Some(target) = selected
+            && explicit_arity.is_some()
+        {
+            program
+                .expression_table
+                .static_machine_application_mut(call.application)
+                .registration_operation = target;
+        }
+        return Ok(selected);
     }
     Ok(None)
 }
@@ -479,15 +524,32 @@ pub(super) fn infer_call(
     let mut arguments = supplied.to_vec();
     let mut inferred = vec![None; omitted.len()];
     for (formal, argument) in formals.iter().zip(call.arguments.iter().copied()) {
-        infer_operand_bindings_recording(
-            program,
-            formal.type_reference,
-            argument,
-            omitted,
-            &mut inferred,
-            &mut Vec::new(),
-            Some(mutated),
-        )
+        // A declared bracket operator can return a different type from the
+        // collection element. Read the result in this caller's scope.
+        let indexed_type = if program.expression_table.indexed_node(argument).is_some() {
+            crate::expressions::operator_calls::indexed_argument_type(program, caller, argument)?
+        } else {
+            None
+        };
+        if let Some(actual) = indexed_type {
+            super::inference::bind_inferred_operand(
+                program,
+                formal.type_reference,
+                actual,
+                omitted,
+                &mut inferred,
+            )
+        } else {
+            infer_operand_bindings_recording(
+                program,
+                formal.type_reference,
+                argument,
+                omitted,
+                &mut inferred,
+                &mut Vec::new(),
+                Some(mutated),
+            )
+        }
         .map_err(|error| error.with_source_span(call.source_span))?;
     }
     // A borrowed view can name its type only in the result. Its destination
@@ -602,6 +664,7 @@ fn select_overload(
     call: &CallInput,
     caller: SymbolHandle,
     expected_result: Option<TypeReferenceHandle>,
+    explicit_arity: Option<usize>,
     mutated: &mut Vec<ExpressionHandle>,
 ) -> Result<Option<SymbolHandle>, Diagnostic> {
     let candidates = if let Some(owner) = program.trait_definition_by_symbol(call.trait_receiver) {
@@ -680,6 +743,28 @@ fn select_overload(
             return Ok(None);
         }
         let parameters: Vec<_> = parameters.iter().map(|p| p.type_reference).collect();
+        if let (Some(arity), Some(machine)) = (explicit_arity, machine_owner) {
+            // Written type arguments select among the generic members of
+            // their arity. A member whose operands name its own binders
+            // needs those bindings to compare, so the family stays open.
+            let binders = program.machine_type_parameters(machine);
+            if !generic || binders.len() != arity {
+                continue;
+            }
+            let binders: Vec<_> = binders.iter().map(|binder| binder.symbol).collect();
+            if parameters.iter().any(|formal| {
+                crate::source_state::references::collect_type_symbol_dependencies(program, *formal)
+                    .iter()
+                    .any(|symbol| binders.contains(symbol))
+            }) {
+                return Ok(None);
+            }
+            headers.push((candidate, parameters));
+            continue;
+        }
+        if explicit_arity.is_some() {
+            return Ok(None);
+        }
         if generic {
             if excluded_by_operand(&parameters) {
                 continue;

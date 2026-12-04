@@ -126,7 +126,9 @@ impl Proving<'_> {
                 // related (soundness), and equal classes imply related
                 // representatives (effectivity, using the selected
                 // `MereEquivalence` laws).
-                Err(SearchError::NoProof) => self
+                // A search that spent its budget still leaves these rules
+                // to try: each is one step, whatever the search explored.
+                Err(searched @ (SearchError::NoProof | SearchError::Budget(_))) => self
                     .is_mere(&context, frame.goal)
                     .and_then(|proof| match proof {
                         Some(proof) => Ok(Some(proof)),
@@ -136,7 +138,7 @@ impl Proving<'_> {
                         Some(proof) => Ok(Some(proof)),
                         None => self.effective(&context, frame.goal, &evidence),
                     })
-                    .and_then(|proof| proof.ok_or(SearchError::NoProof))
+                    .and_then(|proof| proof.ok_or(searched))
                     .map_err(|error| failure(reported, error)),
                 proved => proved.map_err(|error| failure(reported, error)),
             },

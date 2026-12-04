@@ -12,7 +12,9 @@ use semantic_vocabulary::{
 };
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
-use terminal_psi::{OperationKind as Op, TerminalMachine, Terminator};
+use terminal_psi::{
+    OperationKind as Op, TerminalMachine, TerminalMachineResult, TerminalModule, Terminator,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IndexSelector {
@@ -80,6 +82,31 @@ fn is_atom(term: &Term) -> bool {
         term,
         Term::MathValue { .. } | Term::Embed(_) | Term::IntegerLiteral(_)
     )
+}
+
+fn eval_constant_i128(term: &Term) -> Option<i128> {
+    match term {
+        Term::IntegerLiteral(literal) => {
+            if literal.negative() {
+                if literal.magnitude() == (i128::MAX as u128) + 1 {
+                    Some(i128::MIN)
+                } else {
+                    i128::try_from(literal.magnitude()).ok().map(|v| -v)
+                }
+            } else {
+                i128::try_from(literal.magnitude()).ok()
+            }
+        }
+        Term::Add(a, b) => eval_constant_i128(a)?.checked_add(eval_constant_i128(b)?),
+        Term::Subtract(a, b) => eval_constant_i128(a)?.checked_sub(eval_constant_i128(b)?),
+        Term::Multiply(a, b) => eval_constant_i128(a)?.checked_mul(eval_constant_i128(b)?),
+        _ => None,
+    }
+}
+
+fn eval_constant_u64(term: &Term) -> Option<u64> {
+    let value = eval_constant_i128(term)?;
+    u64::try_from(value).ok()
 }
 
 fn within_budget(a: &Term, b: &Term) -> bool {
@@ -371,6 +398,165 @@ fn disequality_from_disjunction(parts: &[Proposition]) -> Option<(Term, Term)> {
     (a1 == b2 && b1 == a2).then_some((a1, b1))
 }
 
+fn substitute_call_term(
+    term: &Term,
+    bindings: &[(ValueId, Term)],
+    result_id: ValueId,
+    saw_result: &mut bool,
+) -> Option<Term> {
+    match term {
+        Term::IntegerLiteral(value) => Some(Term::IntegerLiteral(*value)),
+        Term::MathValue { value, .. } => {
+            if *value == result_id {
+                *saw_result = true;
+            }
+            sorted_get(bindings, value).cloned()
+        }
+        Term::Embed(scalar) => match scalar.as_ref() {
+            ScalarTerm::Value { id, .. } => {
+                if *id == result_id {
+                    *saw_result = true;
+                }
+                sorted_get(bindings, id).cloned()
+            }
+            _ => None,
+        },
+        Term::Add(left, right) => {
+            let a = substitute_call_term(left, bindings, result_id, saw_result)?;
+            let b = substitute_call_term(right, bindings, result_id, saw_result)?;
+            within_budget(&a, &b).then(|| Term::Add(Box::new(a), Box::new(b)))
+        }
+        Term::Subtract(left, right) => {
+            let a = substitute_call_term(left, bindings, result_id, saw_result)?;
+            let b = substitute_call_term(right, bindings, result_id, saw_result)?;
+            within_budget(&a, &b).then(|| Term::Subtract(Box::new(a), Box::new(b)))
+        }
+        Term::Multiply(left, right) => {
+            let a = substitute_call_term(left, bindings, result_id, saw_result)?;
+            let b = substitute_call_term(right, bindings, result_id, saw_result)?;
+            within_budget(&a, &b).then(|| Term::Multiply(Box::new(a), Box::new(b)))
+        }
+        _ => None,
+    }
+}
+
+fn substitute_call_pair(
+    left: &Term,
+    right: &Term,
+    bindings: &[(ValueId, Term)],
+    result_id: ValueId,
+) -> Option<(Term, Term)> {
+    let mut saw_result = false;
+    let a = substitute_call_term(left, bindings, result_id, &mut saw_result)?;
+    let b = substitute_call_term(right, bindings, result_id, &mut saw_result)?;
+    (saw_result && within_budget(&a, &b)).then_some((a, b))
+}
+
+fn collect_call_ensures_facts(
+    proposition: &Proposition,
+    depth: usize,
+    bindings: &[(ValueId, Term)],
+    result_id: ValueId,
+    out: &mut Vec<(BoolFact, bool)>,
+) {
+    if depth > 32 || out.len() >= MAX_BOUND_FACTS {
+        return;
+    }
+    match proposition {
+        Proposition::Conjunction(parts) => {
+            for part in parts {
+                collect_call_ensures_facts(part, depth + 1, bindings, result_id, out);
+            }
+        }
+        Proposition::Equal(a, b) => {
+            if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
+                && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+            {
+                out.push((BoolFact::Equal(a, b), true));
+            }
+        }
+        Proposition::IntegerMathEqual(a, b) => {
+            if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
+                out.push((BoolFact::Equal(a, b), true));
+            }
+        }
+        Proposition::LessThan(a, b) => {
+            if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
+                && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+            {
+                out.push((BoolFact::Less(a, b), true));
+            }
+        }
+        Proposition::IntegerMathLessThan(a, b) => {
+            if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
+                out.push((BoolFact::Less(a, b), true));
+            }
+        }
+        Proposition::LessOrEqual(a, b) => {
+            if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
+                && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+            {
+                out.push((BoolFact::AtMost(a, b), true));
+            }
+        }
+        Proposition::IntegerMathLessOrEqual(a, b) => {
+            if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
+                out.push((BoolFact::AtMost(a, b), true));
+            }
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } if matches!(**conclusion, Proposition::Falsehood) => match premise.as_ref() {
+            Proposition::Equal(a, b) => {
+                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
+                    && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+                {
+                    out.push((BoolFact::Equal(a, b), false));
+                }
+            }
+            Proposition::IntegerMathEqual(a, b) => {
+                if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
+                    out.push((BoolFact::Equal(a, b), false));
+                }
+            }
+            Proposition::LessThan(a, b) => {
+                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
+                    && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+                {
+                    out.push((BoolFact::Less(a, b), false));
+                }
+            }
+            Proposition::IntegerMathLessThan(a, b) => {
+                if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
+                    out.push((BoolFact::Less(a, b), false));
+                }
+            }
+            Proposition::LessOrEqual(a, b) => {
+                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
+                    && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+                {
+                    out.push((BoolFact::AtMost(a, b), false));
+                }
+            }
+            Proposition::IntegerMathLessOrEqual(a, b) => {
+                if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
+                    out.push((BoolFact::AtMost(a, b), false));
+                }
+            }
+            _ => {}
+        },
+        Proposition::Disjunction(parts) => {
+            if let Some((a, b)) = disequality_from_disjunction(parts)
+                && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+            {
+                out.push((BoolFact::Equal(a, b), false));
+            }
+        }
+        _ => {}
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ValueDef {
     Parameter,
@@ -406,6 +592,10 @@ pub struct IndexRelations {
 
 impl IndexRelations {
     pub fn new(machine: &TerminalMachine) -> Self {
+        Self::with_module(machine, None)
+    }
+
+    pub fn with_module(machine: &TerminalMachine, module: Option<&TerminalModule>) -> Self {
         let dominators = checked_dominators(machine).ok();
         let mut definitions = Vec::new();
         let mut scalar_types = Vec::new();
@@ -560,6 +750,70 @@ impl IndexRelations {
             }
         }
         let mut edge_facts_by_slot: Vec<Vec<(BoolFact, bool)>> = vec![Vec::new(); block_count];
+        if let Some(module) = module {
+            for block in &machine.blocks {
+                let Some(slot) = slot_of(block.id) else {
+                    continue;
+                };
+                for operation in &block.operations {
+                    let Some(result) = operation.result.as_scalar() else {
+                        continue;
+                    };
+                    let (callee_id, arguments): (_, &[_]) = match &operation.kind {
+                        Op::Call {
+                            callee, arguments, ..
+                        }
+                        | Op::CallStructuralScalar {
+                            callee, arguments, ..
+                        } => (*callee, arguments),
+                        _ => continue,
+                    };
+                    let Some(callee) =
+                        crate::exactly_one::exactly_one(module.machines.iter(), |candidate| {
+                            candidate.id == callee_id
+                        })
+                    else {
+                        continue;
+                    };
+                    let TerminalMachineResult::Scalar(signature) = &callee.result else {
+                        continue;
+                    };
+                    if callee.contract.ensures.is_empty()
+                        || signature.scalar_type != result.scalar_type
+                        || arguments.len() != callee.parameters.len()
+                    {
+                        continue;
+                    }
+                    let Some(result_term) = sorted_get(&terms, &result.id).cloned() else {
+                        continue;
+                    };
+                    let mut bindings: Vec<(ValueId, Term)> = Vec::new();
+                    sorted_set(&mut bindings, signature.id, result_term);
+                    let mut valid = true;
+                    for (formal, actual) in callee.parameters.iter().zip(arguments) {
+                        if sorted_get(&scalar_types, actual).copied() != Some(formal.scalar_type) {
+                            valid = false;
+                            break;
+                        }
+                        if let Some(arg_term) = sorted_get(&terms, actual).cloned() {
+                            sorted_set(&mut bindings, formal.id, arg_term);
+                        }
+                    }
+                    if !valid {
+                        continue;
+                    }
+                    for clause in &callee.contract.ensures {
+                        collect_call_ensures_facts(
+                            &clause.proposition,
+                            0,
+                            &bindings,
+                            signature.id,
+                            &mut edge_facts_by_slot[slot],
+                        );
+                    }
+                }
+            }
+        }
         let record_block_args = |edge_facts_by_slot: &mut [Vec<(BoolFact, bool)>],
                                  target: BlockId,
                                  arguments: &[ValueId]| {
@@ -727,6 +981,12 @@ impl IndexRelations {
             .and_then(|slot| self.block_bounds.get(slot))
             .and_then(Option::as_ref)
             .unwrap_or(&self.entry_bounds)
+    }
+
+    pub fn fixed_value(&self, block: BlockId, selector: ValueId) -> Option<u64> {
+        let term = self.selector_term(IndexSelector::Runtime(selector))?;
+        let normalized = self.bounds_at(block).normalize(&term);
+        eval_constant_u64(&normalized)
     }
 
     pub fn relation(

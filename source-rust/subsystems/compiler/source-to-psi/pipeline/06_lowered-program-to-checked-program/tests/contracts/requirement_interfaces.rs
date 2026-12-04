@@ -118,7 +118,7 @@ fn a_requirement_reaches_the_service_it_declares() {
          boundary trait MotorControl { machine stop() reaches Other; } \
          machine go() reaches MotorControl { MotorControl::stop(); }",
     );
-    assert!(other.contains("main.omg::Other"), "{other}");
+    assert!(other.ends_with("which adds `Other`"), "{other}");
 }
 
 const DRIVER: &str = "data Fn = machine() reaches none;
@@ -194,7 +194,10 @@ fn each_entry_argument_is_its_own_entry_and_brings_no_parent() {
     let missing = exceeded(&caller("invokes Handler<17u64>"));
     assert!(missing.contains("arguments(integer(17))"), "{missing}");
     let parent = exceeded(&caller("invokes Parent<0u64>"));
-    assert!(parent.contains("main.omg::Parent"), "{parent}");
+    assert!(
+        parent.starts_with("machine `caller` invokes `Parent` but"),
+        "{parent}"
+    );
 }
 
 /// `C` declares no member of its own and inherits `id` from its parent `Q`.
@@ -440,5 +443,48 @@ machine caller() -> bool {{ let kept: bool = true; hold(project::<{selected}>(ke
     assert!(
         !matches!(open, Ok(Verdict::Accepted)),
         "an open requirement vouched for its member"
+    );
+}
+
+/// A generic trait whose requirement clauses constrain bare rigid type-parameter
+/// formals (`left: Value`, `requires 0 <= left`) cannot lower those clauses in
+/// the trait's own rigid check form; its closed applications (`Arithmetic<i32>`)
+/// carry and check the substituted contracts. A valid call passes and a twin
+/// violating the substituted bound rejects at the call requirement.
+#[test]
+fn generic_trait_clauses_on_rigid_carrier_defer_to_closed_applications() {
+    let source = |right: i32| {
+        format!(
+            "trait Arithmetic<Value> {{
+    machine combine(left: Value, right: Value) -> Value
+    requires 0 <= left && left <= 50
+    requires 0 <= right && right <= 50
+    ensures result == left + right
+    blocks?;
+}}
+Selected satisfies Arithmetic<i32> {{
+    machine combine(left: i32, right: i32) -> i32
+    requires 0 <= left && left <= 50
+    requires 0 <= right && right <= 50
+    ensures result == left + right
+    blocks?
+    {{ left + right }}
+}}
+machine apply<const Operations: Arithmetic<i32>>(left: i32, right: i32) -> i32
+blocks?
+requires 0 <= left && left <= 50
+requires 0 <= right && right <= 50
+ensures result == left + right
+{{ blocks? Operations::combine(left, right) }}
+machine caller() -> i32 blocks? {{ blocks? apply::<Selected>(20, {right}) }}"
+        )
+    };
+    accepted(&source(22));
+    let twin = verdict(&source(60)).rejected();
+    assert!(
+        twin.unproved
+            .iter()
+            .any(|kind| kind.starts_with("CallRequirement")),
+        "{twin:?}"
     );
 }
