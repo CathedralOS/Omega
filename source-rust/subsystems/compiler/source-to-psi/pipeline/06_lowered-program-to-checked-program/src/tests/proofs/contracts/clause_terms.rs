@@ -456,3 +456,27 @@ fn both_truth_values_of_an_integer_comparison_can_establish_an_equivalence() {
         assert!(!unproved(&template.replace(strict, wrong)).is_empty());
     }
 }
+
+#[test]
+fn closed_false_orders_are_distinguished_from_unknown_bounds() {
+    for condition in ["value >= 0", "value > -1", "value >= 0 && value <= 100"] {
+        let program = format!(
+            "machine need(value: i32) requires {condition} {{}}
+             machine build_entry() {{ need(-1); }}"
+        );
+        assert_eq!(
+            one_call_requirement(&program),
+            "the instantiated fact is structurally false",
+            "{condition}"
+        );
+        accepted(&program.replace("need(-1)", "need(1)"));
+    }
+    assert_eq!(
+        one_call_requirement(
+            "machine need(value: i32) requires value >= 0 {}
+             machine relay(value: i32) { need(value); }
+             machine build_entry() { relay(1); }"
+        ),
+        "the bounds do not decide the comparison"
+    );
+}

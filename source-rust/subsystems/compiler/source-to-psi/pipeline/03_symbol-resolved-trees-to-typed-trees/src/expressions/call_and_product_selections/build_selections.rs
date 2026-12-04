@@ -192,6 +192,7 @@ pub(crate) fn lower(
                     operational_acknowledgement| {
         let arguments = table.insert_expression_handles(arguments);
         let expression = table.insert(ExpressionNode::Call(TableCallExpression {
+            authored_operator: None,
             runtime_call: None,
             authored_call_selection: None,
             authored_call_binding: None,

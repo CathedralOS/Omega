@@ -74,6 +74,7 @@ fn call(
         .static_machine_application_mut(application)
         .lexical_owner = holder;
     TableCallExpression {
+        authored_operator: None,
         runtime_call: None,
         authored_call_selection: None,
         authored_call_binding: None,

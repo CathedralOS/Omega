@@ -406,6 +406,14 @@ impl<'a> Prover<'a> {
                 if let Some(proof) = self.closed(goal.clone()) {
                     return Ok(proof);
                 }
+                let opposite = if matches!(goal, Proposition::LessThan(..)) {
+                    Proposition::LessOrEqual(right.clone(), left.clone())
+                } else {
+                    Proposition::LessThan(right.clone(), left.clone())
+                };
+                if self.closed(opposite).is_some() {
+                    return Err("the instantiated fact is structurally false");
+                }
                 // Carrier endpoints need no search through unrelated facts.
                 // The kernel checks the live value's exact type and endpoint.
                 if decide_primitive(self.context, goal, PrimitiveJudgment::IntegerCarrierBound)

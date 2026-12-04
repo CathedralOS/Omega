@@ -551,6 +551,7 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
             &typed,
             None,
             ExpressionNode::Call(TableCallExpression {
+                authored_operator: None,
                 runtime_call,
                 ..Default::default()
             }),
@@ -681,6 +682,7 @@ fn targetless_runtime_calls_keep_their_actual_authored_caller() {
             let handle = typed
                 .expression_table
                 .insert(ExpressionNode::Call(TableCallExpression {
+                    authored_operator: None,
                     runtime_call,
                     ..Default::default()
                 }));
