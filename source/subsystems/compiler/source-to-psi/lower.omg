@@ -1056,11 +1056,15 @@ machine lower_contract_leaf(
     requires i < 4093, di < 1024, depth < 4 terminates? {
         let ins: |fir|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
+        let saved: u64 = match di < 1023 && di + 1 <= ir.inst_count {
+            true -> saved_record(ir, ins.dst, di + 1), false -> 0
+        };
         let loan_field: bool = ins.op == |fir|::OP_BORROW_FIELD || (ins.op == |fir|::OP_REBORROW && ins.arg1 != |fir|::FIELD_WHOLE);
         let value_field: bool = ins.op == |fir|::OP_FIELD_READ || ins.op == |fir|::OP_DEREF_FIELD_READ;
         let observes_value: bool = ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE || value_field;
         let current: bool = !observes_value || (ir.inst_count < 1024 && |fir|::observed_place_unchanged(ir, di + 1, ir.inst_count + 1));
         transition {
+            saved > 0 && saved < 128 -> chk_place_field(src, prog, ts, i, saved, exp_ty, pos, base, ir),
             (ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN) && ins.arg0 > 0 && ins.arg0 < 1024
                 -> unwrap_arg_field(src, prog, ts, i, ins.arg0, exp_ty, pos, base, depth + 1, ir),
             (loan_field || value_field) && current && pid > 0 && pid < 128 && ins.arg1 < 256 -> {
@@ -1072,6 +1076,15 @@ machine lower_contract_leaf(
             (ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.imm == |fir|::FIELD_WHOLE) || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_REBORROW) && current && pid > 0 && pid < 128
                 -> chk_place_field(src, prog, ts, i, ins.arg0, exp_ty, pos, base, ir),
             _ -> err_expr_d(ir, 112, pos)
+        }
+    }
+    machine saved_record(ir: @|fir|::FlatIR, vid: u64, idx: u64) -> u64
+    requires idx < 1024 terminates? {
+        let store: |fir|::Inst = ir.insts[idx];
+        let pid: u64 = store.dst;
+        match store.op == |fir|::OP_STORE && store.arg0 == vid && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0
+            && pid > 0 && pid < 128 && ir.places[pid].kind == |fir|::PLACE_LOCAL && ir.places[pid].mutable_flag == 0 {
+            true -> pid, false -> 0
         }
     }
     machine try_place_field(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos: u64, len: u64, exp_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
@@ -4865,6 +4878,31 @@ requires i < 4092 terminates? {
     }
 }
 
+// A later argument can change the source of a by-value argument. Capture the
+// value for the callee's contracts at its evaluation point, before that change.
+machine remember_record_argument(src: @[u8], prog: @|arena|::ProgramArena, owner: u64, a: ExprResult, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+    let ty: u16 = |fir|::strip_domains(prog, a.type_id);
+    let did: u64 = |fir|::data_decl_id(ty);
+    transition owner > 0 && owner < 512 && prog.decls[owner].contract_count > 0 && did > 0 && did < 512
+        && a.val_id > 0 && a.val_id < 1024 && ir.vals[a.val_id].def_inst == ir.inst_count
+        && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 && prog.decls[did].copy_kind == |arena|::COPY_COPY
+        && |fir|::type_cleanup_decl(prog, a.type_id) == 0 {
+        true -> {
+            let fields: u64 = count_data_leaves(src, prog, did);
+            let pid: u64 = |fir|::push_place_erased(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, type_id: a.type_id, copy_kind: |arena|::COPY_COPY, field_count: fields, .. }, pos);
+            let mode: u8 = ir.erased_mode;
+            ir.erased_mode = |fir|::INST_ERASED;
+            let store: u64 = match pid > 0 {
+                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: a.type_id, dst: pid, arg0: a.val_id, src_tok: pos, .. }, pos),
+                false -> 0
+            };
+            ir.erased_mode = mode;
+            match store > 0 { true -> a.val_id, false -> 0 }
+        },
+        false -> a.val_id
+    }
+}
+
 // Push `count` lowered call arguments contiguously into `ir.call_args[]` after all arg sub-expressions finish.
 // Returns 1-based `first_ca` (1 when `count == 0`), or 0 on arena overflow.
 machine commit_call_args(arg_vals: @[u64; 32], count: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
@@ -5428,8 +5466,8 @@ requires i < 4094 terminates? {
             true -> a.next_tok + 1,
             _ -> a.next_tok
         };
-        arg_vals[arg_idx] = a.val_id;
-        transition a.val_id > 0 && next_i > cur {
+        arg_vals[arg_idx] = remember_record_argument(src, prog, callee_id, a, pos, ir);
+        transition arg_vals[arg_idx] > 0 && next_i > cur {
             true -> parse_args(src, prog, mono, prov, ts, next_i, callee_id, c_sub, first_p, p_cnt, arg_idx + 1, arg_vals, rty, pos, base, ir),
             _ -> err_expr_d(ir, 140, pos)
         }
@@ -5565,8 +5603,9 @@ machine lower_call_by_id_ex(src: @[u8], prog: @mutable |arena|::ProgramArena, mo
             true -> a.next_tok + 1,
             _ -> a.next_tok
         };
-        arg_vals[arg_idx] = a.val_id;
-        transition a.val_id > 0 && next_i > i {
+        let owner: u64 = match contract_id > 0 { true -> contract_id, false -> callee_id };
+        arg_vals[arg_idx] = remember_record_argument(src, prog, owner, a, pos, ir);
+        transition arg_vals[arg_idx] > 0 && next_i > i {
             true -> parse_args(src, prog, mono, prov, ts, next_i, callee_id, callee_fid, contract_id, c_sub, first_p, p_cnt, arg_idx + 1, arg_vals, rty, pos, base, ir),
             _ -> err_expr_d(ir, 142, pos)
         }
@@ -5641,8 +5680,8 @@ requires callee_id < 512 terminates? {
             }
         };
         arg_tys[idx] = inf_ty;
-        arg_vals[idx] = a.val_id;
-        transition a.val_id > 0 && next_i > cur {
+        arg_vals[idx] = remember_record_argument(src, prog, callee_id, a, pos, ir);
+        transition arg_vals[idx] > 0 && next_i > cur {
             true -> walk_inf(src, prog, mono, prov, ts, next_i, callee_id, p_cnt, idx + 1, arg_tys, arg_vals, pos, base, expected_ty, ir),
             _ -> err_expr_d(ir, 143, pos)
         }
