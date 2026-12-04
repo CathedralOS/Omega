@@ -1,0 +1,2 @@
+const BAD: i64 = -42u64;
+machine main() -> u8 { 42 }

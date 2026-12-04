@@ -375,3 +375,60 @@ fn mentions(
         | TypeReferenceNode::Unit => Ok(false),
     }
 }
+
+impl TypedTrees {
+    /// Specialization folds an index over a materialized array literal, such
+    /// as `Setting[1]` over `[3, 7]`, into the selected element. The folded
+    /// expression keeps the source's `[]` question. When no declared `[]`
+    /// can accept the literal, the fold read the builtin element,
+    /// so settle that question as the builtin operator before the expression
+    /// is replaced. A declared candidate leaves it for the reader to select.
+    pub fn finalize_folded_builtin_index(
+        &mut self,
+        handle: crate::source_state::expression::ExpressionHandle,
+    ) {
+        use source_declarations::declaration_selection::{
+            AuthoredDeclarationSelectionIntrinsic as Intrinsic,
+            AuthoredDeclarationSelectionKind as Kind,
+            AuthoredDeclarationSelectionLateBinding as Late,
+            AuthoredDeclarationSelectionTarget as Target,
+        };
+        let ExpressionNode::Indexed(indexed) = self.expression_table.expression(handle) else {
+            return;
+        };
+        let collection = self
+            .expression_table
+            .constructed_value_type_reference(indexed.collection);
+        // A literal materialized from a const argument can lack its own
+        // array type. Then no visible `[]` may accept an unknown collection.
+        if !crate::source_state::operator::resolve_indexed_spelling_for_operands(
+            self,
+            language_core::OperatorSpelling::Index,
+            &[collection.is_valid().then_some(collection), None],
+            self.expression_table.source_span(handle),
+        )
+        .is_empty()
+        {
+            return;
+        }
+        let pending = self
+            .expression_table
+            .authored_selection_occurrences(handle)
+            .filter(|occurrence| {
+                self.authored_declaration_selections()
+                    .get(*occurrence)
+                    .is_some_and(|row| {
+                        row.kind() == Kind::Operator
+                            && row.target() == Target::LateBound(Late::CheckedOperator)
+                    })
+            })
+            .collect::<Vec<_>>();
+        for occurrence in pending {
+            let _ = self.finalize_authored_intrinsic_selection(
+                occurrence,
+                Late::CheckedOperator,
+                Intrinsic::BuiltinOperator,
+            );
+        }
+    }
+}

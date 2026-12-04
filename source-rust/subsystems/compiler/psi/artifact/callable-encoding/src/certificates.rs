@@ -134,6 +134,13 @@ impl TermEncoding for CertificateTable {
             ProofRule::IntegerMathOrderTranslation { relation, .. } => {
                 premises.push(relation);
             }
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative,
+                relation,
+            } => {
+                premises.push(nonnegative);
+                premises.push(relation);
+            }
             ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
                 premises.push(forward);
                 premises.push(backward);
@@ -220,6 +227,7 @@ fn write_proof_row(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecErr
     match &node.rule {
         ProofRule::IntegerFloatExact => writer.u8(32),
         ProofRule::StructuralCaseExhaustion => writer.u8(33),
+        ProofRule::IntegerMultiplyOrder { .. } => writer.u8(34),
         ProofRule::FloatIntegerConversion { computed, .. } => {
             writer.u8(31);
             writer.u8(u8::from(computed.is_some()));
@@ -704,6 +712,13 @@ fn read_proof_row(
         }
         32 => read_node(reader, children, 0, |_| R::IntegerFloatExact),
         33 => read_node(reader, children, 0, |_| R::StructuralCaseExhaustion),
+        34 => read_node(reader, children, 2, |children| {
+            let (nonnegative, relation) = two(children);
+            R::IntegerMultiplyOrder {
+                nonnegative,
+                relation,
+            }
+        }),
         _ => Err(CodecError::NonCanonicalEncoding),
     }
 }

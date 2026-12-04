@@ -1,0 +1,5 @@
+machine read(index: i64) -> u8 {
+    let bytes: [u8; 2] = [7, 42];
+    transition { index >= 0 -> bytes[index], _ -> 3 }
+}
+machine main() -> u8 { read(4294967297i64) }

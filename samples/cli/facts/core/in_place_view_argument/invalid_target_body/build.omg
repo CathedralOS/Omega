@@ -4,11 +4,13 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::Reader, |app|::X86Reader>(builder, windows_x86_64);
     Build::select_provider::<|app|::Reader, |app|::X86Reader>(builder, linux_x86_64);
     Build::select_provider::<|app|::Reader, |app|::ArmReader>(builder, linux_arm64);
+    Build::select_provider::<|app|::Reader, |app|::ArmReader>(builder, windows_arm64);
     Build::select_provider::<|app|::Reader, |app|::ArmReader>(builder, macos_arm64);
     Build::select_provider::<|app|::Reader, |app|::X86Reader>(builder, macos_x86_64);
 }

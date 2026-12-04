@@ -981,6 +981,29 @@ impl Lowering<'_> {
             ExpressionKind::NativeBorrow { .. } => {
                 Err(self.internal("a native reference requires structural result storage"))
             }
+            ExpressionKind::EstablishActivationClaim { .. } => {
+                Err(self.internal("an activation attempt requires structural result storage"))
+            }
+            ExpressionKind::ReleaseActivationClaim { claim } => {
+                let root = continuing!(self.record(claim));
+                let operation = self.operation_identity(source);
+                // Psi's claims plan installs the exact claim this release
+                // consumes; until then the operation names a placeholder.
+                let placeholder = semantic_vocabulary::ClaimId::new(1)
+                    .ok_or_else(|| self.internal("claim identity placeholder"))?;
+                self.emit(
+                    operation,
+                    None,
+                    OperationKind::ReleaseActivationClaim {
+                        source: terminal_psi::StructuralArgument::whole(
+                            root,
+                            terminal_psi::StructuralAccess::Owned,
+                        ),
+                        claim: placeholder,
+                    },
+                )
+                .map(Reached::Value)
+            }
             ExpressionKind::NativeCodeLayout { .. } => {
                 Err(self.internal("a native code layout requires structural result storage"))
             }

@@ -20,13 +20,7 @@ pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
     let mut direct_atomic = vec![false; count];
     let mut any_atomic = false;
     for (slot, machine) in machines.iter().enumerate() {
-        let backedge = machine.blocks.iter().any(|block| {
-            block
-                .terminator
-                .successor_edges()
-                .iter()
-                .any(|(_, target)| *target <= block.id)
-        });
+        let backedge = super::has_control_cycle(machine);
         has_backedge[slot] = backedge;
         let atomic = machine.operations().any(|op| {
             matches!(

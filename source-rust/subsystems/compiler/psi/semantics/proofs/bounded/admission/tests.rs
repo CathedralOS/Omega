@@ -142,8 +142,9 @@ fn admission_rejects_authority_substitution_and_receiver_acceptance() {
 
 #[test]
 fn proof_system_marker_has_no_compatibility_ladder() {
-    assert_eq!(ProofSystemMarker::new(10), Some(ProofSystemMarker::CURRENT));
-    assert!(ProofSystemMarker::new(11).is_none());
+    assert_eq!(ProofSystemMarker::new(11), Some(ProofSystemMarker::CURRENT));
+    assert!(ProofSystemMarker::new(12).is_none());
+    assert!(ProofSystemMarker::new(10).is_none());
     assert!(ProofSystemMarker::new(9).is_none());
     assert!(ProofSystemMarker::new(8).is_none());
     assert!(ProofSystemMarker::new(7).is_none());

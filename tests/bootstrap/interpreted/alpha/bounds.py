@@ -76,6 +76,24 @@ def cases():
         body += b'\x10\x02\x03' + word(len(body) + 12) + b'\xff'
         yield f'data-{width}-exact', body + b'\x12\x03\x00\xff', 0, b'AA'
     yield 'unaligned-word', PREFIX + imm(1, 257) + imm(2, 66) + b'\x0b\x01\x02\x0a\x03\x01\x12\x03\x00\xff', 0, b'AB'
+    # Read across a sparse page boundary with either half present, then both.
+    address = 0x1fffd
+    for label, data, first in (
+        ('left', b'abc', address),
+        ('right', b'defgh', address + 3),
+        ('both', b'abcdefgh', address),
+    ):
+        padding = first - address
+        expected = int.from_bytes(bytes(padding) + data, 'little')
+        body = PREFIX + put(first, data) + imm(1, address) + b'\x0a\x03\x01' + imm(2, expected)
+        body += b'\x10\x02\x03' + word(len(body) + 12) + b'\xff'
+        yield f'cross-page-load-{label}', body + b'\x00\xff', 0, b'A'
+    # Independent byte reads check that a crossing word store placed every byte.
+    pattern = b'abcdefgh'
+    body = PREFIX + imm(1, address) + imm(2, int.from_bytes(pattern, 'little')) + b'\x0b\x01\x02'
+    for offset in range(8):
+        body += imm(1, address + offset) + b'\x08\x03\x01\x12\x03'
+    yield 'cross-page-store', body + b'\x00\xff', 0, b'A' + pattern
     # ret can read above its initial origin without a preceding call.
     yield 'ret-above-origin', PREFIX + put(256, b'\x14') + imm(200, ORIGIN) + imm(201, 256) + b'\x0b\xc8\xc9' + imm(200, ORIGIN + 8) + imm(201, 9) + b'\x0b\xc8\xc9\x14', 0, b'A'
     # Read the call target before the stack store overwrites that same operand.

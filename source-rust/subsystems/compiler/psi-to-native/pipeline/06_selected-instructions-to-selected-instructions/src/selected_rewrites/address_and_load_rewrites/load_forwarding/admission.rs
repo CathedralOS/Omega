@@ -192,6 +192,14 @@ pub(crate) fn admit<'source>(
                 between.push((cursor, candidate_index + 1, cursor_end));
                 break;
             }
+            if has_row
+                && let Some(reused) =
+                    load_reuse_source(candidate, &forwarded, function, environment)
+            {
+                found = Some(reused);
+                between.push((cursor, candidate_index + 1, cursor_end));
+                break;
+            }
             if !has_row {
                 reject_unaccounted(candidate)?;
             }
@@ -523,6 +531,91 @@ fn interferes(
         | SelectedMemoryAccessRole::WriteOutgoing { .. }
         | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
     }
+}
+
+fn load_reuse_source(
+    instruction: &SelectedInstruction,
+    forwarded: &Forwarded,
+    function: &SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<VirtualRegisterId> {
+    let mut rows = function
+        .memory_accesses
+        .iter()
+        .filter(|access| access.instruction == instruction.id);
+    let row = rows.next()?;
+    if rows.next().is_some() || row.place != forwarded.place {
+        return None;
+    }
+    let matches_read = match (instruction.kind, row.role) {
+        (SelectedInstructionKind::Load8 { byte_offset }, SelectedMemoryAccessRole::ReadPlace) => {
+            forwarded.sequence_index.is_none()
+                && forwarded.byte_count == 1
+                && byte_offset == forwarded.byte_offset
+                && row.byte_offset == forwarded.byte_offset
+                && row.byte_count == 1
+        }
+        (SelectedInstructionKind::Load16 { byte_offset }, SelectedMemoryAccessRole::ReadPlace) => {
+            forwarded.sequence_index.is_none()
+                && forwarded.byte_count == 2
+                && byte_offset == forwarded.byte_offset
+                && row.byte_offset == forwarded.byte_offset
+                && row.byte_count == 2
+        }
+        (SelectedInstructionKind::Load32 { byte_offset }, SelectedMemoryAccessRole::ReadPlace) => {
+            forwarded.sequence_index.is_none()
+                && forwarded.byte_count == 4
+                && byte_offset == forwarded.byte_offset
+                && row.byte_offset == forwarded.byte_offset
+                && row.byte_count == 4
+        }
+        (SelectedInstructionKind::Load64 { byte_offset }, SelectedMemoryAccessRole::ReadPlace) => {
+            forwarded.sequence_index.is_none()
+                && forwarded.byte_count == 8
+                && byte_offset == forwarded.byte_offset
+                && row.byte_offset == forwarded.byte_offset
+                && row.byte_count == 8
+        }
+        (
+            SelectedInstructionKind::Load8Indexed,
+            SelectedMemoryAccessRole::ReadByteSequence { index, .. },
+        ) => {
+            if forwarded.byte_count != 1 || row.byte_count != 1 {
+                false
+            } else if let Some(target_idx) = forwarded.sequence_index {
+                index == target_idx && row.byte_offset == forwarded.byte_offset
+            } else if let Some(landed) = constant_index(function, index)
+                && let Some(pos) = u64::from(row.byte_offset).checked_add(landed)
+                && let Ok(pos) = u32::try_from(pos)
+            {
+                pos == forwarded.byte_offset
+            } else {
+                false
+            }
+        }
+        _ => false,
+    };
+    if !matches_read {
+        return None;
+    }
+    let def = single_def(instruction).ok()?;
+    let reg = function.virtual_register(def)?;
+    if !matches!(
+        reg.origin,
+        VirtualRegisterOrigin::InstructionResult { instruction: id, .. } if id == instruction.id
+    ) {
+        return None;
+    }
+    let row_constraint = environment.constraint(instruction.constraint)?;
+    let expected_operands = if matches!(instruction.kind, SelectedInstructionKind::Load8Indexed) {
+        3
+    } else {
+        2
+    };
+    if row_constraint.operands.len() != expected_operands {
+        return None;
+    }
+    Some(def)
 }
 
 fn forwarding_source(

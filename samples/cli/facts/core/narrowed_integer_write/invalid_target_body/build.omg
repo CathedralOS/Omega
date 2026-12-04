@@ -10,5 +10,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
     Build::select_provider::<|app|::SelectedPerform, |app|::ArmPerform>(builder, macos_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::select_provider::<|app|::SelectedPerform, |app|::ArmPerform>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedPerform, |app|::ArmPerform>(builder, windows_arm64);
 }

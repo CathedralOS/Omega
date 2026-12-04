@@ -40,6 +40,14 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     machine tree(low: i32, high: i32, strict: i32) {
         transition self.parser.expressions[high].kind {
             OmegaExpressionKind::Integer -> return self.decode_term_ceiling(source, state, low, self.parser.expressions[high], strict, row.operator_start)
+            OmegaExpressionKind::Path -> slice(low, high, strict)
+            _ -> unsupported()
+        }
+    }
+    machine slice(low: i32, high: i32, strict: i32) {
+        transition strict {
+            0 -> return self.decode_slice_extent(source, state, low, high, OmegaBinaryOperatorKind::LessEqual, 64, row.operator_start)
+            1 -> return self.decode_slice_extent(source, state, low, high, OmegaBinaryOperatorKind::Less, 64, row.operator_start)
             _ -> unsupported()
         }
     }

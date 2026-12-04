@@ -205,6 +205,10 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         | ExpressionKind::Not(operand)
         | ExpressionKind::BitwiseNot(operand)
         | ExpressionKind::NativeBorrow { operand, .. }
+        | ExpressionKind::EstablishActivationClaim {
+            committed: operand, ..
+        }
+        | ExpressionKind::ReleaseActivationClaim { claim: operand }
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)

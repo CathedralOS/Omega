@@ -1305,6 +1305,120 @@ impl Program<'_> {
             self.intern_regions(joined),
         ))
     }
+
+    /// Widens an inferred `mutable` local's covariant regions into fresh
+    /// region variables bounded within the initializer's regions, so later
+    /// reassignments intersect with the initializer's lifetime instead of
+    /// pinning the local to the first assigned lifetime (`lifetimes.md`,
+    /// "Carried-loan transport").
+    pub(in crate::read) fn open_mutable_local_type(
+        &mut self,
+        id: MachineId,
+        value_type: ValueType,
+    ) -> ValueType {
+        let ValueType::Record(row, qualification, regions) = value_type else {
+            return value_type;
+        };
+        if regions == Regions::NONE {
+            return value_type;
+        }
+        let tuple = self.region_tuple(regions).to_vec();
+        let covariant = self.covariant_region_positions(id, row, tuple.len());
+        let mut changed = false;
+        let mut opened = Vec::with_capacity(tuple.len());
+        for (region, is_covariant) in tuple.into_iter().zip(covariant) {
+            let resolved = self.resolved(region);
+            if is_covariant {
+                let variable = self.fresh_region();
+                let Region::Variable(index) = variable else {
+                    unreachable!("fresh_region always allocates a region variable");
+                };
+                self.bound_variable_within(index, resolved);
+                opened.push(variable);
+                changed = true;
+            } else {
+                opened.push(resolved);
+            }
+        }
+        if !changed {
+            return value_type;
+        }
+        ValueType::Record(row, qualification, self.intern_regions(opened))
+    }
+
+    /// Checks whether `actual` may initialize or overwrite an owned `mutable`
+    /// local of type `destination`. An elided covariant lifetime on
+    /// `destination` (an undecided `Region::Variable`) records `actual`'s
+    /// region as a ceiling via `bound_variable_within`, taking the common
+    /// intersection of every assigned lifetime while keeping explicitly
+    /// annotated lifetimes rigid (`lifetimes.md`, "Carried-loan transport").
+    pub(in crate::read) fn assigns_to_mutable_local(
+        &mut self,
+        id: MachineId,
+        actual: Option<ValueType>,
+        destination: ValueType,
+    ) -> bool {
+        let Some(actual) = actual else {
+            return false;
+        };
+        if self.type_excludes_values(actual) {
+            return true;
+        }
+        if actual.erased() != destination.erased() {
+            return false;
+        }
+        let ValueType::Record(row, _, dest_regions) = destination else {
+            return true;
+        };
+        if actual.regions() == dest_regions {
+            return true;
+        }
+        let left = self.region_tuple(actual.regions()).to_vec();
+        let right = self.region_tuple(dest_regions).to_vec();
+        if left.len() != right.len() {
+            return false;
+        }
+        let covariant = self.covariant_region_positions(id, row, left.len());
+        let saved = self.region_variables.clone();
+        for ((actual_region, dest_region), is_covariant) in
+            left.into_iter().zip(right).zip(covariant)
+        {
+            let (actual_region, dest_region) =
+                (self.resolved(actual_region), self.resolved(dest_region));
+            if actual_region == dest_region {
+                continue;
+            }
+            if is_covariant {
+                match (actual_region, dest_region) {
+                    (ceiling, Region::Variable(variable)) => {
+                        self.bound_variable_within(variable, ceiling);
+                    }
+                    (Region::Variable(variable), required) => {
+                        if !self.decide(variable, required) {
+                            self.region_variables = saved;
+                            return false;
+                        }
+                    }
+                    _ => {
+                        self.region_variables = saved;
+                        return false;
+                    }
+                }
+            } else {
+                let decided = match (actual_region, dest_region) {
+                    (Region::Variable(variable), other) | (other, Region::Variable(variable)) => {
+                        self.decide(variable, other)
+                    }
+                    _ => false,
+                };
+                if !decided {
+                    self.region_variables = saved;
+                    return false;
+                }
+            }
+        }
+        true
+    }
 }
 
 impl Program<'_> {

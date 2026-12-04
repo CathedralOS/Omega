@@ -1,6 +1,7 @@
 // A runtime count passed as a parameter still indexes a byte view.
-// Rejected: the parameter does not carry `index < items.length`, so
-// `Index < items.length` cannot be discharged at read_at.
+// Rejected: the parameter carries only `index <= items.length`, so
+// `Index < items.length` cannot be discharged at read_at. An authored
+// requires clause is complete, so private entry inference cannot narrow it.
 machine read_at<Index: u32>(items: @[u8]) -> u8
 requires Index < items.length
 {
@@ -8,6 +9,7 @@ requires Index < items.length
 }
 
 machine indexed(index: u32, items: @[u8]) -> u8
+requires index <= items.length
 {
     read_at::<index>(items)
 }

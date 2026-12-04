@@ -27,8 +27,11 @@ selected cleanup receives the Room by value, appends `D`, writes 99 to its
 count and consumes the whole Room. The entry checks the number of appends
 before it writes the two recorded bytes to Console. Missing, repeated or
 early cleanup changes the count or the output. The standalone root keeps its
-original silent observation. `match_join` calls both Boolean arms and expects
-`ODOD`.
+original silent observation. `match_join` joins the Room's count from both
+Boolean arms, runs each arm against its own transcript and expects `ODOD`.
+A cleanup hook may need no runtime authority beyond its value
+([ownership](../../../../../wiki/spec/language/ownership.md)), so the hook
+records into the transcript rather than writing to Console itself.
 
 ## Places
 
@@ -54,7 +57,10 @@ through the corresponding transport. Twin observations accept 11 so their normal
 cleanup remains reachable; the tested cleanup requirement stays 10. Result promises remain honest. The unequal
 match control separately prevents one arm's count from becoming a join fact.
 
-The Linux Console provider uses the existing syscall descriptor and ordinary OS service;
+Each Linux target has its own Console provider. Its `write` leaf sits on a
+boundary trait with the `{system}` byte-view calling policy for that target,
+because a syscall binding needs SupervisorCall entry control. It uses the
+existing syscall descriptor and ordinary OS service;
 the Terminal engine consumes its existing trusted host adapter. The same authored output
 oracles apply to both engines. Foreign hosted bodies are source checked; this trial does
 not claim foreign native execution.

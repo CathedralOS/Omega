@@ -95,6 +95,13 @@ and borrowed views and appends one LF, including for an empty view.
 [Shared Console output](../interpreter/execution/console/output.delta) ·
 [Literal and borrowed-view test](../../../tests/bootstrap/independent/epsilon/console_lines.epsilon)
 
+String lowering copies a Delta-compatible literal directly. For a literal with
+hexadecimal escapes it scans the checked source once more, coalesces quoted
+text and lowers each remaining binary octet to `bytes_single`. Merging groups
+of equal size bounds the generated concatenation depth logarithmically. The
+compiled and interpreted controls compare all 256 byte values and mixed runs.
+[String lowering](text.delta)
+
 A machine or state taking a read-only view carries its descriptor directly
 through transfers and statement continuations. The descriptor still names its
 original backing. Integer parameters and local integers travel by value when
