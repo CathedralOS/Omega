@@ -11,7 +11,7 @@ public machine sequence_base(sequence: @Sequence, position: u64 in |numeric_poli
         _ -> 0 as + |numeric_policy|::Wrapping
     }
     machine read(sequence: @Sequence, position: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-        sequence.bases[position]
+        sequence.bases[position as - |numeric_policy|::Wrapping]
     }
 }
 public machine sequence_append(sequence: @mutable Sequence, value: u64 in |numeric_policy|::Wrapping) -> bool {
@@ -21,23 +21,23 @@ public machine sequence_append(sequence: @mutable Sequence, value: u64 in |numer
         _ -> false
     }
     machine store(sequence: @mutable Sequence, position: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> bool {
-        sequence.bases[position] = value;
+        sequence.bases[position as - |numeric_policy|::Wrapping] = value;
         sequence.length = position + 1;
         (true)
     }
 }
 public machine copy_range(source: @Sequence, start: u64 in |numeric_policy|::Wrapping,
-                                 count: u64 in |numeric_policy|::Wrapping, destination: @mutable Sequence) -> bool {
+                                 count: u64 in |numeric_policy|::Wrapping, destination: @mutable Sequence) -> bool terminates? {
     transition { _ -> copy(source, start, count, destination, 0 as + |numeric_policy|::Wrapping) }
     machine copy(source: @Sequence, start: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping,
-               destination: @mutable Sequence, index: u64 in |numeric_policy|::Wrapping) -> bool {
+               destination: @mutable Sequence, index: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index < count {
             true -> append(source, start, count, destination, index),
             _ -> true
         }
     }
     machine append(source: @Sequence, start: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping,
-                 destination: @mutable Sequence, index: u64 in |numeric_policy|::Wrapping) -> bool {
+                 destination: @mutable Sequence, index: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
         let value: u64 in |numeric_policy|::Wrapping = sequence_base(source, start + index);
         let stored: bool = sequence_append(destination, value);
         transition stored {
@@ -46,18 +46,18 @@ public machine copy_range(source: @Sequence, start: u64 in |numeric_policy|::Wra
         }
     }
 }
-public machine equal(left: @Sequence, right: @Sequence) -> bool {
+public machine equal(left: @Sequence, right: @Sequence) -> bool terminates? {
     transition left.length == right.length {
         true -> compare(left, right, 0 as + |numeric_policy|::Wrapping),
         _ -> false
     }
-    machine compare(left: @Sequence, right: @Sequence, index: u64 in |numeric_policy|::Wrapping) -> bool {
+    machine compare(left: @Sequence, right: @Sequence, index: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index < left.length {
             true -> item(left, right, index),
             _ -> true
         }
     }
-    machine item(left: @Sequence, right: @Sequence, index: u64 in |numeric_policy|::Wrapping) -> bool {
+    machine item(left: @Sequence, right: @Sequence, index: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
         let first: u64 in |numeric_policy|::Wrapping = sequence_base(left, index);
         let second: u64 in |numeric_policy|::Wrapping = sequence_base(right, index);
         transition first == second {
