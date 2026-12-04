@@ -902,7 +902,12 @@ fn classify_scoped_type_reference(
             }
             closure
         }
-        TypeReference::ConstExpression(expression) if in_signature => {
+        /*
+            A const expression is open only when it names a caller binder. A
+            closed one, such as the `257` in `u64 in AtMost<257>`, is a fixed
+            argument the equation may match.
+        */
+        TypeReference::ConstExpression(expression) => {
             let inputs =
                 crate::source_resolved::callable_values::ResolvedSignatureInputs::of_expression(
                     trees,
@@ -910,7 +915,6 @@ fn classify_scoped_type_reference(
                 );
             classify_signature_inputs(binders, trees, &inputs, bound, depth + 1)
         }
-        TypeReference::ConstExpression(_) => ArgumentClosure::ConstBinder,
         TypeReference::Unit => ArgumentClosure::Closed,
     }
 }
