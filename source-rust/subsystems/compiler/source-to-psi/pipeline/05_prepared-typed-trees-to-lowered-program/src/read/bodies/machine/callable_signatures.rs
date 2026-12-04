@@ -463,7 +463,15 @@ impl<'t> Program<'t> {
                 // default `forward<const Count>` copied into an
                 // implementation) is that binder, not another input: the
                 // requirement already reads it by name.
+                // A const record binder's requirement takes only the
+                // enclosing values its trait application names.
+                let named_by_binder = parent != view_owner
+                    || self.clause_supplier.is_none_or(|receiver| {
+                        self.record_parameter(receiver).is_none()
+                            || self.binder_application_names(view_owner, receiver, binding.symbol)
+                    });
                 if (parent == view_owner || enclosing_conformance == Some(parent))
+                    && named_by_binder
                     && !rigid.iter().any(|b| b.symbol == binding.symbol)
                     && !(parent == view_owner
                         && rigid.iter().any(|b| {

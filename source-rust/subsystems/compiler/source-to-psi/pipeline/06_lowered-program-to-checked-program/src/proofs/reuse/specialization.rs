@@ -371,7 +371,12 @@ impl Instantiation {
         if rigid == 0 {
             return Ok(found);
         }
-        if theirs.ensures.len() > mine.ensures.len() || theirs.requires.len() != mine.requires.len()
+        // A private specialization may also carry the entry conditions
+        // inferred from its callers (`state_contracts.md`, "Private entry
+        // inference"). Those are further premises that every caller proves;
+        // each generic premise must still pair with one of its own, and the
+        // kernel checks every carried step against this machine's goals.
+        if theirs.ensures.len() > mine.ensures.len() || theirs.requires.len() > mine.requires.len()
         {
             return refuse("the specialization's contract is not the generic body's");
         }

@@ -327,7 +327,9 @@ impl<'t> Program<'t> {
                 else {
                     continue;
                 };
-                if self.record_parameter(parameter.symbol).is_some() {
+                if self.record_parameter(parameter.symbol).is_some()
+                    || !self.binder_application_names(view_owner, *receiver, parameter.symbol)
+                {
                     continue;
                 }
                 let slot = slots
