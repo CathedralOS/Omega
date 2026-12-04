@@ -75,7 +75,7 @@
   (if (epsilon_delta_is_total_scalar expression 0) EpsilonDeltaScalarLiteral
     (if (epsilon_delta_is_total_scalar expression 1)
       (match (epsilon_delta_local_access context (epsilon_call_head_core expression))
-        ((EpsilonDeltaDirectValue value) (EpsilonDeltaScalarParameter value))
+        ((EpsilonDeltaDirectValue value) (EpsilonDeltaScalarBinding value))
         ((EpsilonDeltaStoredPlace place) EpsilonDeltaScalarExpression))
       EpsilonDeltaScalarExpression)))
 
@@ -83,7 +83,7 @@
   (operand EpsilonDeltaScalarOperand) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match operand
     (EpsilonDeltaScalarLiteral (epsilon_delta_total_scalar context expression))
-    ((EpsilonDeltaScalarParameter value) (EpsilonDeltaCompiled value))
+    ((EpsilonDeltaScalarBinding value) (EpsilonDeltaCompiled value))
     (EpsilonDeltaScalarExpression (epsilon_delta_stored_expression context expression store output))))
 
 (def epsilon_emit_stored_operand_then ((operand EpsilonDeltaScalarOperand) (coordinate Int)
@@ -92,8 +92,8 @@
     (EpsilonDeltaScalarLiteral
       (epsilon_emit_scalar_binding coordinate text
         (epsilon_emit_stored_alias_effects coordinate store output continuation)))
-    ((EpsilonDeltaScalarParameter value)
-      (epsilon_emit_stored_parameter_scalar value coordinate store output continuation))
+    ((EpsilonDeltaScalarBinding value)
+      (epsilon_emit_stored_binding_scalar value coordinate store output continuation))
     (EpsilonDeltaScalarExpression (epsilon_emit_stored_scalar_then coordinate text continuation))))
 
 (def epsilon_delta_stored_binary_right ((context EpsilonDeltaContext) (operator EpsilonBinaryOperator)
