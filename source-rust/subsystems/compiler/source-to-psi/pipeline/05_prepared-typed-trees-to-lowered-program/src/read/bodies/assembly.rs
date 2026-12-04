@@ -1218,7 +1218,59 @@ impl Program<'_> {
                     requires.push(self.clause(id, &scope, expression)?);
                 }
             }
-            let tail = &local[requires_count..];
+            // assembly.md, "Contracts and clobbers": a cyclic `asm machine`
+            // block ranks its loop by one of its registers.
+            let ranks_count = local[requires_count..]
+                .iter()
+                .take_while(|row| {
+                    matches!(
+                        row,
+                        StatementNode::AssemblyFact(fact) if fact.kind == AssemblyFactKind::Ranks
+                    )
+                })
+                .count();
+            let mut ranking = None;
+            for row in &local[requires_count..requires_count + ranks_count] {
+                let StatementNode::AssemblyFact(fact) = row else {
+                    unreachable!()
+                };
+                let fact = typed.proof_facts.get(fact.fact);
+                if matches!(fact, crate::source_state::domain::ProofFact::Proposition(_)) {
+                    return Err(unsupported("assembly loop rank that is not a register"));
+                }
+                let expression = self.fact(id, fact)?;
+                let site = SourceOrigin::of(typed.expression_table.source_span(expression));
+                let ExpressionNode::Name(path) = self.node(id, expression)? else {
+                    return Err(reject(
+                        id,
+                        site,
+                        "an assembly loop ranks by one register of its block, such as `terminates by eax -> |nat|::Nat::Descending`",
+                    ));
+                };
+                let slot = self.slot_of(id, slots, path)?;
+                if !hardware_registers
+                    .iter()
+                    .any(|(register, _)| *register == slot)
+                {
+                    return Err(reject(
+                        id,
+                        site,
+                        "an assembly loop ranks by one register of its block, such as `terminates by eax -> |nat|::Nat::Descending`",
+                    ));
+                }
+                if !matches!(
+                    slots[slot].value_type.scalar(),
+                    Some(semantic_vocabulary::ScalarType::Integer(_))
+                ) {
+                    return Err(reject(
+                        id,
+                        site,
+                        "an assembly loop rank register must hold an integer",
+                    ));
+                }
+                ranking = Some(slot);
+            }
+            let tail = &local[requires_count + ranks_count..];
             let body_end = tail
                 .iter()
                 .position(|row| matches!(row, StatementNode::AssemblyFact(_)))
@@ -1372,6 +1424,7 @@ impl Program<'_> {
             lowered_blocks.push(AssemblyGraphBlock {
                 label: block.label.as_str().to_owned(),
                 requires,
+                ranking,
                 statements: body,
                 ensures,
                 exit,

@@ -725,7 +725,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                             return Err("constant dependency assembly has stale blocks".to_owned());
                         }
                         for block in blocks.iter().rev() {
-                            for span in [block.requires, block.ensures] {
+                            for span in [block.requires, block.ensures, block.ranking] {
                                 let expressions =
                                     declarations.assembly_expressions.span_or_empty(span);
                                 if expressions.len() != span.len() {
