@@ -1,1 +1,1 @@
-returns a view whose access cannot be supplied by matching input
+this value grants only shared access

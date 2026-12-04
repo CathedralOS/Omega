@@ -77,15 +77,15 @@ pub use access_views::{
     AccessAtomicObservingResultContract, AccessAtomicResidentContract, AccessContentShape,
     AccessExecutionDeclaration, AccessFieldPlan, AccessLifecycleOperation, AccessLifecycleOwner,
     AccessLifecyclePlan, AccessLifecycleStorage, AccessViewPlan, AccessorPrimitive, AccessorTarget,
-    PlanLaidFieldLayoutSource, PlanLaidGeometry, PlanLaidLayout, PlanLaidRealizations,
-    PlanLaidRetiredFieldIdentity, PlanLaidSchemaArgument, PlanLaidSchemaField,
-    PlanLaidSchemaFieldKind, PlanLaidTargetLayout, PrivateCallbackSlotApplication,
-    ScalarAccessorDeclaration, ScalarAccessorOperation,
+    FixedStoragePlan, PlanLaidFieldLayoutSource, PlanLaidGeometry, PlanLaidLayout,
+    PlanLaidRealizations, PlanLaidRetiredIdentity, PlanLaidSchemaArgument, PlanLaidSchemaCase,
+    PlanLaidSchemaField, PlanLaidSchemaFieldKind, PlanLaidTargetLayout,
+    PrivateCallbackSlotApplication, ScalarAccessorDeclaration, ScalarAccessorOperation,
 };
 pub use calls::{signature, static_applications};
 pub use commitments::{
     CapturedMachineApplication, CapturedMachineDeclaration, CapturedMachineState,
-    ClosedConformanceApplication, ClosedConformanceApplicationCommitment,
+    CapturedMemberClosure, ClosedConformanceApplication, ClosedConformanceApplicationCommitment,
     ClosedConformanceApplicationSite, ClosedConformanceConstArgument, ClosedConformanceRowIdentity,
     DataImplementationApplication, MachineSpecialization, StaticRequirementDispatch,
     TraitImplementationApplication,

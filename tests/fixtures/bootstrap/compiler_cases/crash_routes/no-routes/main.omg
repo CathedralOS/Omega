@@ -1,0 +1,1 @@
+use part1.omg; machine main()->u8  {dispatch() machine dispatch()->u8  {transition {_->|part1|::read()}}}

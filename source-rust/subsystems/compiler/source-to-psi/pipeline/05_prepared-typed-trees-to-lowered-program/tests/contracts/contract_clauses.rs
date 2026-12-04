@@ -569,3 +569,88 @@ machine caller(v: u8) -> u8 {{ guarded(v) }}"
         "{rejection:?}"
     );
 }
+
+#[test]
+fn generic_let_predicate_with_type_and_const_binders_in_contracts() {
+    const FOUNDATION: &str =
+        include_str!("../../../../../../../../source/library/core/foundation.omg");
+    let run = |source: &str| {
+        Program::try_of(&[
+            ("core/foundation.omg", FOUNDATION),
+            ("product/main.omg", source),
+        ])
+        .unwrap_or_else(|refusal| panic!("{refusal:?}"))
+    };
+    let declarations = "use {omega}/language/core/foundation.omg as proof;
+let terminal_relation<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    Limit == 7;
+let terminal_relation_alias<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    terminal_relation::<T, Limit>(value);
+let within<const Limit: u32>(value: u32): |proof|::Strict<0> =
+    value <= Limit;
+let within_alias<const Limit: u32>(value: u32): |proof|::Strict<0> =
+    within::<Limit>(value);";
+
+    let positive = format!(
+        "{declarations}
+machine forwarded() -> i32
+requires terminal_relation_alias::<i32, 7>(7i32)
+ensures terminal_relation_alias::<i32, 7>(7i32)
+{{ 7i32 }}
+machine forwarded_u64() -> u64
+requires terminal_relation_alias::<u64, 7>(7u64)
+ensures terminal_relation_alias::<u64, 7>(7u64)
+{{ 7u64 }}
+machine call_forwarded() -> i32 {{ forwarded() }}
+machine call_forwarded_u64() -> u64 {{ forwarded_u64() }}
+machine bounded(x: u32) -> u32
+requires within_alias::<7>(x)
+ensures result <= 7u32
+{{ x }}
+machine call_bounded() -> u32 {{ bounded(5u32) }}"
+    );
+    run(&positive).judged(|_| {}).accepted();
+
+    // The proposition_surface probe itself checks cleanly.
+    const PROPOSITION_SURFACE: &str =
+        include_str!("../../../../../../../../samples/cli/probes/proposition_surface/main.omg");
+    run(PROPOSITION_SURFACE).judged(|_| {}).accepted();
+
+    // Negative twin 1: wrong const argument fails ensures.
+    let bad_const = format!(
+        "{declarations}
+machine bad() -> i32
+ensures terminal_relation_alias::<i32, 8>(7i32)
+{{ 7i32 }}"
+    );
+    let rejection = run(&bad_const).judged(|_| {}).rejected();
+    assert!(!rejection.unproved.is_empty(), "{rejection:?}");
+
+    // Negative twin 2: value outside forwarded const limit fails call requires.
+    let bad_bound = format!(
+        "{declarations}
+machine bounded(x: u32) -> u32
+requires within_alias::<7>(x)
+ensures result <= 7u32
+{{ x }}
+machine call_bounded() -> u32 {{ bounded(8u32) }}"
+    );
+    let rejection = run(&bad_bound).judged(|_| {}).rejected();
+    assert!(!rejection.unproved.is_empty(), "{rejection:?}");
+
+    // Negative twin 3: unguarded division by const binder is still refused at formation.
+    let bad_formation = "use {omega}/language/core/foundation.omg as proof;
+let unsafe_div<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    10u32 / Limit > 0u32;
+machine check() -> i32
+requires unsafe_div::<i32, 2>(7i32)
+{ 7i32 }";
+    let rejection = run(bad_formation).judged(|_| {}).rejected();
+    assert!(
+        rejection
+            .violations
+            .iter()
+            .any(|violation| violation.contains("contract arithmetic is not proved total")),
+        "{rejection:?}"
+    );
+}

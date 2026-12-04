@@ -1,0 +1,1 @@
+public machine read(words:[u32;2])->u8{42 machine same(a:[u32;2])->u8{7} machine same(b:[u32;2])->u8{7}}

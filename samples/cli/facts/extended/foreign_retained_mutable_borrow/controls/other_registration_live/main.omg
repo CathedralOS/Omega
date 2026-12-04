@@ -31,8 +31,7 @@ public boundary trait Writer {
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 
-machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
-ensures result in Pending::Retained { pending }
+machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a> in Pending::Retained { pending }
 data Main {}
 machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let first_capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
@@ -42,8 +41,8 @@ machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let original: u64 = first.value;
     let first_pending: Pending = Writer::register(first_capacity, @mutable first);
     let second_pending: Pending = Writer::register(second_capacity, @mutable second);
-    let routed_first: Pending in Pending::Retained = forward(first_pending);
-    let routed_second: Pending in Pending::Retained = forward(second_pending);
+    let routed_first: Pending in Pending::Retained = forward(first_pending as +Pending::Retained);
+    let routed_second: Pending in Pending::Retained = forward(second_pending as +Pending::Retained);
     let mutable first_observed: u64 = 0;
     let mutable second_observed: u64 = 0;
     let second_returned: Capacity in Capacity::Available = Writer::complete(routed_second, @mutable second_observed) as +Capacity::Available;

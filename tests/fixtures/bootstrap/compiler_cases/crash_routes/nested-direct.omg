@@ -1,0 +1,1 @@
+machine main()->u8 {42 machine fail()->u8 {crash Trap;}}

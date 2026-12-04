@@ -459,14 +459,75 @@ impl<'t> Program<'t> {
                 .map(|conformance| conformance.symbol);
             for binding in &self.const_scope {
                 let parent = self.typed.symbols.get(binding.symbol).parent;
+                // A member's copy of the requirement's own binder (the
+                // default `forward<const Count>` copied into an
+                // implementation) is that binder, not another input: the
+                // requirement already reads it by name.
                 if (parent == view_owner || enclosing_conformance == Some(parent))
                     && !rigid.iter().any(|b| b.symbol == binding.symbol)
+                    && !(parent == view_owner
+                        && rigid.iter().any(|b| {
+                            b.symbol.is_valid()
+                                && self.typed.symbols.name(b.symbol)
+                                    == self.typed.symbols.name(binding.symbol)
+                                && self
+                                    .typed
+                                    .symbols
+                                    .authored_origin(self.typed.symbols.get(b.symbol).parent)
+                                    == self.typed.symbols.authored_origin(requirement.symbol)
+                        }))
                     && !bound.iter().any(|(symbol, _)| *symbol == binding.symbol)
                 {
                     rigid.push(ValueBinder {
                         symbol: binding.symbol,
                         name: self.typed.symbols.name(binding.symbol).to_owned(),
                         value_type: ValueType::plain(binding.scalar_type),
+                    });
+                }
+            }
+        }
+        // A requirement read rigidly at a supplied type with an open computed
+        // length, such as `Value = [u8; Count + Bias]`, takes one input per
+        // length after its binders, at the positions the implementation's
+        // check form reserves (`signature`), so the witness forwards it.
+        let outer_extents = std::mem::take(&mut self.open_extents);
+        if matches!(arguments, RequirementValues::Rigid) {
+            let formals = span(
+                |span| self.typed.state_parameters.span(span),
+                requirement.parameters,
+                id,
+                "parameter span",
+            )?;
+            let open = self.open_extent_identities_in(
+                formals
+                    .iter()
+                    .map(|formal| formal.type_reference)
+                    .chain([requirement.return_type]),
+            );
+            if !open.is_empty() {
+                let (prepared, _) = self.const_inputs(
+                    id,
+                    formals,
+                    requirement.return_type,
+                    &[],
+                    rigid.len() + open.len(),
+                )?;
+                let start = prepared.values.len() - open.len();
+                for (index, ((identity, argument), slot)) in
+                    open.into_iter().zip(&prepared.values[start..]).enumerate()
+                {
+                    let value = slot.ok_or_else(|| {
+                        refuse_at(
+                            id,
+                            Unserved::Parameter("open array length without an input identity"),
+                        )
+                    })?;
+                    self.open_extent_length(id, requirement.symbol, argument)?;
+                    rigid.push(crate::read::machine::open_extent_binder(index));
+                    self.open_extents.push(crate::read::OpenExtent {
+                        identity,
+                        owner: id,
+                        value,
                     });
                 }
             }
@@ -501,6 +562,7 @@ impl<'t> Program<'t> {
             self.source_scope = outer_source;
         }
         self.const_scope = outer;
+        self.open_extents = outer_extents;
         let (signature, mut names) = read?;
         names.machine = requirement.name.as_str().to_owned();
         names.declared = self

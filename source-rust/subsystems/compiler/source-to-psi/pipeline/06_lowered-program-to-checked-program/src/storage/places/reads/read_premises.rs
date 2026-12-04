@@ -166,6 +166,33 @@ impl<'a> Storage<'a> {
                 let Some(cell) =
                     self.captured_access_cell(references, tables, &access, (block, before))?
                 else {
+                    // A runtime selector names no fixed cell, but the walk
+                    // over reaching writes still finds what the selected
+                    // cell holds: a value written or read earlier in this
+                    // body, or the name a state's entry gives it. In a
+                    // looping machine, `boxes[s].count` read in a state
+                    // whose `requires` bounds it is that state's entry name.
+                    if self.interned(tables, &access.selected, concerns)?.is_some() {
+                        let mut budget = self.snapshot_budget();
+                        let reached = self.reaching(
+                            references,
+                            tables,
+                            Asked::Contents(&access.selected),
+                            (block, before),
+                            &mut budget,
+                            concerns,
+                        )?;
+                        if let Some((held, held_type)) =
+                            self.reached_scalar_term(tables, reached, concerns)?
+                            && held_type == result.scalar_type
+                            && !matches!(held_type, ScalarType::Callable(_))
+                        {
+                            return Ok(Some(Proposition::Equal(
+                                ScalarTerm::value(result.id, result.scalar_type),
+                                held,
+                            )));
+                        }
+                    }
                     return self.entry_input_read_equation(
                         references,
                         tables,
@@ -258,6 +285,34 @@ impl<'a> Storage<'a> {
         )))
     }
 
+    /// The storage a view established over a whole collection, such as
+    /// `@mutable partitions[..]`, selects with the same indices, followed
+    /// through each such view to the place it was formed from.
+    fn whole_view_source(&self, mut root: PlaceId, concerns: Construct) -> Checked<PlaceId> {
+        for _ in 0..8 {
+            let StructuralPlaceKind::OperationResult { producer, .. } =
+                self.root_kind(root, concerns)?
+            else {
+                break;
+            };
+            let next = match &self.operation(producer, concerns)?.kind {
+                OperationKind::EstablishElementView {
+                    source,
+                    region: terminal_psi::ElementViewRegion::WholeCollection,
+                    ..
+                }
+                | OperationKind::EstablishMutableElementView {
+                    source,
+                    region: terminal_psi::ElementViewRegion::WholeCollection,
+                    ..
+                } if source.path.is_empty() => source.place,
+                _ => break,
+            };
+            root = next;
+        }
+        Ok(root)
+    }
+
     /// Relate an executed runtime-indexed read of an unchanged input to the
     /// logical `StructuralRead` observation over that input. This runs after
     /// the read's own bounds and readable-access obligations, and yields
@@ -316,6 +371,14 @@ impl<'a> Storage<'a> {
                 term,
             )));
         }
+        if let Some(term) =
+            self.unwritten_entry_observation(tables, leaf, result_type, point, concerns)?
+        {
+            return Ok(Some(Proposition::Equal(
+                ScalarTerm::value(result_id, result_type),
+                term,
+            )));
+        }
         let Reached::Input(source) = reached else {
             return Ok(None);
         };
@@ -328,12 +391,23 @@ impl<'a> Storage<'a> {
         } else {
             EntryContents::MaybeWritten
         };
-        let rebased = Lineage {
+        let mut rebased = Lineage {
             root: source,
             segments: leaf.segments.clone(),
         };
+        if let Some(term) = self.entry_read(tables, &rebased, &[], result_type, source_contents) {
+            return Ok(Some(Proposition::Equal(
+                ScalarTerm::value(result_id, result_type),
+                term,
+            )));
+        }
+        // A local reborrow, as `output = @mutable partitions[..]`, reads the
+        // input's own cells: `output[selected].count` is
+        // `partitions[selected].count` while no write can reach that cell.
+        // Only a view of the whole collection keeps each element's index.
+        rebased.root = self.whole_view_source(rebased.root, concerns)?;
         Ok(self
-            .entry_read(tables, &rebased, &[], result_type, source_contents)
+            .unwritten_entry_observation(tables, &rebased, result_type, point, concerns)?
             .map(|term| Proposition::Equal(ScalarTerm::value(result_id, result_type), term)))
     }
 
@@ -376,9 +450,7 @@ impl<'a> Storage<'a> {
                 let Shape::Typed(sum_type) = self.shape(&place, concerns)? else {
                     return Err(self.foreign(concerns, "a case name of storage that is no sum"));
                 };
-                let StructuralTypeShape::Sum { cases } =
-                    &self.declaration(sum_type, concerns)?.shape
-                else {
+                let Some(cases) = self.declaration(sum_type, concerns)?.shape.sum_cases() else {
                     return Err(self.foreign(concerns, "a case name of storage that is no sum"));
                 };
                 // Stage 05 names every declared case or none.
@@ -683,6 +755,7 @@ impl<'a> Storage<'a> {
                 | OperationKind::ElementViewRead { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanStructuralField { .. }
+                | OperationKind::AtomicAccess { .. }
         ) {
             return Ok(Vec::new());
         }
@@ -1158,8 +1231,10 @@ impl<'a> Storage<'a> {
             let block_concerns = Construct::Block(block.id);
             let subject = self.stored_at(*source, path, block_concerns)?;
             if let Shape::Typed(sum_type) = self.shape(&subject, block_concerns)?
-                && let StructuralTypeShape::Sum { cases: decl_cases } =
-                    &self.declaration(sum_type, block_concerns)?.shape
+                && let Some(decl_cases) = self
+                    .declaration(sum_type, block_concerns)?
+                    .shape
+                    .sum_cases()
             {
                 for edge in cases {
                     let Some(case_decl) = decl_cases.iter().find(|decl| decl.id == edge.case)
@@ -1247,8 +1322,8 @@ impl<'a> Storage<'a> {
                                 Err(crate::Unbound::Refused(refused)) => return Err(refused),
                             }
                         }
-                        if let StructuralTypeShape::Record { fields, .. } =
-                            &self.declaration(data, edge_concerns)?.shape
+                        if let Some(fields) =
+                            self.declaration(data, edge_concerns)?.shape.direct_fields()
                         {
                             for field in fields {
                                 if field.relevance.is_erased() {
@@ -1303,11 +1378,10 @@ impl<'a> Storage<'a> {
             // relate the read byte to the written Boolean (or `{0, 1}`).
             let begin = self.log.partition_point(|row| row.block < point.0);
             let end = self.log.partition_point(|row| row.block <= point.0);
-            let Some(row) = self.log[begin..end]
-                .iter()
-                .rev()
-                .find(|row| row.position <= point.1 && overlap(&row.backing, &backing))
-            else {
+            let Some(row) = self.log[begin..end].iter().rev().find(|row| {
+                row.position <= point.1
+                    && crate::places::overlap(&self.field_overlaps, &row.backing, &backing)
+            }) else {
                 return Ok(None);
             };
             let Some(written) = row.backing.single_place() else {
@@ -1388,7 +1462,7 @@ impl<'a> Storage<'a> {
                         },
                     ])))
                 }
-                Stored::MayChange { .. } | Stored::Established => {
+                Stored::MayChange(_) | Stored::Established | Stored::IdentityTransfer(_) => {
                     Ok(Some(Proposition::Conjunction(vec![
                         Proposition::LessOrEqual(zero_term, int_term.clone()),
                         Proposition::LessOrEqual(int_term, one_term),

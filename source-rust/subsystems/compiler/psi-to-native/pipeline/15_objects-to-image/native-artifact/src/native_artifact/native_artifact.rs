@@ -42,7 +42,7 @@ use identity::{
     NativeArtifactIdentityFields, derive_native_artifact_identity, foreign_call_custody_digest,
 };
 
-const CUSTODY_IDENTITY_DOMAIN: &[u8] = b"omega.native-artifact.d29-custody.sha256.v3\0";
+const CUSTODY_IDENTITY_DOMAIN: &[u8] = b"omega.native-artifact.d29-custody.blake3.v3\0";
 
 #[derive(Debug)]
 pub enum NativeArtifactValidationError {
@@ -92,9 +92,8 @@ pub(super) fn validate_boundary_application_coverage(
     physical_evidence_scope: &NativePhysicalEvidenceScope,
     execution_scope: Option<&native_execution_reach::ExecutionReach>,
 ) -> Result<(), &'static str> {
-    // A retained native scope establishes which calls must have selected rows.
-    // Without that custody, keep the full-module obligation; absence is not an
-    // empty executable closure.
+    // A native execution scope limits which calls need selected rows.
+    // Without one, check the full module instead of treating it as empty.
     let expected = execution_scope
         .map(|scope| module.boundary_application_demands_for_machines(scope.machines()))
         .transpose()?;
@@ -165,7 +164,7 @@ pub enum RequestedNativeArtifact {
     DynamicElf(DynamicElfNativeArtifact),
 }
 
-/// The issued image and the runtime provisions for that same program and its component roster.
+/// The emitted image paired with runtime provisions for the same program and components.
 pub struct FinishedNativeImage {
     artifact: RequestedNativeArtifact,
     runtime: Option<crate::TerminalRuntimeProvisions>,
@@ -181,6 +180,17 @@ impl FinishedNativeImage {
         (&self.artifact, self.runtime.as_ref())
     }
 
+    pub fn emitted_byte_count(&self) -> u64 {
+        match &self.artifact {
+            RequestedNativeArtifact::Direct(artifact) => {
+                artifact.image().output().bytes.len() as u64
+            }
+            RequestedNativeArtifact::DynamicElf(artifact) => {
+                artifact.image().output().bytes.len() as u64
+            }
+        }
+    }
+
     pub fn into_parts(
         self,
     ) -> (
@@ -191,7 +201,7 @@ impl FinishedNativeImage {
     }
 }
 
-/// The root object and its admitted runtime requirements advance together.
+/// Pairs the root object with its accepted runtime requirements.
 pub struct ProgramImageInput {
     pub components: Vec<std::sync::Arc<crate::NativeComponentProduct>>,
     pub terminal: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
@@ -248,8 +258,8 @@ impl ProgramImageInput {
     }
 }
 
-/// Provider records published with one admitted root. Image construction consumes
-/// these records after native planning has released the provider settlements.
+/// Provider records published with an accepted root. Image emission consumes
+/// them after native planning finishes resolving providers.
 pub struct NativeImageProviders {
     psi: terminal_psi::TerminalPsiIdentity,
     entry: semantic_vocabulary::MachineId,
@@ -414,17 +424,15 @@ impl RequestedNativeArtifact {
 #[must_use = "a native artifact owns the canonical semantic and target artifact join"]
 pub struct NativeArtifact(RetainedNativeArtifact);
 
-/// The sealed image and its read-only inspection operations. Physical evidence
-/// is not part of it: an audit derives that evidence from these parts on
-/// request, so publication and identity never depend on a second pass.
+/// Sealed image with read-only inspection methods. Audits derive physical
+/// evidence on demand from these parts so emission and identity need one pass.
 #[derive(Debug)]
 pub struct RetainedNativeArtifact {
     parts: NativeArtifactParts,
     identity: NativeArtifactIdentity,
 }
 
-/// One compile's realization inputs and the image it emitted, or the request
-/// to emit that image.
+/// Inputs for one native build plus its emitted image or emission request.
 #[derive(Debug)]
 pub struct NativeArtifactParts<Image = image_emission::ExecutableImage> {
     pub target: target::NativeTarget,
@@ -472,9 +480,8 @@ impl<Image> NativeArtifactParts<Image> {
         }
     }
 
-    /// Checks the object against the Terminal Psi module it claims to realize:
-    /// structural scalars, boundary application coverage, fused multiply-add
-    /// occurrences and the terminal entry.
+    /// Verifies the object against its Terminal Psi module: structural scalars,
+    /// boundary coverage, fused multiply-add uses, and the entry point.
     fn validate_terminal_module(&self) -> Result<(), &'static str> {
         let module = self.psi_artifact.semantic_module();
         mixed_structural_scalar::validate(module, &self.object)?;
@@ -572,8 +579,8 @@ impl<Image> NativeArtifactParts<Image> {
         }
     }
 
-    /// Re-derive physical evidence from the emitted bytes. Only receivers and
-    /// explicit audits call this; emission publishes its bytes without it.
+    /// Re-derives physical evidence from the emitted bytes for receivers and
+    /// audits; normal emission does not run this.
     fn audit_physical_evidence(
         &self,
         image_output: &image::EmittedImageOutput,
@@ -605,9 +612,8 @@ impl std::ops::Deref for NativeArtifact {
 }
 
 impl NativeArtifact {
-    /// Seal the bytes this compile emitted. The machine-state evidence spec
-    /// requires ordinary builds to publish those bytes directly, so sealing
-    /// derives no physical evidence and replays nothing.
+    /// Seals the emitted bytes directly. Ordinary builds publish without
+    /// replaying checks or deriving physical evidence.
     pub fn from_emitted_parts(parts: NativeArtifactParts) -> Result<Self, &'static str> {
         if parts.image.foreign_calls() != parts.object.foreign_calls() {
             return Err("native artifact image differs from fragment foreign call custody");
@@ -698,9 +704,8 @@ impl RetainedNativeArtifact {
             &self.parts.native_calling,
         )
         .map_err(provider_execution::ProviderExecutionReplayError::direct_message)?;
-        // A receiver re-derives physical evidence to check that the retained
-        // custody rejoins the emitted bytes; a contradiction rejects. The result
-        // is not part of the artifact or its identity.
+        // Re-derive physical evidence to verify the saved records match the emitted
+        // bytes; reject mismatches. The derived evidence is not stored in the artifact.
         self.physical_evidence()?;
         if self.identity != self.recomputed_identity() {
             return Err("native artifact identity disagrees with its retained authority".into());
@@ -797,8 +802,8 @@ impl RetainedNativeArtifact {
         self.parts.physical_evidence_scope.clone()
     }
 
-    /// Derive this artifact's physical evidence, or the gap that blocks it,
-    /// for an explicit audit. Each call re-reads the emitted bytes.
+    /// Derives physical evidence (or reports what blocks it) for an explicit
+    /// audit by re-reading the emitted bytes.
     pub fn physical_evidence(&self) -> Result<NativePhysicalEvidenceDerivation, &'static str> {
         self.parts.audit_physical_evidence(
             self.parts.image.output(),

@@ -135,8 +135,14 @@ of itself may pass other machines. A body that is not generic calls or cites
 a generic machine at concrete machines through the same form, and a call
 owes the callee's premises at the machines and arguments it passes. A named proposition declared as
 one formula is read where a clause of such a machine applies it: the formula,
-with each parameter standing for the argument written for it. Its declaration
-adds nothing to the signature. A quotient of mathematical data
+with each parameter standing for the argument written for it, whether the
+formula compares plain numbers or mathematical data. Its declaration
+adds nothing to the signature. The parser rejects formula-less `proposition`
+declarations and declarations with `evidence` outputs. Predicate definitions
+use a `let` binding with a body.
+See [mathematical bindings](../../../../../../wiki/spec/proofs/mathematical_bindings.md#scope).
+
+A quotient of mathematical data
 (`data Sign = Representative % same_sign requires same_sign satisfies
 MereEquivalence<Representative, same_sign> as SameSign;`) is mathematical data
 too. The signature defines the relation on two representatives and forms the
@@ -597,6 +603,19 @@ provider's scope. The existing terminal permission rows describe grants to
 service requirements. Direct instruction effects need their own review
 evidence. See [package review](../../../../../../wiki/spec/packages/review.md#distinct-evidence-roles).
 
+A public trait requirement keeps its review metadata (`review_requirements`)
+whether or not it has a default body: the default is checked against the same
+contract, and the record states only that it exists. A boundary requirement's
+default is still refused. A result whose lifetime frontier depends on the
+template, such as `forward(value: Value) -> Value`, is unresolved. Returned
+borrows can name only place parameters, so a requirement with none records no
+returned borrow for every instantiation. A result that is exactly one of the
+requirement's own type parameters, such as `last<T>(bytes: @[T; Count]) -> T`,
+records none either when the requirement names no lifetime: every place region
+is then elided, and no type argument can name it. A closed application such as
+`last<3, @'a Ticket>` keeps its template's record. Any other template result
+with a place parameter is refused. Each closed use still forms its own frontier.
+
 The base subset is machines with one state and a complete body whose
 formals, locals and result are builtin integers (`i8` to `u64`) or `bool`.
 Such a body may use:
@@ -822,8 +841,29 @@ are all of these kinds is read in two forms.
   undefined scalar formal of the binder's carrier, after the authored ones
   (`Elaboration::value_parameters`): a name in the body or a clause
   resolves to it by the binder's symbol, and only its `requires` say
-  anything about it. Only an integer carrier is served. A generic form is
-  never sealed, encoded or run.
+  anything about it. Only an integer carrier is served. A computed length
+  the form leaves open, such as `[u8; Count + Bias]` under a rigid `Count`
+  in a formal or the result, is one more `u64` formal with no definition
+  (`OpenExtent`, `open_extent_identities`). Arrays with the same canonical
+  type share it, so the form is checked for every length, and each closed
+  use evaluates the expression at its actual arguments. The signature reader
+  forms the expression over its const binders first, which answers its
+  operators. A generic form is never sealed, encoded or run. The
+  implementation's conformance witness reads the requirement at the same
+  supplied type with the same extra inputs (`read_callable_signature`), so
+  it forwards them positionally. A default member copied into the
+  implementation (`Selected::forward`) has its own copy of the requirement's
+  binder; the requirement already reads that binder by name, so it is not a
+  second input.
+  A named call to such a copy with its own static arguments targets the
+  closed copy stage 04 recorded (`captured_member_closure`), and its
+  selection carries the requirement's value arguments at those arguments.
+  In a closed machine, a computed length whose expression evaluates to an
+  unsigned integer of at most 64 bits is a literal extent
+  (`closed_integer_value_in`), so an array literal checks against it. A
+  literal whose length differs from that extent is a rejection, not a
+  refusal. Template contracts are gathered along the whole chain of copy
+  templates, so a closed copy of a copy finds its prepared contract.
 
 **A requirement with value parameters** (`trait Bounded { machine
 value<const Units: u64>(input: u64) -> u64 requires input <= Units ...; }`)
@@ -1248,6 +1288,13 @@ code and that carries no conserved claim: cleanup hooks, linear data, fields
 holding references, moving out of borrowed storage, and joins where the
 arriving paths disagree on what has been moved are refused.
 
+A read through a moved-from reference, or a payload borrowed in a case arm
+the subject does not select, has no descriptor origin, because the value it
+would come from was transferred. When publishing reference results or the
+storage plan refuses such a read as not supported, `references::results::moved_use_behind`
+asks the custody replay for the use after move in that machine and refuses
+the program for it instead, at its own site.
+
 A declaration may state lifetime parameters, `data Outer<'a>`, and a field
 may apply such data at them, `inner: Inner<'a>`. A lifetime argument selects
 nothing a value is made of
@@ -1443,6 +1490,17 @@ the checker's payload judgment
 ([terminal-psi-to-terminal-psi](../06_lowered-program-to-checked-program/README.md#payload-access)), and so
 is the completeness of every dispatch it is handed.
 
+An `[erased]` field or payload field is a plain scalar or plain data
+([proof contracts](../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings)).
+A scalar one keeps the term its literal supplies, for clauses. One of data
+keeps no term: the literal names a constructor without fields
+(`proof: Evidence::Only`), which is checked and dropped, or omits the field
+when its type has exactly one constructor, that constructor takes no fields
+and owes no `requires`, and the type is public or declared in the literal's
+package (`erased_field_determined`). Such a field asks nothing of `..`
+either. Any other omission is rejected as a rule violation. Zeroed storage
+(`let sealed: Sealed;`) is not a literal and is still refused by name.
+
 The rest of the places foundation lane
 (`wiki/drafts/designs/places_foundation_lane.md`) is refused by name until
 the slice that serves it:
@@ -1456,7 +1514,7 @@ the slice that serves it:
 | data with common fields beside its cases | `type mixed data` |
 | a lifetime binder stated twice, a lifetime application with another count of arguments than its declaration's binders, a field that names lifetime-parameterised data without its arguments | `typing data that declares a lifetime twice`, `typing lifetime argument count differs from the data declaration's`, `typing data field that elides a lifetime argument` |
 | data with type, const or machine parameters, an instance of such data, quotient or opaque data, or data with a carry policy | `type generic data`, `type quotient data`, `type data without a checked shape`, `type data with a carry policy` |
-| an erased field of a type other than a plain scalar, a read of an erased field (by a clause, a data `requires` or a pattern binding), a zero value or `..` where an erased field needs a term | `type data with an erased field that is not a plain scalar`, `type data with an erased field of data indexed by values`, `expression read of an erased field of data`, `statement zero value of data with an erased field`, ``expression record literal that leaves an erased field to `..` `` |
+| an erased field of a qualified, borrowed or generic type, a term for an erased field of data other than a constructor without fields, a read of an erased field (by a clause, a data `requires` or a pattern binding), a zero value or `..` where an erased field needs a term | `type data with an erased field of a qualified, borrowed or generic type`, `type data with an erased field of data indexed by values`, `expression erased field of data supplied by a term other than a constructor without fields`, `expression read of an erased field of data`, `statement zero value of data with an erased field`, ``expression record literal that leaves an erased field to `..` `` |
 | a store into a field of a value that is not a local, or into an indexed place | `statement store into a value that is not a local`, `statement assignment to a projected place` |
 | `let x;` with neither a type nor an initializer | `statement uninitialized local without a declared type` |
 | a record pattern that omits a field, or whose subject is not a place | `statement record pattern that omits a field`, `statement record pattern over a value that is not a place` |
@@ -1475,6 +1533,10 @@ A use of a named constant arrives with the symbol selected in its source scope.
 Lowering reads the materialized initializer on that declaration and keeps the
 use's source location. A target-dependent constant whose evaluation is pending
 retains its target observation.
+A data constant's evaluated value names its declaration. For an applied
+generic declaration the name carries the arguments, as in `Choice<u64>`, and
+`constant_aggregate_agrees` accepts it because the materialized initializer
+already has the declared carrier.
 
 A scalar reference identifies the complete type of its referent's storage.
 For example, retaining `Small` on a mutable borrow of `u32 in Small` publishes

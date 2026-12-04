@@ -28,14 +28,14 @@ boundary trait SelectedCountdown {
 
 X86Countdown satisfies SelectedCountdown {
     machine countdown(seed: u32)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 2 terminates by eax -> Nat::Descending
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 2
     {
         SelectedBodyCheck::require_tag(17u64);
      let mutable output: u32 = 99;
      asm {
          mov eax, seed;
          jmp loop;
-         asm machine loop requires eax > 0 {
+         asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending {
              sub eax, 1;
              jnz loop;
              transition -> done;
@@ -52,14 +52,14 @@ X86Countdown satisfies SelectedCountdown {
 
 ArmCountdown satisfies SelectedCountdown {
     machine countdown(seed: u32)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 2 terminates by eax -> Nat::Descending
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 2
     {
         SelectedBodyCheck::require_tag(29u64);
      let mutable output: u32 = 99;
      asm {
          mov eax, seed;
          jmp loop;
-         asm machine loop requires eax > 0 {
+         asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending {
              sub eax, 1;
              jnz loop;
              transition -> done;

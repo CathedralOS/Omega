@@ -169,10 +169,12 @@ pub(super) fn prepare_roster(
     for name in build.calling_targets {
         let profile = crate::compile_product::source_targets::target_named(build.targets, name)
             .map_err(|error| vec![error])?;
-        let slot_name = format!("{}::ProgramEntry", profile.entry.owner);
-        if !nominees.iter().any(|binding| binding.slot == slot_name) {
+        let Some(selected_slot) = nominees
+            .iter()
+            .find_map(|binding| profile.entry_slot_for_binding(&binding.slot))
+        else {
             continue;
-        }
+        };
         let catalog = entry_catalog.get_or_insert_with(|| {
             Arc::new(PreparedServiceCatalog::prepare(
                 ProviderPlanningContext::new(&typed, source_provenance::DependencyScope::Product),
@@ -186,7 +188,9 @@ pub(super) fn prepare_roster(
             ))
             .map_err(|diagnostic| vec![diagnostic])?;
         let declaration = crate::compile_product::entry_contracts::selected_program_entry_boundary(
-            catalog, profile,
+            catalog,
+            profile,
+            selected_slot.boundary_schema,
         )?;
         if !declaration_metadata.contains(&declaration) {
             declaration_metadata.push(declaration);
@@ -226,9 +230,14 @@ pub(super) fn prepare_roster(
     } else {
         Default::default()
     };
-    let source = pass
-        .timings
-        .record_result(artifacts::compile_timings::source::PREPARE, || {
+    let typed_nodes = pass.timings.is_enabled().then(|| {
+        (typed.expression_table.expression_count()
+            + typed.statement_table.statement_count()
+            + typed.type_reference_table.type_reference_count()) as u64
+    });
+    let source = pass.timings.record_result_counted(
+        artifacts::compile_timings::source::PREPARE,
+        || {
             prepare_typed_source::SourcePreparationRequest {
                 program: typed,
                 admission: source_admission,
@@ -236,7 +245,20 @@ pub(super) fn prepare_roster(
                 accounting: pass.initial_accounting.clone(),
             }
             .prepare_with_timings(&mut details)
-        });
+        },
+        |result| {
+            let input = typed_nodes.unwrap_or(0);
+            match result {
+                Ok(source) => artifacts::compile_timings::BoundaryCounts::new(
+                    input,
+                    "typed_nodes",
+                    source.program.trees().machines().len() as u64,
+                    "prepared_bodies",
+                ),
+                Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "typed_nodes"),
+            }
+        },
+    );
     pass.timings.extend(&details);
     let prepared = match source {
         Ok(source) => {
@@ -344,9 +366,15 @@ pub(super) fn prepare_roster(
         };
         // Selection returns the original authored row, including inactive rows
         // in its numbering. Only selected rows have projected calling shapes.
-        let implementation = root_bindings[selected].implementation_symbol;
+        let binding = &root_bindings[selected];
+        let implementation = binding.implementation_symbol;
+        let boundary_schema = profile
+            .entry_slot_for_binding(&binding.slot)
+            .and_then(|slot| slot.boundary_schema);
         let nomination = crate::compile_product::entry_contracts::select_program_entry_contract(
-            program, profile,
+            program,
+            profile,
+            boundary_schema,
         )?;
         nomination
             .require_owner(program)

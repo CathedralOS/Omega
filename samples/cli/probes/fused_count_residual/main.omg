@@ -44,17 +44,17 @@ machine difference(moment: @Moment, index: i32 in |numeric_policy|::Wrapping) ->
     }
 }
 
-machine accumulate(moment: @mutable Moment) {
+machine accumulate(moment: @mutable Moment) terminates? {
     moment.chain = 0.0;
     transition { _ -> step(moment, 0i32 as + |numeric_policy|::Wrapping) }
-    machine step(moment: @mutable Moment, index: i32 in |numeric_policy|::Wrapping) {
+    machine step(moment: @mutable Moment, index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 3 {
             true -> square(moment, index),
             false -> done()
         }
     }
     machine square(moment: @mutable Moment, index: i32 in |numeric_policy|::Wrapping)
-    requires index >= 0 && index < 3 {
+    requires index >= 0 && index < 3 terminates? {
         let value: f64 = difference(moment, index);
         moment.chain = fused_parameter(value, value, moment.chain);
         transition { _ -> step(moment, index + 1) }
@@ -66,13 +66,13 @@ data Main {
     moment: Moment;
 }
 
-machine measure(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine measure(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
     main.moment.differences[0] = 0.5;
     main.moment.differences[1] = 1.5;
     main.moment.differences[2] = 2.5;
     transition { _ -> cancel(main) }
 
-    machine cancel(main: @mutable Main) {
+    machine cancel(main: @mutable Main) terminates? {
         let left: f64 = 1.0000000000000002220446049250313080847263336181640625;
         let addend: f64 = 0.0 - 1.000000000000000444089209850062616169452667236328125;
         let local_fused: f64 = |float_operations|::F64::fused_multiply_add(left, left, addend);
@@ -86,7 +86,7 @@ machine measure(main: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> fail(main)
         }
     }
-    machine scan(main: @mutable Main) {
+    machine scan(main: @mutable Main) terminates? {
         accumulate(@mutable main.moment);
         transition { _ -> exact(main) }
     }
@@ -111,7 +111,7 @@ machine measure(main: @mutable Main) reaches |process_exit|::ProcessExit + |proc
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
     let mutable entry_storage: Main;
     measure(@mutable entry_storage);
 }

@@ -58,10 +58,10 @@ fn inert_carrier(
             .type_reference_table
             .contains_type_reference(reference)
         {
-            return Err("opaque carrier has an unresolved field type");
+            return Err("opaque type has an unresolved field type");
         }
         if active.contains(&reference) {
-            return Err("opaque carrier contains recursive by-value storage");
+            return Err("opaque type cannot contain recursive by-value storage");
         }
         active.push(reference);
         pending.push((reference, true));
@@ -84,7 +84,7 @@ fn inert_carrier(
                             ) => {}
                         _ => {
                             return Err(
-                                "opaque carrier field needs a domain with known inert lifecycle",
+                                "opaque type field must have a plain lifecycle with no cleanup",
                             );
                         }
                     }
@@ -101,17 +101,21 @@ fn inert_carrier(
             TypeReferenceNode::Named { .. } | TypeReferenceNode::Generic { .. } => {
                 let data = typed
                     .closed_data_definition(reference)
-                    .ok_or("opaque carrier needs a closed concrete field type")?;
+                    .ok_or("opaque type requires concrete field types")?;
                 if data.supply_mode != DataSupplyMode::CheckedShape
                     || data.cleanup_selection.is_some()
                     || data.properties.multiplicity == Multiplicity::Linear
                 {
-                    return Err("opaque carrier contains independent ownership or cleanup");
+                    return Err(
+                        "opaque type cannot contain fields with independent ownership or cleanup",
+                    );
                 }
                 if copy == OpaqueRepresentationCopyDisposition::CheckedSemanticCopy
                     && data.properties.multiplicity != Multiplicity::Unrestricted
                 {
-                    return Err("a copyable opaque value needs a structurally copyable carrier");
+                    return Err(
+                        "copyable opaque type must have a structurally copyable underlying type",
+                    );
                 }
                 for member in typed.data_members(data) {
                     match member {
@@ -131,7 +135,7 @@ fn inert_carrier(
             }
             _ => {
                 return Err(
-                    "opaque carrier needs fixed, inert storage in every runtime field and case",
+                    "opaque type requires fixed, plain storage in every runtime field and variant",
                 );
             }
         }
@@ -210,7 +214,7 @@ fn form(
     }
     let carrier = typed
         .closed_data_definition(*carrier_type)
-        .ok_or("opaque representation lacks a concrete data carrier")?;
+        .ok_or("opaque type has no concrete underlying data type")?;
     let copy = if opaque.properties.multiplicity == Multiplicity::Unrestricted {
         OpaqueRepresentationCopyDisposition::CheckedSemanticCopy
     } else {

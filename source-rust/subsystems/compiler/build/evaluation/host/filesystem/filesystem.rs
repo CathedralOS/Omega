@@ -421,7 +421,7 @@ impl FilesystemAdapter {
                 .iter()
                 .find(|(id, _)| *id == call.site.boundary)
                 .map(|(_, shape)| shape)
-                .ok_or("missing admitted filesystem result")
+                .ok_or("internal compiler error: missing filesystem result")
         };
         if !buffers.is_empty()
             && !matches!(

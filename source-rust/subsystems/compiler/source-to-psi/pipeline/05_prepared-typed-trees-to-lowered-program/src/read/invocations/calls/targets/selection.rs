@@ -475,6 +475,25 @@ impl<'t> Program<'t> {
         } else {
             None
         };
+        // A member copy closed at this call's own arguments binds the
+        // requirement's own value parameters to them, which the witness of
+        // that closed copy reads the requirement at.
+        let value_arguments = match self.captured_member_closure(body) {
+            Some(closure) => {
+                let declared =
+                    self.declared_requirement(id, row.declaring_trait, row.requirement)?;
+                let binders = self.requirement_binders(id, declared)?;
+                self.static_value_arguments(
+                    id,
+                    &binders,
+                    closure.instance,
+                    closure.closing,
+                    &[],
+                    false,
+                )?
+            }
+            None => Vec::new(),
+        };
         let callee = self.machine(body)?;
         self.selected_call(
             id,
@@ -484,7 +503,7 @@ impl<'t> Program<'t> {
                 dispatch,
                 operand,
                 supplier,
-                Vec::new(),
+                value_arguments,
                 static_record,
             ),
             required,

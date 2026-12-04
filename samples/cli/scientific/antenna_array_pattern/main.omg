@@ -23,19 +23,18 @@ data Main {
     normalized: f64;
     symmetry: f64;
 }
-machine number(main: @mutable Main, value: f64) reaches |process_authority|::StandardOutput {
+machine number(main: @mutable Main, value: f64) terminates? reaches |process_authority|::StandardOutput {
     let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value);
     let integer: i32 = converted as - |numeric_policy|::Saturating;
     transition { _ -> digits(main, integer, 1000000000) }
     machine digits(main: @mutable Main, integer: i32, divisor: i32)
-    requires divisor >= 1
-    {
+    requires divisor >= 1 terminates? {
         |console|::Console::write_byte(48 + (integer / divisor) % 10);
         transition divisor >= 10 { true -> digits(main, integer, divisor / 10), false -> done() }
     }
-    machine done() { }
+    machine done() terminates? { }
 }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("antenna_array_pattern scalar far-field u=-1:0.25:1; powers in millionths");
     let first: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition first {
@@ -43,26 +42,26 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::ByteRead::Eof -> suite(main),
         |console|::ByteRead::Byte { value } -> blocks? select(main, value)
     }
-    machine select(main: @mutable Main, value: i32) blocks? {
+    machine select(main: @mutable Main, value: i32) terminates? blocks? {
         transition value {
             10 -> blocks? blank_suite(main),
             97 -> blocks? selected_suite(main),
             _ -> blocks? select_digit(main, value)
         }
     }
-    machine select_digit(main: @mutable Main, value: i32) blocks? {
+    machine select_digit(main: @mutable Main, value: i32) terminates? blocks? {
         transition value >= 48 && value <= 54 { true -> blocks? selected(main, value - 48), false -> invalid_input(main) }
     }
-    machine selected(main: @mutable Main, selection: i32) blocks? {
+    machine selected(main: @mutable Main, selection: i32) terminates? blocks? {
         main.selection = selection;
         main.all = false;
         transition { _ -> blocks? tail(main) }
     }
-    machine selected_suite(main: @mutable Main) blocks? {
+    machine selected_suite(main: @mutable Main) terminates? blocks? {
         main.selection = 0; main.all = true;
         transition { _ -> blocks? tail(main) }
     }
-    machine tail(main: @mutable Main) blocks? {
+    machine tail(main: @mutable Main) terminates? blocks? {
         let tail: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition tail {
             |console|::ByteRead::Error -> invalid_input(main),
@@ -70,14 +69,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             |console|::ByteRead::Byte { value } -> blocks? tail_check(main, value)
         }
     }
-    machine tail_check(main: @mutable Main, value: i32) blocks? {
+    machine tail_check(main: @mutable Main, value: i32) terminates? blocks? {
         transition value == 10 { true -> blocks? after_line(main), false -> invalid_input(main) }
     }
-    machine blank_suite(main: @mutable Main) blocks? {
+    machine blank_suite(main: @mutable Main) terminates? blocks? {
         main.selection = 0; main.all = true;
         transition { _ -> blocks? after_line(main) }
     }
-    machine after_line(main: @mutable Main) blocks? {
+    machine after_line(main: @mutable Main) terminates? blocks? {
         let remaining: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition remaining {
             |console|::ByteRead::Error -> invalid_input(main),
@@ -85,16 +84,16 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             |console|::ByteRead::Byte { value } -> invalid_input(main)
         }
     }
-    machine suite(main: @mutable Main) {
+    machine suite(main: @mutable Main) terminates? {
         main.selection = 0; main.all = true;
         transition { _ -> load(main) }
     }
-    machine load(main: @mutable Main) {
+    machine load(main: @mutable Main) terminates? {
         |fixtures|::fixtures_load(@mutable main.geometry, main.selection);
         let valid: bool = |array|::valid(@main.geometry);
         transition valid { true -> prepare(main), false -> invalid_geometry(main) }
     }
-    machine prepare(main: @mutable Main) {
+    machine prepare(main: @mutable Main) terminates? {
         main.amplitude = |array|::amplitude(@main.geometry);
         main.sample = 0;
         main.symmetry = 0.0;
@@ -106,10 +105,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("");
         transition { _ -> sample_guard(main) }
     }
-    machine sample_guard(main: @mutable Main) {
+    machine sample_guard(main: @mutable Main) terminates? {
         transition main.sample >= 0 && main.sample < 9 { true -> calculate(main), false -> symmetry_guard(main, 0) }
     }
-    machine calculate(main: @mutable Main) {
+    machine calculate(main: @mutable Main) terminates? {
         let ordinal: f64 = |float_operations|::F64::from_i32(main.sample);
         let direction: f64 = -1.0 + ordinal * 0.25;
         main.power = |array|::pattern_power(@main.geometry, direction);
@@ -117,11 +116,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.normalized = 0.0;
         transition main.amplitude > 0.0 { true -> normalize(main), false -> verify(main) }
     }
-    machine normalize(main: @mutable Main) {
+    machine normalize(main: @mutable Main) terminates? {
         main.normalized = main.power / (main.amplitude * main.amplitude);
         transition { _ -> verify(main) }
     }
-    machine verify(main: @mutable Main) {
+    machine verify(main: @mutable Main) terminates? {
         let expected_power: f64 = |expected|::expected_power(main.selection, main.sample);
         let expected_normalized: f64 = |expected|::normalized(main.selection, main.sample);
         let power_error: f64 = |math|::abs_f64(main.power - expected_power);
@@ -131,11 +130,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> numerical_failure(main)
         }
     }
-    machine numerical_failure(main: @mutable Main) {
+    machine numerical_failure(main: @mutable Main) terminates? {
         |console|::Console::write_line("ERROR numeric: frozen raw or normalized tolerance exceeded");
         |process_exit|::ProcessExit::exit_process(66);
     }
-    machine report(main: @mutable Main) {
+    machine report(main: @mutable Main) terminates? {
         |console|::Console::write("sample "); |console|::Console::write_byte(48 + main.sample % 10);
         |console|::Console::write(" power ");
         let mutable displayed_power: f64 = main.power * 1000000.0;
@@ -145,45 +144,45 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         number(main, displayed_normalized);
         transition main.power < 0.0000000001 { true -> null(main), false -> nonnull(main) }
     }
-    machine null(main: @mutable Main) { |console|::Console::write_line(" null 1"); transition { _ -> next_sample(main) } }
-    machine nonnull(main: @mutable Main) { |console|::Console::write_line(" null 0"); transition { _ -> next_sample(main) } }
-    machine next_sample(main: @mutable Main) {
+    machine null(main: @mutable Main) terminates? { |console|::Console::write_line(" null 1"); transition { _ -> next_sample(main) } }
+    machine nonnull(main: @mutable Main) terminates? { |console|::Console::write_line(" null 0"); transition { _ -> next_sample(main) } }
+    machine next_sample(main: @mutable Main) terminates? {
         main.sample = main.sample % 9 + 1;
         transition { _ -> sample_guard(main) }
     }
-    machine symmetry_guard(main: @mutable Main, index: i32) {
+    machine symmetry_guard(main: @mutable Main, index: i32) terminates? {
         transition index >= 0 && index < 4 { true -> symmetry_pair(main, index), false -> diagnostic(main) }
     }
-    machine symmetry_pair(main: @mutable Main, index: i32) {
+    machine symmetry_pair(main: @mutable Main, index: i32) terminates? {
         let mirror: i32 = 8 - index;
         let difference: f64 = |math|::abs_f64(main.powers[index] - main.powers[mirror]);
         main.symmetry = |math|::max_f64(main.symmetry, difference);
         transition { _ -> symmetry_guard(main, index + 1) }
     }
-    machine diagnostic(main: @mutable Main) {
+    machine diagnostic(main: @mutable Main) terminates? {
         |console|::Console::write("symmetry ");
         let mutable displayed_symmetry: f64 = main.symmetry * 1000000.0;
         number(main, displayed_symmetry);
         |console|::Console::write_line("");
         transition main.all && main.selection < 4 { true -> next_case(main), false -> complete(main) }
     }
-    machine next_case(main: @mutable Main) {
+    machine next_case(main: @mutable Main) terminates? {
         main.selection = main.selection % 5 + 1;
         transition { _ -> load(main) }
     }
-    machine complete(main: @mutable Main) {
+    machine complete(main: @mutable Main) terminates? {
         |console|::Console::write_line("antenna_array_pattern complete"); |process_exit|::ProcessExit::exit_process(0);
     }
-    machine invalid_input(main: @mutable Main) {
+    machine invalid_input(main: @mutable Main) terminates? {
         |console|::Console::write_line("ERROR input: expected one selector 0..6, a, newline or EOF"); |process_exit|::ProcessExit::exit_process(64);
     }
-    machine invalid_geometry(main: @mutable Main) {
+    machine invalid_geometry(main: @mutable Main) terminates? {
         |console|::Console::write_line("ERROR geometry: position outside [-2,2] or weight outside [-2,2]"); |process_exit|::ProcessExit::exit_process(65);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

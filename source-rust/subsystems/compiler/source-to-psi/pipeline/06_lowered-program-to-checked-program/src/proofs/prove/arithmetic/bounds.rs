@@ -18,22 +18,25 @@ impl<'a> Prover<'a> {
                 expression.clone(),
             ))
             .ok_or("the kernel refuses the expression identity")?;
-        Self::carrier_bound_from_image(term, relation, equality, direction)
-            .ok_or("the image bound is outside the comparison carrier")
+        self.carrier_bound_from_image(term, relation, equality, direction)
+            .ok_or("image bound is outside the comparison type")
     }
 
-    /// Bounds a bitwise AND term via the kernel's pointwise bitwise relation
-    /// (`ClosedIntegerRelation`):
+    /// Bound an OR with a literal by replaying the operation in the kernel.
+    /// For AND the pointwise bitwise relation can also bound a runtime mask:
     /// - Upper: `(a & b) <= a` and `(a & b) <= b` whenever the kernel accepts
     ///   the order, chained to each operand's literal or upper bound.
     /// - Lower: `0 <= (a & b)` whenever the kernel accepts it (such as a signed
     ///   mask with a nonnegative literal).
-    pub(in crate::proofs::prove) fn bitwise_and_bound(
+    pub(in crate::proofs::prove) fn bitwise_bound(
         &mut self,
         term: &ScalarTerm,
         integer: IntegerType,
         direction: Direction,
     ) -> Option<Bound> {
+        if matches!(term, ScalarTerm::IntegerBitwiseOr { .. }) {
+            return self.chain_step(None, term, integer, term, direction);
+        }
         let ScalarTerm::IntegerBitwiseAnd {
             scalar_type,
             left,
@@ -57,14 +60,14 @@ impl<'a> Prover<'a> {
                     else {
                         continue;
                     };
-                    let candidate = if operand.integer_value().is_some() {
-                        let (literal, proof) =
-                            self.literal_endpoint(le_operand, operand, Direction::Upper)?;
+                    let candidate = if let Some(literal) = BoundLiteral::from_scalar(operand) {
+                        let proof =
+                            self.literal_endpoint(le_operand, operand, &literal, Direction::Upper)?;
                         Some(Bound { literal, proof })
                     } else if matches!(operand, ScalarTerm::Value { .. }) {
                         self.through(le_operand, operand, Direction::Upper)
                     } else if matches!(operand, ScalarTerm::IntegerBitwiseAnd { .. }) {
-                        self.bitwise_and_bound(operand, integer, Direction::Upper)
+                        self.bitwise_bound(operand, integer, Direction::Upper)
                             .and_then(|inner| {
                                 Some(Bound {
                                     literal: inner.literal,
@@ -87,7 +90,7 @@ impl<'a> Prover<'a> {
                 let zero = ScalarTerm::integer(integer, integer.zero()).ok()?;
                 let zero_le = self.closed(Proposition::LessOrEqual(zero, term.clone()))?;
                 Some(Bound {
-                    literal: integer.zero(),
+                    literal: integer.zero().into(),
                     proof: zero_le,
                 })
             }
@@ -115,10 +118,10 @@ impl<'a> Prover<'a> {
                 } else {
                     return None;
                 };
-                let ScalarTerm::Integer { value, .. } = literal else {
+                if !matches!(literal, semantic_vocabulary::scalar_integer_literal!()) {
                     return None;
-                };
-                Some((index, *value, term_first))
+                }
+                Some((index, BoundLiteral::from_scalar(literal)?, term_first))
             })?;
         let equality = self.facts[index].proof(&self.facts);
         // `term <= literal` reads the equality as written when `term` comes
@@ -147,7 +150,7 @@ impl<'a> Prover<'a> {
         }
         let mut best: Option<Bound> = None;
         for index in 0..self.facts.len() {
-            let current = best.as_ref().map(|bound| bound.literal);
+            let current = best.as_ref().map(|bound| &bound.literal);
             if let Some(next) =
                 self.literal_bound_from_fact(index, term, integer, direction, current)
                 && direction.improves(integer, &next, best.as_ref())
@@ -191,11 +194,7 @@ impl<'a> Prover<'a> {
                     best
                 }
             })?;
-        let goal = Self::oriented(
-            term,
-            ScalarTerm::integer(integer, bound.literal).ok()?,
-            direction,
-        );
+        let goal = Self::oriented(term, bound.literal.scalar(integer)?, direction);
         let equality = node(
             self.axioms[index].clone(),
             ProofRule::SemanticAxiom { index },
@@ -237,7 +236,7 @@ impl<'a> Prover<'a> {
         value: ValueId,
         direction: Direction,
     ) -> Option<Bound> {
-        self.bound_literal(value, direction)?;
+        self.bound_endpoint(value, direction)?;
         self.copy_recorded_bound(value, direction)
     }
 
@@ -264,9 +263,17 @@ impl<'a> Prover<'a> {
         value: ValueId,
         direction: Direction,
     ) -> Option<IntegerValue> {
+        self.bound_endpoint(value, direction)?.compact()
+    }
+
+    pub(in crate::proofs::prove) fn bound_endpoint(
+        &mut self,
+        value: ValueId,
+        direction: Direction,
+    ) -> Option<BoundLiteral> {
         let slot = self.bounds.get(value)?.get(direction.index())?;
         match slot {
-            Slot::Done(bound) => return bound.as_ref().map(|bound| bound.literal),
+            Slot::Done(bound) => return bound.as_ref().map(|bound| bound.literal.clone()),
             // A recursive candidate may reuse an already completed proof,
             // never the candidate currently being derived. With no such
             // proof this relation cycle contributes nothing.
@@ -275,21 +282,31 @@ impl<'a> Prover<'a> {
                 if bound.is_some() {
                     self.activity.in_progress_bound_reuses += 1;
                 }
-                return bound.as_ref().map(|bound| bound.literal);
+                return bound.as_ref().map(|bound| bound.literal.clone());
             }
             Slot::Unknown => {}
         }
         self.prewarm_deep_bounds(value, direction);
         if let Slot::Done(bound) = &self.bounds.get(value)?[direction.index()] {
-            return bound.as_ref().map(|bound| bound.literal);
+            return bound.as_ref().map(|bound| bound.literal.clone());
         }
         self.settle_bound_slot(value, direction)
     }
 
-    fn settle_bound_slot(&mut self, value: ValueId, direction: Direction) -> Option<IntegerValue> {
+    pub(in crate::proofs::prove) fn landed_literal(
+        &mut self,
+        value: ValueId,
+        integer: IntegerType,
+    ) -> Option<BoundLiteral> {
+        let lower = self.bound_endpoint(value, Direction::Lower)?;
+        let upper = self.bound_endpoint(value, Direction::Upper)?;
+        (lower.compare(integer, &upper) == Some(Ordering::Equal)).then_some(lower)
+    }
+
+    fn settle_bound_slot(&mut self, value: ValueId, direction: Direction) -> Option<BoundLiteral> {
         self.bounds.get_mut(value)?[direction.index()] = Slot::InProgress(None);
         let best = self.search(value, direction);
-        let literal = best.as_ref().map(|bound| bound.literal);
+        let literal = best.as_ref().map(|bound| bound.literal.clone());
         self.bounds.get_mut(value)?[direction.index()] = Slot::Done(best);
         literal
     }
@@ -566,7 +583,7 @@ impl<'a> Prover<'a> {
                 &subject,
                 integer,
                 direction,
-                best.as_ref().map(|bound| bound.literal),
+                best.as_ref().map(|bound| &bound.literal),
             ) {
                 if direction.improves(integer, &next, best.as_ref()) {
                     best = Some(next);
@@ -581,6 +598,16 @@ impl<'a> Prover<'a> {
                 }
             }
         }
+        if (best.is_none() || integer.maximum_value().is_none())
+            && !self.order_neighbors_are_settled(value, &subject, direction)
+            && let Some((endpoint, proof)) = self.order_endpoint(&subject, direction)
+            && let Some(literal) = BoundLiteral::from_big(integer, endpoint)
+        {
+            let next = Bound { literal, proof };
+            if direction.improves(integer, &next, best.as_ref()) {
+                best = Some(next);
+            }
+        }
         self.bounds.get_mut(value)?[direction.index()] = Slot::InProgress(best.clone());
         let mut candidates = BoundFactCursor::default();
         while let Some(index) = self.bound_facts.next(value, &mut candidates) {
@@ -588,7 +615,7 @@ impl<'a> Prover<'a> {
             {
                 self.activity.bound_fact_visits += 1;
             }
-            let current = best.as_ref().map(|bound| bound.literal);
+            let current = best.as_ref().map(|bound| &bound.literal);
             if let Some(next) = self.bound_from_fact(index, &subject, integer, direction, current)
                 && direction.improves(integer, &next, best.as_ref())
             {
@@ -597,6 +624,54 @@ impl<'a> Prover<'a> {
             }
         }
         best
+    }
+
+    /// Every path from this value starts with a carrier bound or an adjacent
+    /// comparison. If those comparisons all lead to complete bounds of the
+    /// same type, chaining them below already covers every such path.
+    fn order_neighbors_are_settled(
+        &self,
+        value: ValueId,
+        subject: &ScalarTerm,
+        direction: Direction,
+    ) -> bool {
+        let mut cursor = BoundFactCursor::default();
+        let mut has_bound = false;
+        while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+            let (Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right)) =
+                self.facts[index].proposition()
+            else {
+                return false;
+            };
+            let (near, far) = match direction {
+                Direction::Upper => (left, right),
+                Direction::Lower => (right, left),
+            };
+            if near != subject {
+                if far == subject && matches!(near, ScalarTerm::Value { .. }) {
+                    continue;
+                }
+                return false;
+            }
+            let ScalarTerm::Value { id, scalar_type } = far else {
+                return false;
+            };
+            let Some(Slot::Done(Some(bound))) =
+                self.bounds.get(*id).map(|slots| &slots[direction.index()])
+            else {
+                return false;
+            };
+            if *scalar_type != subject.scalar_type()
+                || (matches!(self.facts[index].proposition(), Proposition::LessThan(..))
+                    && !scalar_type
+                        .as_integer()
+                        .is_some_and(|ty| bound.literal.stepped(ty, direction).is_some()))
+            {
+                return false;
+            }
+            has_bound = true;
+        }
+        has_bound
     }
 
     pub(in crate::proofs::prove) fn oriented(
@@ -632,7 +707,7 @@ impl<'a> Prover<'a> {
         )
         .ok()?;
         Some(Bound {
-            literal,
+            literal: literal.into(),
             proof: primitive(conclusion, PrimitiveJudgment::IntegerCarrierBound),
         })
     }
@@ -645,114 +720,90 @@ impl<'a> Prover<'a> {
     /// the literal, and the kernel's order rules match the middle endpoint
     /// exactly, so the proof must end at that literal: the closed relation
     /// between the term and its value is one more chained step.
-    pub(in crate::proofs::prove) fn literal_endpoint(
+    fn literal_endpoint(
         &self,
         proof: ProofNode,
-        literal: &ScalarTerm,
+        term: &ScalarTerm,
+        literal: &BoundLiteral,
         direction: Direction,
-    ) -> Option<(IntegerValue, ProofNode)> {
-        let (integer, value) = literal.integer_value()?;
-        if matches!(literal, semantic_vocabulary::scalar_integer_literal!()) {
-            return Some((value, proof));
+    ) -> Option<ProofNode> {
+        if matches!(term, semantic_vocabulary::scalar_integer_literal!()) {
+            return Some(proof);
         }
-        let plain = ScalarTerm::integer(integer, value).ok()?;
-        let restated = match direction {
+        let plain = literal.scalar(term.scalar_type().as_integer()?)?;
+        match direction {
             Direction::Upper => chain(
                 proof,
-                self.closed(Proposition::LessOrEqual(literal.clone(), plain))?,
+                self.closed(Proposition::LessOrEqual(term.clone(), plain))?,
             ),
             Direction::Lower => chain(
-                self.closed(Proposition::LessOrEqual(plain, literal.clone()))?,
+                self.closed(Proposition::LessOrEqual(plain, term.clone()))?,
                 proof,
             ),
-        };
-        Some((value, restated.ok()?))
+        }
+        .ok()
     }
 
-    /// A fact with a closed endpoint supplies a bound without consulting
-    /// any unfinished value bound. The kernel still checks its actual proof.
-    pub(in crate::proofs::prove) fn literal_bound_from_fact(
+    /// Compare the adjusted endpoint before building its proof. A strict
+    /// comparison can tighten an existing bound even when the literals tie.
+    fn literal_bound_from_fact(
         &mut self,
         index: usize,
         subject: &ScalarTerm,
         integer: IntegerType,
         direction: Direction,
-        current: Option<IntegerValue>,
+        current: Option<&BoundLiteral>,
     ) -> Option<Bound> {
-        // Compare the adjusted endpoint before building its proof: x < 10 can
-        // tighten an existing x <= 10 even though the written endpoints tie.
-        let improves = |literal: &ScalarTerm, strict: bool| {
-            let Some((_, value)) = literal.integer_value() else {
-                return false;
+        let (term, strict, equality, flip_equality) =
+            match (self.facts[index].proposition(), direction) {
+                (Proposition::LessOrEqual(left, literal), Direction::Upper)
+                | (Proposition::LessOrEqual(literal, left), Direction::Lower)
+                    if left == subject =>
+                {
+                    (literal, false, false, false)
+                }
+                (Proposition::LessThan(left, literal), Direction::Upper)
+                | (Proposition::LessThan(literal, left), Direction::Lower)
+                    if left == subject =>
+                {
+                    (literal, true, false, false)
+                }
+                (Proposition::Equal(left, right), _) if left == subject => {
+                    (right, false, true, direction == Direction::Lower)
+                }
+                (Proposition::Equal(left, right), _) if right == subject => {
+                    (left, false, true, direction == Direction::Upper)
+                }
+                (Proposition::IntegerMathEqual(left, right), _)
+                    if matches!(left, IntegerMathTerm::IntegerLiteral(_))
+                        || matches!(right, IntegerMathTerm::IntegerLiteral(_)) =>
+                {
+                    // The closed endpoint needs no neighboring value's bound.
+                    return self.bound_from_fact(index, subject, integer, direction, current);
+                }
+                _ => return None,
             };
-            let value = if strict {
-                step(value, direction == Direction::Lower)
-            } else {
-                Some(value)
-            };
-            value.is_some_and(|value| {
-                current.is_none_or(|current| direction.prefers(integer.compare(value, current)))
-            })
+        let literal = BoundLiteral::from_scalar(term)?;
+        let adjacent = if strict {
+            Some(literal.stepped(integer, direction)?)
+        } else {
+            None
         };
-        match (self.facts[index].proposition(), direction) {
-            // Direct bounds.
-            (Proposition::LessOrEqual(left, literal), Direction::Upper)
-            | (Proposition::LessOrEqual(literal, left), Direction::Lower)
-                if left == subject && improves(literal, false) =>
-            {
-                let proof = fact_proof_for_literal_bound(&self.facts, index, self.activity);
-                let (literal, proof) = self.literal_endpoint(proof, literal, direction)?;
-                Some(Bound { literal, proof })
-            }
-            (Proposition::LessThan(left, literal), Direction::Upper)
-            | (Proposition::LessThan(literal, left), Direction::Lower)
-                if left == subject && improves(literal, true) =>
-            {
-                let proof = fact_proof_for_literal_bound(&self.facts, index, self.activity);
-                let (value, proof) = self.literal_endpoint(proof, literal, direction)?;
-                let adjacent = step(value, direction == Direction::Lower)?;
-                let conclusion = Self::oriented(
-                    subject,
-                    ScalarTerm::integer(integer, adjacent).ok()?,
-                    direction,
-                );
-                Some(Bound {
-                    literal: adjacent,
-                    proof: node(
-                        conclusion,
-                        ProofRule::IntegerOrderDiscreteness {
-                            relation: Box::new(proof),
-                        },
-                    ),
-                })
-            }
-            (Proposition::IntegerMathEqual(left, right), _)
-                if matches!(left, IntegerMathTerm::IntegerLiteral(_))
-                    || matches!(right, IntegerMathTerm::IntegerLiteral(_)) =>
-            {
-                // This expression has a closed endpoint, so its bound can be
-                // built before any neighboring value's bounds are inspected.
-                self.bound_from_fact(index, subject, integer, direction, current)
-            }
-            (Proposition::Equal(left, right), _)
-                if (left == subject && right.integer_value().is_some())
-                    || (right == subject && left.integer_value().is_some()) =>
-            {
-                // Orient the equality so the weakened `<=` points the right way.
-                let proof = fact_proof_for_literal_bound(&self.facts, index, self.activity);
-                let wanted_left_is_subject = direction == Direction::Upper;
-                let proof = if (left == subject) == wanted_left_is_subject {
-                    proof
-                } else {
-                    flip(proof).ok()?
-                };
-                let literal = if left == subject { right } else { left };
-                let (literal, proof) =
-                    self.literal_endpoint(weaken(proof).ok()?, literal, direction)?;
-                Some(Bound { literal, proof })
-            }
-            _ => None,
+        let endpoint = adjacent.as_ref().unwrap_or(&literal);
+        if !equality
+            && current.is_some_and(|current| !direction.prefers(endpoint.compare(integer, current)))
+        {
+            return None;
         }
+        let mut proof = fact_proof_for_literal_bound(&self.facts, index, self.activity);
+        if flip_equality {
+            proof = flip(proof).ok()?;
+        }
+        if equality {
+            proof = weaken(proof).ok()?;
+        }
+        let proof = self.literal_endpoint(proof, term, &literal, direction)?;
+        finish_order_bound(subject, integer, direction, proof, literal, adjacent)
     }
 
     /// A bound on `subject` from one fact, or `None` when the fact says
@@ -763,7 +814,7 @@ impl<'a> Prover<'a> {
         subject: &ScalarTerm,
         integer: IntegerType,
         direction: Direction,
-        current: Option<IntegerValue>,
+        current: Option<&BoundLiteral>,
     ) -> Option<Bound> {
         let axiom = self.facts[index].axiom;
         let proposition = self.facts[index].proposition().clone();
@@ -785,58 +836,46 @@ impl<'a> Prover<'a> {
                     return None;
                 };
                 let image = self.arithmetic_image(expression, direction).ok()?;
-                Self::carrier_bound_from_image(
+                self.carrier_bound_from_image(
                     subject,
                     image,
                     self.facts[index].proof(&self.facts),
                     direction,
                 )
             }
-            (Proposition::IntegerMathLessOrEqual(left, right), _) => {
-                if !integer.is_computational() {
+            (
+                Proposition::IntegerMathLessOrEqual(left, right)
+                | Proposition::IntegerMathLessThan(left, right),
+                _,
+            ) => {
+                if !integer.is_computational() || left == right {
                     return None;
                 }
                 let embedded = IntegerMathTerm::embed(subject.clone())?;
-                let chained = match (direction, left == &embedded, right == &embedded) {
-                    (Direction::Upper, true, false) => {
-                        let image = self.arithmetic_image(right, Direction::Upper).ok()?;
-                        let Proposition::IntegerMathLessOrEqual(_, limit) = &image.conclusion
-                        else {
-                            return None;
-                        };
-                        node(
-                            Proposition::IntegerMathLessOrEqual(embedded.clone(), limit.clone()),
-                            ProofRule::IntegerLessOrEqualTransitivity {
-                                left_less_or_equal_middle: Box::new(
-                                    self.facts[index].proof(&self.facts),
-                                ),
-                                middle_less_or_equal_right: Box::new(image),
-                            },
-                        )
+                let chained = match direction {
+                    Direction::Upper if left == &embedded => {
+                        let upper = self.arithmetic_image(right, direction).ok()?;
+                        chain_math(self.facts[index].proof(&self.facts), upper)?
                     }
-                    (Direction::Lower, false, true) => {
-                        let image = self.arithmetic_image(left, Direction::Lower).ok()?;
-                        let Proposition::IntegerMathLessOrEqual(limit, _) = &image.conclusion
-                        else {
-                            return None;
-                        };
-                        node(
-                            Proposition::IntegerMathLessOrEqual(limit.clone(), embedded.clone()),
-                            ProofRule::IntegerLessOrEqualTransitivity {
-                                left_less_or_equal_middle: Box::new(image),
-                                middle_less_or_equal_right: Box::new(
-                                    self.facts[index].proof(&self.facts),
-                                ),
-                            },
-                        )
+                    Direction::Lower if right == &embedded => {
+                        let lower = self.arithmetic_image(left, direction).ok()?;
+                        chain_math(lower, self.facts[index].proof(&self.facts))?
                     }
-                    _ => return None,
+                    _ => {
+                        return self.project_arithmetic_bound(
+                            subject,
+                            &proposition,
+                            direction,
+                            |prover| prover.facts[index].proof(&prover.facts),
+                        );
+                    }
                 };
+                let chained = self.mathematical_order_image(chained, &embedded, direction)?;
                 let unchanged = primitive(
                     Proposition::IntegerMathEqual(embedded.clone(), embedded),
                     PrimitiveJudgment::ReflexiveEquality,
                 );
-                Self::carrier_bound_from_image(subject, chained, unchanged, direction)
+                self.carrier_bound_from_image(subject, chained, unchanged, direction)
             }
             // Relations to another value: chain through its bound.
             (Proposition::LessOrEqual(near, far), _) | (Proposition::LessThan(near, far), _)
@@ -871,7 +910,6 @@ impl<'a> Prover<'a> {
                 _,
             ) if output == subject => {
                 let mut best: Option<Bound> = None;
-                let mut best_literal = current;
                 for fact_index in 0..self.facts.len() {
                     if fact_index == index {
                         continue;
@@ -881,7 +919,7 @@ impl<'a> Prover<'a> {
                         expression,
                         integer,
                         direction,
-                        best_literal,
+                        best.as_ref().map(|bound| &bound.literal).or(current),
                     ) else {
                         continue;
                     };
@@ -896,10 +934,61 @@ impl<'a> Prover<'a> {
                             chain(bound.proof, step).ok()?
                         }
                     };
-                    best_literal = Some(bound.literal);
                     best = Some(Bound {
                         literal: bound.literal,
                         proof: transported,
+                    });
+                }
+                // A contract may bound the observation by another term
+                // instead of a literal: `xs[s].count < xs[s].records.length`
+                // or `xs[s].count < limit`. The other endpoint's own bound,
+                // or its carrier range when it is not a value, then bounds
+                // the observation and so `v`.
+                for fact_index in 0..self.facts.len() {
+                    if fact_index == index {
+                        continue;
+                    }
+                    let other = match (self.facts[fact_index].proposition(), direction) {
+                        (
+                            Proposition::LessOrEqual(near, far) | Proposition::LessThan(near, far),
+                            Direction::Upper,
+                        ) if near == expression && far.integer_value().is_none() => far.clone(),
+                        (
+                            Proposition::LessOrEqual(near, far) | Proposition::LessThan(near, far),
+                            Direction::Lower,
+                        ) if far == expression && near.integer_value().is_none() => near.clone(),
+                        _ => continue,
+                    };
+                    let other_bound = match &other {
+                        ScalarTerm::Value { id, .. } => self.bound(*id, direction),
+                        _ => self.carrier(&other, integer, direction),
+                    };
+                    let Some(other_bound) = other_bound else {
+                        continue;
+                    };
+                    let relation = self.facts[fact_index].proof(&self.facts);
+                    let Some(bound) = Self::through_bound(relation, other_bound, direction) else {
+                        continue;
+                    };
+                    let eq_proof = self.facts[index].proof(&self.facts);
+                    let transported = match direction {
+                        Direction::Upper => {
+                            weaken(eq_proof).and_then(|step| chain(step, bound.proof))
+                        }
+                        Direction::Lower => flip(eq_proof)
+                            .and_then(weaken)
+                            .and_then(|step| chain(bound.proof, step)),
+                    };
+                    let Ok(proof) = transported else {
+                        continue;
+                    };
+                    let candidate = Bound {
+                        literal: bound.literal,
+                        proof,
+                    };
+                    best = Some(match best.take() {
+                        Some(previous) => direction.tighter(integer, previous, candidate),
+                        None => candidate,
                     });
                 }
                 best
@@ -956,7 +1045,7 @@ impl<'a> Prover<'a> {
         // runtime masks and tightening against either operand's bound.
         if matches!(expression, ScalarTerm::IntegerBitwiseAnd { .. }) {
             let bitwise = (|| {
-                let expr_bound = self.bitwise_and_bound(expression, integer, direction)?;
+                let expr_bound = self.bitwise_bound(expression, integer, direction)?;
                 let eq_proof = self.facts[index].proof(&self.facts);
                 let relation = match direction {
                     Direction::Upper => weaken(eq_proof).ok()?,
@@ -972,6 +1061,15 @@ impl<'a> Prover<'a> {
                 })
             })();
             merge(&mut best, bitwise);
+        }
+        // A mask or an or with an operand that premises fix to a literal.
+        if matches!(
+            expression,
+            ScalarTerm::IntegerBitwiseAnd { .. } | ScalarTerm::IntegerBitwiseOr { .. }
+        ) {
+            let fixed =
+                self.bitwise_with_fixed_operand(index, subject, integer, expression, direction);
+            merge(&mut best, fixed);
         }
         // An unsigned remainder is also below its divisor.
         if direction == Direction::Upper {
@@ -1071,7 +1169,7 @@ impl<'a> Prover<'a> {
         subject: &ScalarTerm,
         integer: IntegerType,
         direction: Direction,
-        current: Option<IntegerValue>,
+        current: Option<&BoundLiteral>,
     ) -> Option<Bound> {
         if !integer.is_computational() {
             return None;
@@ -1149,15 +1247,25 @@ impl<'a> Prover<'a> {
                     Direction::Upper => (&left, &right),
                     Direction::Lower => (&right, &left),
                 };
-                // Only `subject`, exact constant offsets, or monotone add/sub chains
-                // can extract a bound on `subject` after `compound_limit_as_le`.
-                // Skip non-extractable compound terms (such as policy ops) before
-                // recursing on `limit_side`, preventing deep dead-end chains.
-                if !Self::open_side_can_bound_subject(open_side, subject, integer, direction) {
+                let offset = (open_side != subject)
+                    .then(|| exact_constant_offset(open_side, subject, integer))
+                    .flatten();
+                // Check that the bounded expression can give its bound to
+                // the subject before searching for the limit's bound.
+                let can_translate = open_side == subject || offset.is_some();
+                if !can_translate && !Self::monotone_bound_can_reach(open_side, subject, direction)
+                {
                     return None;
                 }
                 let (m_val, le_proof) = self.compound_limit_as_le(
-                    open_side, limit_side, order, subject, integer, direction, current,
+                    open_side,
+                    limit_side,
+                    order,
+                    subject,
+                    integer,
+                    direction,
+                    current,
+                    can_translate,
                 )?;
                 if open_side == subject {
                     return Some(Bound {
@@ -1165,18 +1273,41 @@ impl<'a> Prover<'a> {
                         proof: le_proof,
                     });
                 }
-                let le_proof =
-                    if let Some(delta) = exact_constant_offset(open_side, subject, integer) {
-                        match self.translate_offset_bound(
-                            le_proof, subject, integer, m_val, delta, direction,
-                        ) {
-                            OffsetTranslation::Translated(exact) => return Some(exact),
-                            OffsetTranslation::Original(proof) => proof,
-                        }
-                    } else {
-                        le_proof
-                    };
+                let le_proof = if let Some(delta) = &offset {
+                    match self.translate_offset_bound(
+                        le_proof, subject, integer, &m_val, delta, direction,
+                    ) {
+                        OffsetTranslation::Translated(exact) => return Some(exact),
+                        OffsetTranslation::Original(proof) => proof,
+                    }
+                } else {
+                    le_proof
+                };
+                let projected = if offset.is_none() {
+                    proof_admission::lift_fixed_integer_relation(&le_proof.conclusion).and_then(
+                        |order| {
+                            self.project_arithmetic_bound(subject, &order, direction, |prover| {
+                                proof_admission::restate_integer_relation(
+                                    order.clone(),
+                                    le_proof.clone(),
+                                    prover.assumptions.len(),
+                                )
+                            })
+                        },
+                    )
+                } else {
+                    None
+                };
+                // A monotone step can tighten the original endpoint by one.
+                // Keep that proof available when projection gives no gain.
+                if projected
+                    .as_ref()
+                    .is_some_and(|bound| direction.prefers(bound.literal.compare(integer, &m_val)))
+                {
+                    return projected;
+                }
                 self.monotone_open_bound(open_side, le_proof, subject, integer, m_val, direction)
+                    .or(projected)
             })
             .reduce(|best, next| direction.tighter(integer, best, next))
     }
@@ -1196,20 +1327,17 @@ impl<'a> Prover<'a> {
                 .any(|branch| branch == sub || Self::below_compound_can_reach(branch, sub))
     }
 
-    fn open_side_can_bound_subject(
+    fn monotone_bound_can_reach(
         open_side: &ScalarTerm,
         subject: &ScalarTerm,
-        integer: IntegerType,
         direction: Direction,
     ) -> bool {
-        open_side == subject
-            || exact_constant_offset(open_side, subject, integer).is_some()
-            || match direction {
-                Direction::Upper => Self::below_compound_can_reach(open_side, subject),
-                Direction::Lower => {
-                    Self::upper_subterm_can_reach(open_side, |candidate| candidate == subject)
-                }
+        match direction {
+            Direction::Upper => Self::below_compound_can_reach(open_side, subject),
+            Direction::Lower => {
+                Self::upper_subterm_can_reach(open_side, |candidate| candidate == subject)
             }
+        }
     }
 
     /// Turns the selected order (`open_side R limit_side` for `Upper`, or
@@ -1223,60 +1351,50 @@ impl<'a> Prover<'a> {
         subject: &ScalarTerm,
         integer: IntegerType,
         direction: Direction,
-        current: Option<IntegerValue>,
-    ) -> Option<(IntegerValue, ProofNode)> {
+        current: Option<&BoundLiteral>,
+        can_translate: bool,
+    ) -> Option<(BoundLiteral, ProofNode)> {
         // A direct endpoint needs no later offset or monotone projection.
         // Settle the original queries first; only its unused proof is omitted.
-        let improves_direct = |literal: IntegerValue, strict: bool| {
-            if open_side != subject {
+        let improves_direct = |literal: &BoundLiteral, strict: bool| {
+            if open_side != subject || current.is_none() {
                 return true;
             }
+            let adjusted;
             let literal = if strict {
-                step(literal, direction == Direction::Lower)
+                let Some(stepped) = literal.stepped(integer, direction) else {
+                    return false;
+                };
+                adjusted = stepped;
+                &adjusted
             } else {
-                Some(literal)
+                literal
             };
-            literal.is_some_and(|literal| {
-                current.is_none_or(|current| direction.prefers(integer.compare(literal, current)))
-            })
+            current.is_none_or(|current| direction.prefers(literal.compare(integer, current)))
         };
-        let step_strict =
-            |value: IntegerValue, proof: ProofNode| -> Option<(IntegerValue, ProofNode)> {
-                if !matches!(proof.conclusion, Proposition::LessThan(..)) {
-                    return Some((value, proof));
-                }
-                let adjacent = step(value, direction == Direction::Lower)?;
-                let conclusion = Self::oriented(
-                    open_side,
-                    ScalarTerm::integer(integer, adjacent).ok()?,
-                    direction,
-                );
-                Some((
-                    adjacent,
-                    node(
-                        conclusion,
-                        ProofRule::IntegerOrderDiscreteness {
-                            relation: Box::new(proof),
-                        },
-                    ),
-                ))
+        let step_strict = |literal: BoundLiteral, proof: ProofNode| {
+            let adjacent = if matches!(proof.conclusion, Proposition::LessThan(..)) {
+                Some(literal.stepped(integer, direction)?)
+            } else {
+                None
             };
-        if limit_side.integer_value().is_some() {
-            let (_, raw) = limit_side.integer_value()?;
-            if !improves_direct(raw, order.strict()) {
+            let bound =
+                finish_order_bound(open_side, integer, direction, proof, literal, adjacent)?;
+            Some((bound.literal, bound.proof))
+        };
+        if let Some(literal) = BoundLiteral::from_scalar(limit_side) {
+            if !improves_direct(&literal, order.strict()) {
                 return None;
             }
             let order_proof = self.compound_order_proof(order)?;
-            let (raw, at_plain) = self.literal_endpoint(order_proof, limit_side, direction)?;
-            return step_strict(raw, at_plain);
+            let at_plain = self.literal_endpoint(order_proof, limit_side, &literal, direction)?;
+            return step_strict(literal, at_plain);
         }
-        // If no operand bounds the expression, its arithmetic image can still
-        // bound the subject, as in total <= count * stride.
+        // A computed limit can bound a subject or its constant translation.
+        // Skip limits that mention the subject to avoid asking for its bound
+        // again while deriving it.
         let direct_image = |prover: &mut Self| {
-            if open_side != subject
-                || is_bare_scalar(limit_side)
-                || term_mentions(limit_side, subject)
-            {
+            if !can_translate || is_bare_scalar(limit_side) || term_mentions(limit_side, subject) {
                 return None;
             }
             let bound = prover
@@ -1287,8 +1405,9 @@ impl<'a> Prover<'a> {
                         .ok()
                 })
                 .or_else(|| prover.direct_policy_or_divide_bound(limit_side, integer, direction))
-                .or_else(|| prover.bitwise_and_bound(limit_side, integer, direction))?;
-            if !improves_direct(bound.literal, order.strict()) {
+                .or_else(|| prover.bitwise_bound(limit_side, integer, direction))?;
+            let literal = bound.literal;
+            if !improves_direct(&literal, order.strict()) {
                 return None;
             }
             let relation = prover.compound_order_proof(order)?;
@@ -1297,7 +1416,7 @@ impl<'a> Prover<'a> {
                 Direction::Lower => chain(bound.proof, relation),
             }
             .ok()?;
-            step_strict(bound.literal, chained)
+            step_strict(literal, chained)
         };
         match direction {
             Direction::Upper => {
@@ -1315,12 +1434,12 @@ impl<'a> Prover<'a> {
                 if upper == *subject {
                     return None;
                 }
-                let literal = self.bound_literal(id, Direction::Upper)?;
+                let literal = self.bound_endpoint(id, Direction::Upper)?;
                 let strict = order.strict()
                     || step_out
                         .as_ref()
                         .is_some_and(|proof| matches!(proof.conclusion, Proposition::LessThan(..)));
-                if !improves_direct(literal, strict) {
+                if !improves_direct(&literal, strict) {
                     return None;
                 }
                 let upper_bound = self.bound(id, Direction::Upper)?;
@@ -1329,18 +1448,18 @@ impl<'a> Prover<'a> {
                     chained = chain(chained, step_out).ok()?;
                 }
                 chained = chain(chained, upper_bound.proof).ok()?;
-                step_strict(upper_bound.literal, chained)
+                step_strict(literal, chained)
             }
             Direction::Lower => {
                 let mut candidates = Vec::new();
                 if let ScalarTerm::Value { id, .. } = limit_side {
                     if limit_side != subject
-                        && let Some(literal) = self.bound_literal(*id, Direction::Lower)
-                        && improves_direct(literal, order.strict())
+                        && let Some(literal) = self.bound_endpoint(*id, Direction::Lower)
+                        && improves_direct(&literal, order.strict())
                         && let Some(lower_bound) = self.bound(*id, Direction::Lower)
                         && let Some(order_proof) = self.compound_order_proof(order)
                         && let Ok(chained) = chain(lower_bound.proof, order_proof)
-                        && let Some(candidate) = step_strict(lower_bound.literal, chained)
+                        && let Some(candidate) = step_strict(literal, chained)
                     {
                         candidates.push(candidate);
                     }
@@ -1364,12 +1483,12 @@ impl<'a> Prover<'a> {
                         let Some(leaf_to_limit) = self.below_compound(&leaf, limit_side) else {
                             continue;
                         };
-                        let Some(literal) = self.bound_literal(id, Direction::Lower) else {
+                        let Some(literal) = self.bound_endpoint(id, Direction::Lower) else {
                             continue;
                         };
                         let strict = matches!(leaf_to_limit.conclusion, Proposition::LessThan(..))
                             || order.strict();
-                        if !improves_direct(literal, strict) {
+                        if !improves_direct(&literal, strict) {
                             continue;
                         }
                         let Some(lower_bound) = self.bound(id, Direction::Lower) else {
@@ -1381,7 +1500,7 @@ impl<'a> Prover<'a> {
                         let proof = order_proof.as_ref()?;
                         if let Ok(first) = chain(lower_bound.proof, leaf_to_limit)
                             && let Ok(chained) = chain(first, proof.clone())
-                            && let Some(candidate) = step_strict(lower_bound.literal, chained)
+                            && let Some(candidate) = step_strict(literal, chained)
                         {
                             candidates.push(candidate);
                         }
@@ -1390,7 +1509,7 @@ impl<'a> Prover<'a> {
                 candidates
                     .into_iter()
                     .reduce(|best, next| {
-                        if direction.prefers(integer.compare(next.0, best.0)) {
+                        if direction.prefers(next.0.compare(integer, &best.0)) {
                             next
                         } else {
                             best
@@ -1410,45 +1529,23 @@ impl<'a> Prover<'a> {
         integer: IntegerType,
         direction: Direction,
     ) -> Option<Bound> {
-        let mut landed_values = Vec::new();
-        let mut all_landed = true;
+        let mut values = Vec::new();
         expression.visit_value_ids(|id| {
-            if !all_landed {
-                return false;
-            }
-            if landed_values.iter().any(|&(seen, _, _)| seen == id) {
-                return true;
-            }
-            let Some(ScalarType::Integer(ty)) = self.values.scalar_type(id) else {
-                all_landed = false;
-                return false;
-            };
-            let Some(lower) = self.bound_literal(id, Direction::Lower) else {
-                all_landed = false;
-                return false;
-            };
-            let Some(upper) = self.bound_literal(id, Direction::Upper) else {
-                all_landed = false;
-                return false;
-            };
-            if ty.compare(lower, upper) != Some(Ordering::Equal) {
-                all_landed = false;
-                return false;
-            }
-            landed_values.push((id, ScalarType::Integer(ty), lower));
+            values.push(id);
             true
         });
-        if !all_landed {
-            return None;
+        values.sort_unstable();
+        values.dedup();
+        let mut bindings = Vec::with_capacity(values.len());
+        for id in values {
+            let ty = self.values.scalar_type(id)?.as_integer()?;
+            let literal = self.landed_literal(id, ty)?.scalar(ty)?;
+            bindings.push((id, literal));
         }
-        let (_, evaluated) =
-            terminal_semantics::inhabitation::known_scalar_value_with(expression, |id| {
-                landed_values
-                    .iter()
-                    .find(|&&(seen, _, _)| seen == id)
-                    .map(|&(_, ty, value)| (ty, value))
-            })?;
-        let literal = ScalarTerm::integer(integer, evaluated).ok()?;
+        let closed =
+            terminal_semantics::substitution::substitute_bound_scalar_term(expression, &bindings)?;
+        let evaluated = BoundLiteral::from_scalar(&closed)?;
+        let literal = evaluated.scalar(integer)?;
         let goal = Self::oriented(expression, literal, direction);
         let proof = self
             .closed(goal.clone())
@@ -1458,4 +1555,27 @@ impl<'a> Prover<'a> {
             proof,
         })
     }
+}
+
+fn finish_order_bound(
+    subject: &ScalarTerm,
+    integer: IntegerType,
+    direction: Direction,
+    proof: ProofNode,
+    literal: BoundLiteral,
+    adjacent: Option<BoundLiteral>,
+) -> Option<Bound> {
+    let Some(adjacent) = adjacent else {
+        return Some(Bound { literal, proof });
+    };
+    let conclusion = Prover::oriented(subject, adjacent.scalar(integer)?, direction);
+    Some(Bound {
+        literal: adjacent,
+        proof: node(
+            conclusion,
+            ProofRule::IntegerOrderDiscreteness {
+                relation: Box::new(proof),
+            },
+        ),
+    })
 }

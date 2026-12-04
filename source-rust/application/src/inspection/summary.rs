@@ -149,6 +149,9 @@ fn format_type_shape(shape: &StructuralTypeShape) -> String {
         StructuralTypeShape::Mixed { fields, cases } => {
             format!("mixed(fields={},cases={})", fields.len(), cases.len())
         }
+        StructuralTypeShape::TargetSum { fields, cases, .. } => {
+            format!("target_sum(fields={},cases={})", fields.len(), cases.len())
+        }
     }
 }
 

@@ -1,5 +1,6 @@
+use {omega}/language/core/equality.omg;
 data Command { case None; case Move(dx: i32); }
-CommandEquality satisfies Equatable<Command> { }
+CommandEquality satisfies |equality|::Equatable<Command> { }
 data Main { cmd: Command; }
 machine main(main: @mutable Main) {
     main.cmd = Command::Move { dx: 7 };

@@ -1,1 +1,1 @@
-anonymous integer value `-1` does not fit destination `u64`
+this anonymous calculation has the exact value -1, which does not fit in `u64`

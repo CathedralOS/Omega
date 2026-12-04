@@ -107,6 +107,16 @@ impl PolicySource<'_> {
             {
                 continue;
             }
+            // A domain's content projection is read into the laws over that
+            // domain and never lowered as a body of its own; the domain's
+            // review carries it.
+            if self
+                .typed()
+                .domain_definition(declaration.attached_domain_symbol)
+                .is_some_and(|domain| domain.content_projections.contains(&declaration.symbol))
+            {
+                continue;
+            }
             if self
                 .typed()
                 .machine_instantiation(declaration.symbol)
@@ -259,7 +269,7 @@ impl PolicySource<'_> {
         let source = inventory.source;
         let declaration = source
             .machine(original)
-            .ok_or_else(|| unavailable("the callable's admitted source machine"))?;
+            .ok_or_else(|| unavailable("the callable's approved source machine"))?;
         if !declaration.satisfies.is_empty() {
             return Err(unavailable("the callable's conformance realizations"));
         }
@@ -597,7 +607,7 @@ impl PolicySource<'_> {
             let facts = typed
                 .proof_facts
                 .span(clause.facts)
-                .ok_or_else(|| unavailable("a callable clause's retained facts"))?;
+                .ok_or_else(|| unavailable("a callable clause's saved facts"))?;
             for fact in facts {
                 let fact = self.review_fact(fact, scope)?;
                 rows.push(PackageReviewCallableContract {
@@ -640,7 +650,7 @@ impl PolicySource<'_> {
                 .typed()
                 .proof_facts
                 .span(clause.facts)
-                .ok_or_else(|| unavailable("a crash clause's retained guards"))?;
+                .ok_or_else(|| unavailable("a crash clause's saved guards"))?;
             let mut guards = Vec::new();
             if facts.is_empty() {
                 guards.push(PackagePolicyCrashGuard::Truth);
@@ -865,10 +875,24 @@ fn contribution(
             let header = module
                 .boundary_machine(boundary)
                 .ok_or_else(|| unavailable("a call's boundary contract"))?;
-            let declaration = header
-                .declaration
-                .as_ref()
-                .ok_or_else(|| unavailable("the checked boundary operational contract"))?;
+            let operational = match &header.declaration {
+                Some(declaration) => [
+                    declaration.source.published_may_suspend,
+                    declaration.source.published_may_block,
+                ],
+                // A generated field accessor (`layout::read`, `write`,
+                // `take`, `swap` on a placed view) has no source
+                // declaration. It runs directly and neither suspends nor
+                // blocks: the rule the accepted operational judgment
+                // applies to the same call (`static_reach`).
+                None if terminal_semantics::static_reach::is_generated_accessor_boundary(
+                    module, boundary,
+                ) =>
+                {
+                    [false, false]
+                }
+                None => return Err(unavailable("the checked boundary operational contract")),
+            };
             // A boundary contributes its public rows, not its owning trait
             // name. This is the same rule as the accepted ceiling judgment.
             Ok((
@@ -876,10 +900,7 @@ fn contribution(
                     &header.published_service_ceiling,
                     &header.published_synchronous_entries,
                 ],
-                [
-                    declaration.source.published_may_suspend,
-                    declaration.source.published_may_block,
-                ],
+                operational,
             ))
         }
     }
@@ -985,7 +1006,7 @@ pub(in crate::planning::package_review) fn published_crash_routes(
     for route in declared {
         if route.alternatives.as_slice() != [CrashRouteGuard::Truth] {
             return Err(unavailable(
-                "the callable's conditional published crash guards",
+                "the callable's conditional exported crash guards",
             ));
         }
         published.push(PackagePolicyCrashRoute {
@@ -1029,7 +1050,7 @@ pub(in crate::planning::package_review) fn published_source_crash_routes(
         )
     })) {
         return Err(unavailable(
-            "the callable's published crash guards as its checked routes state them",
+            "the callable's exported crash guards matching its checked routes",
         ));
     }
     Ok(reviewed)

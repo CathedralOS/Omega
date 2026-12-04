@@ -298,7 +298,12 @@ impl SyntaxCopy<'_> {
             *expression = self.copy_expression_handle(other, *expression);
         }
         for block in &mut assembly.blocks {
-            for expression in block.requires.iter_mut().chain(block.ensures.iter_mut()) {
+            for expression in block
+                .requires
+                .iter_mut()
+                .chain(block.ensures.iter_mut())
+                .chain(block.ranking.iter_mut())
+            {
                 *expression = self.copy_expression_handle(other, *expression);
             }
             for instruction in &mut block.instructions {
@@ -369,10 +374,17 @@ impl SyntaxCopy<'_> {
                                 self.statements.insert(statement)
                             })
                             .collect();
+                        let ranking: Vec<_> = other
+                            .statements
+                            .assembly_expressions(block.ranking)
+                            .iter()
+                            .map(|expression| self.copy_expression_handle(other, *expression))
+                            .collect();
                         AssemblyBlock {
                             label: block.label.clone(),
                             requires: self.statements.insert_assembly_expressions(requires),
                             ensures: self.statements.insert_assembly_expressions(ensures),
+                            ranking: self.statements.insert_assembly_expressions(ranking),
                             instructions: self
                                 .statements
                                 .insert_assembly_instructions(instructions),

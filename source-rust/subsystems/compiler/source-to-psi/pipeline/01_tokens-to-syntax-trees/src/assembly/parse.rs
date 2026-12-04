@@ -20,6 +20,7 @@ pub(crate) fn parse_asm_block_statement_handles<'tokens, 'source>(
     start: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
     let (contract, input) = parse_asm_contract(syntax, start.take_contextual("asm")?, false)?;
+    refuse_root_ranking(&contract, start)?;
     let mut input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut blocks = Vec::new();
     loop {
@@ -82,6 +83,7 @@ pub(crate) fn parse_asm_block_statement_handles<'tokens, 'source>(
             label,
             requires: requires.into(),
             ensures: ensures.into(),
+            ranking: None,
             instructions: instructions.into(),
         });
         if blocks[block_index as usize].label.is_none() {
@@ -149,6 +151,7 @@ pub(crate) fn parse_machine_body<'tokens, 'source>(
     start: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, syntax_trees::item::MachineBody> {
     let (contract, input) = parse_asm_contract(syntax, start, true)?;
+    refuse_root_ranking(&contract, start)?;
     let mut blocks = Vec::new();
     let rest = parse_machine_block(syntax, input, &mut blocks, None, None, Default::default())?;
     Ok((
@@ -218,6 +221,7 @@ fn parse_machine_block<'tokens, 'source>(
         adjacent,
         requires: contract.requires.into(),
         ensures: contract.ensures.into(),
+        ranking: contract.ranking,
         clobbers: contract.clobbers.map(Into::into),
         instructions: instructions.into(),
     });
@@ -239,7 +243,7 @@ fn parse_instruction<'tokens, 'source>(
     let site = input;
     let (mnemonic, rest) = parse_asm_mnemonic(syntax, input)?;
     input = rest;
-    if let Some(qualifiers) = site.file_qualifiers
+    if let Some(qualifiers) = site.file_qualifiers()
         && language_core::sealed_intrinsics::PackedIntegerPrimitive::from_mnemonic(
             mnemonic.as_str(syntax),
         )
@@ -301,12 +305,28 @@ fn assembly_label_starts(input: Input<'_, '_>) -> bool {
     })
 }
 
+/// Only a nested `asm machine` block is a loop head that can rank itself.
+/// The root of an `asm` statement or machine body is entered once.
+fn refuse_root_ranking(
+    contract: &ParsedAsmContract,
+    site: Input<'_, '_>,
+) -> Result<(), crate::errors::parse_error::ParseError> {
+    if contract.ranking.is_some() {
+        return Err(site.error_here_with_kind(
+            diagnostics::ParseRefusalKind::InvalidAssembly,
+            "put `terminates by` on the cyclic nested `asm machine` block that the loop returns to",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct ParsedAsmContract {
     requires: Vec<ExpressionHandle>,
     ensures: Vec<ExpressionHandle>,
     clobbers: Option<Vec<Identifier>>,
     registers: Vec<(Identifier, ExpressionHandle)>,
+    ranking: Option<ExpressionHandle>,
 }
 
 fn parse_asm_contract<'tokens, 'source>(
@@ -334,6 +354,60 @@ fn parse_asm_contract<'tokens, 'source>(
                 AssemblyFactKind::Requires => contract.requires.push(expression),
                 AssemblyFactKind::Ensures => contract.ensures.push(expression),
             }
+            input = rest;
+            if input.at_punctuation(PunctuationKind::Semicolon) {
+                input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+            }
+            continue;
+        }
+        // assembly.md, "Contracts and clobbers": a cyclic `asm machine`
+        // block ranks its own loop with `terminates by <register> -> View`,
+        // where its registers are in scope. Assembly ranks are natural
+        // numbers that fall on every backedge, so `Nat::Descending` is the
+        // one view a register measure takes here.
+        if input.at_contextual("terminates") {
+            let by = input.take_contextual("terminates")?;
+            if !by.at_contextual("by") {
+                return Err(by.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidAssembly,
+                    "an `asm machine` block ranks its loop with `terminates by <register> -> |nat|::Nat::Descending`",
+                ));
+            }
+            if contract.ranking.is_some() {
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidAssembly,
+                    "an asm machine may declare `terminates by` only once",
+                ));
+            }
+            let (subject, rest) = parse_expression_handle_without_struct_literals(
+                syntax_trees,
+                by.take_contextual("by")?,
+            )?;
+            let view_site = rest;
+            let rest = rest.take_punctuation(PunctuationKind::Arrow, "->")?;
+            let (view, rest) =
+                crate::token_input::cursor::parse_path_handle_span(rest, |member| {
+                    syntax_trees.items.append_identifier_path_member(member)
+                })?;
+            let names = syntax_trees
+                .items
+                .identifier_path_members(view)
+                .iter()
+                .map(|member| member.as_str(syntax_trees).to_owned())
+                .collect::<Vec<_>>();
+            // A file-qualified head reads `|nat|::Nat` as one member.
+            let descending = matches!(
+                names.as_slice(),
+                [.., order, last] if last == "Descending"
+                    && (order == "Nat" || order.ends_with("|::Nat"))
+            );
+            if !descending {
+                return Err(view_site.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidAssembly,
+                    "an assembly loop rank uses the view `|nat|::Nat::Descending`",
+                ));
+            }
+            contract.ranking = Some(subject);
             input = rest;
             if input.at_punctuation(PunctuationKind::Semicolon) {
                 input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
@@ -378,10 +452,17 @@ fn parse_asm_contract<'tokens, 'source>(
                     "`clobbers <registers>`",
                     "`requires`",
                     "`ensures`",
+                    "`terminates by`",
                     "`{`",
                 ]
             } else {
-                &["`clobbers <registers>`", "`requires`", "`ensures`", "`{`"]
+                &[
+                    "`clobbers <registers>`",
+                    "`requires`",
+                    "`ensures`",
+                    "`terminates by`",
+                    "`{`",
+                ]
             }));
         }
         if contract.clobbers.is_some() {
@@ -402,6 +483,7 @@ fn parse_asm_contract<'tokens, 'source>(
                 && !input.at_contextual("ensures")
                 && !input.at_contextual("clobbers")
                 && !input.at_contextual("registers")
+                && !input.at_contextual("terminates")
             {
                 let (register, rest) = input.take_identifier()?;
                 declared.push(register);

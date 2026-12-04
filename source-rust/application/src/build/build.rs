@@ -1,11 +1,11 @@
-//! Ordinary project-build operation shared by the `omega` CLI and Rust release callers.
+//! Project build runner shared by the `omega` CLI and Rust release callers.
 //!
-//! Each request runs package resolution and review, Build admission, target
-//! selection, product checking or compilation, dependency Build recheck
-//! settlement, and staged artifact publication. Release programs receive
-//! committed outputs only when every requested target succeeds; a failed
-//! producer returns its diagnostics before any consumer can observe uncommitted
-//! files (`wiki/spec/build/declarations.md#releases-with-independent-products`).
+//! Each build resolves and reviews packages, validates the Build, selects
+//! targets, checks or compiles the product, settles dependency Build rechecks,
+//! and publishes staged outputs. Release callers receive committed outputs only
+//! after every target succeeds; a failing build returns diagnostics before any
+//! caller sees uncommitted files
+//! (`wiki/spec/build/declarations.md#releases-with-independent-products`).
 
 mod preparation;
 
@@ -32,7 +32,7 @@ use target::TargetProfile;
 /// Requested deployment targets for a project build.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum TargetSelection {
-    /// Build for the current host's catalogued Omega deployment profile.
+    /// Build for the current host's target profile.
     #[default]
     Host,
     /// Build for one explicit target profile.
@@ -46,8 +46,8 @@ pub enum TargetSelection {
 /// Output mode for one project-build request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ProjectBuildMode {
-    /// Produce the project's ordinary outputs (native executable, checked package,
-    /// or completed build outputs for an artifact-only application).
+    /// Produce the project's normal outputs (native executable, checked package,
+    /// or finished outputs for an artifact-only build).
     #[default]
     Build,
     /// Check sources without writing build outputs.
@@ -123,7 +123,7 @@ impl ProjectBuildRequest {
         self
     }
 
-    /// Disable package source network acquisition for this build.
+    /// Disable network downloads for package sources during this build.
     pub fn offline(mut self, offline: bool) -> Self {
         self.offline = offline;
         self
@@ -144,7 +144,7 @@ impl ProjectBuildRequest {
         self
     }
 
-    /// Supply explicit runtime directory mappings to the root Build.
+    /// Pass explicit runtime directory mappings to the root Build.
     pub fn build_directories(mut self, directories: DirectoryMappings) -> Self {
         self.build_directories = directories;
         self
@@ -156,13 +156,13 @@ impl ProjectBuildRequest {
         self
     }
 
-    /// Supply explicit program launch grants to the root Build.
+    /// Pass explicit program launch permissions to the root Build.
     pub fn programs(mut self, programs: BuildProgramInvocation) -> Self {
         self.programs = programs;
         self
     }
 
-    /// Supply explicit network grants to the root Build.
+    /// Pass explicit network permissions to the root Build.
     pub fn network(mut self, network: BuildNetworkInvocation) -> Self {
         self.network = network;
         self
@@ -224,8 +224,8 @@ pub struct CommittedTarget {
 
 /// Committed outputs from a successful project build.
 ///
-/// Returned by [`build_project`] only when preparation, admission, checking,
-/// rechecks, and publication succeed for every requested target.
+/// [`build_project`] returns this only when preparation, Build checks,
+/// compilation, rechecks, and publication succeed for every target.
 #[derive(Clone, Debug)]
 pub struct BuiltProject {
     pub root_path: PathBuf,
@@ -255,8 +255,7 @@ pub struct TargetBuildFailure {
     pub error: NativeValidationError,
 }
 
-/// Failure from a project build, returned before any consumer receives
-/// uncommitted outputs.
+/// Failure from a project build, returned before callers see uncommitted outputs.
 #[derive(Debug)]
 pub struct ProjectBuildFailure {
     pub root_path: PathBuf,
@@ -323,10 +322,10 @@ pub struct ProjectExecutionSummary {
     pub declaration_usage: DeclarationUsageAdvisories,
 }
 
-/// Structured callbacks invoked in deterministic order during a project build.
+/// Callbacks invoked in deterministic order during a project build.
 ///
-/// The CLI uses this to stream per-target reports, timings, and diagnostics
-/// without duplicating project preparation, admission, or publication.
+/// The CLI uses this to stream target reports, timings, and diagnostics
+/// without duplicating preparation, validation, or publication.
 pub trait BuildObserver {
     fn record_timeline<T>(&mut self, _label: &'static str, work: impl FnOnce() -> T) -> T {
         work()
@@ -373,13 +372,12 @@ pub fn build_snapshot(
     Some(snapshot.with_directories(directories))
 }
 
-/// Run the ordinary project-build operation for a release caller.
+/// Run a project build for a release caller.
 ///
-/// Applies package resolution and review, Build admission, target selection,
-/// compilation, dependency Build recheck settlement, and staged artifact
-/// publication. Returns `Ok(BuiltProject)` only when every requested target
-/// succeeds; otherwise returns `Err(ProjectBuildFailure)` with the producer's
-/// diagnostics.
+/// Resolves and reviews packages, validates the Build, selects targets,
+/// compiles products, settles dependency rechecks, and publishes staged outputs.
+/// Returns `Ok(BuiltProject)` only when every target succeeds; otherwise returns
+/// `Err(ProjectBuildFailure)` with the build's diagnostics.
 pub fn build_project(request: &ProjectBuildRequest) -> Result<BuiltProject, ProjectBuildFailure> {
     let owned = request.clone();
     worker_budget::within_budget(move || {
@@ -436,7 +434,7 @@ pub fn execute_project_build(
     }
 }
 
-/// Combine per-target outcomes so defects outrank source refusals and
+/// Combine target outcomes so compiler defects outrank source errors and
 /// incomplete provisions.
 pub fn batch_outcome(
     outcomes: impl IntoIterator<Item = CompilerRequestOutcome>,
@@ -513,8 +511,9 @@ fn execute_targets(
     let check_only = matches!(request.mode, ProjectBuildMode::Check { .. });
     let emit_psi = matches!(request.mode, ProjectBuildMode::EmitPsi { .. });
 
-    // Keep checks and portable publications independent of the project's persistent build directory.
-    let scratch = if check_only || emit_psi {
+    // Isolate checks and Psi exports from the project's persistent build directory
+    // unless the caller explicitly pinned `--build-dir`.
+    let scratch = if (check_only || emit_psi) && request.build_dir.is_none() {
         Some(
             platform_custody::temporary_directory::TemporaryDirectory::create("check", false)
                 .map_err(|error| {
@@ -710,8 +709,7 @@ fn compile_subject(
             Ok(compiled.committed)
         });
 
-        // A dependency's refused Build recheck is this target's result,
-        // ahead of any refusal of its own Product.
+        // Report a failed dependency Build recheck ahead of any Product error.
         let result =
             settle_rechecks(plans.as_ref(), profile, options.timings, observer).and(result);
         match result {

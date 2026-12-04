@@ -288,6 +288,11 @@ impl FieldDomains<'_> {
         if !data.is_public && !self.can_read_private(data.symbol) {
             return Some(());
         }
+        // An opaque boundary type exposes no authored source fields; its
+        // internal carrier storage carries no projected field qualifications.
+        if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
+            return Some(());
+        }
         if !self.active.insert(record) {
             return None;
         }

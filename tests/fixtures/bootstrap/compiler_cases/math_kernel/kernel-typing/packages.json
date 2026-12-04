@@ -1,0 +1,24 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "kernel"
+    ],
+    "root": "tests/fixtures/bootstrap/kernel_terms/pass/typing"
+  },
+  {
+    "name": "kernel",
+    "role": 1,
+    "files": [
+      "typing.omg",
+      "whnf.omg",
+      "subst.omg",
+      "term.omg",
+      "levels.omg"
+    ],
+    "root": "source/subsystems/compiler/math-kernel"
+  }
+]

@@ -1,9 +1,10 @@
 // Expected exit: 0.
 // A shared atomic fetch preserves its resident bound and ordering, and a load carries that bound into Exact subtraction.
-data Cell requires value <= 100 { value: AtomicU32; }
+domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
+data Cell { value: Atomic<u32 in AtMost<100>>; }
 machine mutate(cell: @Cell, mask: u32) -> u32 requires mask <= 63 {
-    let prior: u32 = cell.value.fetch_and(mask, NoOrdering);
-    prior
+    let prior: u32 in AtMost<100> = cell.value.fetch_and(mask, NoOrdering);
+    prior as -AtMost<100>
 }
 machine marked(value: u32, path: @write u64) -> u32
 requires value <= 100
@@ -21,10 +22,10 @@ ensures result <= 100
 }
 machine run_case(branch: bool, expected_path: u64) -> bool {
     let cell: Cell;
-    cell.value.store(127, NoOrdering);
+    cell.value.store(127 as +AtMost<100>, NoOrdering);
     let prior: u32 = mutate(@cell, 63);
     let mutable path: u64 = 0u64;
-    let observed: u32 = join(cell.value.load(NoOrdering), branch, @write path);
+    let observed: u32 = join(cell.value.load(NoOrdering) as -AtMost<100>, branch, @write path);
     let remaining: u32 = 100 - observed;
     prior == 99 && observed == 35 && remaining == 65 && path == expected_path
 }

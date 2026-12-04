@@ -1,0 +1,1 @@
+use first/x.omg as api; use helper.omg; machine main()->u8 {match |api|::score()==42 && |helper|::score()==7 {true->42,_->1}}

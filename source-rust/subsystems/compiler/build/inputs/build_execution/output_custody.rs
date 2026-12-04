@@ -44,7 +44,7 @@ pub(super) fn settle_build_output_obligations(
         };
         let Some(receipt) = receipts.get(*receipt_index) else {
             return Err(vec![Diagnostic::error(format!(
-                "build-time evaluation of `{machine_name}` issued no completion receipt for required output `{name}`"
+                "build-time evaluation of `{machine_name}` did not complete required output `{name}`"
             )).with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid)]);
         };
         if receipt.obligation() != index || receipt.root() != obligation.root() {
@@ -75,7 +75,7 @@ pub(super) fn settle_build_output_obligations(
             staged_file: receipt.relative_path().to_vec(),
             sealed_attempt_ordinal: u64::try_from(receipt.sealed_at()).map_err(|_| {
                 vec![Diagnostic::error(format!(
-                    "build-time evaluation of `{machine_name}` produced a sealed-output ordinal outside canonical u64"
+                    "internal compiler error: build-time evaluation of `{machine_name}` produced an out-of-range output index"
                 )).with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid)]
             })?,
         });

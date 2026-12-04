@@ -6,6 +6,7 @@ use build_model::accounting::EvaluationStorageLease;
 #[derive(Default)]
 pub(crate) struct EntryReferenceBackings {
     pub(crate) rows: Vec<Vec<ReferenceBacking>>,
+    pub(crate) parameters: Vec<crate::TerminalStructuralValue>,
     _lease: Option<EvaluationStorageLease>,
 }
 
@@ -35,6 +36,11 @@ impl TerminalExecution<'_> {
                     .checked_add(u64::try_from(source.sources.len()).ok()?)
             })
             .ok_or(malformed())?;
+        let cells = cells
+            .checked_add(
+                u64::try_from(machine.structural_parameters.len()).map_err(|_| malformed())?,
+            )
+            .ok_or(malformed())?;
         let lease = self
             .account
             .as_ref()
@@ -53,6 +59,11 @@ impl TerminalExecution<'_> {
         )?;
         self.entry_reference_backings = Some(EntryReferenceBackings {
             rows,
+            parameters: machine
+                .structural_parameters
+                .iter()
+                .map(|parameter| self.structural_value(parameter.place).cloned())
+                .collect::<Result<_, _>>()?,
             _lease: lease,
         });
         Ok(())

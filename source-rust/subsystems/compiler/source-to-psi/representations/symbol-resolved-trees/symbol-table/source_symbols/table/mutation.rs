@@ -254,8 +254,15 @@ impl SymbolTable {
         additional_source_scoped_top_level_bindings: Vec<SourceScopedTopLevelBinding>,
     ) -> SymbolTableExtension {
         self.sources = sources;
-        Arc::make_mut(&mut self.source_scoped_top_level_bindings)
-            .extend(additional_source_scoped_top_level_bindings);
+        // A resolution pass that re-supplies its loader roster after an
+        // earlier pass already bound it must not add a second copy: two equal
+        // file-alias rows make every `|alias|::Name` lookup ambiguous.
+        let bindings = Arc::make_mut(&mut self.source_scoped_top_level_bindings);
+        for binding in additional_source_scoped_top_level_bindings {
+            if !bindings.contains(&binding) {
+                bindings.push(binding);
+            }
+        }
         self.binding_source_index.clear();
         self.module_path_index.clear();
         self.module_scope_index.clear();

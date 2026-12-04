@@ -1,4 +1,4 @@
-//! Canonical declaration identities, callable scopes and core-operator catalogs.
+//! Declaration identities, callable scopes, and core-operator tables for selection publication.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -120,9 +120,8 @@ impl<'source> Declarations<'source> {
                 .source()
                 .trait_machine_signature(*symbol)
                 .map(|(trait_definition, _)| trait_definition.symbol);
-            // An ordinary trait requirement inherited by multiple boundary
-            // slots has one distinct slot-qualified boundary identity per slot,
-            // not a single 1:1 identity keyed by the parent requirement symbol.
+            // Skip requirements inherited from a parent trait; each boundary
+            // slot gets its own slot-qualified identity instead of sharing one.
             if owner.is_some() && declaring_trait.is_some() && owner != declaring_trait {
                 continue;
             }
@@ -132,9 +131,8 @@ impl<'source> Declarations<'source> {
                 .ok_or_else(|| refused("checked boundary lost its semantic identity"))?;
             identities.retain_identity(*symbol, identity, true)?;
         }
-        // Anonymous Build records already have checked declaration identities.
-        // Reuse their exact source associations, as for emitted machines; a
-        // second hermetic-name lookup would discard that invocation custody.
+        // Reuse the checked identities on anonymous Build records and fields so
+        // they keep their invocation-scoped identity.
         for source_record in &source.correspondence().records {
             let record = module
                 .structural_type(source_record.record)
@@ -169,8 +167,7 @@ impl<'source> Declarations<'source> {
                 identities.retain_identity(*symbol, identity, false)?;
             }
         }
-        // Prepare this association once. Only an admitted contract's meaning
-        // is normalized, so unrelated generic contracts never become work.
+        // Index callable contracts once; normalize them lazily only when used.
         let mut contracts: SymbolRows<CallableScope> =
             SymbolRows::new(source.source().symbols.symbols().nodes().len());
         for (handle, contract) in source.source().runtime_callable_contracts.iter() {
@@ -207,7 +204,7 @@ impl<'source> Declarations<'source> {
         })
     }
 
-    /// Rows for `typed` alone, with no accepted module behind them.
+    /// Builds a detached table from `typed` without a checked module (tests only).
     #[cfg(test)]
     pub(super) fn detached(typed: &'source TypedTrees) -> Self {
         let count = typed.symbols.symbols().nodes().len();
@@ -338,9 +335,8 @@ impl<'source> Declarations<'source> {
     ) -> Result<SymbolHandle, Diagnostic> {
         self.valid(symbol, "declaration")?;
         let kind = self.typed.symbols.get(symbol).kind;
-        // Applying a signature creates fresh formals so independent applications
-        // cannot capture one another. A query about such a formal selects the
-        // authored binder. The enclosing application carries its argument.
+        // Map copied signature parameters back to their authored declaration;
+        // the enclosing application already records the concrete argument.
         if matches!(
             kind,
             SymbolKind::Parameter | SymbolKind::TypeParameter | SymbolKind::MachineParameter
@@ -365,15 +361,12 @@ impl<'source> Declarations<'source> {
                     self.typed.symbols.symbol_provenance_source_span(symbol),
                 )));
             }
-            // Stored signatures retain their own declaration scope without
-            // registering an executable machine. Its ordinary identity below
-            // still authenticates the exact source/package provenance.
+            // Stored signatures have no registered machine; keep their own symbol.
             return Ok(symbol);
         };
         self.valid(machine.symbol, "entry declaration")?;
         if !self.identities.is_emitted(machine.symbol) {
-            // Only an actual emitted declaration supplies an entry alias.
-            // An un-emitted source description keeps its genuine identity.
+            // Alias to the machine only when that machine was emitted.
             return Ok(symbol);
         }
         if self.purpose(symbol)? != self.purpose(machine.symbol)? {
@@ -381,9 +374,7 @@ impl<'source> Declarations<'source> {
                 "source selection entry changes its owning declaration's purpose",
             ));
         }
-        // The entry and its owning machine are one selected declaration, not
-        // two dictionary rows with a copied identity. The original occurrence
-        // and physical call still authenticate the exact entry independently.
+        // Map the entry state to its owning machine so both share one row.
         Ok(machine.symbol)
     }
 
@@ -443,8 +434,8 @@ impl<'source> Declarations<'source> {
         mut symbol: SymbolHandle,
         kind: SymbolKind,
     ) -> Result<SymbolHandle, Diagnostic> {
-        // Walk only copies of the same declaration kind. A generated child
-        // can instead point to the declaration that introduced it.
+        // Follow `generated_from` only across symbols of the same kind; a child
+        // symbol may point to its parent declaration instead.
         loop {
             let origin = self.typed.symbols.get(symbol).generated_from;
             if !origin.is_valid() {
@@ -505,8 +496,7 @@ impl<'source> Declarations<'source> {
             purpose,
             callable_identity,
         };
-        // Use the written declaration and its applied meaning. Equal copies
-        // share a row; a different occurrence or contract needs its own row.
+        // Deduplicate callable declarations by purpose and applied identity.
         let id = if declaration.callable_identity.is_some() {
             match self
                 .callable_declarations
@@ -536,7 +526,7 @@ impl<'source> Declarations<'source> {
         Ok(id)
     }
 
-    /// The source file and span a refusal names for `symbol`.
+    /// Returns the source file path and span for `symbol`.
     pub(super) fn provenance(
         &self,
         symbol: SymbolHandle,
@@ -587,8 +577,7 @@ impl<'source> Declarations<'source> {
             SymbolKind::PropositionMachineParameter => SelectionBindingKind::PropositionMachine,
             _ => return Err(refused("resolved local selection names no actual binding")),
         };
-        // A named witness is declared by its value binding. The checked
-        // opening ties this exact witness and value to their lexical state.
+        // Scope an opened package's type witness to the state that opened it.
         let scope_owner = if kind == SelectionBindingKind::Type
             && matches!(
                 self.typed.symbols.get(declared_owner).kind,
@@ -614,10 +603,8 @@ impl<'source> Declarations<'source> {
         } else {
             declared_owner
         };
-        // A formal belongs to the entry state, and the body is checked
-        // in its machine's lexical scope. Follow the source declarations
-        // first. When an enclosing static binder was copied, check the
-        // actual parent chain of that specialization as well.
+        // Walk lexical parents to verify visibility, following original
+        // templates first and falling back to specialized parents for copied binders.
         let mut scopes = Vec::new();
         let mut sees_binding = |follow_copied_parents: bool| -> Result<bool, Diagnostic> {
             let first = scopes.len();
@@ -639,8 +626,8 @@ impl<'source> Declarations<'source> {
                     return Ok(true);
                 }
                 scope = if self.typed.symbols.get(scope).kind == SymbolKind::CallableContract {
-                    // The anonymous signature symbol belongs to the symbol-table root.
-                    // Its exact contract occurrence records the source scope it captures.
+                    // Anonymous callable signatures sit at root; get their lexical
+                    // parent from the contract record instead.
                     let mut parents = self
                         .contracts
                         .get(&scope)
@@ -733,8 +720,7 @@ impl<'source> Declarations<'source> {
                 identity: intrinsic_identity(&atom, "builtin-type-v1:")?,
             });
         }
-        // The open-ended integer family (`u<N>`, `i<N>`) is builtin like each
-        // width it names; it has no authored source or package.
+        // Parameter-width integer families (`u<N>`, `i<N>`) are compiler builtins.
         if let Some(sign) = self.typed.symbols.integer_family(symbol) {
             return Ok(SelectionReference::Intrinsic {
                 identity: intrinsic_identity(&sign, "builtin-integer-family-v1:")?,
@@ -751,8 +737,7 @@ impl<'source> Declarations<'source> {
             });
         }
         if let Some(declaration) = self.typed.symbols.fixed_core_declaration_for_symbol(symbol) {
-            // Kernel vocabulary is installed at exact root slots. It has no
-            // authored source/package and grants no invocation or proof rule.
+            // Built-in core declarations live at fixed root slots with no source file.
             let ordinal = u8::try_from(declaration.ordinal())
                 .map_err(|_| refused("fixed core declaration exceeds its closed ordinal"))?;
             return Ok(SelectionReference::Intrinsic {

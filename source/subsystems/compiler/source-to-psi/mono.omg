@@ -336,7 +336,7 @@ machine type_byte_size_mono(prog: @|arena|::ProgramArena, ty: u16, elem_ty: u16,
         let esz: u64 = scalar_or_data_size(prog, ety);
         let eal: u64 = scalar_or_data_align(prog, ety);
         let stride: u64 = |arena|::align_up(esz, eal);
-        transition stride <= 65536 && cnt <= 1024 { true -> (stride * cnt), _ -> 0 }
+        transition stride <= 65536 && cnt <= 1048576 { true -> (stride * cnt), _ -> 0 }
     }
 }
 
@@ -1294,7 +1294,7 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
         let pf: TypeFrame = TypeFrame { kind: TFRM_ARRAY, u0: cv.val, u1: 0, u2: 0, u3: 0, u4: 0, u5: 0, u6: 0, u7: 0, sub: empty_subst() };
         transition {
             !(semi < inner_e && ee > es && ne > ns) -> tws_fail(mono, stk, 0, inner_s),
-            !cv.ok || cv.val == 0 || cv.val > 1024 -> tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, ns),
+            !cv.ok || cv.val == 0 || cv.val > 1048576 -> tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, ns),
             tws_push(stk, pf) -> tws_set_res(stk, es, ee - es, cur_s),
             _ -> tws_fail(mono, stk, |arena|::CHK_MONO_DEPTH, inner_s)
         }

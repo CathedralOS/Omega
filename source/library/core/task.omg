@@ -3,9 +3,9 @@ use layout.omg;
 use option.omg;
 use reflect/reflect.omg;
 
-// Provider/lifecycle failures are ordinary affine records. Concrete providers
-// may wrap richer diagnostics; the core outcomes keep the runtime boundary
-// surface's payloads stable while provider admission is implemented.
+// Failure code returned when a running task fails at the runtime boundary.
+// Providers can attach richer diagnostics separately while keeping this core
+// payload stable.
 public data TaskFailureReceipt {
     provider: u64;
     code: i32;
@@ -15,36 +15,31 @@ public data StartRejection {
     code: i32;
 }
 
-// These sums remain affine as nominal containers while their active payload
-// carries any substituted linear debt. `Returned(LinearT)` and
-// `Rejected(LinearArguments)` therefore participate in the same conditional
-// permission accounting as a non-generic `Empty | Live(Token)` sum.
+// Result of finishing a task. If `T` is linear, the `Returned` case tracks
+// that linear payload through the same conditional ownership checks as any
+// non-generic sum holding a linear value.
 public data TaskOutcome<T> {
     case Cancelled;
     case Returned(value: T);
     case Failed(receipt: TaskFailureReceipt);
 }
 
-// Core task-lifecycle vocabulary (task runtime TR2).
+// Core task handle and runtime contracts.
 //
-// `Task<T>` is the owned lifecycle CLAIM for one provider-held activation. It
-// is deliberately not a stack, continuation frame, pool slot, or scheduler
-// object. The runtime/provider layers establish values of this type; this core
-// module only gives the claim a source home.
-//
-// The integer fields carry provider and activation identity, and `outcome`
-// permits inline completion to embed an outcome without settling the returned
-// linear claim. Constructing these fields supplies only the unqualified
-// carrier: only an admitted `TaskRuntime::start` or `TaskRuntime::try_start`
-// provider may establish `Task<T>::Live<T>`.
+// `Task<T>` is the linear handle representing ownership of a running task
+// managed by a runtime provider (not a stack, frame, or scheduler object).
+// `provider` and `activation` identify the task, and `outcome` lets an inline
+// runtime store an already-finished result until the caller calls `finish`.
+// Constructing `Task<T>` directly yields an unqualified value; only
+// `TaskRuntime::start` and `TaskRuntime::try_start` can produce `Live<T>`.
 public data Task<T> [linear] {
     provider: u64;
     activation: u64;
     outcome: |option|::Optional<TaskOutcome<T>>;
 }
 
-// The bits of a Task can describe a provider and activation. Only a start
-// whose provider accepts custody may issue the matching lifecycle claim.
+// Marks a `Task<T>` handle as live. Only `TaskRuntime::start` and
+// `TaskRuntime::try_start` may issue `Live<T>`.
 public domain<T> Task<T>::Live<T> access TaskClaimAccess;
 
 public TaskClaimAccess satisfies |layout|::AccessPolicy {
@@ -61,11 +56,9 @@ public data StartOutcome<T, Arguments> {
     case Rejected(arguments: Arguments, reason: StartRejection);
 }
 
-// Explicit runtime-authority handle binding a caller to one admitted runtime
-// instance and execution context. Constructing the numeric fields supplies
-// only the unqualified carrier; only an admitted
-// `TaskRuntimeAuthorityIssuer::authorize` provider route may establish
-// `TaskRuntimeAuthority::Authorized`.
+// Handle authorizing a caller to start tasks on a specific runtime instance
+// and execution context. Only `TaskRuntimeAuthorityIssuer::authorize` can
+// issue `Authorized`.
 public data TaskRuntimeAuthority [copy] {
     runtime: u64;
     context: u64;
@@ -82,37 +75,34 @@ public TaskRuntimeAuthorityAccess satisfies |layout|::AccessPolicy {
     }
 }
 
-// Admitted entry/bootstrap boundary for establishing initial runtime
-// authority. Provider selection chooses the implementation without granting
-// ambient authority to callers that do not reach this issuer boundary.
+// Provider trait that issues an `Authorized` `TaskRuntimeAuthority` handle
+// during startup, keeping task creation explicit rather than ambient.
 public boundary trait TaskRuntimeAuthorityIssuer {
     machine authorize(runtime: u64, context: u64) -> TaskRuntimeAuthority in Authorized
     reaches none crashes? Trap crashes? Abort;
 }
 
-// Cancellation requests retain the linear claim. `finish` is the terminal
-// operation: it may park while the provider reaches a lifecycle outcome and
-// consumes the claim exactly once. The claim is an ordinary explicit argument
-// of both rows.
+// Task cancellation and completion operations. `request_cancel` borrows the
+// live task handle; `finish` consumes it once and may suspend or block until
+// the task produces a `TaskOutcome<T>`.
 public boundary trait TaskLifecycle {
     machine request_cancel<T>(task: @Task<T> in Live<T>) reaches none crashes? Trap crashes? Abort;
 
     machine finish<T>(task: Task<T> in Live<T>) -> TaskOutcome<T> reaches none suspends? blocks? crashes? Trap crashes? Abort;
 }
 
-// A start chooses the backing contract for this activation at compile time.
+// Stack storage strategy chosen at compile time when starting a task.
 public data ActivationStorage [copy] {
     case Fixed;
     case Split;
 }
 
-// The selected worker accepts the job and returns its outcome. Its caller
-// acknowledges the suspension and blocking permitted by this contract.
+// Signature for a task worker machine. Callers starting a worker accept that
+// it may suspend, block, trap, abort, or not terminate.
 public data TaskWorker<Arguments, T> = machine(arguments: Arguments) -> T suspends? blocks? crashes? Trap crashes? Abort terminates?;
 
-// Provider selection chooses the implementation. Startup requires an explicit
-// authorized runtime-authority handle before the job arguments; provider
-// selection alone grants no caller authority.
+// Provider trait for starting tasks. Every call requires an explicit
+// `TaskRuntimeAuthority in Authorized` handle.
 public boundary trait TaskRuntime {
     machine start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(
         authority: TaskRuntimeAuthority in Authorized,

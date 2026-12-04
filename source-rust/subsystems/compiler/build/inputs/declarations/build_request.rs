@@ -30,7 +30,7 @@ impl BuildEntryPath {
         {
             Ok(())
         } else {
-            Err("Build successor entry requires a canonical package-relative .omg filename")
+            Err("Build successor entry must be a normalized package-relative `.omg` filename")
         }
     }
 

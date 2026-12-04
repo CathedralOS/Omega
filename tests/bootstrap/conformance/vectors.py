@@ -1,5 +1,6 @@
 """Shared bootstrap inputs, wire framing, and expected process observations."""
 import hashlib
+from pathlib import Path
 import struct
 
 
@@ -79,6 +80,9 @@ INVALID_GAMMA = [
 ]
 
 
+EPSILON_FIXTURES = Path(__file__).resolve().with_name("epsilon")
+
+
 def _epsilon_console(view, receiver):
     return b"""boundary trait Console {
   machine exit_process(return_code: i32) -> never;
@@ -101,33 +105,17 @@ def epsilon_historical_at_observations(closure):
 
 
 def epsilon_input_view_cases():
-    console = _epsilon_console(b"@[u8]", b"@mutable self")
-    source = console + b"""let original: @[u8] = self.console.remaining_input;
-let first: i32 = self.console.read_byte();
-let tail: @[u8] = self.console.remaining_input;
-transition original.len { 0 -> empty(first, tail) _ -> report(original, first, tail) }
-machine empty(first: i32, tail: @[u8]) {
-    transition (first == -1) && (tail.len == 0) {
-        true -> self.console.exit_process(42) _ -> self.console.exit_process(9)
-    }
-}
-machine report(original: @[u8], first: i32, tail: @[u8]) {
-    self.console.write_byte(original[0]);
-    self.console.write_byte(first);
-    self.console.write_line(tail);
-    self.console.exit_process(42);
-} }"""
+    source = (EPSILON_FIXTURES / "input_views.epsilon").read_bytes()
     exited = struct.pack("<Bi", 0, 42)
     yield "empty input", source, b"", exited
     yield "view at EOF", source, b"\xff", exited + b"\xff\xff\n"
     yield "retained and advanced views", source, b"\0Z\xff", exited + b"\0\0Z\xff\n"
 
-    source = console + b"self.console.exit_process(self.console.remaining_input[0]); }"
+    source = (EPSILON_FIXTURES / "index_empty_view.epsilon").read_bytes()
     yield "index empty view", source, b"", bytes((1, 6))
-    source = console + b"self.console.remaining_input[0] = 42; }"
+    source = (EPSILON_FIXTURES / "write_input_view.epsilon").read_bytes()
     yield "write to input view", source, b"Z", struct.pack("<BBI", 2, 20, source.index(b"self.console"))
-    source = console.replace(b"console: Console;", b"console: Console; remaining_input: i32;")
-    source += b"self.remaining_input = 42; self.console.exit_process(self.remaining_input); }"
+    source = (EPSILON_FIXTURES / "authored_input_field.epsilon").read_bytes()
     yield "authored field with same name", source, b"", exited
 
 
@@ -138,36 +126,26 @@ def epsilon_input_view_observations(closure):
 
 def epsilon_syntax_controls(closure):
     for name, view, receiver in [
-        ("invalid @ in view type", b"@[u8]", b"@mutable self"),
-        ("invalid @ in receiver", b"@[u8]", b"@mut self"),
+        ("retired & in view type", b"&[u8]", b"@mutable self"),
+        ("retired &mut receiver", b"@[u8]", b"&mut self"),
     ]:
         source = _epsilon_console(view, receiver) + b"self.console.exit_process(42); }"
-        invalid_token = b"\x02\x02" + struct.pack("<I", source.index(b"@"))
-        yield name, epsilon_request(closure, source, b""), (0, invalid_token)
+        rejection = struct.pack("<BBI", 2, 7, source.index(b"&"))
+        yield name, epsilon_request(closure, source, b""), (0, rejection)
 
-    console = _epsilon_console(b"@[u8]", b"@mutable self")
-    body = br'''self.console.write_byte(('\x42' >> 1) << 1); // ! outside a token
-    self.console.write_line("\x41");
-    self.console.exit_process(('a' != 'b') && (2 <= 3)); }'''
-    yield "longest operators and both literal escapes", epsilon_request(closure, console + body, b""), (
+    literals = (EPSILON_FIXTURES / "literal_escapes.epsilon").read_bytes()
+    yield "longest operators and both literal escapes", epsilon_request(closure, literals, b""), (
         0, b"\x00" + struct.pack("<i", 1) + b"BA\n")
     for label, old, new, reason, anchor in (
         ("lone exclamation", b"!=", b"!", 2, b"! 'b'"),
         ("bad character escape", br"'\x42'", br"'\x4G'", 5, br"\x4G"),
         ("bad string escape", br'"\x41"', br'"\xG1"', 5, br"\xG1"),
     ):
-        source = console + body.replace(old, new)
+        source = literals.replace(old, new)
         rejection = struct.pack("<BBI", 2, reason, source.index(anchor))
         yield label, epsilon_request(closure, source, b""), (0, rejection)
 
-    body = b"""self.console.write_byte(18 / 3 / 2);
-self.console.write_byte(1 | 2 ^ 3 & 4);
-self.console.write_byte(1 << 1 + 2 * 2);
-self.console.write_byte(0 == 1 < 2);
-self.console.write_byte(1 || 0 && 0);
-self.console.write_byte(11 % 6 - 2);
-self.console.exit_process(42); }"""
-    source = console + body
+    source = (EPSILON_FIXTURES / "infix.epsilon").read_bytes()
     yield "infix precedence and left associativity", epsilon_request(closure, source, b""), (
         0, b"\x00" + struct.pack("<i", 42) + bytes((3, 3, 32, 0, 1, 3)))
     malformed = source.replace(b"1 + 2 * 2", b"1 + ")
@@ -175,17 +153,13 @@ self.console.exit_process(42); }"""
     yield "missing right operand before close paren", epsilon_request(closure, malformed, b""), (
         0, struct.pack("<BBI", 2, 7, close))
 
-    source = console + br"""transition self.console.read_byte() {
-        0 -> return
-        '/' -> self.console.exit_process(42)
-        '\xFF' -> self.console.exit_process(17)
-        _ -> self.console.exit_process(9)
-    } }"""
+    source = (EPSILON_FIXTURES / "quoted_selectors.epsilon").read_bytes()
     for label, value, status in (("slash", 47, 42), ("escaped high byte", 255, 17),
                                  ("wildcard", 65, 9)):
         yield f"quoted selector {label}", epsilon_request(closure, source, bytes([value])), (
             0, struct.pack("<Bi", 0, status))
 
+    console = _epsilon_console(b"@[u8]", b"@mutable self")
     for first, second in ((b"'/'", b"47"), (b"47", br"'\x2f'"),
                           (b"true", br"'\x01'")):
         source = (console + b"transition 0 { " + first + b" -> return "
@@ -251,12 +225,109 @@ def epsilon_request(closure, source, stdin):
             + hashlib.sha256(closure).digest() + source + stdin)
 
 
+_BLAKE3_IV = (
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+)
+_BLAKE3_PERM = (2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8)
+_BLAKE3_CHUNK_START = 1
+_BLAKE3_CHUNK_END = 2
+_BLAKE3_PARENT = 4
+_BLAKE3_ROOT = 8
+
+
+def _blake3_rotr(x, n):
+    return ((x >> n) | ((x << (32 - n)) & 0xFFFFFFFF)) & 0xFFFFFFFF
+
+
+def _blake3_g(s, a, b, c, d, mx, my):
+    s[a] = (s[a] + s[b] + mx) & 0xFFFFFFFF
+    s[d] = _blake3_rotr(s[d] ^ s[a], 16)
+    s[c] = (s[c] + s[d]) & 0xFFFFFFFF
+    s[b] = _blake3_rotr(s[b] ^ s[c], 12)
+    s[a] = (s[a] + s[b] + my) & 0xFFFFFFFF
+    s[d] = _blake3_rotr(s[d] ^ s[a], 8)
+    s[c] = (s[c] + s[d]) & 0xFFFFFFFF
+    s[b] = _blake3_rotr(s[b] ^ s[c], 7)
+
+
+def _blake3_compress(cv, block_words, counter, block_len, flags):
+    s = list(cv) + list(_BLAKE3_IV[:4]) + [
+        counter & 0xFFFFFFFF,
+        (counter >> 32) & 0xFFFFFFFF,
+        block_len,
+        flags,
+    ]
+    m = list(block_words)
+    for r in range(7):
+        _blake3_g(s, 0, 4, 8, 12, m[0], m[1])
+        _blake3_g(s, 1, 5, 9, 13, m[2], m[3])
+        _blake3_g(s, 2, 6, 10, 14, m[4], m[5])
+        _blake3_g(s, 3, 7, 11, 15, m[6], m[7])
+        _blake3_g(s, 0, 5, 10, 15, m[8], m[9])
+        _blake3_g(s, 1, 6, 11, 12, m[10], m[11])
+        _blake3_g(s, 2, 7, 8, 13, m[12], m[13])
+        _blake3_g(s, 3, 4, 9, 14, m[14], m[15])
+        if r < 6:
+            m = [m[i] for i in _BLAKE3_PERM]
+    return [(s[i] ^ s[i + 8]) & 0xFFFFFFFF for i in range(8)]
+
+
+def blake3_digest(data: bytes) -> bytes:
+    """Reference pure-Python 256-bit BLAKE3 digest."""
+    stack = []
+    chunk_counter = 0
+    pos = 0
+    total = len(data)
+    while True:
+        chunk_end = min(pos + 1024, total)
+        chunk = data[pos:chunk_end]
+        is_last = chunk_end == total
+        cv = list(_BLAKE3_IV)
+        if not chunk:
+            words = (0,) * 16
+            flags = _BLAKE3_CHUNK_START | _BLAKE3_CHUNK_END
+            if is_last and not stack:
+                root = _blake3_compress(cv, words, chunk_counter, 0, flags | _BLAKE3_ROOT)
+                return struct.pack("<8I", *root)
+            cv = _blake3_compress(cv, words, chunk_counter, 0, flags)
+        else:
+            blocks = [chunk[i:i + 64] for i in range(0, len(chunk), 64)]
+            for idx, blk in enumerate(blocks):
+                padded = blk + b"\x00" * (64 - len(blk))
+                words = struct.unpack("<16I", padded)
+                flags = 0
+                if idx == 0:
+                    flags |= _BLAKE3_CHUNK_START
+                if idx == len(blocks) - 1:
+                    flags |= _BLAKE3_CHUNK_END
+                    if is_last and not stack:
+                        root = _blake3_compress(cv, words, chunk_counter, len(blk), flags | _BLAKE3_ROOT)
+                        return struct.pack("<8I", *root)
+                cv = _blake3_compress(cv, words, chunk_counter, len(blk), flags)
+        if is_last:
+            while len(stack) > 1:
+                left = stack.pop()
+                cv = _blake3_compress(_BLAKE3_IV, left + cv, 0, 64, _BLAKE3_PARENT)
+            left = stack.pop()
+            root = _blake3_compress(_BLAKE3_IV, left + cv, 0, 64, _BLAKE3_PARENT | _BLAKE3_ROOT)
+            return struct.pack("<8I", *root)
+        chunk_counter += 1
+        rem = chunk_counter
+        while (rem & 1) == 0:
+            left = stack.pop()
+            cv = _blake3_compress(_BLAKE3_IV, left + cv, 0, 64, _BLAKE3_PARENT)
+            rem >>= 1
+        stack.append(cv)
+        pos = chunk_end
+
+
 def ocreq_request(source, path, *, lineage_field=None):
     """Frame the OCREQ V1 structure fixture for this gate's single-source
     program: one application package whose snapshot is exactly `path` as a
     non-executable regular file, an empty edge table, and an invocation
     selecting the alpha_bootstrap_tape product on the alpha_bootstrap
-    target profile with the bound SHA-256 subject commitment."""
+    target profile with the bound BLAKE3 subject commitment."""
     def u32(value):
         return struct.pack("<I", value)
 
@@ -264,7 +335,7 @@ def ocreq_request(source, path, *, lineage_field=None):
         return u32(len(payload)) + payload
 
     if lineage_field is None:
-        workspace = hashlib.sha256(b"OCREQ test workspace").digest()
+        workspace = blake3_digest(b"OCREQ test workspace")
         lineage_field = field(b"\x03" + workspace + field(b"program"))
     snapshot_row = u32(2) + field(path) + u32(0) + field(source)
     package_row = (
@@ -278,8 +349,7 @@ def ocreq_request(source, path, *, lineage_field=None):
         + u32(1) + snapshot_row  # snapshot table
     )
     subject = u32(1) + package_row + u32(0) + u32(0) + u32(2)
-    commitment = hashlib.sha256(
-        b"omega.ocreq.subject.sha256.v1\x00" + subject).digest()
+    commitment = blake3_digest(b"omega.ocreq.subject.blake3.v1\x00" + subject)
     invocation = u32(4) + field(b"alpha_bootstrap") + u32(0) + commitment
     return (b"OCREQ\x01\x00\x00" + u32(len(subject)) + u32(len(invocation))
             + subject + invocation)

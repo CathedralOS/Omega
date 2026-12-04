@@ -92,6 +92,11 @@ fn scan_statement(
                             .assembly_expressions
                             .span_or_empty(block.ensures),
                     )
+                    .chain(
+                        declarations
+                            .assembly_expressions
+                            .span_or_empty(block.ranking),
+                    )
                 {
                     scan_expression(program, *expression)?;
                 }
@@ -284,7 +289,7 @@ fn check_equality_operand(
     let case_name = case.name.as_str();
     if !constructed {
         return Err(Diagnostic::error(format!(
-            "`{data_name}::{case_name}` carries a payload, so the bare case name is not a value -- use `in` to test the case (`value in {data_name}::{case_name}`), or compare against a constructed value"
+            "`{data_name}::{case_name}` has a payload; use `value in {data_name}::{case_name}` or a constructed value"
         ))
         .with_refusal_kind(diagnostics::TypingRefusalKind::PayloadCaseUsedAsValue));
     }

@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "expects the `string` data type but got `Other` in the `local` position"
+    "the local it initializes expects the `string` data type but got `Other`, and these are incompatible data types because their declarations differ"
   ]
 }

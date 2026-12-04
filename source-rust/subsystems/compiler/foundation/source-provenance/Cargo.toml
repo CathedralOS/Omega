@@ -9,4 +9,4 @@ path = "source_provenance.rs"
 
 [dependencies]
 record-storage = { path = "../../../../foundation/record-storage" }
-sha2 = "0.10"
+blake3 = "1.8.7"

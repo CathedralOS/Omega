@@ -104,7 +104,7 @@ impl<'t> Program<'t> {
                 Unserved::Declaration("machine admission after storage metadata"),
             ));
         }
-        if self.unapplied_map_body(symbol)
+        if self.unapplied_type_map_body(symbol)
             && !matches!(reading, Reading::GenericEntry)
             && !(self.rigid && matches!(&reading, Reading::Applied(_)))
             && !(self.rigid && matches!(reading, Reading::Implementation))
@@ -202,6 +202,7 @@ impl<'t> Program<'t> {
             self.source_scope = self.extended_source_scope(bindings);
         }
         let outer_widths = std::mem::take(&mut self.const_scope);
+        let outer_extents = std::mem::take(&mut self.open_extents);
         let outer_rigid_carriers = std::mem::take(&mut self.rigid_carriers);
         // An elided lifetime in the signature is a fresh parameter of this
         // machine, which each call instantiates (`regions::Elision`). Reset
@@ -227,6 +228,7 @@ impl<'t> Program<'t> {
         let scope = std::mem::replace(&mut self.scope, outer);
         let source_scope = std::mem::replace(&mut self.source_scope, outer_source);
         let widths = std::mem::replace(&mut self.const_scope, outer_widths);
+        let open_extents = std::mem::replace(&mut self.open_extents, outer_extents);
         let rigid_carriers = std::mem::replace(&mut self.rigid_carriers, outer_rigid_carriers);
         let (signature, names, value_parameters, synthetic_width_binders) =
             read.map_err(|refusal| {
@@ -285,6 +287,7 @@ impl<'t> Program<'t> {
                 const_scope: widths,
                 rigid_carriers,
                 synthetic_width_binders,
+                open_extents,
                 signature_lifetimes: None,
             },
         })

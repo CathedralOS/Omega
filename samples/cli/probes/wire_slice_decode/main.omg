@@ -1,63 +1,60 @@
-// Wire round-trip on a borrowed `@[u8]` member: `#0 bytes:
-// @[u8]` synthesizes `Blob::encode`/`Blob::decode` — decode
-// reads a byte-length varint, bounds-checks, then stores a
-// fat `{ptr, len}` descriptor VIEWING the decode buffer in
-// place (no allocator, no copy) and advances the cursor
-// past content. Re-encoding the decoded view reproduces
-// the same frame.
+// Wire round-trip of a borrowed byte slice through the core compact-binary
+// library: `write_blob` writes a length varint then the bytes, and
+// `read_blob` bounds-checks the length and returns a view of the input
+// buffer in place (no allocator, no copy), advancing the cursor past the
+// content. Re-encoding the decoded view reproduces the same frame.
 //
-//   * `data Blob { #0 bytes: @[u8]; }` — wire-tagged
-//     borrow member; `data BlobSample` is the plain decode
-//     target with the same shape.
-//   * `WireVerdict` sum: `Invalid` is ZII — an untouched
-//     verdict reads as failure.
+// Codecs are ordinary library machines (codecs.md); data does not own a
+// compiler-synthesized `Blob::decode`.
 //
-// Compile-checked only: no standard-library dependency, no
-// ProcessExit provider.
+// Compile-checked only: no ProcessExit provider.
 
+use {omega}/language/core/CompactBinary/compact_binary.omg;
+use {omega}/language/core/wire.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-data Blob<'view> {
-    #0 bytes: @'view [u8];
-}
-
-data BlobSample<'view> {
-    bytes: @'view [u8];
-}
-
-data WireVerdict {
-    case Invalid;
-    case Sound;
-}
 
 data Main {
-    source: [u8; 4];
-    buffer: [u8; 64];
-    buffer2: [u8; 64];
     written: u64;
     written2: u64;
     read: u64;
-    verdict: WireVerdict;
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
-    main.source[0] = 72;
-    main.source[1] = 105;
-    let sample: BlobSample = BlobSample { bytes: main.source[0..2] };
-    Blob::encode(@sample, @mutable main.buffer, @mutable main.written);
-    let mutable decoded: BlobSample = BlobSample { bytes: main.source[0..2] };
-    Blob::decode(@mutable decoded, @main.buffer, @mutable main.read, @mutable main.verdict);
-    Blob::encode(@decoded, @mutable main.buffer2, @mutable main.written2);
-    let matches: bool = main.verdict == WireVerdict::Sound
-        && main.read == 5
-        && main.written2 == 5
-        && main.buffer2[2] == 2
-        && main.buffer2[3] == 72
-        && main.buffer2[4] == 105;
-    transition matches {
-        true -> pass(main),
+    let source: [u8; 4] = [72, 105, 0, 0];
+    let mutable buffer: [u8; 64];
+    transition |compact_binary|::write_blob(@mutable buffer[..], 0u64, @source[0u64..2u64], 100u64) {
+        |wire|::EncodeResult::Encoded { next } -> decode(main, @buffer[..], next),
         _ -> fail(main)
+    }
+    machine decode(main: @mutable Main, buffer: @[u8], written: u64) {
+        main.written = written;
+        transition |compact_binary|::read_blob(buffer, 0u64) {
+            |wire|::BlobRead::Read { value, next as read } -> reencode(main, value, read),
+            _ -> fail(main)
+        }
+    }
+    machine reencode(main: @mutable Main, view: @[u8], read: u64) {
+        main.read = read;
+        let mutable buffer2: [u8; 64];
+        transition |compact_binary|::write_blob(@mutable buffer2[..], 0u64, view, 100u64) {
+            |wire|::EncodeResult::Encoded { next } -> check(main, @buffer2[..], next),
+            _ -> fail(main)
+        }
+    }
+    machine check(main: @mutable Main, buffer2: @[u8], written2: u64) {
+        main.written2 = written2;
+        transition main.read == 3u64 && main.written == 3u64 && written2 == 3u64 && buffer2.length == 64u64 {
+            true -> bytes(main, buffer2),
+            _ -> fail(main)
+        }
+    }
+    machine bytes(main: @mutable Main, buffer2: @[u8]) requires buffer2.length == 64u64 {
+        transition buffer2[0] == 2 && buffer2[1] == 72 && buffer2[2] == 105 {
+            true -> pass(main),
+            _ -> fail(main)
+        }
     }
     machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
     machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }

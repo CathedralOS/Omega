@@ -48,6 +48,11 @@ pub fn judge_publication<Input: CompilationForPublication>(
                         .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
                 ]
             })?;
+        // Seals for the original closure are not published and advisories only
+        // read deferred branch-warning inputs, so drop all proved certificates
+        // before running optimization and the second checker pass.
+        accepted.closure.discharge.release_accepted_proofs();
+        accepted.closure.seals = Vec::new();
         original_for_diagnostics = Some(accepted.closure);
         drop(accepted.additional);
         let optimized = optimization::apply(candidate, &selections)?;
@@ -85,10 +90,15 @@ pub fn judge_publication<Input: CompilationForPublication>(
     } = accepted;
     let AcceptedClosure {
         elaboration,
-        discharge,
+        mut discharge,
         seals,
         optimization: executed,
     } = *closure;
+    if original_for_diagnostics.is_some() {
+        discharge = crate::Discharge::default();
+    } else {
+        discharge.release_accepted_proofs();
+    }
     let program = Arc::new(CheckedProgram::from_judgment(
         CHECKER,
         elaboration,
@@ -97,7 +107,10 @@ pub fn judge_publication<Input: CompilationForPublication>(
     ));
     let additional: Vec<_> = additional
         .into_iter()
-        .map(|part| (Arc::new(part.elaboration), part.discharge))
+        .map(|mut part| {
+            part.discharge.release_accepted_proofs();
+            (Arc::new(part.elaboration), part.discharge)
+        })
         .collect();
     let forms = additional
         .iter()
@@ -315,7 +328,7 @@ fn goal_form_provision(
 
 fn route_defect(detail: &str) -> Diagnostic {
     Diagnostic::error(format!(
-        "not supported yet: the checker could not judge this program ({detail}); this is a defect of the checker, and the program is refused rather than accepted without a verdict"
+        "internal compiler error: checker could not verify this program ({detail})"
     ))
     .with_refusal_kind(CheckingRefusalKind::CheckerDefect)
 }

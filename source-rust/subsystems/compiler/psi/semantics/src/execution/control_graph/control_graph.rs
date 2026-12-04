@@ -41,21 +41,32 @@ pub(crate) struct ForwardedBinding<'block> {
     pub target: BlockId,
     pub arguments: Option<&'block [ValueId]>,
     pub structural_arguments: &'block [StructuralArgument],
+    pub cleanup_actions: &'block [terminal_psi::TerminalAffineCleanupAction],
 }
 
 pub(crate) fn forwarded_bindings(block: &Block) -> impl Iterator<Item = ForwardedBinding<'_>> {
+    feasible_bindings(block, None)
+}
+
+/// A known condition selects the branch together with its arguments and cleanup.
+pub(crate) fn feasible_bindings(
+    block: &Block,
+    condition: Option<bool>,
+) -> impl DoubleEndedIterator<Item = ForwardedBinding<'_>> {
     let (forwarded, cases) = match &block.terminator {
         Terminator::Jump {
             target,
             arguments,
             structural_arguments,
+            cleanup_actions,
             ..
         } => (
             [
                 Some(ForwardedBinding {
                     target: *target,
                     arguments: Some(arguments.as_slice()),
-                    structural_arguments: structural_arguments.as_slice(),
+                    structural_arguments,
+                    cleanup_actions,
                 }),
                 None,
             ],
@@ -66,12 +77,15 @@ pub(crate) fn forwarded_bindings(block: &Block) -> impl Iterator<Item = Forwarde
             when_false,
             ..
         } => (
-            [when_true, when_false].map(|successor| {
-                Some(ForwardedBinding {
-                    target: successor.target,
-                    arguments: Some(successor.arguments.as_slice()),
-                    structural_arguments: successor.structural_arguments.as_slice(),
-                })
+            [(true, when_true), (false, when_false)].map(|(value, successor)| {
+                condition
+                    .is_none_or(|known| known == value)
+                    .then_some(ForwardedBinding {
+                        target: successor.target,
+                        arguments: Some(successor.arguments.as_slice()),
+                        structural_arguments: &successor.structural_arguments,
+                        cleanup_actions: &successor.cleanup_actions,
+                    })
             }),
             &[][..],
         ),
@@ -85,6 +99,7 @@ pub(crate) fn forwarded_bindings(block: &Block) -> impl Iterator<Item = Forwarde
             target: successor.target,
             arguments: None,
             structural_arguments: &successor.structural_arguments,
+            cleanup_actions: &successor.cleanup_actions,
         }))
 }
 

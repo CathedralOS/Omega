@@ -8,7 +8,7 @@ fn zero_eligibility_checks_only_the_constructed_storage_shape() {
     let mut types = IdTable::default();
     let mut add = |name: &str, shape| {
         types.push(RecordType {
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
@@ -84,7 +84,7 @@ fn declared_multiplicity_keeps_intrinsic_and_active_component_claims_independent
             identity: identity.into(),
             shape,
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         }
@@ -256,7 +256,7 @@ fn scalar_homes_keep_their_identity_beside_qualified_array_elements() {
             qualification: Qualification::of_policy(Policy::Wrapping),
         },
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -270,7 +270,7 @@ fn scalar_homes_keep_their_identity_beside_qualified_array_elements() {
             length: terminal_psi::ArrayExtent::Literal(2),
         },
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });

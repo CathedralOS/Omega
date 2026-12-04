@@ -1,0 +1,4 @@
+machine value() -> u8 { 33 }
+machine main() -> u8 {
+    transition true { true -> { value(); 42 }, _ -> 7 }
+}

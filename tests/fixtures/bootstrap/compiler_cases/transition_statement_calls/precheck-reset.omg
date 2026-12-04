@@ -1,0 +1,15 @@
+data Kernel { count: u32; }
+machine reset(kernel: @mutable Kernel) { kernel.count = 0; }
+machine verify(kernel: @mutable Kernel, ready: bool) -> u32 {
+    transition ready {
+        true -> { reset(kernel); finish(kernel) },
+        _ -> 7
+    }
+    machine finish(kernel: @Kernel) -> u32 { kernel.count }
+}
+machine main() -> u8 {
+    let mutable kernel: Kernel;
+    kernel.count = 9;
+    let selected: u32 = verify(@mutable kernel, true);
+    match selected == 0 && kernel.count == 0 { true -> 42, _ -> 7 }
+}

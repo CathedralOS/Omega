@@ -1,0 +1,1 @@
+use api.omg;machine main()->u8{choose(|api|::label(0),|api|::label(1))}machine choose(left:@[u8],right:@[u8])->u8{match first(left)==42 && first(right)==65 {true->42,_->7}}machine first(s:@[u8])->u8{transition s.length>0{true->yes(s),_->0}machine yes(s:@[u8])->u8 requires s.length>0{s[0]}}

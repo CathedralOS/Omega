@@ -1,0 +1,6 @@
+use {types}/types.omg;
+        public machine read(out:@[|types|::Decl;3])->u32 {out[2].body}
+        public machine write(out:@mutable [|types|::Decl;3])->u32 {
+            out[2]=|types|::Decl{kind:5,body:42};
+            read(out)
+        }

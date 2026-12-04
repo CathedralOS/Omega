@@ -313,7 +313,6 @@ fn failed_operation_assertion_traps_without_a_source_edge_or_continuation() {
                 ScalarImageCodec::Bytes {
                     byte_offset: 0,
                     width: 8,
-                    signed: false,
                 }
                 .write(
                     builder,
@@ -429,7 +428,6 @@ fn operation_owned_nested_loops_execute_without_semantic_edges() {
                 let codec = |byte_offset| ScalarImageCodec::Bytes {
                     byte_offset,
                     width: 8,
-                    signed: false,
                 };
                 let decrement = |builder: &mut Builder<'_>, byte_offset| {
                     let current = codec(byte_offset).read(builder, row, home)?;
@@ -445,14 +443,18 @@ fn operation_owned_nested_loops_execute_without_semantic_edges() {
                     codec(byte_offset).write(builder, row, home, next)
                 };
                 let preceding = OperationId::new(70).unwrap();
-                builder.pending_provenance = SelectedInstructionProvenance {
-                    operations: vec![preceding],
-                    work: vec![operation_evidence::provenance::WorkSettlement {
-                        site: operation_evidence::provenance::PsiProvenance::Operation(preceding),
-                        units: 3,
-                    }],
-                    ..Default::default()
-                };
+                builder.pending_provenance = SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: vec![preceding],
+                        work: vec![operation_evidence::provenance::WorkSettlement {
+                            site: operation_evidence::provenance::PsiProvenance::Operation(
+                                preceding,
+                            ),
+                            units: 3,
+                        }],
+                        ..Default::default()
+                    },
+                );
                 operation_control::while_nonzero(
                     builder,
                     row,
@@ -568,40 +570,15 @@ fn operation_owned_nested_loops_execute_without_semantic_edges() {
 }
 
 #[test]
-fn resident_scalar_decode_uses_actual_bytes_and_authored_extension() {
+fn resident_scalar_decode_uses_only_the_declared_width() {
     let cases = [
         (
             LayoutPlacementReport::At { offset: 3 },
             0x0123_4567_89ab_cdef_u64,
             8,
         ),
-        (
-            LayoutPlacementReport::IntegerAt {
-                offset: 3,
-                stored_width: 24,
-                interpretation: IntegerInterpretation::Unsigned,
-            },
-            0x00ff_ffff,
-            8,
-        ),
-        (
-            LayoutPlacementReport::IntegerAt {
-                offset: 3,
-                stored_width: 24,
-                interpretation: IntegerInterpretation::Signed,
-            },
-            0xffff_ffff_ff80_0000,
-            8,
-        ),
-        (
-            LayoutPlacementReport::IntegerAt {
-                offset: 3,
-                stored_width: 8,
-                interpretation: IntegerInterpretation::Signed,
-            },
-            u64::MAX,
-            8,
-        ),
+        (LayoutPlacementReport::At { offset: 3 }, 0xff, 1),
+        (LayoutPlacementReport::At { offset: 3 }, 0x80_0000, 3),
     ];
     for target in targets() {
         for (placement, expected, width) in cases {
@@ -611,7 +588,8 @@ fn resident_scalar_decode_uses_actual_bytes_and_authored_extension() {
                 let decoded =
                     decode_scalar(builder, row, owner, backing, width, &[placement]).unwrap();
                 let mut bytes = [0xa5; 40];
-                bytes[14..22].copy_from_slice(&expected.to_le_bytes());
+                let n = usize::try_from(width).unwrap();
+                bytes[14..14 + n].copy_from_slice(&expected.to_le_bytes()[..n]);
                 let original = bytes;
                 let mut registers = vec![0; builder.registers.len()];
                 execute(&builder.instructions, &mut registers, &mut bytes);
@@ -717,10 +695,12 @@ fn resident_scalar_decode_refuses_invalid_carriers_and_mixed_placements() {
                 8,
                 &[
                     LayoutPlacementReport::At { offset: 0 },
-                    LayoutPlacementReport::IntegerAt {
-                        offset: 8,
-                        stored_width: 8,
-                        interpretation: IntegerInterpretation::Unsigned
+                    LayoutPlacementReport::Bits {
+                        container: 8,
+                        container_width: 8,
+                        destination_lsb: 0,
+                        source_lsb: 0,
+                        width: 8
                     },
                 ]
             )
@@ -896,7 +876,7 @@ fn image_fixture() -> (Vec<StructuralTypeDeclaration>, TerminalAccessLifecyclePl
                     ),
                     field(
                         3,
-                        StructuralFieldType::Scalar(scalar(IntegerSign::Signed, 64)),
+                        StructuralFieldType::Scalar(scalar(IntegerSign::Signed, 8)),
                     ),
                     field(4, StructuralFieldType::Structural(array)),
                 ],
@@ -926,14 +906,7 @@ fn image_fixture() -> (Vec<StructuralTypeDeclaration>, TerminalAccessLifecyclePl
         size: Some(32),
         align: 1,
         entries: vec![
-            entry(
-                "signed",
-                LayoutPlacementReport::IntegerAt {
-                    offset: 4,
-                    stored_width: 24,
-                    interpretation: IntegerInterpretation::Signed,
-                },
-            ),
+            entry("signed", LayoutPlacementReport::At { offset: 4 }),
             entry("plain", LayoutPlacementReport::At { offset: 20 }),
             entry("array", LayoutPlacementReport::At { offset: 16 }),
             entry(
@@ -1071,8 +1044,8 @@ fn resident_complete_image_stages_commits_and_decodes_without_touching_rejected_
                 let mut bytes = [0xa5; 240];
                 bytes[5..13].copy_from_slice(&0x0123_4567_89ab_cdef_u64.to_le_bytes());
                 bytes[13] = 0b1101_0101;
-                bytes[21..29].copy_from_slice(&(-128_i64).to_le_bytes());
-                bytes[29..33].copy_from_slice(&[0x34, 0x12, 0x78, 0x56]);
+                bytes[14] = (-128_i8).to_ne_bytes()[0];
+                bytes[15..19].copy_from_slice(&[0x34, 0x12, 0x78, 0x56]);
                 let original = bytes;
                 let mut registers = vec![0; builder.registers.len()];
                 let frame = [(
@@ -1087,9 +1060,9 @@ fn resident_complete_image_stages_commits_and_decodes_without_touching_rejected_
                 let mut expected_image = [0; 32];
                 expected_image[0] = (0b1101_0101 & 7) << 2;
                 expected_image[3] = (0b1101_0101 >> 3) << 1;
-                expected_image[4..7].copy_from_slice(&[0x80, 0xff, 0xff]);
-                expected_image[12..14].copy_from_slice(&original[29..31]);
-                expected_image[16..18].copy_from_slice(&original[31..33]);
+                expected_image[4] = 0x80;
+                expected_image[12..14].copy_from_slice(&original[15..17]);
+                expected_image[16..18].copy_from_slice(&original[17..19]);
                 expected_image[20..28].copy_from_slice(&original[5..13]);
                 assert_eq!(&bytes[67..99], &expected_image);
                 assert_eq!(&bytes[..67], &original[..67], "input must remain unchanged");
@@ -1103,9 +1076,8 @@ fn resident_complete_image_stages_commits_and_decodes_without_touching_rejected_
                     assert_eq!(&bytes[128..160], &expected_image);
                     assert_eq!(&bytes[192..200], &original[5..13]);
                     assert_eq!(bytes[200], original[13]);
-                    assert_eq!(&bytes[201..208], &original[201..208]);
-                    assert_eq!(&bytes[208..220], &original[21..33]);
-                    assert_eq!(&bytes[220..], &original[220..]);
+                    assert_eq!(&bytes[201..206], &original[14..19]);
+                    assert_eq!(&bytes[206..], &original[206..]);
                 } else {
                     assert_eq!(&bytes[192..], &original[192..]);
                     assert_eq!(&bytes[128..160], &original[128..160]);
@@ -1117,7 +1089,7 @@ fn resident_complete_image_stages_commits_and_decodes_without_touching_rejected_
 
 #[test]
 fn resident_authored_value_codec_keeps_signed_fields_fragments_and_array_strides() {
-    use semantic_vocabulary::{AuthoredRecordStorage, IntegerSign, IntegerType, ScalarType};
+    use semantic_vocabulary::AuthoredRecordStorage;
     use terminal_psi::StructuralRecordStorage;
     let (mut types, plan) = image_fixture();
     let StructuralTypeShape::Record { fields, storage } = &mut types[0].shape else {
@@ -1137,12 +1109,7 @@ fn resident_authored_value_codec_keeps_signed_fields_fragments_and_array_strides
             width: 8,
         }],
     )));
-    fields[2].storage = Some(AuthoredFieldStorage::Scalar {
-        byte_offset: 12,
-        stored_scalar: Some(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Signed, 8).unwrap(),
-        )),
-    });
+    fields[2].storage = Some(AuthoredFieldStorage::Direct { byte_offset: 12 });
     fields[3].storage = Some(AuthoredFieldStorage::Repeated {
         byte_offset: 16,
         element_stride: 8,
@@ -1212,8 +1179,8 @@ fn resident_authored_value_codec_keeps_signed_fields_fragments_and_array_strides
             );
             assert_eq!(
                 &bytes[68..71],
-                &[0x80, 0xff, 0xff],
-                "signed input must extend before encoding"
+                &[0x80, 0x00, 0x00],
+                "a signed byte occupies only its declared byte"
             );
             assert_eq!(&bytes[76..78], &[0x34, 0x12]);
             assert_eq!(&bytes[80..82], &[0x78, 0x56]);

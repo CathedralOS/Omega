@@ -1,0 +1,1 @@
+machine main()->u8{index(32,2)}machine index(end:u32,take:u32)->u8 requires take>0,take<=end,end<=32{let start:u32=end-take;read(start)}machine read(i:u32)->u8 requires i<32{42}

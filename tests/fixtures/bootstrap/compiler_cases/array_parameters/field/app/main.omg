@@ -1,0 +1,1 @@
+use {packets}/read.omg; machine main()->u8{let box:|read|::Pair=|read|::Pair{words:[41,42]};|read|::read(box.words)}

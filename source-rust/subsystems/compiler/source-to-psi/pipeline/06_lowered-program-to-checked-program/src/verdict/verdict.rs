@@ -92,45 +92,40 @@ pub use diagnostics::{
     UnprovedObligation,
 };
 
-/// What the route decided for one closure.
+/// The checker's verdict for one closure.
 #[derive(Debug)]
 pub enum RouteVerdict {
-    /// Every obligation of every machine was discharged with a certificate
-    /// the kernel accepted. `seals` are the operation obligations' evidence
-    /// for Omega 00.
+    /// The kernel accepted a proof for every requirement in every machine.
+    /// `seals` hold the operation proof evidence for Omega 00.
     Accepted(Box<AcceptedClosure>),
-    /// The program is rejected. `unproved` has one entry per obligation the
-    /// prover could not discharge, in machine and obligation order;
-    /// `unestablished` one per use of storage that some path reaches with
-    /// nothing established in it; `conflicts` one per loan that may not be
-    /// formed; `exceeded` one per call outside its caller's service reach;
-    /// `formations` one per invalid bound calling shape. At least one list
-    /// is not empty.
+    /// The checker rejected the program. At least one list is non-empty:
+    /// `unproved` lists requirements the prover could not prove (in machine
+    /// and requirement order); `unestablished` lists storage uses reached
+    /// without initialization on some path; `conflicts` lists invalid borrows;
+    /// `exceeded` lists calls outside their caller's service reach; and
+    /// `formations` lists invalid bound calling shapes.
     Rejected {
-        /// Calling-shape failures known before any body is elaborated.
+        /// Calling-shape failures found before lowering any body.
         formations: Vec<crate::CallableFormationFailure>,
-        /// One per rule of the language the program breaks as written,
-        /// found while its typed trees were read.
+        /// Language rule violations found while reading the typed trees.
         violations: Vec<RuleViolation>,
         unproved: Vec<UnprovedObligation>,
         unestablished: Vec<UnestablishedUse>,
-        /// One per loan that may not be formed where it is.
+        /// Invalid borrows that conflict with active access.
         conflicts: Vec<ConflictingUse>,
-        /// One per call that reaches a service outside its caller's reach.
+        /// Calls that exceed their caller's declared service reach.
         exceeded: Vec<ExceededReach>,
     },
-    /// Every remaining obligation needs a missing proof rule or more search
-    /// budget. Each diagnostic records which condition stopped the prover.
+    /// Every remaining proof check needs a missing rule or more search
+    /// budget. Each entry records what stopped the prover.
     Incomplete(Vec<UnprovedObligation>),
-    /// The route does not serve some construct or obligation of the closure,
-    /// so the whole closure is refused as not supported yet. The first such
-    /// refusal.
+    /// The checker does not support some construct or check in this closure
+    /// yet. Holds the first unsupported refusal.
     FallBack(Refusal),
-    /// The compilation's mathematical signature: the kernel checked every
-    /// declaration once and judged every law. Reported after every closure.
+    /// The kernel checked every mathematical declaration once and judged
+    /// every law. Reported after every closure.
     Laws(Box<crate::laws::SignatureJudgment>),
-    /// Laws of that signature the checker could not prove, one entry per
-    /// law. The compilation is refused.
+    /// Mathematical laws the checker could not prove. Refuses compilation.
     UnprovedLaws(Vec<crate::laws::UnprovedLaw>),
 }
 
@@ -138,22 +133,21 @@ pub use super::publication::AcceptedClosure;
 #[cfg(any(test, feature = "test-support"))]
 pub use checked_program::{PublicationError, RoutePublication};
 
-/// Discharges an elaborated closure and returns the route's verdict on it.
-/// It takes elaboration's result as is, so an elaboration refused as
-/// `Unsupported` falls back like an undecided obligation does.
+/// Checks a lowered closure and returns its verdict. Takes elaboration's
+/// result directly, so an `Unsupported` elaboration produces `FallBack`.
 pub fn judge(elaborated: Checked<Elaboration>) -> Checked<RouteVerdict> {
     judge_owing(elaborated, AppliedContracts::Undecided)
 }
 
-/// Who decides bodyless requirement rows. Applied generic helpers have
-/// actual bodies and always receive the ordinary verdict in this form.
+/// Controls how bodyless requirement rows are checked. Applied generic
+/// helpers have bodies and always use the ordinary verdict.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AppliedContracts {
-    /// No independent implementation witness is available. A missing body
-    /// keeps its ordinary refusal; no unchecked guarantee is assumed.
+    /// No implementation proof is available; a missing body keeps its
+    /// ordinary refusal with no unchecked guarantee assumed.
     Undecided,
-    /// Exact implementation witnesses in this compilation decide abstract
-    /// requirement bodies. Their callers still prove the complete contract.
+    /// Implementation proofs in this compilation check abstract requirement
+    /// bodies. Callers still prove the complete contract.
     OwnCheckForms,
 }
 

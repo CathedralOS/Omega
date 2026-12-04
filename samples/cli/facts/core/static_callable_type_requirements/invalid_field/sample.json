@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "the type arguments of this application do not meet its requirement `type == type`",
+    "the signature of `increment"
+  ]
+}

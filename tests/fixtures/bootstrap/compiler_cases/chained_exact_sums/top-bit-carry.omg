@@ -1,0 +1,2 @@
+machine twice(a:u31)->u32 {(a as u32)+(a as u32)}
+        machine main()->u8 {match twice(2147483647u31)==4294967294u32 {true->42,_->7}}

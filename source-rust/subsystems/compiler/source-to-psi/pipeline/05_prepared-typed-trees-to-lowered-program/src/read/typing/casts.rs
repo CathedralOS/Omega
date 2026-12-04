@@ -70,12 +70,10 @@ impl Program<'_> {
             return self.domain_entry(id, slots, handle, cast, entry, source);
         }
         if let Some(access) = cast.form.recast_access() {
-            // A view of exactly `N` elements casts to `@mutable [T; N]` over
-            // the same elements, so its writes land in the view's backing
-            // with no establishment to defer. Other exclusive collection
-            // re-views still need establishment and handback evidence; sized
-            // exclusive value recasts are judged by stage 06 against exact
-            // layout and two-way validity.
+            // A view of `N` elements casts directly to `@mutable [T; N]` over
+            // the same backing without deferred setup. Other exclusive
+            // collection re-views need setup/handback evidence; stage 06 checks
+            // sized exclusive value recasts for layout and two-way validity.
             let fixed_window = access == ReferenceAccess::Mutable
                 && self
                     .typed
@@ -197,14 +195,30 @@ impl Program<'_> {
                 return unserved("cast that names a policy for a type that cannot carry one");
             }
             (ValueType::Record(_, _, _) | ValueType::Rigid(_), _) => {
+                if named.is_none()
+                    && let Ok(operand) = self.expression(id, slots, cast.value, None)
+                    && let Some(source_type) = operand.result
+                    && !source_type.qualification().is_none()
+                {
+                    return Err(reject(
+                        id,
+                        source,
+                        format!(
+                            "this cast names a carrier and its operand's type carries {}: the \
+                             operand of a carrier cast carries no domain, so each domain is \
+                             removed by name first (`value as -D as T`)",
+                            self.domains_named(source_type.qualification()),
+                        ),
+                    ));
+                }
                 return unserved("cast to a type that is not a scalar");
             }
         };
         if cast.result_type.is_valid() && self.value_type(id, cast.result_type)? != target {
             return Err(refuse_at(id, Unserved::Typing("cast result type")));
         }
-        // An explicit carrier supplies the landing type for an anonymous
-        // numeric operand, including the carrier step before a named domain.
+        // Explicit target types supply the landing type for anonymous numeric
+        // operands, including the base-type step before a named domain.
         let landing = target
             .scalar()
             .filter(|_| self.wholly_anonymous(cast.value));
@@ -241,10 +255,8 @@ impl Program<'_> {
             }
         };
         // domains.md, "Carrier casts": "The operand of a carrier cast must
-        // carry no domain", and of a qualified value moved to another
-        // carrier, "Rejected: each of these changes the carrier of a
-        // qualified value". A declared domain is added and removed by an
-        // entry (`domain_entry`), never by this cast.
+        // carry no domain" and "Rejected: each of these changes the carrier of
+        // a qualified value". Declared domains change only via `domain_entry`.
         if !source_type.qualification().is_none() {
             return Err(reject(
                 id,
@@ -260,11 +272,10 @@ impl Program<'_> {
         if !target.qualification().domains.is_empty() {
             return unserved("carrier cast into a type that carries a declared domain");
         }
-        // The carrier first: the same carrier converts nothing, and any
-        // other is the one exact conversion, whatever policy the cast then
-        // adds ("`plain as i64 +Km` abbreviates `(plain as i64) as +Km`").
-        // No policy makes it a truncation or a clamp: "`as` never calls
-        // user code, rounds, saturates, traps".
+        // Convert the base type first: identical types are a no-op; distinct
+        // types use the exact conversion before applying any policy ("`plain as
+        // i64 +Km` abbreviates `(plain as i64) as +Km`"). Policies never
+        // truncate or clamp ("`as` never calls user code, rounds, saturates, traps").
         let converted = if matches!(
             (source_type.scalar(), target.scalar()),
             (Some(from), Some(to)) if from == to
@@ -305,9 +316,8 @@ impl Program<'_> {
             let operand = if from.can_exactly_widen_to(to) {
                 operand
             } else {
-                // The obligation names only this source, before the rounded
-                // conversion's result exists. A live guarantee must establish
-                // the same-format roundtrip; the goal cannot establish itself.
+                // This check refers only to the source value before conversion.
+                // An existing fact must prove the roundtrip; the goal cannot prove itself.
                 let source_term = semantic_vocabulary::ScalarTerm::value(
                     semantic_vocabulary::ValueId::new(1).expect("fixed predicate formal"),
                     ScalarType::IeeeFloat(from),
@@ -441,11 +451,6 @@ impl Program<'_> {
             else {
                 return unserved("cast whose exact carrier conversion is not supported");
             };
-            // counts_and_addresses.md: "neither arbitrary value-to-address
-            // conversions nor the inverse ... follow from these queries".
-            if from.is_address() || to.is_address() {
-                return unserved("cast to or from an address");
-            }
             if !from.can_widen_to(to) && !from.can_exact_cast_to(to) {
                 return unserved("cast with no exact conversion");
             }
@@ -569,8 +574,8 @@ impl Program<'_> {
                     | ExpressionNode::ArrayLiteral(_)
                     | ExpressionNode::StructLiteral(_)
             ) {
-                // A literal forms its bare carrier at the cast's inferred regions.
-                // Its borrowed fields must still fit those regions.
+                // A literal builds its bare base type at the cast's inferred regions;
+                // borrowed fields must still fit those regions.
                 result.qualified(Qualification::NONE)
             } else {
                 None
@@ -795,8 +800,8 @@ impl Program<'_> {
         }
     }
 
-    /// The selected declaration is retained for provenance. A transparent
-    /// alias names its leaves, each with its own establishment and custody.
+    /// Keeps the selected declaration for origin tracking. A transparent alias
+    /// expands to its leaf domains, each with its own setup and ownership.
     fn entry_domains(&self, id: MachineId, cast: &TableCastExpression) -> Checked<DomainSet> {
         if Policy::of_domain(cast.domain).is_some() {
             return Ok(DomainSet::EMPTY);
@@ -1080,9 +1085,9 @@ impl Program<'_> {
         })
     }
 
-    /// Check the same domain accounting in executable and logical casts.
-    /// Changing qualification keeps the complete carrier, including regions
-    /// and ownership. An entry changes exactly its selected domain or policy.
+    /// Checks domain changes uniformly for executable and logical casts.
+    /// Qualification changes keep the base type, regions, and ownership; each
+    /// entry changes only its named domain or policy.
     fn domain_entry_change(
         &self,
         id: MachineId,
@@ -1171,9 +1176,9 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Issuance restricts adding a domain, not forgetting its displayed
-    /// qualification. Removal keeps value facts and the carrier's custody;
-    /// access, cleanup and borrowed restoration obligations cannot disappear.
+    /// Issuance restricts adding a domain, not dropping its qualification.
+    /// Removal preserves value facts and base-type ownership; access, cleanup,
+    /// and borrowed restoration requirements cannot be dropped.
     pub(in crate::read) fn domain_removal(
         &self,
         id: MachineId,
@@ -1191,8 +1196,8 @@ impl Program<'_> {
         if definition.cleanup_selection.is_some() {
             return Err(unavailable("removal of a domain with cleanup obligations"));
         }
-        // An exclusive view owes this domain back when its loan ends. Its
-        // lender must therefore have the same authority as an explicit +D.
+        // An exclusive view must restore this domain when its loan ends, so its
+        // lender needs the same issuer permission as an explicit `+D`.
         if let ValueType::Record(row, _, _) = operand
             && matches!(
                 self.data_type(id, row)?.shape,
@@ -1307,9 +1312,9 @@ impl Program<'_> {
         }))
     }
 
-    /// Fresh values and mutable borrow restoration need the author's permission
-    /// to establish a domain. Forwarding existing membership is judged separately
-    /// on the lowered value, after calls and storage writes are known.
+    /// Fresh values and mutable borrow restoration need issuer permission to
+    /// add a domain. Forwarding existing membership is checked separately on
+    /// the lowered value after calls and writes are known.
     pub(in crate::read) fn issue(
         &self,
         id: MachineId,
@@ -1424,7 +1429,7 @@ mod tests {
             }),
             "expression cast naming a domain"
         );
-        // The type route checks the carrier before applying any policy.
+        // Check the target base type before applying any policy.
         for domain in [
             ArithmeticDomain::Exact,
             ArithmeticDomain::Wrapping,

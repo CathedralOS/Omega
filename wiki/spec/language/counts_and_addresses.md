@@ -7,29 +7,35 @@
 | Role | Contract |
 | --- | --- |
 | Count | A nonnegative magnitude. General lengths, sizes, and compiler-facing policy geometry use `u64`. |
-| Index | Any integer operand whose use proves the collection's bounds; no privileged index carrier. |
-| Address | `address`, interpreted under the selected target's address model. Address data grants no storage or access authority. |
+| Index | Any integer operand whose use proves the collection's bounds; there is no privileged index carrier. |
+| Address | `address`, interpreted under the selected target's address model. An address grants no storage or access authority. |
 
-Zero is a valid numeric `address` on every target. The proof checker can
-use `0 <= n` for any `n: address` before target selection. A premise
-`n != 0` therefore implies `n > 0`. The address model determines the upper
-bound. Numeric bounds grant no access to storage.
+Zero is a valid numeric `address` on every target, so the proof checker knows
+`0 <= n` for any `n: address` even before target selection; `n != 0` therefore
+implies `n > 0`. The target's address model sets the upper bound. Numeric bounds
+grant no memory access.
 
-`usize` and `isize` are not Omega carriers. No global width equality or ordering
-relates counts to addresses. A count can exceed one target's address space;
-an address representation can be wider than the count carrier. Interpreting a
-count as address geometry requires an occurrence-specific fit proof. Unrelated
-magnitudes require no address interpretation.
+Omega has no `usize` or `isize` carriers, and `address` remains a distinct type
+from integer counts with no implicit coercion. At compile time, the selected
+compilation route supplies `address`'s concrete carrier width (`2^64` on 64-bit
+targets, `2^32` on a 32-bit target, and so on), and ordinary `as` fit proofs
+check directly against that route's carrier endpoints: `u64 as address` and
+`address as u64` need no `requires address::Bound == ...` premise on 64-bit
+targets, whereas narrowing (`address as u32`, signed sources, `u128`, or
+`u64 as address` on a narrower target) still requires a site-specific fit proof
+at the cast. Writing an explicit `requires address::Bound == ...` remains
+permitted when a package wants to pin a specific address model. Unrelated
+magnitudes need no address interpretation.
 
 Compiler-facing nonnegative schema sizes, lengths, counts, and indices likewise
-use `u64`, not signed integers or `address`. Signed offsets/addends remain signed.
-A future explicitly admitted integer-width family would not change `.length`,
+use `u64`, never signed integers or `address`; signed offsets and addends stay
+signed. A future admitted integer-width family cannot change `.length`,
 `Extent.length`, indexing, or conversion contracts through a package alias.
 
 ## Address exposure
 
-The compiler-known core query `address_of` exposes an ordinary storage
-reference's referent or one selected executable machine application:
+The core query `address_of` returns the numeric address of a borrowed storage
+referent or a selected executable machine application:
 
 ```omega
 use transform.omg;
@@ -38,139 +44,136 @@ let storage_address: address = address_of(@myVar);
 let machine_address: address = address_of::<|transform|::identity<u32>>();
 ```
 
-The storage operand identifies the referent, not the temporary reference
-descriptor. It must satisfy ordinary borrowing and addressable-storage rules;
-the query cannot establish a loan to otherwise inaccessible storage.
-Compatible views of the same storage location expose the same address while
-that location remains in place. The result retains neither a loan nor access
-authority. Nonaddressable projections cannot acquire an address by this query.
+The storage form addresses the referent, not the temporary reference descriptor.
+It follows ordinary borrow and addressable-storage rules and cannot form a loan
+to inaccessible storage. Compatible views of the same live location return the
+same address while that location stays in place. The returned `address` holds no
+loan and grants no access authority. Nonaddressable projections cannot be passed
+to `address_of`.
 
-The static machine argument selects a declaration and its required arguments,
-including selected conformances and machine arguments, not merely a signature.
-Overloaded or unresolved application families reject. No ordinary arguments are
-supplied or evaluated, no body is invoked, and no context is captured. A
-file-qualified machine retains its ordinary explicit parameter contract.
-Selecting it through a file alias supplies no context argument or storage. A static machine binder
-may supply the selected application under the same rule.
+The machine form names a concrete declaration with all required static
+arguments—including conformances and machine arguments—not just a signature.
+Overloaded or unresolved families reject. No ordinary arguments are evaluated,
+no body runs, and no context is captured. A file-qualified machine keeps its
+explicit parameter contract; naming it through a file alias passes no context
+or storage. A static machine binder works the same way.
 
-This is a representation query, not a value conversion or size-compatible
-[representation recast](../layouts/recasts.md). `address_of` is a core name,
-not a reserved keyword. Its static machine form does not make a declaration a
-runtime value or retain context arguments. Ordinary machine calls still
-require their complete argument lists. Machine/reference `as address` is not an
-alternate spelling; neither arbitrary value-to-address conversions nor the
-inverse address-to-borrow/callable conversion follow from these queries.
-Forming a reference from a native address requires a separately admitted
+`address_of` is a core representation query, not a reserved keyword, a value
+conversion, or a size-compatible [representation recast](../layouts/recasts.md).
+Its machine form neither turns a declaration into a runtime value nor captures
+context arguments; ordinary calls still pass full argument lists. Writing
+`as address` on a machine or reference is invalid—these queries authorize
+neither arbitrary value-to-address casts nor address-to-borrow/callable casts.
+Turning a native address into a reference requires a separately admitted
 [native borrow operation](../resources/native_borrows.md).
 
-The companion [data queries](../layouts/plans.md#size-and-alignment-queries)
-are `size_of::<T>()` and `align_of::<T>()`, both returning `u64`. A numeric result
-type does not choose a property to inspect: sizes and alignments are not casts
-to a count or a distinct alignment carrier.
+The companion [data queries](../layouts/plans.md#size-and-alignment-queries) are
+`size_of::<T>()` and `align_of::<T>()`, both returning `u64`. A result type
+never selects which property to inspect: sizes and alignments are queries, not
+casts to a count or alignment carrier.
 
 ### Executable demand and native realization
 
 A retained machine-address expression creates an executable-entry dependency on
-its exact selected application even when no direct call exists. The ordinary
-specialization, retention, and realization pipeline follows that dependency;
-no separate registration is required. Native realization retains an addressable
-entry and resolves its relocation at linking/loading. Other calls may still
-inline, specialize, or share code. Observably equivalent optimizations must
-preserve the exposed address observations.
+its selected application even when nothing calls it directly. Normal
+specialization, retention, and realization follow that dependency without
+separate registration. Native compilation keeps an addressable entry and
+resolves its relocation at link or load time. Other calls may still inline,
+specialize, or share code, provided optimizations preserve exposed address
+observations.
 
-An executable machine used only during compilation so far is still eligible:
-the address request creates the runtime demand. A proof-only entity with no
-executable realization rejects in both native and interpreted execution. Do not
-fabricate an empty body, a zero result, or an entry ID for it. Use by a proof
-alone does not classify an otherwise executable machine as proof-only. Dead or
-erased address expressions need not force emission; erasure does not excuse an
-ill-formed query.
+An executable machine previously used only at compile time stays eligible:
+taking its address creates the runtime demand. Taking the address of a
+proof-only entity with no executable realization rejects in both native and
+interpreted execution—the compiler never fabricates an empty body, a zero
+result, or a dummy entry ID. Being cited in a proof does not make an executable
+machine proof-only. Dead or erased address expressions need not trigger code
+emission, though erasure never excuses an ill-formed query.
 
-The address belongs to the selected realization, not to a permanent declaration
-identity. Code sharing may give distinct applications the same native entry;
-different realizations need not preserve addresses. Unequal addresses establish
-unequal exposed addresses, not different signatures or mathematical functions.
-An address does not describe a contiguous body-sized byte range, require every
-call to pass through that entry, or make code patchable. It supplies no calling
-convention, checked indirect-call permission, installation authority, or code
-lifetime extension. Existing [callback](../build/private_callbacks.md),
+An exposed address belongs to one realization, not to a permanent declaration
+identity. Code sharing may give distinct applications the same native entry, and
+separate realizations need not preserve addresses. Unequal addresses prove only
+that the exposed addresses differ, not that the signatures or mathematical
+functions differ. An address neither bounds a contiguous body-sized byte range
+nor forces calls through that entry nor makes code writable. It grants no
+calling convention, indirect-call permission, installation authority, or code
+lifetime extension; existing [callback](../build/private_callbacks.md),
 [binding](../build/embedding.md), and
-[installation](../build/executable_installation.md) contracts remain responsible
-for those operations.
+[installation](../build/executable_installation.md) contracts govern those.
 
-Compiler support is not the same as compile-time evaluation. A local storage
-address depends on its runtime occurrence; a native entry relocation need not
-have final numeric bits until loading. Address exposure does not make those
-bits canonical inputs to [semantic evaluation](evaluation.md), turn interpreter
-IDs into portable constants, or give a `const` declaration its own storage.
+Compiler support does not imply compile-time evaluation. Local storage addresses
+depend on each runtime occurrence, and native entry relocations may remain
+unresolved until loading. Address exposure never turns runtime addresses into
+canonical [semantic evaluation](evaluation.md) inputs, turns interpreter IDs
+into portable constants, or gives a `const` declaration its own storage.
 
 ### Interpreted address identities
 
-For interpreted execution, address exposure returns a stable numeric identity
-for the retained machine entry or runtime storage location, not a native host
-pointer. A valid interpreted machine does not return zero merely because it has
-no native body. No native trampoline is created by the query.
-An `address` a native import returns is not one of these identities; it is an
+Under interpreted execution, `address_of` returns a stable numeric identity for
+the retained machine entry or runtime storage location, not a host pointer. A
+valid interpreted machine never returns zero just because it lacks native code,
+and the query creates no native trampoline. An `address` returned by a native
+import is not one of these identities; it is an
 [opaque host-provenance value](../terminal-psi/boundary_calls.md#host-result-validation).
 
 Code-entry and storage-location encodings occupy disjoint namespaces. Reserved
-high-order kind bits are a valid implementation; their exact allocation is not
-source ABI. Tag by address kind, not source type: changing a compatible view's
-type cannot change the referent's address. Repeated exposure of the same live
-entry/location returns the same identity. Distinct live locations must not
-collide through accidental reuse of a compiler-local variable number, an entry
-number, or a number from another loaded program whose addresses can meet.
-Storage identity includes the actual runtime occurrence and selected subplace,
-not just the containing record's or declaring machine's ID.
+high-order kind bits are one valid layout, though their exact bit placement is
+not source ABI. Tag by address kind rather than source type so viewing the same
+referent through a compatible type never changes its address. Repeated queries
+on the same live entry or location return the same identity. Distinct live
+locations must never collide by reusing compiler-local variable numbers, entry
+numbers, or numbers from another loaded program whose addresses can meet.
+Storage identity includes the runtime occurrence and selected subplace, not just
+the containing record or declaring machine ID.
 
-Reuse the interpreter's existing entry and referent identities where they
-satisfy these rules; no parallel identifier registry is required by the
-language. Complete identities must fit the selected encoding. Never truncate,
-hash without collision handling, or mask away significant bits to make room
-for tags; an exhausted encoding rejects before publishing an ambiguous value.
-Zero remains the absence encoding, not a successful exposure of a live
-interpreted entry/location.
+Interpreters should reuse existing entry and referent identities where they meet
+these rules; the language requires no parallel registry. Full identities must
+fit the encoding—never truncate, hash without collision handling, or mask off
+significant bits to fit tags. If the encoding runs out of space, reject before
+publishing an ambiguous value. Zero stays reserved for absence, never a live
+interpreted entry or location.
 
-These identities support address comparison, not a simulated native memory
-layout. Their numeric order or difference does not establish byte adjacency or
-an offset within Psi instructions. This feature requires neither a virtual
-byte-addressed memory system nor execution of assembly against these numbers.
-Interpreted [assembly](assembly.md#interpreted-execution) separately realizes
-supported instruction semantics; any operation needing physical memory geometry
-requires an explicit admitted mapping, not arithmetic on these identities.
+These identities support address comparison, not a simulated byte-addressed
+memory layout. Numeric order or differences between them imply neither byte
+adjacency nor offsets inside Psi instructions, and supporting them requires
+neither virtual byte-addressed memory nor running assembly against these IDs.
+Interpreted [assembly](assembly.md#interpreted-execution) realizes supported
+instructions separately; operations needing physical memory geometry require an
+explicit admitted mapping, not arithmetic on these identities.
 
 ## Location alignment
 
-Named decision: `value-location-alignment-query`, settled 2026-10-29.
-`align_of(value)` is the value form of the existing compiler-known core query,
-not a keyword or a cast. It returns a positive power-of-two `u64` alignment
-guaranteed for the observed storage location. It may establish stronger
-alignment than the type's minimum; it need not expose the greatest divisor of
-a physical numeric address.
+`align_of(value)` is the value form of the core query, not a keyword or cast. It
+returns a positive power-of-two `u64` alignment guaranteed for the observed
+storage location. It may prove stricter alignment than the type's minimum, and
+need not report the highest power-of-two divisor of a physical address.
 
 ```omega
 const required_alignment: u64 = align_of::<u8>();
 let packet_alignment: u64 = align_of(packet);
 ```
 
-For an ordinary addressable place, the query observes that place's storage.
-For `@T` or `@mutable T`, it observes the referent, not the reference descriptor.
-For a borrowed slice, it observes the first element's location, not the slice
-descriptor; this form requires a nonempty slice. It does not claim that every
-element shares that alignment: element offsets and stride still matter.
-Querying a numeric `address` place measures that place, not storage at the numeric
-address. An inaccessible or nonaddressable subject does not acquire a location
-through the query.
+What `align_of(value)` observes depends on the operand:
 
-The operand is observed once without moving its value or reading element bytes.
-Ordinary storage, borrow and lifetime obligations remain in force. The query
-neither creates nor retains an access loan, initializes storage, strengthens
-permissions or authorizes a memory operation. An empty slice cannot justify an
-implicit `@slice[0]`; guard or use an independently justified backing view first.
+- For an ordinary addressable place, it observes that place's storage.
+- For `@T` or `@mutable T`, it observes the referent, not the reference
+  descriptor.
+- For a borrowed slice, it observes the first element's location, not the slice
+  descriptor, and requires a nonempty slice. This does not imply every element
+  shares that alignment; element offsets and stride still apply.
+- For a numeric `address` place, it observes that place itself, not storage at
+  that numeric address.
 
-A machine contract can name the same observation as its body. For example,
-this postcondition relates the result to the storage the caller lent for
-`word`.
+Inaccessible or nonaddressable subjects never acquire a location from the query.
+
+The query inspects its operand once without moving it or reading element bytes,
+leaving ordinary storage, borrow, and lifetime rules intact. It creates no loan,
+initializes no storage, strengthens no permissions, and authorizes no memory
+access. An empty slice cannot justify an implicit `@slice[0]`; guard it or use
+an independently justified backing view first.
+
+Machine contracts can write the same query as their bodies. Here the
+postcondition ties the result to the storage lent for `word`:
 
 ```omega
 machine word_alignment(word: @u64) -> u64
@@ -179,72 +182,67 @@ ensures result == align_of(word) {
 }
 ```
 
-The result names the observed location at that point. Mutating data bytes does
-not itself move the location, but replacing the view, changing its offset,
-moving its backing or ending its lifetime cannot preserve a stale relationship.
-A formed location alignment has a lower bound of one, including in a
-machine contract when no executable query precedes the call. The checker
-derives that bound from the selected location after checking access and
-any index bounds. A stronger guarantee needs evidence for that location.
+The result describes the location at that program point. Mutating data bytes
+does not move the location, but replacing the view, changing its offset, moving
+its backing, or ending its lifetime invalidates any stale fact. Any well-formed
+location alignment is at least 1, even in a contract with no preceding
+executable query; the checker derives that lower bound after checking access and
+index bounds. Stronger guarantees need evidence for that location.
 
-Pointer adjustments must reestablish the resulting location's alignment from
-the original guarantee and the offset. A copied scalar alignment value alone
-does not identify the storage it once described.
+Pointer arithmetic must re-prove alignment for the resulting location from the
+prior guarantee and offset. A copied scalar alignment integer never identifies
+the storage it once described.
 
-Validated layout, placement and allocator contracts can discharge alignment
-goals statically. Otherwise a location-dependent query may require runtime
-computation; it is not automatically a semantic constant. A guard such as
-`align_of(packet) >= 16` can establish the alignment obligation for the exact
-live location. The instruction's independent bounds and authority obligations
-still apply. No spelling-based `aligned` predicate or instruction-induced
-assumption is needed.
+Validated layout, placement, and allocator contracts can discharge alignment
+goals statically. Otherwise a location query may compute at runtime and is not
+automatically a semantic constant. A guard like `align_of(packet) >= 16` proves
+the alignment obligation for that live location while leaving bounds and
+authority checks intact. No spelling-based `aligned` predicate or
+instruction-derived assumption is needed.
 
-Interpretation observes selected-target alignment through the admitted storage
-mapping, not the low bits of an opaque entry/storage ID or the alignment of a
-host interpreter object. Missing required geometry rejects rather than
-fabricating a result. The type form `align_of::<T>()` continues to report the
-selected layout's minimum, independent of any particular allocation; see
-[layout queries](../layouts/plans.md#size-and-alignment-queries).
+The interpreter reads selected-target alignment from the admitted storage
+mapping—never from low bits of an opaque entry/storage ID or host object
+alignment. Missing geometry rejects rather than fabricating a number. The type
+form `align_of::<T>()` still returns the layout's minimum independent of any
+allocation; see [layout queries](../layouts/plans.md#size-and-alignment-queries).
 
 ## Native code layout queries
 
-`code_layout::<SelectedMachine<Arguments>>()` describes the exact selected native
-realization. Like `address_of`, it is a compiler-known core query, not a keyword
-or an invocation of that machine. Its retained use creates the same executable
-demand. The description contains an entry `address` and a finite sequence of code
-regions, each with `base: address` and `length: u64`. It grants no authority or
-storage lifetime extension.
+`code_layout::<SelectedMachine<Arguments>>()` inspects the exact selected native
+realization. Like `address_of`, it is a core query—not a keyword or a call—and a
+retained use creates the same executable demand. It returns an entry `address`
+and a finite sequence of code regions, each carrying `base: address` and
+`length: u64`. It grants no authority and extends no storage lifetime.
 
-Regions cover the emitted instruction spans attributed to that realization,
-including its retained entry and any split instruction regions. They do not
-include unrelated intervening bytes, padding, data pools or transitively called
-machines merely because those lie nearby or are needed for execution. Shared
-code can appear in more than one realization's description; a region is not
-exclusive ownership. The final layout producer owns the complete description,
-not source-order subtraction or a guessed next-symbol address. Unsupported or
-unavailable realization metadata rejects rather than inventing a region.
+Regions cover only the emitted instruction spans belonging to that realization,
+including its retained entry and split blocks—never intervening bytes, padding,
+data pools, or transitively called machines that happen to sit nearby. Shared
+code can appear in multiple realizations' descriptions; a region does not mean
+exclusive ownership. The final layout producer supplies the complete
+description, never source-order subtraction or a guessed next-symbol address.
+Missing realization metadata rejects rather than inventing a region.
 
-Lengths are finalized by native lowering, layout and any later size-changing
-realization; bases may remain link/load relocations. This is late artifact
-metadata, not hermetic evaluation of the program being produced. Neither its
-sizes nor its addresses may feed that same program's semantic constants, type
-arguments, layout policies or optimization decisions through a circular query.
-A separately completed artifact may be inspected as an ordinary explicit input.
+Native lowering, layout, and any later size-changing pass finalize lengths,
+while bases may remain link/load relocations. Because this is late artifact
+metadata rather than hermetic evaluation, neither its sizes nor its addresses
+may feed the same program's semantic constants, type arguments, layout policies,
+or optimization decisions through a circular query. A separately built artifact
+can be inspected as an explicit input.
 
-`size_of::<Machine>()` and `align_of::<Machine>()` reject: a machine declaration is
-not a data carrier. A sum of code-region lengths does not make the interval
+`size_of::<Machine>()` and `align_of::<Machine>()` reject because machines are
+not data carriers. Summing code-region lengths does not make the interval
 `[entry, entry + sum)` valid. A purely interpreted body has no native regions;
-its entry ID is not a bytecode address, and this query supplies neither a fake
-native size nor an implicit Psi representation-size API.
+its entry ID is not a bytecode address, and `code_layout` provides neither a
+fake native size nor a Psi representation-size API.
 
-The queries do not force other calls to avoid inlining, prevent code sharing,
-make pages writable, or guarantee that editing an exposed entry edits every
-invocation. Patching requires valid writable backing and the authority of the
-selected boundaries. See [native borrows](../resources/native_borrows.md).
+These queries never block inlining at other call sites, forbid code sharing,
+make pages writable, or guarantee that patching an exposed entry affects every
+call. Patching requires valid writable backing and the authority of the relevant
+boundaries; see [native borrows](../resources/native_borrows.md).
 
 ### Describing an address window
 
-An ordinary range may describe bytes beginning at an entry:
+An ordinary `Extent` can describe bytes starting at an entry:
 
 ```omega
 let region: Extent = Extent {
@@ -253,57 +251,58 @@ let region: Extent = Extent {
 };
 ```
 
-This describes a 2 KiB window, not the machine's actual size and not access
-authority. Establishing valid geometry proves
+This describes a 2 KiB window, not the machine's actual size or access
+authority. Valid geometry proves
 `embed(region.base) + embed(region.length) <= address::Bound` in unbounded proof
-integers. It does not compute a wrapping one-past address. Backing, read/write
-rights, lifetime and custody are separate [extent](../resources/extents.md)
-obligations. Interpreted address identities do not supply this byte geometry.
+integers rather than computing a wrapping one-past address. Backing, read/write
+rights, lifetime, and custody are separate [extent](../resources/extents.md)
+obligations. Interpreted address identities do not provide this byte geometry.
 
 ## Bounds and lowering
 
-Scalar indexing requires `0 <= index < live_length`. Unsigned type range proves
-the lower bound; a signed index needs evidence of nonnegativity. The upper bound
-must refer to the current collection, through enforced types, constants, live
-guards, or a selected accessor's checked contract. Mutation invalidates stale
-facts under [invocation contracts](state_contracts.md#mutation-and-subject-identity).
-Range windows have the separate obligations in [numeric values](numeric_values.md#collection-bounds).
+Scalar indexing requires `0 <= index < live_length`. Unsigned types prove the
+lower bound automatically; signed indices need proof of nonnegativity. The upper
+bound must refer to the current collection via enforced types, constants, live
+guards, or a selected accessor's contract. Mutation invalidates stale facts
+under [invocation contracts](state_contracts.md#mutation-and-subject-identity).
+Range windows follow [numeric values](numeric_values.md#collection-bounds).
 
-The built-in field `.length` reads the element count of an array or view as
-a `u64`. For a fixed array `[T; N]` it yields exactly `N`. A reference to it is
-not a view of its elements; [`@array[..]`](expressions.md#views-of-a-fixed-array) forms
-one, whose length is known to be `N`. A growable collection's live length
-is nonnegative and at most its capacity; indexing uses that live length, not
-unused capacity. Domain qualification does not change either rule:
-`[T; N] in D` still has length exactly `N`, while `FixedVec<T, N> in D` and
-`Vec<T> in D` retain their explicitly declared live-length semantics.
+The built-in `.length` field reads an array's or view's element count as `u64`:
 
-Index proofs do not create a modular index value or change the operand's
-arithmetic semantics. Once checked, they require no runtime proof object.
-Physical lowering may select the narrowest representation justified by the
-complete bound, retaining the source carrier's meaning and observations; `u64`
-is the general count representation when no narrower bound is established.
+- For a fixed array `[T; N]`, `.length` is exactly `N`. A reference to the array
+  is not a slice view; [`@array[..]`](expressions.md#views-of-a-fixed-array)
+  forms one with known length `N`.
+- For a growable collection, live length is nonnegative and at most capacity;
+  indexing checks live length, not unused capacity.
+- Domain qualification changes neither rule: `[T; N] in D` still has length `N`,
+  and `FixedVec<T, N> in D` and `Vec<T> in D` keep their declared live-length
+  rules.
 
-Bounds are inclusive where stated. On a target with exclusive address bound
-`2^32`, `no_wrap(base, length)` establishes at most `length <= 2^32`, not that
-the length fits `u32`. The whole-space case `base == 0, length == 2^32` is valid
-count geometry but cannot narrow to `u32`. A separate premise such as `base > 0`
-can establish the stricter bound. Lowering must not replace `<=` with `<`.
+Index proofs never create modular indices or alter arithmetic semantics, and
+leave no runtime proof object once checked. Lowering may pick the narrowest
+physical representation justified by the complete bound while preserving the
+source carrier's meaning; `u64` is the default count carrier when no tighter
+bound holds.
 
-Exact narrowing requires positive evidence that the value fits. Failure to
-prove overflow is not that evidence. Otherwise reject or use an explicitly
-selected conversion with its declared Wrapping, Saturating, or Trapping policy.
-Erasing a refinement can require a later use to prove its bound again.
+Stated bounds are inclusive. On a target with exclusive address bound `2^32`,
+`no_wrap(base, length)` proves only `length <= 2^32`, not that `length` fits
+`u32`: the whole-space case `base == 0, length == 2^32` is valid geometry that
+cannot narrow to `u32`. An extra premise like `base > 0` can prove the tighter
+bound. Lowering must never turn `<=` into `<`.
+
+Exact narrowing requires positive proof that the value fits; failing to prove
+overflow is not proof that it fits. Without proof, reject or use an explicit
+conversion with its declared Wrapping, Saturating, or Trapping policy. Erasing a
+refinement may require proving the bound again at a later use.
 
 ## Nominal index qualifications
 
-A domain qualification may distinguish, for example, a room index from an item
-index. Its introduction follows the domain's declared proof and/or sealed route;
-absence of a violated predicate does not establish membership. Nominal identity
-and a live collection bound are separate facts.
+A domain qualification can separate, say, a room index from an item index.
+Introducing it obeys the domain's declared proof or sealed route; the mere
+absence of a violated predicate proves no membership. Nominal identity and a
+live collection bound are independent facts.
 
-Shrinking storage can invalidate a formerly established bound. An accessor must
-reestablish the current bound, or an ordinary generational-handle abstraction
-must validate its generation and bounds. A nominal tag alone never licenses a
-stale access. Domain qualification does not itself introduce a new indexing
-primitive or an implicit runtime check.
+Shrinking storage can invalidate an earlier bound. An accessor must re-prove the
+current bound, or a generational-handle abstraction must check its generation
+and bounds; a nominal tag never authorizes a stale access. Domain qualification
+adds neither a new indexing primitive nor an implicit runtime check.

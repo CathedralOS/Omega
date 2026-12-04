@@ -97,7 +97,7 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             (Some(body), rest)
         }
     };
-    if let Some(uses) = input.file_qualifiers {
+    if let Some(uses) = input.file_qualifiers() {
         uses.close_declaration(
             declaration_start.source_span_until(input).span,
             name.source_span().span,
@@ -107,7 +107,7 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     }
     if body.is_some()
         && (!type_parameters.is_empty() || !conformance_bounds.is_empty())
-        && let Some(uses) = input.file_qualifiers
+        && let Some(uses) = input.file_qualifiers()
     {
         uses.record_build_binder(
             syntax_trees,

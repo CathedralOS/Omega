@@ -1,0 +1,10 @@
+decimal	exit	42
+commuted	exit	42
+nondecimal	exit	42
+high-factor	exit	42
+factor-zero	exit	42
+product-overflow	refuse	2
+sum-overflow	refuse	2
+different-guard	refuse	2
+opposite-guard	refuse	2
+high-factor-overflow	refuse	2

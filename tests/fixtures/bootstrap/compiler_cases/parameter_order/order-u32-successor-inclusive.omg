@@ -1,0 +1,1 @@
+machine step(unit:u32,limit:u32)->u32 requires unit<=limit {unit+1}machine main()->u8{let next:u32=step(254,255);transition next==255{true->42,_ ->7}}

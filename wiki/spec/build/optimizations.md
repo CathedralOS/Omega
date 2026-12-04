@@ -1,296 +1,271 @@
 # Optimization selection and validation
 
-Optimization changes a realization while preserving its semantic contract.
-This reference defines selection, transformation admission, and reporting;
-it does not imply implementation of every rule, phase, or program shape.
+Optimization transforms a realization while keeping its semantic contract. This
+page defines selection, transformation admission, and reporting; it does not
+imply support for every rule, phase, or program shape.
 [Psi](../terminal-psi/product.md) owns the portable boundary.
 
-Optimization may rely on producer-established facts only for trusted input under
-[Psi admission](../terminal-psi/product.md#publication-and-separate-consumption).
-A supplied certificate or canonical encoding does not authorize that trust.
-Interpreter containment does not authorize optimizing untrusted guest claims
-into omitted checks or lowering them to native code.
+Optimizations may rely on producer-established facts only for trusted inputs
+under [Psi admission](../terminal-psi/product.md#publication-and-separate-consumption).
+Neither a certificate nor canonical encoding grants that trust. Interpreter
+containment never authorizes optimizing untrusted guest claims into omitted
+checks or lowering them to native code.
 
 ## Exact selection
 
-The build vocabulary exposes exact named selections through
-`builder.optimizations.enable(...)`. Each optimization has one stable canonical
-name, and a selection is duplicate-free and canonically ordered. Human report
-emission is a separate explicit request. No target, environment variable,
-compiler default, build mode, or broad `O1`/`O2`/`O3` level implicitly enables
-an optimization.
+Builds enable optimizations by exact canonical name via
+`builder.optimizations.enable(...)`, forming a duplicate-free, canonically
+ordered set. Human reports are requested separately. No target, environment
+variable, default, build mode, or broad `O1`/`O2`/`O3` level enables any
+optimization implicitly.
 
-Every optimization has exactly one phase owner. The complete selection projects
-into closed phase-local sets, one for each optimization phase the compiler
-defines; Psi is always the first. Which native phases exist is a compiler
-decision recorded in the native compiler's documentation, not language
-semantics. A stage consumes only its projection; downstream coordinators must not
-rescan the global selection to construct another schedule. Projection retains
-the complete build-selection identity so evidence from different builds cannot
-be silently recombined. Psi-local pass identities do not import target-specific
-Omega optimization vocabulary.
+Every optimization belongs to exactly one phase, and the compiler splits the
+complete selection into closed phase-local sets with Psi always first. Which
+native phases exist is a compiler decision documented in the native compiler,
+not language semantics. Each stage reads only its projection; downstream
+coordinators never rescan the global selection to build another schedule.
+Projections keep the complete build-selection identity so evidence from
+different builds cannot silently mix. Psi pass IDs never import target-specific
+Omega optimization names.
 
-Each stage has one ordered catalog. An exact entry binds its source name,
-rule and validator identities, policy, required analyses, invalidations, work
-budgets, and applicability. Target independence is explicit. Target-specific
-selection checks applicability before dispatch and identifies the exact rule,
-required architecture, and actual architecture on rejection. Independent rule
-validation checks applicability again. Custody coordinators consume the selected
-entry, not a duplicate name-to-rule table.
+Each stage keeps one ordered catalog binding source name, rule and validator
+IDs, policy, required analyses, invalidations, work budgets, and applicability.
+Target independence is explicit. Target-specific rules check applicability
+before dispatch—reporting rule, required architecture, and actual architecture
+on failure—and independent validation checks applicability again. Custody
+coordinators use the selected catalog entry rather than a duplicate lookup
+table.
 
-Unknown optimization names, unsupported targets, and unsupported compositions
-reject rather than dropping a rule or guessing compatibility.
-Catalog presence is not evidence of universal program-shape or publication
-support. Mandatory normalization, legalization, allocation, and realization
-remain necessary whether or not optional profitability rewrites are selected.
+Unknown names, unsupported targets, and unsupported compositions reject instead
+of dropping rules or guessing compatibility. Catalog presence never promises
+universal program-shape or publication support. Mandatory normalization,
+legalization, allocation, and realization run regardless of optional rewrites.
 
 ## Phase and product boundaries
 
-An optimization normally consumes and produces the same representation. A new
+An optimization normally consumes and produces the same representation; a new
 representation requires a different semantic vocabulary, invariant set, or
-product boundary; optimization history alone is not such a boundary.
+product boundary—not just optimization history.
 
-Every phase receives its input and its exact phase selection, executes
-selected rules in canonical order under explicit bounds, and returns one typed
-stage result with execution evidence. Candidate ordering is deterministic;
-fixed-point passes have explicit convergence and iteration budgets.
+Each phase takes its input and exact phase selection, runs selected rules in
+canonical order within explicit bounds, and returns one typed stage result with
+execution evidence. Candidate ordering is deterministic, and fixed-point passes
+set explicit convergence and iteration budgets.
 
-Each applied optimization and its output representation keep an independent
-validator. For the emitted executable, see
-[native backend regression tests](machine_state_evidence.md#final-artifact-validation-placement).
-Under [verification placement](../../../source-rust/subsystems/compiler/README.md#verification-placement), set by the owner in
-`b1423f5385d` (2026-10-04), the corpus runner and the tests run those
-validators; the default compile path does not re-validate the input or output
-that the same compile just produced. Explicit
-[validator selection](command_line.md#independent-stage-validators) runs requested
-applicable validators inside a compilation and reports their actual coverage;
-it does not change optimization selection or required admission checks.
+Every applied optimization and output representation keeps an independent
+validator (for emitted executables, see
+[native backend regression tests](machine_state_evidence.md#final-artifact-validation-placement)).
+The default compile path does not re-validate what it just produced; test suites
+run these validators independently. Explicit
+[validator selection](command_line.md#independent-stage-validators) runs
+requested applicable validators during compilation and reports actual coverage
+without changing optimization selection or required admission checks.
 
-An empty selection is the same phase's identity execution: output equals input,
-with no pass manifests or transformation records, and the validators accept it
-as the identity. For Psi that identity is literal: no passes run, the
-lowered-form check does not run a second time, and the default path is
-unchanged ([optimization ordering](../terminal-psi/product.md#optimization-ordering)).
-Empty selection is not a separate compiler or
-publication route. Disabling every selected rule yields the same identity-phase
-acceptance, diagnostics, and output as an initially empty selection, apart from
-the separately retained rollback provenance.
+An empty selection executes the phase as the identity: output equals input with
+no pass manifests or transformation records, and validators accept it as the
+identity. For Psi, that identity is literal—no passes run, the lowered-form
+check does not rerun, and the default path stays unchanged
+([optimization ordering](../terminal-psi/product.md#optimization-ordering)).
+Empty selection is not a separate compiler or publication route. Disabling every
+selected rule yields the same acceptance, diagnostics, and output as an empty
+selection, aside from separately stored rollback provenance.
 
-A root selection that changes the published product retains its
-own explicit identity, not one inferred from the remaining declarations.
-Shared frontend work precedes target fan-out under the
-[target-selection contract](configuration.md).
+Any root selection that changes the published product keeps its own explicit
+identity rather than one inferred from remaining declarations. Shared frontend
+work precedes target fan-out under
+[target selection](configuration.md).
 
 Terminal publication follows the Psi phase and seals the checked module as
 immutable Terminal Psi
-([optimization ordering](../terminal-psi/product.md#optimization-ordering)).
-The order is structural elaboration, the lowered-form check of the
-unoptimized program, the selected Psi passes in one canonical order, the same
-check of the optimized program, then publication. The unoptimized check
-decides source validity; a pass cannot make an invalid program valid. The
-published module carries the verdict and evidence of the check that judged
-it. Passes do not transport that evidence. An empty selection publishes the
-unoptimized check's module unchanged.
+([optimization ordering](../terminal-psi/product.md#optimization-ordering)):
+structural elaboration, lowered-form check of the unoptimized program, selected
+Psi passes in canonical order, the same check on the optimized program, then
+publication. The first check decides source validity—no pass can make an invalid
+program valid. The published module carries the verdict and evidence of the
+check that judged it; passes never transport that evidence. Empty selection
+publishes the unoptimized check's module unchanged.
 
-Publication retains the exact Psi selection and the input and output semantic
-identities in the
+Publication records the exact Psi selection plus input and output semantic IDs
+in the
 [optimization execution](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#optimization-execution)
-record. Decoding checks the recorded output identity against the published
-semantics. Those identities are not the lowered-form verdict. Proof identities
-remain internal validation provenance. Empty execution may claim only equal
-input and output identities. A receiving interpreter or native lowerer does
-not rerun Psi passes or the lowered-form check.
+record. Decoding checks the recorded output ID against published semantics.
+Those IDs are not the lowered-form verdict; proof IDs stay internal validation
+provenance. Empty execution may claim only equal input and output IDs. Receiving
+interpreters and native lowerers never rerun Psi passes or the lowered-form
+check.
 
 Every Psi pass consumes and produces well-formed lowered Psi in the same
-representation. The checker has no knowledge of which passes ran and has no
-pass-specific or combination-specific branches or adapters. A pass whose
-output the second check rejects is a compiler defect, not a source diagnostic.
-The check does not establish behavior preservation. Per-pass validators and
-Psi-versus-native agreement do that work, in the corpus runner and the tests,
-not on the default compile path
-([verification placement](../../../source-rust/subsystems/compiler/README.md#verification-placement)).
+representation. The checker knows nothing about which passes ran and has no
+pass- or combination-specific branches or adapters. If the second check rejects
+a pass's output, that is a compiler bug, not a source error. The check does not
+prove behavior preservation; per-pass validators and Psi-versus-native agreement
+verify behavior preservation in tests, not on the default compile path.
 
-A producer that cannot execute an exact selected pass refuses the selection before publication. The execution record names every selected pass even when its input contains no eligible rewrite.
+A producer unable to run a selected pass rejects before publication. The
+execution record lists every selected pass even when its input had no eligible
+rewrite.
 
-A target-constrained build companion may carry pending post-Terminal
-selections, excluding earlier phases and bound to the complete build selection.
-It is a proposal a receiving lowerer may refuse, not authority to execute a
-transformation. A raw portable product leaves subsequent realization choices to
-its receiver.
+A target-constrained build companion may carry pending post-Terminal selections
+excluding earlier phases and bound to the full build selection. That companion
+is a proposal the receiver may reject, never authority to transform code. Raw
+portable products leave downstream realization choices to the receiver.
 
 ## Observations and resources
 
 A [home-layout transformation](../layouts/plans.md#home-layout-realization) may
-change physical storage while preserving the semantic contract. This includes
-compact case encodings without a separate tag. Applicable layout commitments,
-queries, recasts and aliasing observations constrain the change alongside ABI
-contracts. All consumers must agree on the selected realization; a later pass
-cannot invalidate an admitted cast, change an already-fixed layout observation,
-or impose new source mutation restrictions to enable its encoding.
+alter physical storage—such as compact case encodings without a separate tag—
+while keeping its semantic contract. Layout commitments, queries, recasts,
+aliasing observations, and ABI contracts all constrain the change. Every
+consumer must agree on the chosen realization: later passes cannot invalidate an
+admitted cast, alter a fixed layout observation, or add source mutation limits
+to make an encoding fit.
 
-A transformation preserves every observation admitted by the program and its
-selected boundary contracts:
+Every transformation preserves all observations admitted by the program and its
+boundary contracts:
 
-- returned values, state transitions, and observable trap kinds and ordering;
+- returned values, state transitions, and observable trap kinds and order;
 - service/effect, atomic, volatile, placed-memory, and cleanup ordering;
 - ABI-visible calls, arguments, results, clobbers, exit/unwind behavior, and
   externally visible storage;
-- ownership, borrow, alias, and address-stability restrictions; and
-- provenance and debug roots required by the selected reporting contract.
+- ownership, borrow, alias, and address-stability rules; and
+- provenance and debug roots required by the reporting contract.
 
 [Effects](../language/effects.md), [observations](../terminal-psi/observations.md),
 [calls and outcomes](../terminal-psi/calls_and_outcomes.md), and
-[ownership](../terminal-psi/ownership.md) define these meanings. An unused result
-or empty reach alone does not prove purity. Purity is a closed classification
-reconstructed from operation semantics. Calls, traps, services, atomics,
-volatile/policy-governed accesses, cleanup, and transitions are barriers unless an exact
-rule proves the proposed change preserves their contract.
+[ownership](../terminal-psi/ownership.md) define these semantics. Neither an
+unused result nor empty reach proves purity—purity is a closed classification
+derived from operation semantics. Calls, traps, services, atomics, volatile or
+policy-governed accesses, cleanup, and transitions act as barriers unless an
+exact rule proves the rewrite preserves their contracts.
 
-Operation identity retains width, signedness, domain/provider, and arithmetic
-policy. Exact operations retain the same discharged proof/check obligation;
-wrapping, saturating, and trapping policies are not interchangeable. Shift-count
-rules and fused versus unfused floating-point operations remain distinct. NaNs,
-payloads, signed zero, infinities, and rounding follow the named operation.
-There is no ambient fast-math switch. A lossy family would require a separately
-accepted source-visible semantic contract declaring its observable differences,
-exact rule identity, and tests.
+Operation identity includes width, signedness, domain/provider, and arithmetic
+policy. Exact ops keep their discharged proof/check obligations; wrapping,
+saturating, and trapping policies are never interchangeable. Shift-count rules
+and fused vs. unfused floating-point ops stay distinct. NaNs, payloads, signed
+zero, infinities, and rounding follow the named op. There is no ambient
+fast-math switch; any lossy family needs a separately accepted source semantic
+contract naming observable differences, exact rule ID, and tests.
 
-Instruction count, code size, register pressure, compiler work, and elapsed time
-are costs, not [logical work](../resources/logical_work.md). The Terminal work
-schedule is external deterministic accounting; exhaustion is an incomplete
-consumer outcome, not a source result, and native execution has no implicit work
-meter. Fixed-work certificates use the immutable Terminal subject. Relocating a
-source operation retains its exact work settlement and provenance at the new
-realization site; mutable IR cannot invent loop charges. An evaluator of
-optimized IR needs an explicit accounting contract before activation.
+Instruction count, code size, register pressure, compile work, and wall time are
+costs, not [logical work](../resources/logical_work.md). The Terminal work
+schedule is external deterministic accounting: exhaustion is an incomplete
+consumer outcome, not a source result, and native runs have no implicit work
+meter. Fixed-work certificates bind immutable Terminal subjects. Relocating an
+op preserves its work settlement and provenance at the new site; mutable IR
+cannot invent loop charges. Evaluating optimized IR requires an explicit
+accounting contract before activation.
 
-Final spill-inclusive frame demand remains bound to the exact optimized,
-allocated, and realized artifact. Equal Terminal semantics alone cannot justify
-reusing physical demand evidence. [Stack provisioning](../resources/storage.md)
-must establish backing before execution; a size comparison alone does not.
-Physical access validation and required target setup remain mandatory. Private
-spills may change native resource demand, never the source `crashes` ceiling.
-The complete final artifact still satisfies
-[machine-state realization](machine_state_evidence.md).
+Final spill-inclusive frame demand binds the exact optimized, allocated, and
+realized artifact; equal Terminal semantics never justify reusing physical
+demand evidence. [Stack provisioning](../resources/storage.md) must establish
+backing before execution—a size comparison alone does not. Physical access
+checks and target setup stay mandatory. Private spills may change native
+resource demand, never the source `crashes` ceiling. Complete final artifacts
+must still satisfy [machine-state realization](machine_state_evidence.md).
 
 ## Evidence and control flow
 
-Accepted proof obligations and ownership/borrow facts may justify check removal,
-arithmetic identities, non-aliasing, field/variant irrelevance, cleanup or
-transition reachability, and terminating or bounded loop transformations.
-Candidates and receipts retain the exact consumed fact identities. Evidence
-cannot disappear before its last dependent transformation or diagnostic reader.
+Accepted proofs and ownership/borrow facts may justify check removal, arithmetic
+identities, non-aliasing, field/variant irrelevance, cleanup or transition
+reachability, and terminating or bounded loop rewrites. Candidates and receipts
+record the exact fact IDs they consume, and evidence stays live until its last
+dependent transform or diagnostic reader finishes.
 
-Qualification rosters retain exact canonical paths, carriers, and establishment
-lineage through transformations and lowering. Root shape or carrier equality
-cannot manufacture a field qualification. Calls and returns preserve their
-exact source and result contracts. At an actual control-flow join, an output
-retains only qualifications carried by every incoming occurrence through valid
-lineage. CSE/GVN distinguish unequal rosters unless a named transformation forms
-their common intersection and independently revalidates every use. Inventing a
-qualification is unsound; losing one may cause rejection, but fail-closed
-narrowing alone is not evidence of an exact-preserving Terminal transformation. See
+Qualification rosters keep exact canonical paths, carriers, and lineage across
+rewrites and lowering; root shape or carrier equality cannot mint a field
+qualification. Calls and returns keep their exact contracts. At control-flow
+joins, outputs keep only qualifications carried along every incoming path with
+valid lineage. CSE/GVN separate unequal rosters unless a named rule builds their
+common intersection and revalidates every use. Inventing a qualification is
+unsound; dropping one may cause rejection, and fail-closed narrowing alone does
+not prove an exact-preserving Terminal rewrite. See
 [structural access](../terminal-psi/structural_access.md) and
 [authority](../resources/authority.md).
 
 Analyses use explicit entry, exit, exceptional, cleanup, and transition edges.
-Suspension is an interprocedural state of the exact call, not an invented local
-successor. Cyclic components retain verifier-derived topology, loop-carried
-arguments, ownership fixed points, and their distinct ranked, bounded, or
-unranked progress evidence under [control flow](../terminal-psi/control_flow.md).
-An analysis receipt does not itself authorize execution, a rewrite, a work
-certificate, or publication. Transformations must preserve or independently
-reconstruct the cycle and ranking evidence their consumers require.
+Suspension is an interprocedural state of the exact call, never a synthesized
+local successor. Cycles retain verifier-derived topology, loop-carried args,
+ownership fixed points, and distinct ranked, bounded, or unranked progress
+evidence under [control flow](../terminal-psi/control_flow.md). Analysis
+receipts authorize neither execution, rewrites, work certificates, nor
+publication. Rewrites must preserve or independently reconstruct cycle and
+ranking evidence required downstream.
 
 ## Atomic candidates and independent validation
 
 Analyses are immutable products keyed by validated input revision and declared
-dependencies. A rule states what it consumes and invalidates. After a commit,
-each affected product is either preserved by proof or recomputed; stale facts
-cannot be reused merely because their cached value remains available.
+dependencies. Rules declare what they read and invalidate; after a commit, every
+affected product is either proved preserved or recomputed—stale cached values
+are never reused.
 
-A candidate binds source and selection identities; exact rule, candidate, and
-affected region; required analyses and typed facts; immutable patch or plan;
-any predicted cost; provenance/work mapping; and consumed work. Construction
-does not mutate the input. Independent validation reconstructs preconditions,
-applies the plan to a fresh value, validates the result, and issues an
-identity-bound receipt. Only then may the manager commit the replacement.
-A matcher or producer cannot attest to itself by serving as its own validator.
+Each candidate binds source and selection IDs, exact rule/candidate/region,
+required analyses and typed facts, an immutable patch or plan, any predicted
+cost, provenance/work mapping, and consumed work—without mutating its input.
+Independent validation rechecks preconditions, applies the plan to a fresh copy,
+validates the result, and issues an identity-bound receipt; only then may the
+manager commit. No matcher or producer may validate itself.
 
 Validation reconstructs representation invariants, exact rule preconditions,
 stage accounting/invalidation/provenance, and source-to-lowered contracts at
-their owning boundaries. Differential tests compare reference and transformed
-execution where an interpreter or executable oracle exists; test agreement is
-not the definition of semantic equivalence or substitute publication authority.
+owning boundaries. Differential tests compare reference and transformed runs
+where an oracle exists, but test agreement defines neither semantic equivalence
+nor publication authority.
 
-Surviving and synthesized values, instructions, blocks, edges, and bytes retain
-roots identifying source constructs, preserved operations, applied rules, and
-justifying facts, sufficient for required diagnostics and reports. Publication
-still needs the full validation chain binding child identities and rejecting
-detached, reordered, truncated, trailing, stale, or cross-source evidence.
-Encoding, provenance, and cost estimates alone grant no publication authority.
+Surviving and synthesized values, instructions, blocks, edges, and bytes keep
+roots linking source constructs, preserved ops, applied rules, and justifying
+facts for diagnostics and reports. Publication still requires the complete
+validation chain binding child IDs and rejecting detached, reordered, truncated,
+trailing, stale, or cross-source evidence. Encoding, provenance, and cost
+estimates grant no publication authority.
 
 ## Decisions and nonauthoritative policy
 
 Machine-readable decision rows bind input, candidate, rule, verdict, consumed
 analyses/facts, validator, budget, and usage. Publication rejoins each validated
-candidate declaration to its selected pass, complete rule contract, exact input
-revision, manifest evidence, and baseline-policy row. An applied row binds
-exactly one transformation commit; a skipped row binds none. Coordinated
-rewriting manifest facts, predicted costs, and policy records cannot replace
-this independent reconstruction. Human reports project these rows, not the
-reverse.
+candidate to its pass, rule contract, input revision, manifest evidence, and
+baseline-policy row: applied rows bind one transform commit, skipped rows none.
+Coordinated rewriting of manifest facts, predicted costs, and policy records
+never replaces independent reconstruction. Human reports project these rows,
+never the reverse.
 
-Selection policies rank or choose already-declared validated candidates,
-separately from candidate construction and independent validation. Explicitly
-supplied decisions use a versioned schema; their contexts bind source,
-selections, target, rule catalog, cost model, and the canonical candidate rows.
-Each decision chooses a listed candidate or skips with a reason; it does
-not author a rewrite or semantic contract. Recording independently reconstructs
-the rows; replay requires exact context and row equality. Missing, malformed,
-stale, or mismatched supplied decisions reject or use an explicitly selected
-deterministic fallback. Cost estimates rank candidates; they cannot establish
-eligibility or semantic correctness.
-
-The current requirement is structural readiness for a possible future policy,
-not an ML implementation. Keep deterministic selection usable without a model.
-Do not build a trainer, training corpus pipeline, model evaluator, or inference
-integration in the Rust reference compiler. A future learned policy belongs to
-separately justified work on the Omega-written product compiler and would choose
-through these same candidate and validation boundaries, not a second compiler
-path. [Learned search](../../drafts/reference/learned_optimization_policy.md) remains
-exploratory background, not a current implementation requirement.
+Selection policies rank or pick already-declared validated candidates, separate
+from construction and validation. Supplied decisions use a versioned schema
+binding source, selections, target, rule catalog, cost model, and canonical
+candidate rows; each chooses a listed candidate or skips with a reason, never
+authoring a rewrite or semantic contract. Recording reconstructs rows
+independently; replay demands exact context and row equality. Missing,
+malformed, stale, or mismatched supplied decisions reject or take an explicitly
+selected deterministic fallback. Cost estimates only rank candidates—they never
+prove eligibility or correctness.
 
 ## Release rollback and promotion
 
-The repeatable `--disable-optimization <ExactName>` overlay subtracts exact
-case-sensitive source names without changing the authored build selection or
-its checked-compilation identity. Unknown and duplicate names reject. A known
-unselected name is an accepted visible no-op, subject to the requested product's
-phase restriction.
+Repeatable `--disable-optimization <ExactName>` subtracts exact case-sensitive
+names without altering authored build selection or checked-compilation identity.
+Unknown or duplicate names reject; known unselected names succeed as visible
+no-ops within the product's phase scope:
 
 ```text
 applied   = authored selection intersection requested disabled
 effective = authored selection minus requested disabled
 ```
 
-Settlement occurs before the selected stages execute. Effective selection feeds
-their execution and resulting artifact identities; a separate receipt retains
-authored, requested, applied, and effective sets. The overlay cannot add rules,
-change the catalog, or masquerade as source selection. An empty request creates
-no rollback receipt; an empty effective set executes the ordinary identity phases.
+Settlement runs before selected stages execute. Effective selection drives
+execution and artifact IDs, while a separate receipt records authored,
+requested, applied, and effective sets. The overlay cannot add rules, alter the
+catalog, or masquerade as source selection. Empty requests emit no rollback
+receipt; empty effective sets run ordinary identity phases.
 
-A product cannot claim rollback for stages it does not execute. Check-only
-production rejects nonempty requests; Terminal production admits Psi-phase
-rollback, not post-Terminal names; native production admits its phase-scoped
-overlay. Invalid requests reject before frontend work or auxiliary output.
-Successful publication retains rollback provenance separately from effective
-optimization identity and reports exact requested, applied, and effective names.
+Products cannot claim rollback for stages they do not run: check-only rejects
+nonempty requests, Terminal accepts only Psi-phase names, and native accepts its
+phase-scoped overlay. Invalid requests fail before frontend work or auxiliary
+output. Successful publication keeps rollback provenance separate from effective
+optimization ID and reports exact requested, applied, and effective names.
 
 Caches bind source, selections, target facts, catalogs, validators, cost model,
-and any relevant workload/profile identities. Promotion is not automatic: an
-exact rule may become recommended or default only through a separate owner
-decision supported by semantic/corruption, differential/reference,
-determinism/bounded-work, target/OS, compile-time/output-quality, and exact-rule
-rollback evidence. No current default is implied. Promotion never creates a
-broad optimization level; diagnostics and manifests continue naming exact rules.
+and any workload/profile IDs. Promotion is never automatic: promoting a rule to
+recommended or default requires an owner decision backed by semantic/corruption,
+differential/reference, determinism/bounded-work, target/OS,
+compile-time/output-quality, and exact-rule rollback evidence. No default is
+implied, and promotion never creates broad optimization levels—diagnostics and
+manifests always name exact rules.

@@ -393,7 +393,7 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                             };
                             *argument = reloaded;
                         }
-                        for binding in &mut successor.structural_bindings {
+                        for (binding_index, binding) in successor.structural_bindings.iter_mut().enumerate() {
                             if let SelectedStructuralTransport::ScalarReference { base, .. }
                             | SelectedStructuralTransport::Address { base, .. } =
                                 &mut binding.transport
@@ -421,7 +421,11 @@ pub fn spill_selected_runtime_value_with_crossing_status(
                             else {
                                 continue;
                             };
-                            if *argument != register {
+                            if *argument != register
+                                || successor.psi_edge.is_some_and(|edge| {
+                                    admitted.resident_bindings.contains(&(edge, binding_index))
+                                })
+                            {
                                 continue;
                             }
                             let Some(pending) = admitted.structural_uses.iter().find(|pending| {

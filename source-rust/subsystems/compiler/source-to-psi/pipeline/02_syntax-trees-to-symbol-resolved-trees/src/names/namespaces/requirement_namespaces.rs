@@ -114,7 +114,9 @@ pub(crate) fn evidence_requirement(
         .next()
         .ok_or("constant evidence child lost its exact authored bound")?;
     if matches.next().is_some() {
-        return Err("constant evidence child has multiple authored bounds".into());
+        return Err(
+            "internal compiler error: constant evidence entry has multiple declared bounds".into(),
+        );
     }
     let declaration = exact_trait(program, bound.trait_symbol)?;
     let mut requirements = Vec::new();
@@ -208,7 +210,9 @@ fn retained_declaration_conformance_bounds(
         return Ok(None);
     };
     if matching.next().is_some() {
-        return Err("evidence requirement has ambiguous retained bound owners".into());
+        return Err(
+            "internal compiler error: evidence requirement has ambiguous bound owners".into(),
+        );
     }
     Ok(Some(bounds))
 }

@@ -1,0 +1,5 @@
+data State {depth:u32;}
+machine step(env:@mutable State, n:u32) {
+    transition n > 0 {true -> { env.depth=0; env.depth=n-1; }, _ -> {}}
+}
+machine main()->u8 { let mutable env:State; step(@mutable env,43); match env.depth==42 {true->42,_->1} }

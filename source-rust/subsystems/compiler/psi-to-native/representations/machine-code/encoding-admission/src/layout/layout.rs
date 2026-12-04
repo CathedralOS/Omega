@@ -1,8 +1,10 @@
 //! Independent validation of current function-relative layouts.
 
 pub mod geometry;
+pub mod jump_threading;
 pub mod relaxation;
 mod validation;
+pub mod x86_fallthrough;
 use geometry::declared_size_matches;
 use isa_aarch64::Aarch64SelectedFormEncodingError;
 use isa_x86_64::X86_64SelectedFormEncodingError;
@@ -97,7 +99,7 @@ pub fn validate_optimized_resolved_selected_form_layout(
     } = input;
     post_allocation_machine::program_validation::validate_current_program(physical, replay)
         .map_err(OptimizedResolvedSelectedFormLayoutError::CurrentProgram)?;
-    check_control_alternatives(artifact)?;
+    check_layout_inputs(artifact)?;
     if pre_layout != artifact.encoding.as_ref() {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
@@ -115,8 +117,9 @@ pub fn validate_optimized_resolved_selected_form_layout(
     )
 }
 
-/// Validate the current layout, including short x86 conditional branches only
-/// when the retained phase selection permits that representation.
+/// Compare a layout that retains the original successors to its encoding. When
+/// a rule changes edges, `validate_resolved_layout_optimization` replays the
+/// transitions from those original successors to the emitted branches.
 pub fn validate_current_resolved_layout(
     program: &machine_code::ResolvedMachineProgram,
 ) -> Result<(), OptimizedResolvedSelectedFormLayoutError> {
@@ -139,14 +142,7 @@ fn validate_layout_forms(
     program: &machine_code::ResolvedMachineProgram,
     allow_x86_short: bool,
 ) -> Result<(), OptimizedResolvedSelectedFormLayoutError> {
-    check_control_alternatives(program)?;
-    crate::validate_encoded_integrity(&program.context, &program.frame, &program.encoding)
-        .map_err(|_| OptimizedResolvedSelectedFormLayoutError::RootMismatch)?;
-    if program.layout_requirements.machine != program.context.plan
-        || program.layout_requirements.target != program.context.target
-    {
-        return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
-    }
+    check_layout_inputs(program)?;
     if allow_x86_short && program.context.target.architecture != target::Architecture::X86_64 {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
@@ -157,4 +153,18 @@ fn validate_layout_forms(
         &program.layout,
         allow_x86_short,
     )
+}
+
+fn check_layout_inputs(
+    program: &machine_code::ResolvedMachineProgram,
+) -> Result<(), OptimizedResolvedSelectedFormLayoutError> {
+    check_control_alternatives(program)?;
+    crate::validate_encoded_integrity(&program.context, &program.frame, &program.encoding)
+        .map_err(|_| OptimizedResolvedSelectedFormLayoutError::RootMismatch)?;
+    if program.layout_requirements.machine != program.context.plan
+        || program.layout_requirements.target != program.context.target
+    {
+        return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
+    }
+    Ok(())
 }

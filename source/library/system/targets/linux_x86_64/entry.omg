@@ -2,16 +2,14 @@ use calling.omg as abi;
 use entry_shapes.omg as shapes;
 use {omega}/language/core/extent.omg as storage;
 
-// The Linux kernel enters a static ELF executable with rsp pointing at the
-// initial process-stack image ([argc][argv...][NULL][envp...][NULL][auxv...])
-// and no return continuation; a process completes through the exit_group
-// supervisor call with its status in edi. This raw address introduces neither
-// storage roots nor access authority. ProgramStorageEntry remains the separate
-// semantic root crossing; its two Extents are internal bridge inputs, not
-// hosted application arguments. This calling contract supplies no bridge,
-// loader admission, receiver, or numeric stack guarantee. ProviderSelected
-// requires independent backing.
-// See :HostedArgumentAuthority in entry_shapes.omg for the handoff to source.
+// Linux enters a static x86-64 ELF executable with `rsp` pointing to the
+// initial stack layout (`[argc][argv...][NULL][envp...][NULL][auxv...]`) and
+// no return address. The process exits via `exit_group` (syscall 231 in `rax`,
+// status in `edi`). This raw stack pointer grants no memory or authority on
+// its own; `ProgramStorageEntry` passes the image and initial-storage `Extent`
+// values from the generated startup bridge, and `ProviderSelected` requires a
+// separate provider binding.
+// See `:HostedArgumentAuthority` in `entry_shapes.omg` for argument access.
 boundary trait LinuxX86_64PhysicalEntry {
     machine enter(initial_stack: address) -> i32 reaches none crashes? Trap crashes? Abort;
 }

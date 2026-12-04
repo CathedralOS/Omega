@@ -1,31 +1,31 @@
 // The live fact 0 <= b * 20 + a < 200 permits storing 7 at grid[b * 20 + a].
 // Expected exit: 0
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-data Main {
-    hits: i32 in |numeric_policy|::Wrapping;
+public data Main {
+    hits: i32;
     a: i32 in |numeric_policy|::Wrapping;
     b: i32 in |numeric_policy|::Wrapping;
-    grid: [i32; 200] in |numeric_policy|::Wrapping;
+    grid: [i32; 200];
 }
 machine store(main: @mutable Main, a: i32 in |numeric_policy|::Wrapping, b: i32 in |numeric_policy|::Wrapping)
 requires b * 20 + a >= 0
 {
-    main.grid[b * 20 + a] = 7;
+    main.grid[(b * 20 + a) as - |numeric_policy|::Wrapping] = 7;
 }
 // Preserve the original setup before code checked for unrestricted Main.
 machine run_main(main: @mutable Main) crashes? Trap {
     main.hits = 0;
-    main.a = 15;
-    main.b = 3;
+    main.a = 15i32 as + |numeric_policy|::Wrapping;
+    main.b = 3i32 as + |numeric_policy|::Wrapping;
     guarded_store(main);
 }
 
-machine guarded_store(main: @mutable Main) crashes? Trap {
+public machine guarded_store(main: @mutable Main) crashes? Trap {
     transition main.b * 20 + main.a >= 0 {
         true -> put(main),
         _ -> done(main)
     }
-    machine put(main: @mutable Main) {
+    machine put(main: @mutable Main) crashes? Trap {
         let a: i32 in |numeric_policy|::Wrapping = main.a;
         let b: i32 in |numeric_policy|::Wrapping = main.b;
         store(main, a, b);
@@ -35,7 +35,7 @@ machine guarded_store(main: @mutable Main) crashes? Trap {
             _ -> fail(main)
         }
     }
-    machine done(main: @mutable Main) {
+    machine done(main: @mutable Main) crashes? Trap {
         main.hits = -1;
         transition false {
             true -> pass(main),
@@ -49,7 +49,7 @@ machine guarded_store(main: @mutable Main) crashes? Trap {
 // Caller-owned initialized storage makes original-address writeback observable.
 machine entry_start() crashes? Trap {
     let mutable entry_storage: Main = Main {
-        hits: 0, a: 0, b: 0,
+        hits: 0, a: 0i32 as + |numeric_policy|::Wrapping, b: 0i32 as + |numeric_policy|::Wrapping,
         grid: [
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

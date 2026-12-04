@@ -3,38 +3,40 @@
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Fraction [copy] { numerator: u64 in |numeric_policy|::Wrapping; denominator: u64 in |numeric_policy|::Wrapping; }
 
-public machine choose(total: u64 in |numeric_policy|::Wrapping, selected: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition selected <= total { true -> step(total, selected, 0, 1),
- false -> 0
+public machine choose(total: u64 in |numeric_policy|::Wrapping, selected: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
+    transition selected <= total { true -> step(total, selected, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping),
+ false -> 0 as + |numeric_policy|::Wrapping
  }
-    machine step(total: u64 in |numeric_policy|::Wrapping, selected: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+    machine step(total: u64 in |numeric_policy|::Wrapping, selected: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition index < selected {
             true -> advance(total, selected, index, value),
             false -> value
         }
     }
-    machine advance(total: u64 in |numeric_policy|::Wrapping, selected: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+    machine advance(total: u64 in |numeric_policy|::Wrapping, selected: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
         let divisor: u64 in |numeric_policy|::Wrapping = index + 1;
-        transition divisor > 0 { true -> divide(total, selected, index, value, divisor), false -> 0 }
+        transition divisor > 0 { true -> divide(total, selected, index, value, divisor), false -> 0 as + |numeric_policy|::Wrapping }
     }
     machine divide(total: u64 in |numeric_policy|::Wrapping, selected: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
     requires divisor > 0
-    {
+ terminates? {
         transition { _ -> step(total, selected, index + 1, value * (total - index) / divisor) }
     }
 }
 
-public machine tail(total: u64 in |numeric_policy|::Wrapping, annotated: u64 in |numeric_policy|::Wrapping, query: u64 in |numeric_policy|::Wrapping, observed: u64 in |numeric_policy|::Wrapping) -> Fraction {
+public machine tail(total: u64 in |numeric_policy|::Wrapping, annotated: u64 in |numeric_policy|::Wrapping, query: u64 in |numeric_policy|::Wrapping, observed: u64 in |numeric_policy|::Wrapping) -> Fraction terminates? {
     let denominator: u64 in |numeric_policy|::Wrapping = choose(total, query);
-    transition { _ -> step(total, annotated, query, observed, 0, denominator) }
-    machine step(total: u64 in |numeric_policy|::Wrapping, annotated: u64 in |numeric_policy|::Wrapping, query: u64 in |numeric_policy|::Wrapping, hits: u64 in |numeric_policy|::Wrapping, sum: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping) -> Fraction {
+    transition { _ -> step(total, annotated, query, observed, 0 as + |numeric_policy|::Wrapping, denominator) }
+    machine step(total: u64 in |numeric_policy|::Wrapping, annotated: u64 in |numeric_policy|::Wrapping, query: u64 in |numeric_policy|::Wrapping, hits: u64 in |numeric_policy|::Wrapping, sum: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping) -> Fraction terminates? {
         transition hits <= query && hits <= annotated {
             true -> accumulate(total, annotated, query, hits, sum, denominator),
             false -> Fraction { numerator: sum, denominator: denominator }
         }
     }
-    machine accumulate(total: u64 in |numeric_policy|::Wrapping, annotated: u64 in |numeric_policy|::Wrapping, query: u64 in |numeric_policy|::Wrapping, hits: u64 in |numeric_policy|::Wrapping, sum: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping) -> Fraction {
-        let ways: u64 in |numeric_policy|::Wrapping = choose(annotated, hits) * choose(total - annotated, query - hits);
+    machine accumulate(total: u64 in |numeric_policy|::Wrapping, annotated: u64 in |numeric_policy|::Wrapping, query: u64 in |numeric_policy|::Wrapping, hits: u64 in |numeric_policy|::Wrapping, sum: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping) -> Fraction terminates? {
+        let chosen_annotated: u64 in |numeric_policy|::Wrapping = choose(annotated, hits);
+        let chosen_rest: u64 in |numeric_policy|::Wrapping = choose(total - annotated, query - hits);
+        let ways: u64 in |numeric_policy|::Wrapping = chosen_annotated * chosen_rest;
         transition { _ -> step(total, annotated, query, hits + 1, sum + ways, denominator) }
     }
 }
@@ -50,5 +52,5 @@ public machine minimum(left: Fraction, right: Fraction) -> Fraction {
 }
 
 public machine scaled(value: Fraction, rank: u64 in |numeric_policy|::Wrapping) -> Fraction {
-    minimum(Fraction { numerator: value.numerator * 3, denominator: value.denominator * rank }, Fraction { numerator: 1, denominator: 1 })
+    minimum(Fraction { numerator: value.numerator * 3, denominator: value.denominator * rank }, Fraction { numerator: 1 as + |numeric_policy|::Wrapping, denominator: 1 as + |numeric_policy|::Wrapping })
 }

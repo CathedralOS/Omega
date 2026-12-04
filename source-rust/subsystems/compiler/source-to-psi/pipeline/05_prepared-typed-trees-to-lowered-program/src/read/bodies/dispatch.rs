@@ -78,7 +78,7 @@ impl Program<'_> {
         // A single subject can dispatch directly by tag or scalar literal.
         // Multiple subjects and guarded wildcards use ordered predicates over
         // completed captures, including the case fact needed to read a payload.
-        let direct = subjects.len() == 1
+        let mut direct = subjects.len() == 1
             && rows
                 .iter()
                 .all(|row| match table.match_patterns(row.patterns) {
@@ -87,7 +87,7 @@ impl Program<'_> {
                     }
                     _ => !row.guard.is_valid(),
                 });
-        let mut arms = Vec::new();
+        let mut arms: Vec<(Selector, Expression)> = Vec::new();
         let mut default = None;
         let mut result = ArmsDeliver::expected(expected);
         let mut wildcard = None;
@@ -103,9 +103,26 @@ impl Program<'_> {
             let at = SourceOrigin::of(row.source_span);
             let mut selected = None;
             let mut condition = None;
+            let mut excluded = None;
             for (subject, &pattern) in subjects.iter().zip(patterns) {
-                let Some(selector) = self.match_component(id, slots, subject, pattern, at)? else {
+                if excluded.is_some() {
+                    if let crate::source_state::expression::MatchPattern::Destructure(destructure) =
+                        pattern
+                        && destructure.condition.is_valid()
+                    {
+                        let owner = self.machine_symbol(id)?;
+                        self.completed_operators
+                            .record_vacuous(owner, destructure.condition);
+                    }
                     continue;
+                }
+                let selector = match self.match_component(id, slots, subject, pattern, at)? {
+                    MatchComponent::Wildcard => continue,
+                    MatchComponent::Excluded(reason) => {
+                        excluded = Some(reason);
+                        continue;
+                    }
+                    MatchComponent::Selected(selector) => selector,
                 };
                 if direct {
                     selected = Some(selector);
@@ -128,6 +145,33 @@ impl Program<'_> {
                     };
                     condition = Some(append_match_test(id, condition, predicate, at)?);
                 }
+            }
+            if let Some(reason) = excluded {
+                let owner = self.machine_symbol(id)?;
+                if row.guard.is_valid() {
+                    self.completed_operators.record_vacuous(owner, row.guard);
+                }
+                if row.value.is_valid() {
+                    self.completed_operators.record_vacuous(owner, row.value);
+                }
+                // A carrier-level exclusion lowers through `StructuralCase` +
+                // `EliminateEmpty`, which stage 06 proves from `Inhabitation`.
+                // A named-domain exclusion leaves the carrier inhabited, so
+                // ordered guards (`establish_final_guard`) make stage 06 prove
+                // coverage from the subject's named-domain contract instead.
+                if direct && reason == CaseExclusion::NamedDomain {
+                    direct = false;
+                    for (selector, value) in &mut arms {
+                        if let Selector::Case(case) = selector {
+                            let predicate =
+                                case.condition.take().map(|test| *test).unwrap_or_else(|| {
+                                    case_test_of(&subjects[0].saved, case.case, value.source)
+                                });
+                            *selector = Selector::Guard(predicate);
+                        }
+                    }
+                }
+                continue;
             }
             if row.guard.is_valid() {
                 let guard = self.expression(id, slots, row.guard, Some(boolean))?;
@@ -214,6 +258,53 @@ impl Program<'_> {
         })
     }
 
+    /// Whether a sum case is statically excluded by the subject's default
+    /// domain (`data ... requires`) or an attached named domain (`T in D`).
+    /// `data_and_literals.md`, "Case constraints": matching a case whose
+    /// type equation contradicts the instance establishes a contradiction.
+    pub(in crate::read) fn case_exclusion(
+        &mut self,
+        id: MachineId,
+        subject_type: Option<ValueType>,
+        case: usize,
+    ) -> Checked<CaseExclusion> {
+        let Some(value_type @ ValueType::Record(record, qualification, _)) = subject_type else {
+            return Ok(CaseExclusion::Live);
+        };
+        let Some(self_place) = crate::body::self_place() else {
+            return Ok(CaseExclusion::Live);
+        };
+        let data = self.data_type(id, record)?;
+        let Some(case_id) = data.cases().get(case).map(|variant| variant.id) else {
+            return Ok(CaseExclusion::Live);
+        };
+        if terminal_semantics::inhabitation::predicates_exclude_case(
+            &data.requires,
+            self_place,
+            case_id,
+        ) {
+            return Ok(CaseExclusion::DefaultDomain);
+        }
+        if !qualification.domains.is_empty() {
+            let mut any_predicates = false;
+            for domain in qualification.domains.members() {
+                if crate::read::has_predicates(self.domain_theory(id, domain)?) {
+                    any_predicates = true;
+                    break;
+                }
+            }
+            if any_predicates {
+                let clauses = self.field_predicates(id, &[], value_type)?;
+                if terminal_semantics::inhabitation::predicates_exclude_case(
+                    &clauses, self_place, case_id,
+                ) {
+                    return Ok(CaseExclusion::NamedDomain);
+                }
+            }
+        }
+        Ok(CaseExclusion::Live)
+    }
+
     fn match_component(
         &mut self,
         id: MachineId,
@@ -221,11 +312,11 @@ impl Program<'_> {
         subject: &MatchSubject,
         pattern: crate::source_state::expression::MatchPattern,
         at: SourceOrigin,
-    ) -> Checked<Option<Selector>> {
+    ) -> Checked<MatchComponent> {
         use crate::source_state::expression::{MatchPattern, TableDestructurePattern};
         let unserved = |what| refuse_at(id, Unserved::Expression(what));
         if matches!(pattern, MatchPattern::Wildcard) {
-            return Ok(None);
+            return Ok(MatchComponent::Wildcard);
         }
         if let Some(record) = self.opened(id, subject.value.result, Access::Read)? {
             return match pattern {
@@ -233,7 +324,7 @@ impl Program<'_> {
                     if !self.typed.expression_table.expression_is_valid(head) {
                         return Err(unserved("match value pattern has no retained head"));
                     }
-                    Ok(Some(Selector::Case(CaseSelector::tag(self.case_pattern(
+                    let case = self.case_pattern(
                         id,
                         record,
                         &TableDestructurePattern {
@@ -241,20 +332,40 @@ impl Program<'_> {
                             ..Default::default()
                         },
                         at,
-                    )?))))
+                    )?;
+                    let exclusion = self.case_exclusion(id, subject.value.result, case)?;
+                    if exclusion != CaseExclusion::Live {
+                        return Ok(MatchComponent::Excluded(exclusion));
+                    }
+                    Ok(MatchComponent::Selected(Selector::Case(CaseSelector::tag(
+                        case,
+                    ))))
                 }
                 MatchPattern::Destructure(pattern)
                     if self.data_type(id, record.record())?.cases().is_empty()
                         || self.names_domain(&pattern) =>
                 {
-                    Ok(self
-                        .record_arm(id, slots, record, &pattern, at)?
-                        .map(Selector::Guard))
+                    Ok(match self.record_arm(id, slots, record, &pattern, at)? {
+                        Some(guard) => MatchComponent::Selected(Selector::Guard(guard)),
+                        None => MatchComponent::Wildcard,
+                    })
                 }
-                MatchPattern::Destructure(pattern) => Ok(Some(Selector::Case(
-                    self.case_selector(id, slots, record, &pattern, &subject.saved, at)?,
-                ))),
-                MatchPattern::Wildcard => Ok(None),
+                MatchPattern::Destructure(pattern) => {
+                    let case = self.case_pattern(id, record, &pattern, at)?;
+                    let exclusion = self.case_exclusion(id, subject.value.result, case)?;
+                    if exclusion != CaseExclusion::Live {
+                        if pattern.condition.is_valid() {
+                            let owner = self.machine_symbol(id)?;
+                            self.completed_operators
+                                .record_vacuous(owner, pattern.condition);
+                        }
+                        return Ok(MatchComponent::Excluded(exclusion));
+                    }
+                    Ok(MatchComponent::Selected(Selector::Case(
+                        self.case_selector(id, slots, record, &pattern, &subject.saved, at)?,
+                    )))
+                }
+                MatchPattern::Wildcard => Ok(MatchComponent::Wildcard),
             };
         }
         self.require_explicit_operand(id, slots, subject.authored, &subject.value)?;
@@ -290,7 +401,7 @@ impl Program<'_> {
         {
             return Err(unserved("scalar match pattern that is not a literal"));
         }
-        Ok(Some(Selector::Value(literal)))
+        Ok(MatchComponent::Selected(Selector::Value(literal)))
     }
 
     /// Each returning arm transfers the destination's exact type, including
@@ -490,6 +601,19 @@ impl Program<'_> {
                 .push((span, format!("the `{label}` arm of a match")));
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::read) enum CaseExclusion {
+    Live,
+    DefaultDomain,
+    NamedDomain,
+}
+
+enum MatchComponent {
+    Wildcard,
+    Selected(Selector),
+    Excluded(CaseExclusion),
 }
 
 struct MatchSubject {

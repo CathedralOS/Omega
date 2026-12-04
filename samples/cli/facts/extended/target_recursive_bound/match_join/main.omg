@@ -14,34 +14,46 @@ CountdownCode satisfies Countdown {
     machine countdown(remaining: u64, value: u64) -> u64
     requires remaining <= 4 && value <= 60
     ensures result <= 60
-    terminates by remaining
+    blocks?
+    { blocks? count(remaining, value) }
+}
+
+// A boundary conformer is reached only through its provider slot, so the
+// recursion and its private `remaining` ranking live in an ordinary machine.
+machine count(remaining: u64, value: u64) -> u64
+requires remaining <= 4 && value <= 60
+ensures result <= 60
+terminates by remaining
+blocks?
+{
+    transition remaining > 0 { true -> blocks? step(remaining, value), false -> (value) }
+    machine step(remaining: u64, value: u64) -> u64
+    requires remaining > 0 && remaining <= 4 && value <= 60
+    ensures result <= 60
     blocks?
     {
-        transition remaining > 0 { true -> blocks? step(remaining, value), false -> (value) }
-        machine step(remaining: u64, value: u64) -> u64
-        requires remaining > 0 && remaining <= 4 && value <= 60 blocks? {
-            let ready: bool = blocks? tick();
-            transition ready {
-                true -> blocks? CountdownCode::countdown(remaining - 1, value),
-                false -> (value)
-            }
+        let ready: bool = blocks? tick();
+        transition ready {
+            true -> blocks? count(remaining - 1, value),
+            false -> (value)
         }
     }
 }
 
 machine record_result(observed: @mutable u64, marker: u64) -> u64
 ensures result <= 60
+blocks?
 {
     $observed = marker;
     blocks? Countdown::countdown(4, 60)
 }
-machine choose(flag: bool, observed: @mutable u64) -> u64 ensures result <= 60 {
+machine choose(flag: bool, observed: @mutable u64) -> u64 ensures result <= 60 blocks? {
     match flag {
         true -> blocks? record_result(observed, 17),
         false -> blocks? record_result(observed, 23),
     }
 }
-machine main() crashes? Trap {
+machine main() blocks? crashes? Trap {
     let mutable first_route: u64 = 0;
     let mutable second_route: u64 = 0;
     let first: u64 = 60u64 - blocks? choose(true, @mutable first_route);

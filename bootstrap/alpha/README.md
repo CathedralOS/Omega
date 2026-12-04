@@ -1,139 +1,127 @@
 # Alpha tape executor
 
 Alpha is the execution floor: a small virtual machine with byte I/O,
-fixed-width integer operations, bounded flat memory, branches, calls, halt, and
-trap. [`SEMANTICS.md`](SEMANTICS.md) defines the exact tape machine.
+fixed-width integer ops, bounded flat memory, branches, calls, halt, and trap.
+[`SEMANTICS.md`](SEMANTICS.md) defines the tape machine.
 
-AlphaBootstrapV5 selects 128 GiB of semantic memory while preserving the
-initial stack offset `0x10000000`, all opcode transitions, and the 16 MiB
-stamped hole (16,777,212 raw tape bytes). No container section can express the
-extent — the V4 image already sat at the PE32+ image-size bound — so both
-seeds obtain `M` at startup instead of in a loadable section: `VirtualAlloc`
-on Windows (an added kernel32 import) and the `mmap` syscall on macOS arm64
-(no new dylib; the syscall drops the 1.75 GiB `mem` zerofill entirely). Host
-allocators deliver zeroed pages, so `M` remains a flat zeroed array.
-Allocation refusal is a startup trap before any tape byte is copied. Upper
-memory does not extend the downward-growing stack. The conformance gate checks
-zeroed upper bytes, byte and final-word stores, and the unchanged first-call
-return-address location without invoking bounds traps.
+AlphaBootstrapV5 provides 128 GiB of semantic memory while keeping the initial
+stack offset `0x10000000`, all opcode behavior, and the 16 MiB stamped tape hole
+(16,777,212 raw tape bytes). Executable sections cannot represent 128 GiB—the V4
+image already hit the PE32+ image-size limit—so the seeds allocate `M` at
+startup instead of using a static section: `VirtualAlloc` on Windows (an added
+kernel32 import) and the `mmap` syscall on macOS arm64 (no new dylib; this
+removes the 1.75 GiB `mem` zerofill). Host allocators return zeroed pages, so
+`M` starts zeroed. Allocation failure traps at startup before copying any tape
+bytes. Upper memory does not enlarge the downward-growing stack. The conformance
+tests check zeroed upper bytes, byte and final-word stores, and the unchanged
+first-call return-address slot without triggering bounds traps.
 
-The macOS source rebuild uses the selected Xcode or `xcrun` CommandLineTools
-clang and SDK with `-arch arm64 -isysroot SDK`. An `LC_UUID` load command is
-mandatory — modern dyld refuses `-Wl,-no_uuid` images outright — but the
-linker stamps a fresh UUID per build, so the committed container zeroes the
-16 payload bytes (a nondeterministic stamp, not load-bearing) and is then
-re-signed ad hoc. The Alpha/Beta edge gate reproduces that recipe: rebuild,
-remove the OS signature from both containers, mask the signature-coupled
-fields (UUID payload, `LC_CODE_SIGNATURE` file pointers, and the `__LINKEDIT`
-sizes the signature blob inflates), then compare — everything else must
-match byte-for-byte. The current container was re-forged with the available
-CommandLineTools toolchain (Apple clang 17.0.0, build `clang-1700.6.4.2`,
-macOS SDK 26.2, Darwin 27), not by patching the older native binary. Its
-audited disassembly reflects that linker layout; the tape hole remains at
-file offset 32,768.
+The macOS rebuild uses Xcode or `xcrun` CommandLineTools clang and SDK with
+`-arch arm64 -isysroot SDK`. Modern dyld rejects `-Wl,-no_uuid` binaries, so an
+`LC_UUID` load command is required. Because the linker generates a random UUID
+each build, the committed binary zeroes those 16 payload bytes and re-signs ad
+hoc. The Alpha/Beta test script verifies reproducibility by rebuilding, removing
+the OS signature from both binaries, masking signature-coupled fields (UUID
+payload, `LC_CODE_SIGNATURE` pointers, and `__LINKEDIT` sizes inflated by the
+signature), and comparing every remaining byte. The committed binary was built
+with CommandLineTools (Apple clang 17.0.0, build `clang-1700.6.4.2`, macOS SDK
+26.2, Darwin 27), not patched from an older binary. Its disassembly reflects that
+linker layout; the tape hole stays at file offset 32,768.
 
-The Windows PE listing keeps the same file offsets.
-The semantic memory section is gone entirely: `.data` shrinks to the registers
-and host scratch page (`VirtualSize` and `SizeOfUninitializedData` are
-`0x1000`), the tape section returns to RVA `0x4000`, the loader's absolute tape
-address is `0x140004000`, and `SizeOfImage` is `0x1004000`. The loader reserves
-the 128 GiB extent with `kernel32!VirtualAlloc(NULL, 0x2000000000, MEM_RESERVE,
-PAGE_NOACCESS)` without charging the system commit limit upfront, installs a
-vectored exception handler via `kernel32!AddVectoredExceptionHandler` that
-demand-commits touched 1 MiB chunks (`PAGE_READONLY` in a two-slot zero ring
-released with `kernel32!VirtualFree(..., MEM_DECOMMIT)` for read-only scans, and
-permanent `PAGE_READWRITE` on write), traps on any allocation or registration
-failure, and keeps `MEMSIZE`/`MEMSIZE-8` in callee-saved `r13`/`r14` because
-`imm32` cannot encode the extent. The tape hole still begins at file offset
-`0x1400`.
-Windows execution is measured: the container reconstructs exactly and executes,
-and its divide/remainder handlers carry the same divisor pre-check as the other
-seeds — this host would deliver a hardware `#DE` as `0xC0000094`/`0xC0000095`,
-so both faulting divisor forms take the audited illegal-instruction routine
-instead. See [bounds conformance](../../tests/bootstrap/interpreted/alpha/README.md#bounds-conformance)
-for the measured record.
+The Windows PE binary keeps the same file offsets. The static memory section is
+gone: `.data` shrinks to registers and host scratch (`VirtualSize` and
+`SizeOfUninitializedData` are `0x1000`), the tape section moves back to RVA
+`0x4000`, the loader's absolute tape address is `0x140004000`, and `SizeOfImage`
+is `0x1004000`. At startup, the loader reserves 128 GiB with
+`kernel32!VirtualAlloc(NULL, 0x2000000000, MEM_RESERVE, PAGE_NOACCESS)` without
+charging system commit upfront, installs a vectored exception handler via
+`kernel32!AddVectoredExceptionHandler` that demand-commits 1 MiB chunks
+(`PAGE_READONLY` in a two-slot zero ring released with
+`kernel32!VirtualFree(..., MEM_DECOMMIT)` for read-only scans, and permanent
+`PAGE_READWRITE` on write), traps on any allocation or handler-registration
+failure, and stores `MEMSIZE`/`MEMSIZE-8` in callee-saved `r13`/`r14` because
+`imm32` cannot encode 128 GiB. The tape hole stays at file offset `0x1400`.
+Windows execution is tested: the binary rebuilds identically and runs, and its
+divide/remainder handlers pre-check bad divisors just like the other seeds—Windows
+would otherwise raise hardware `#DE` as `0xC0000094`/`0xC0000095`—routing both
+cases to the audited illegal-instruction trap. See
+[bounds conformance](../../tests/bootstrap/interpreted/alpha/README.md#bounds-conformance)
+for the measured results.
 
-The Linux x86-64 realization is a static ELF64 built from
-`alpha_x64_linux.s` with GNU `as` and `ld -s --build-id=none` (binutils
-2.38, Ubuntu) — byte-exact reproducible, no imports, no dynamic loader. The
-interpreter is the same audited machine as `alpha_x64_windows.hex`:
-identical register convention, opcode dispatch, and bounds checks; the four
-kernel32 calls become Linux syscalls (`mmap`/`read`/`write`/`exit`). `mmap`
-carries `MAP_NORESERVE` so the 128 GiB extent is reserved without swap
-accounting, matching the PE's reserve-now/lazy-commit model; a refusal is
-still a startup Trap. Because Linux delivers a hardware `#DE` as SIGFPE —
-not the semantic Trap — the divide/remainder handlers pre-check divisor zero
-and `INT64_MIN / -1` exactly as the arm64 seed does. The tape hole is the
-`.tape` section at file offset 12,288 (0x3000); the registers/scratch page
-is `.data` at 0x402000 and text at 0x401000. Rebuild for provenance:
+The Linux x86-64 binary is a static ELF64 built from `alpha_x64_linux.s` with
+GNU `as` and `ld -s --build-id=none` (binutils 2.38, Ubuntu)—byte-exact
+reproducible with no imports or dynamic loader. It implements the same audited
+VM as `alpha_x64_windows.hex` (same register layout, dispatch, and bounds
+checks), replacing the four kernel32 calls with Linux syscalls
+(`mmap`/`read`/`write`/`exit`). `mmap` uses `MAP_NORESERVE` to reserve 128 GiB
+without swap accounting, matching the Windows lazy-commit design; failure traps
+at startup. Because Linux turns hardware `#DE` into SIGFPE instead of Alpha's
+Trap, divide and remainder pre-check divisor zero and `INT64_MIN / -1` just like
+the arm64 seed. The `.tape` hole sits at file offset 12,288 (0x3000), `.data` at
+0x402000, and text at 0x401000. Rebuild with:
 `as --64 -o a.o alpha_x64_linux.s && ld -s -o alpha_x64_linux --build-id=none -e _start a.o`,
-then compare the committed bytes directly.
-`tests/bootstrap/interpreted/alpha-beta-edge.sh` runs that clone-serialization check on
-Linux x86-64 hosts wherever GNU `as`/`ld` are present.
+and compare directly against the committed file.
+`tests/bootstrap/interpreted/alpha-beta-edge.sh` runs this check on Linux x86-64
+when GNU `as`/`ld` are installed.
 
-The extent is a startup allocation, so the
+Because memory is allocated at startup, the
 [PE32+ image-size limit of 2 GiB](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)
-no longer bounds it; both containers stay small. The current capacity is not a
-language-level restriction on Gamma programs.
+no longer caps it, and all containers stay small. The current memory size is not
+a Gamma language limit.
 
-Alpha has no textual source language, assembler grammar, type system, or proof
-kernel. The selected bootstrap floor consists of an audited native Alpha seed
-plus the admitted Beta compiler tape.
-It contains no compiler framework or higher-language primitive. Host stamping
-packages a raw tape; it does not compile a language.
+Alpha has no text syntax, assembler grammar, type system, or proof kernel. The
+bootstrap floor is one audited native Alpha seed plus the checked-in Beta
+compiler tape, with no compiler framework or higher-level primitives. Host
+stamping only embeds a raw tape; it does not compile code.
 
 ## Ratified bounds-hardening contract
 
-[SEMANTICS section 8](SEMANTICS.md#8-bounds-and-fixed-capacity) assigns failed
-runtime range checks and oversized stamped input to the existing abnormal,
-non-resumable Trap. Runtime failure preserves prior stdout; loader failure occurs
-before execution and has empty stdout. Neither adds diagnostic bytes, a new
-opcode, or a higher-rung resource result.
+[SEMANTICS section 8](SEMANTICS.md#8-bounds-and-fixed-capacity) maps failed
+runtime range checks and oversized stamped tapes to the existing abnormal,
+non-resumable Trap. A runtime trap keeps earlier stdout; a loader failure traps
+before execution with empty stdout. Neither adds diagnostic bytes, new opcodes,
+or higher-level resource errors.
 
-Both native implementations and the independent reference check complete fetch,
-operand, data, and call/return stack ranges, and reject a stamped length above
+All native implementations and the independent reference VM check fetch,
+operand, data, and call/return stack ranges, and reject stamped lengths above
 16,777,212 before copying. Dispatch checks the unsigned Alpha offset before
-fetch, then the full instruction width using a 21-byte table. Data and stack
-guards use unsigned end-minus-width comparisons; no address can wrap into an
-admitted range. The arm64 implementation keeps the fixed extent in a preserved
-native register. Neither adds semantic memory, a stack partition, or a new
-outcome. The reference also captures a call's target before an overlapping
-return-address write, as both native implementations do.
+fetch, then checks the full instruction width via a 21-byte table. Data and
+stack checks compare unsigned addresses against end-minus-width so arithmetic
+cannot wrap into range. The arm64 seed keeps the memory size in a preserved
+register. None adds extra semantic memory, a separate stack partition, or a new
+exit outcome. The reference VM captures a call target before writing an
+overlapping return address, matching the native seeds.
 
-The macOS source and refreshed disassembly retain the existing container
-layout apart from the startup `mmap` sequence in `__text`, the dropped `mem`
-zerofill (`__bss` shrinks to the registers page plus the I/O byte), and the
-mechanically repacked linkedit tables. On Windows the occupied code extent
-grows for the allocation call and register compares; the tape hole, file
-offsets, and total container size are unchanged.
+The macOS source and disassembly keep the same container layout except for the
+startup `mmap` sequence in `__text`, the removed `mem` zerofill (`__bss` shrinks
+to the registers page and I/O byte), and repacked linkedit tables. On Windows,
+code grows slightly for allocation and register checks; the tape hole, file
+offsets, and total file size stay identical.
 
-Resolved divergence: the prior committed `alpha_arm64_macos` (SHA-256
-`3a9cc311…`) encoded its startup extent as `movz x1/x23, #0x2000, lsl #32` —
-`0x200000000000` (32 TiB) rather than the specified `0x2000000000` (128 GiB).
-The container has been re-forged from the corrected
-`alpha_arm64_macos.s` on a macOS arm64 host and now carries `movz …, #0x20`
-at both immediates; the refreshed disassembly, bound identity constants, and
-inventory row below moved together. Re-forge also surfaced two host facts the
-recipe above records: the retired container's ad-hoc signature no longer
-validated (it could never execute unmodified), and Darwin 27's dyld refuses
-images with no `LC_UUID` at all, which is why the shipped bytes now keep a
-zeroed-UUID load command.
-See [bounds conformance](../../tests/bootstrap/interpreted/alpha/README.md#bounds-conformance) for
-tested behavior, observation limits, and the measured Windows execution
-record. macOS execution and source rebuild are checked on a macOS host.
+Resolved bug: an earlier `alpha_arm64_macos` (SHA-256 `3a9cc311…`) encoded its
+memory size as `movz x1/x23, #0x2000, lsl #32`—`0x200000000000` (32 TiB) instead
+of `0x2000000000` (128 GiB). Rebuilding from the fixed `alpha_arm64_macos.s` on
+macOS arm64 corrected both immediates to `movz …, #0x20`, updating the
+disassembly, hash constants, and table below together. That rebuild also showed
+that the old binary's ad-hoc signature was invalid (it could not run unmodified)
+and that Darwin 27 dyld rejects binaries without `LC_UUID`, which is why the
+committed binary keeps a zeroed-UUID load command. See
+[bounds conformance](../../tests/bootstrap/interpreted/alpha/README.md#bounds-conformance)
+for test coverage, limits, and Windows runs; macOS execution and rebuilds are
+checked on a macOS host.
 
-Windows host I/O scratch occupies RVAs `0x3800..0x381f`, immediately after
-the 256 eight-byte Alpha registers at `0x3000..0x37ff`; semantic memory is
-now the `VirtualAlloc` extent rather than the `.data` that followed it. The two handles use `0x3800` and `0x3808`, the byte buffer
-uses `0x3810`, and the count slot uses `0x3818`. The eight-byte count slot is
-initially zero; host I/O writes its low four bytes, leaving the high half zero
-for the native word read. All storage fits the existing writable zeroed page.
-This corrects the former alias with registers 16–19 by relocating eleven
-address immediates (22 binary bytes), without adding instructions or capacity.
-The [register fixture](../../tests/bootstrap/interpreted/alpha/io-registers.hex) checks initial zero
-values, full-word preservation, and direct I/O operands. On Windows it
-returns exit 0 with stdout `ABCDEF` for input `AB`, so the host's I/O
-scratch no longer aliases registers 16–19 at runtime either.
+Windows host I/O scratch lives at RVAs `0x3800..0x381f`, right after the 256
+eight-byte Alpha registers at `0x3000..0x37ff` (semantic memory is now the
+`VirtualAlloc` block rather than `.data`). The two handles use `0x3800` and
+`0x3808`, the byte buffer uses `0x3810`, and the count slot uses `0x3818`. The
+8-byte count slot starts at zero; host I/O writes its low four bytes, leaving
+the high half zero for word reads. Everything fits in the existing zeroed page.
+Relocating eleven address immediates (22 bytes) fixed an earlier alias with
+registers 16–19 without adding instructions or space. The
+[register fixture](../../tests/bootstrap/interpreted/alpha/io-registers.hex)
+verifies initial zeros, full-word preservation, and direct I/O operands; on
+Windows it exits 0 with stdout `ABCDEF` for input `AB`, confirming registers
+16–19 are untouched.
 
 ## Owned files
 
@@ -149,21 +137,21 @@ alpha_x64_linux.lst      committed x86-64 disassembly
 SEMANTICS.md             AlphaBootstrapV5 execution and tape semantics
 ```
 
-Host seed selection and tape stamping live under `tools/bootstrap/alpha/`.
-`tests/bootstrap/interpreted/alpha/container.sh` validates all three containers' native structure and
-the stamping-hole contract on any host. Conformance and the independent reference
-VM live under `tests/bootstrap/interpreted/alpha/`.
-`tests/bootstrap/interpreted/alpha-beta-edge.sh` checks behavior and optional native-source
-provenance.
+Seed selection and tape stamping live in `tools/bootstrap/alpha/`.
+`tests/bootstrap/interpreted/alpha/container.sh` checks all three containers'
+structure and stamping-hole layout on any host. Conformance tests and the
+reference VM live in `tests/bootstrap/interpreted/alpha/`.
+`tests/bootstrap/interpreted/alpha-beta-edge.sh` verifies behavior and optional
+source rebuilds.
 
-Trusted Beta lives under `bootstrap/beta/`. Its readable compiler source
-reconstructs the admitted tape byte-identically and supplies the next language
-edge to the Gamma evaluator.
+Trusted Beta lives in `bootstrap/beta/`. Its readable compiler source rebuilds
+the checked-in tape byte-for-byte and supplies the next step to the Gamma
+evaluator.
 
 ## Retention inventory
 
-The selected native container identities are SHA-256 commitments to the exact
-repository bytes, separate from their realization/conformance obligations:
+These SHA-256 hashes pin the exact committed container bytes (separate from
+their conformance tests):
 
 | Container | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -173,7 +161,7 @@ repository bytes, separate from their realization/conformance obligations:
 
 | Retained files | Direct role | Deletion condition |
 | --- | --- | --- |
-| `SEMANTICS.md` | Authoritative Alpha execution and raw-tape relation. | Replace only atomically with a ruled Alpha revision and every consumer. |
-| `alpha_arm64_macos`, `alpha_arm64_macos.s`, `alpha_arm64_macos.lst` | Audited macOS arm64 realization, source, and listing. | Delete only with platform retirement or an equally audited replacement. |
-| `alpha_x64_windows.exe`, `alpha_x64_windows.hex` | Audited Windows x86-64 realization and listing. | Delete only with platform retirement or an equally audited replacement. |
-| `alpha_x64_linux`, `alpha_x64_linux.s`, `alpha_x64_linux.lst` | Audited Linux x86-64 realization, source, and listing. | Delete only with platform retirement or an equally audited replacement. |
+| `SEMANTICS.md` | Canonical Alpha execution and raw-tape spec. | Replace only atomically with a new Alpha revision and all consumers. |
+| `alpha_arm64_macos`, `alpha_arm64_macos.s`, `alpha_arm64_macos.lst` | Audited macOS arm64 VM, source, and disassembly. | Delete only if the platform is retired or replaced with an equally audited build. |
+| `alpha_x64_windows.exe`, `alpha_x64_windows.hex` | Audited Windows x86-64 VM and listing. | Delete only if the platform is retired or replaced with an equally audited build. |
+| `alpha_x64_linux`, `alpha_x64_linux.s`, `alpha_x64_linux.lst` | Audited Linux x86-64 VM, source, and disassembly. | Delete only if the platform is retired or replaced with an equally audited build. |

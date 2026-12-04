@@ -1,4 +1,4 @@
-//! Per-machine checking: body facts, contract facts and obligation dispatch.
+//! Per-machine checking: body facts, contract facts, and proof-check dispatch.
 
 use super::goals::{
     decide_case_goal, decide_identity, decide_indexed, goal, unproved_conservation,
@@ -85,9 +85,8 @@ pub(super) fn machine(
     Ok(discharge)
 }
 
-/// `analyses` are those of `prepared`'s module (`finish_discharge` checks
-/// it), so the semantic judgments below read the descriptor rows the module's
-/// other checks already adapted.
+/// `analyses` belongs to `prepared`'s module (`finish_discharge` verifies this),
+/// so checks below reuse the module's shared descriptor analyses.
 #[allow(clippy::too_many_arguments)]
 fn check_prepared_machine(
     mut prepared: PreparedMachine<'_, '_>,
@@ -108,14 +107,8 @@ fn check_prepared_machine(
     for (index, verdict) in membership_tests::judge(analyses, id, prepared.graph, tables)? {
         decided[index] = Some(verdict);
     }
-    // Declared block invariants (a loop head's, the `requires` of the
-    // machine lowered beneath it) and inferred join predicates are one kind
-    // of row: each is known from its block's entry on and is proved on every
-    // arrival before it may justify anything downstream (fact_validity.md:
-    // "Every arrival must check before the destination predicate can justify
-    // downstream obligations."). A declared one holds because every arrival
-    // proves it, and the closure is accepted only when every obligation is
-    // discharged (`judge`).
+    // Check declared block invariants and inferred join predicates on every arrival
+    // before using them downstream (`fact_validity.md`).
     let mut counterexamples = Vec::new();
     let _weakened_joins = prepared.check_joins(
         tables,
@@ -135,9 +128,8 @@ fn check_prepared_machine(
         ref mut references,
         ..
     } = prepared;
-    // Certificates next; a published clause is then decided from its exits.
-    // A machine stage 04 generated takes each one its generic form proved,
-    // and searches only where none is carried (`discharge_carrying`).
+    // Check proof goals first, then decide published guarantees from exit verdicts.
+    // Specialized machines reuse carried proofs from their generic form (`discharge_carrying`).
     let carrier = carried.and_then(|carried| carried.carrier(tables, lowered, module));
     let mut layout_conditions = terminal_semantics::layout_call_conditions_in(analyses, lowered)
         .map_err(|detail| {
@@ -175,8 +167,7 @@ fn check_prepared_machine(
             ),
         })?;
     let mut knowledge = KnowledgeIndex::new(graph, tables)?;
-    // Compatibility may use the same checked index facts as other
-    // obligations. Lifetime, access and backing remain structural checks.
+    // Loan checking can use index proofs here; lifetime, access, and backing stay structural.
     let (lent, conflicts) = storage.loans_with_index_proof(
         references,
         analyses,
@@ -304,7 +295,7 @@ fn check_prepared_machine(
             )));
             continue;
         }
-        // A theorem over indexed data: the signature proved this clause.
+        // Indexed-data theorem: already proved by the mathematical signature.
         if let ObligationKind::NormalGuarantee { clause, .. } = row.kind
             && let Some((_, law)) = proved.iter().find(|(_, law)| law.clause == clause)
         {
@@ -322,11 +313,8 @@ fn check_prepared_machine(
             types,
             ranking_bindings,
         );
-        // A call's `DataDomain` obligation asks about the storage contents after
-        // the callee returns (`domain_goal` binds at `AfterOperation`), so the
-        // callee's checked `ensures` are in scope to discharge restoration and
-        // close any open window. Entry `CallRequirement` checks still run at
-        // `row.created_at` before the call.
+        // Check a call's `DataDomain` after the call (`AfterOperation`) so callee `ensures`
+        // can prove restoration. Entry `CallRequirement` checks still run before the call.
         let discharge_point = match row.kind {
             ObligationKind::DataDomain { operation, .. }
                 if tables
@@ -341,6 +329,7 @@ fn check_prepared_machine(
         if can_parallelize_obligations
             && let Ok(goal) = &formed_goal
             && !matches!(goal, Proposition::DeclarationIdentity(clause) if !clause.is_float_meaning())
+            && !super::contains_non_integer_declaration_identity(goal)
         {
             parallel_obligations.push((index, obligation, discharge_point, goal.clone()));
             continue;
@@ -416,6 +405,75 @@ fn check_prepared_machine(
                     .map(Discharged::Identity),
                 });
             }
+            if matches!(goal, Proposition::Conjunction(_))
+                && super::contains_non_integer_declaration_identity(&goal)
+            {
+                let (identity_clauses, mut other_parts) =
+                    super::split_mixed_identity_conjunction(&goal);
+                let mut certificates = Vec::new();
+                let mut identities = Vec::with_capacity(identity_clauses.len());
+                for clause in identity_clauses {
+                    let discharged = decide_identity(clause, &mut certify, || match row.kind {
+                        ObligationKind::NormalGuarantee { exit, .. } => {
+                            let mut at_exit = storage.at_return(
+                                references,
+                                tables,
+                                exit,
+                                Construct::Obligation(obligation),
+                            )?;
+                            equality::discharge(
+                                module,
+                                lowered,
+                                tables,
+                                graph,
+                                storage,
+                                discharge_point,
+                                obligation,
+                                clause,
+                                law_instances.instances,
+                                law_instances.identities,
+                                None,
+                                &mut at_exit,
+                            )
+                            .map(Discharged::Identity)
+                        }
+                        _ => equality::discharge(
+                            module,
+                            lowered,
+                            tables,
+                            graph,
+                            storage,
+                            discharge_point,
+                            obligation,
+                            clause,
+                            law_instances.instances,
+                            law_instances.identities,
+                            None,
+                            &mut storage.at_entry(references, tables),
+                        )
+                        .map(Discharged::Identity),
+                    })?;
+                    match discharged {
+                        Discharged::Identity(judgment) => identities.push(judgment),
+                        Discharged::Certificate(evidence) => certificates.push(evidence),
+                        other => return Ok(other),
+                    }
+                }
+                if !other_parts.is_empty() {
+                    let scalar_goal = if other_parts.len() == 1 {
+                        other_parts.remove(0)
+                    } else {
+                        Proposition::Conjunction(other_parts)
+                    };
+                    if let Discharged::Certificate(evidence) = certify(scalar_goal)? {
+                        certificates.push(evidence);
+                    }
+                }
+                return Ok(Discharged::MixedConjunction {
+                    certificates,
+                    identities,
+                });
+            }
             if let Some(carry) = &carrier
                 && let Ok(evidence) = carry.certify(
                     context,
@@ -428,10 +486,9 @@ fn check_prepared_machine(
             {
                 return Ok(Discharged::Certificate(evidence));
             }
-            // A truth value an earlier call of a user comparison returned is
-            // that comparison's application, which an equality over the same
-            // application proves (`contracts.md#equality-bridges-and-comparison-facts`).
-            // `v` is the claim `v == true` and `!v` is `v == false`.
+            // Map boolean results of user comparisons back to equality over the call
+            // (`contracts.md#equality-bridges-and-comparison-facts`): `v` is `v == true`,
+            // `!v` is `v == false`.
             let truth = match &goal {
                 Proposition::Equal(left, right) => Some((left.clone(), right.clone())),
                 Proposition::Implication {
@@ -449,12 +506,8 @@ fn check_prepared_machine(
                 carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
                 operand: ClauseOperand::Scalar(term),
             };
-            // `x == y` over one builtin integer type is the truth of that
-            // comparison, which identity of its operands proves
-            // (contracts.md: "Conversely, that identity establishes that the
-            // same comparison is true"), and so is `x == y` over `bool`. A
-            // conjunction of such comparisons, as a synthesized record
-            // comparison states, is proved one comparison at a time.
+            // Built-in integer and `bool` equalities follow from operand identity
+            // (`contracts.md`); synthesized record comparisons check each field in turn.
             let identical_truth = |part: &Proposition| match part {
                 Proposition::Equal(left, right)
                     if let (ScalarType::Integer(scalar_type), ScalarType::Integer(other)) =
@@ -475,7 +528,7 @@ fn check_prepared_machine(
                         right: 1,
                     })
                 }
-                // Two Booleans are equal exactly when they are identical.
+                // Two Booleans are equal iff they are identical.
                 Proposition::Equal(left, right)
                     if left.scalar_type() == ScalarType::Boolean
                         && right.scalar_type() == ScalarType::Boolean =>
@@ -749,10 +802,7 @@ fn check_prepared_machine(
         };
         decided[index] = Some(verdict);
     }
-    // Published guarantees read normal-return verdicts, so finish that last
-    // dependency pass before moving any certificate out of this table. Once
-    // it is complete, settlement owns each result; no duplicate proof tree
-    // or intermediate verdict table is needed.
+    // Decide published guarantees from normal-return verdicts before moving results out.
     for (index, (obligation, row)) in tables.obligations.iter().enumerate() {
         if decided[index].is_none()
             && let ObligationKind::PublishedGuarantee { clause } = row.kind
@@ -767,11 +817,8 @@ fn check_prepared_machine(
             ));
         }
     }
-    // A store or a zero establishment that was not shown to keep a clause
-    // does not fail: it opens an invariant window, and the clause is owed
-    // at the consumption points the window reaches (dependent_values.md,
-    // "Invariant windows"). A mutable literal initializes its destination in
-    // the same way. An immediately consumed literal owes its clauses here.
+    // Unproved stores, zeroed storage, and mutable literals open an invariant window
+    // checked at each downstream consumption (`dependent_values.md`, "Invariant windows").
     let omission_transfers = storage.omission_transfers(tables)?;
     let mut windows: Vec<places::Window> = Vec::new();
     let mut restoring: Vec<(places::Owner, OperationId)> = Vec::new();
@@ -802,8 +849,7 @@ fn check_prepared_machine(
             WindowOrigin::Mutation
         };
         settled.push(match verdict {
-            // data_and_literals.md: "Construction and every restoring write
-            // prove the owning default-domain clauses."
+            // Construction and restoring writes prove owning default-domain clauses.
             Ok(Discharged::Certificate(evidence)) if stores => {
                 let owner = storage.owner(operation, clause, concerns)?;
                 restoring.push((
@@ -842,14 +888,8 @@ fn check_prepared_machine(
             .map(|(_, operation)| *operation)
             .collect();
     }
-    // A store not shown to keep a clause while that clause's window on the
-    // same place is already open opens no second window: the window stays
-    // open and the store only changes the contents it holds
-    // (dependent_values.md: "whose actual new contents remain available to
-    // ordinary flow reasoning"). Its consumption points are the first
-    // window's, which names the write that opened it. Zeroed storage is the
-    // exception: a store into it makes the leaf hold a written value, so a
-    // store that does not keep the clause keeps its own window.
+    // A store inside an open mutation window on the same place updates contents
+    // without opening a second window (`dependent_values.md`). Zeroed storage keeps its own.
     let mut opened: Vec<places::Window> = Vec::with_capacity(windows.len());
     for window in windows {
         let mut within = false;
@@ -885,8 +925,7 @@ fn check_prepared_machine(
             used.verdict = Err(places::unproved_payload_case(id, goal.at));
         }
     }
-    // Byte-domain establishments are judged from their actual source at the
-    // producer, including qualified transfers whose result is never consumed.
+    // Check byte-domain establishments at their producer, even if the result is unused.
     for judged in storage.byte_predicate_establishments(module, references)? {
         match uses.iter_mut().find(|used| used.at == judged.at) {
             Some(used) if used.verdict.is_ok() => used.verdict = judged.verdict,
@@ -901,7 +940,7 @@ fn check_prepared_machine(
                 RefusalReason::ForeignIdentity,
                 id,
                 consumption.at,
-                "a consumption names no window",
+                "internal compiler error: value consumption is missing its borrow scope",
             )
         })?;
         let proved = consumption.goal.and_then(|goal| {
@@ -920,10 +959,7 @@ fn check_prepared_machine(
             )
         });
         let verdict = match proved {
-            // Zeroed storage of a gated type that is observed before its
-            // domain holds was never an established value: the use itself
-            // is unestablished, which is the initialization judgment's
-            // verdict on it.
+            // Observing zeroed gated storage before its requires hold is an unestablished use.
             Err(unproved)
                 if window.origin == places::WindowOrigin::RawStorage
                     && matches!(unproved.reason, RefusalReason::Unproved(_)) =>
@@ -968,9 +1004,8 @@ fn check_prepared_machine(
     })
 }
 
-/// Fills one machine's knowledge table from its lowered form: entry
-/// `requires`, result equations and field-read equations, branch
-/// conditions, dispatch bindings and callee guarantees.
+/// Populates a machine's knowledge table from its lowered body: entry facts,
+/// operation equations, field reads, branch conditions, and dispatch bindings.
 pub(super) fn form_body_facts<'a>(
     module: &TerminalModule,
     id: MachineId,
@@ -983,7 +1018,7 @@ pub(super) fn form_body_facts<'a>(
     ),
 ) -> Checked<()> {
     let edge_entries = owned_cleanup::edge_entry_points(lowered, tables)?;
-    // A sum holds exactly one case at each boundary its case is named at.
+    // A sum holds exactly one case at each point where its case is named.
     for (point, after, premise) in storage.case_name_premises(tables)? {
         push_knowledge(
             tables,
@@ -995,9 +1030,7 @@ pub(super) fn form_body_facts<'a>(
             },
         );
     }
-    // Each readable record formal of the machine or of a loop head arrived
-    // as a member of its type's domain, so the clauses of that type hold of
-    // its entry contents, including a clause that relates several fields.
+    // Readable record formals of the machine or a loop head satisfy their type's `requires`.
     for (block, premise) in storage.entry_type_premises(references, tables)? {
         push_knowledge(
             tables,
@@ -1114,8 +1147,7 @@ pub(super) fn form_body_facts<'a>(
                     Justification::OperationSemantics(operation.id),
                 );
             }
-            // A field read's result is a fresh value; what it equals comes
-            // from the write log, not from the operation alone.
+            // Field reads produce fresh values whose equations come from the write log.
             if let Some(equation) = storage.read_equation(references, tables, operation)? {
                 push_knowledge(
                     tables,
@@ -1124,8 +1156,7 @@ pub(super) fn form_body_facts<'a>(
                     Justification::OperationSemantics(operation.id),
                 );
             }
-            // Storage operations establish constraints on the specific
-            // versions they observe or produce.
+            // Record storage constraints established on the versions observed or produced.
             for premise in storage
                 .read_premises(references, tables, operation)?
                 .into_iter()
@@ -1140,8 +1171,7 @@ pub(super) fn form_body_facts<'a>(
                 );
             }
         }
-        // A conditional's condition holds on its true edge and fails on its
-        // false edge. Only a block that edge alone enters is dominated by it.
+        // Record branch conditions on true and false edges.
         if let Terminator::Conditional {
             condition,
             when_true,
@@ -1168,10 +1198,7 @@ pub(super) fn form_body_facts<'a>(
             }
         }
     }
-    // What each edge of a dispatch binds: its payload parameters, each
-    // equal to what the payload leaf holds, and each under the clauses the
-    // type of that storage states of it, as a payload read would be. The
-    // rows hold because that edge was taken and are available on it.
+    // Record excluded cases, payload equations, and payload type clauses on each dispatch edge.
     for block in &lowered.blocks {
         for (edge, selected) in storage.excluded_dispatch_cases(references, tables, block)? {
             push_knowledge(
@@ -1202,8 +1229,7 @@ pub(super) fn form_body_facts<'a>(
     Ok(())
 }
 
-/// Inference can strengthen a machine's entry or a callee's result. Bind those
-/// clauses in the current module after installing the fixed body facts.
+/// Binds contract facts (entry `requires` and callee `ensures`) after fixed body facts.
 pub(super) fn fill_contract_facts<'a>(
     module: &TerminalModule,
     id: MachineId,
@@ -1219,10 +1245,8 @@ pub(super) fn fill_contract_facts<'a>(
         let mut premises =
             entry_snapshot_conjuncts(proposition, &mut storage.at_entry(references, tables))
                 .map_err(|unbound| unbound.refusal(id, Construct::Machine))?;
-        // A clause over a shared input's cell is also stated over the input
-        // itself, so a call that selects the cell with an equal value of
-        // another identity reads the same term (`at_entry_over_shared_inputs`).
-        // Both forms state the one clause at entry; nothing new is assumed.
+        // Also state shared-input cell clauses on the input itself (`at_entry_over_shared_inputs`)
+        // so calls with equal indices match the same term.
         let over_inputs = entry_snapshot_conjuncts(
             proposition,
             &mut storage.at_entry_over_shared_inputs(references, tables),
@@ -1269,8 +1293,7 @@ pub(super) fn fill_contract_facts<'a>(
                 action_ordinal,
                 Construct::Invocation(invocation),
             )?;
-            // Cleanup is Unit and its actual is Owned. As for an ordinary
-            // owned input, guarantees denote the captured invocation inputs.
+            // Cleanup machines are Unit with Owned inputs; guarantees apply to captured inputs.
             let mut propositions = Vec::new();
             for (position, clause) in ensures {
                 if let Some(bound) = returned_guarantee(clause, &mut inputs)
@@ -1295,11 +1318,7 @@ pub(super) fn fill_contract_facts<'a>(
             }
             continue;
         }
-        // A call with no normal completion is a terminator. Its callee's
-        // guarantees "apply only on normal return; external exit neither
-        // establishes them nor necessarily violates them"
-        // (calls_and_outcomes.md), and it has no return, so it adds no
-        // knowledge.
+        // Non-returning calls never add normal-return guarantees (`calls_and_outcomes.md`).
         let operation = match row.site {
             InvocationSite::Operation(operation) => operation,
             InvocationSite::InvokeNoNormal(_)
@@ -1309,8 +1328,7 @@ pub(super) fn fill_contract_facts<'a>(
         let call = sites.invocation(module, lowered, tables, row)?;
         let contract = &call.contract;
         let erased = erased_actuals(contract, call.inputs, id, invocation)?;
-        // What this call returns as the selected operation a clause of
-        // this machine names (`AppliedOperation`).
+        // Selected operation equations for this call (`AppliedOperation`).
         let applied = match row.callee {
             Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => tables
                 .applied_operations
@@ -1322,8 +1340,7 @@ pub(super) fn fill_contract_facts<'a>(
                 .collect::<Vec<_>>(),
             _ => Vec::new(),
         };
-        // What a sibling member of this machine's implementation ensures of
-        // itself (`RealizedGuarantee`).
+        // Sibling implementation guarantees for this call (`RealizedGuarantee`).
         let realized = match row.callee {
             Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => tables
                 .realized_guarantees
@@ -1345,8 +1362,7 @@ pub(super) fn fill_contract_facts<'a>(
             operation,
             Construct::Invocation(invocation),
         )?;
-        // Resolve each guarantee against this invocation's retained inputs and
-        // returned storage before mutating the caller's knowledge table.
+        // Resolve callee guarantees against call inputs and outputs before updating `tables`.
         let mut propositions = Vec::new();
         for (position, clause) in ensures {
             if let Some(bound) = returned_guarantee(
@@ -1361,7 +1377,7 @@ pub(super) fn fill_contract_facts<'a>(
                 propositions.push((position, bound));
             }
         }
-        // An argument the statement cannot name leaves the call opaque.
+        // Skip statements whose arguments cannot be named here.
         let applied = applied
             .iter()
             .filter_map(|statement| {
@@ -1375,11 +1391,11 @@ pub(super) fn fill_contract_facts<'a>(
                 .ok()
             })
             .collect::<Vec<_>>();
-        // A clause the call's actuals cannot name leaves it unused.
+        // Skip clauses whose arguments cannot be named here.
         let realized = realized
             .iter()
             .filter_map(|(clause, statement)| {
-                substitute(
+                returned_guarantee(
                     statement,
                     &mut ErasedTerms {
                         terms: &erased,
@@ -1387,6 +1403,7 @@ pub(super) fn fill_contract_facts<'a>(
                     },
                 )
                 .ok()
+                .flatten()
                 .map(|proposition| (*clause, proposition))
             })
             .collect::<Vec<_>>();

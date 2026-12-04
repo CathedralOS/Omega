@@ -268,9 +268,7 @@ fn canonical_projection_type_with_lookup<'a>(
                 if case_fields.is_some() {
                     return None;
                 }
-                let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-                    shape
-                else {
+                let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = shape else {
                     return None;
                 };
                 case_fields = Some(&exactly_one(cases.iter(), |case| case.id == *identity)?.fields);

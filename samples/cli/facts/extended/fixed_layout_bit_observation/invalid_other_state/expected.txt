@@ -1,1 +1,1 @@
-expected 5..=7
+cannot prove the value of this cast is in the domain it adds

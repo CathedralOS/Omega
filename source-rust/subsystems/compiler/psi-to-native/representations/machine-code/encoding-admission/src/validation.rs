@@ -94,7 +94,7 @@ pub(super) fn validate(
     if machine.physical_register_model != physical.identity() {
         return Err(Error::PhysicalModelMismatch);
     }
-    if artifact.machine != *machine {
+    if !artifact.machine.names(machine) {
         return Err(Error::ArtifactMismatch);
     }
 
@@ -122,13 +122,17 @@ fn validate_ordinary(
     for_each_row(
         selected,
         machine,
-        |selected_function, selected_instruction, machine_function, machine_instruction| {
+        |function_index,
+         selected_function,
+         selected_instruction,
+         machine_function,
+         machine_instruction| {
             let candidate = candidate_rows
                 .next()
                 .ok_or(Error::InstructionRosterMismatch)?;
-            frame_address::validate_address(
+            frame_address::validate_address_with_geometry(
                 machine_function,
-                frame,
+                frame.and_then(|plan| plan.functions.get(function_index)),
                 machine_instruction,
                 candidate.address(),
             )?;
@@ -1056,7 +1060,9 @@ mod tests {
     #[test]
     fn raw_encoding_rejects_counts_that_differ_from_its_rows() {
         let mut program = SelectedFormEncoding {
-            machine: post_allocation_machine::test_support::placeholder_plan(),
+            machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
+                machine_code::test_support::placeholder_machine(),
+            ),
             rows: vec![],
             encoded: Default::default(),
             frame: None,

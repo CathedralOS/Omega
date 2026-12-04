@@ -125,7 +125,7 @@ impl AcquiredWorkspaceBuild {
             return Err("named package selection requires an executed workspace".into());
         };
         if workspace.members.len() > super::git::workspace::MAX_WORKSPACE_MEMBERS {
-            return Err("workspace catalog exceeds its member resource ceiling".into());
+            return Err("workspace catalog exceeds its member resource limit".into());
         }
         let paths = workspace
             .members
@@ -251,9 +251,10 @@ impl BuildSourceAcquisitions<'_> {
             .options
             .exact_revision(request.acquisition())
             .map_err(|error| error.to_string())?;
+        let storage = self.storage.get()?;
         let source = if let Some(recorded) = recorded {
             GitWorkspaceSession::open_at_revision(
-                self.storage,
+                storage,
                 request.acquisition(),
                 &recorded.commit,
                 recorded.tree.as_ref(),
@@ -262,17 +263,11 @@ impl BuildSourceAcquisitions<'_> {
                 declarations,
             )
         } else {
-            GitWorkspaceSession::open(
-                self.storage,
-                request.acquisition(),
-                None,
-                limits,
-                declarations,
-            )
+            GitWorkspaceSession::open(storage, request.acquisition(), None, limits, declarations)
         }
         .map_err(|error| error.to_string())?;
         let capture = source
-            .capture_inventory(self.storage)
+            .capture_inventory(storage)
             .map_err(|error| error.to_string())?;
         let root = self.retain_source(AcquiredBuildSource {
             successor_capture: None,
@@ -297,7 +292,8 @@ impl BuildSourceAcquisitions<'_> {
         root: SourceBuildDeclaration,
         root_inputs: Vec<CatalogInput>,
     ) -> Result<AcquiredWorkspaceMembers, String> {
-        let mut members = workspace.members(self.storage, root, root_inputs)?;
+        let storage = self.storage.get()?;
+        let mut members = workspace.members(storage, root, root_inputs)?;
         for (_, source) in &mut members.members {
             *source = self.retain_source(source.clone())?;
         }

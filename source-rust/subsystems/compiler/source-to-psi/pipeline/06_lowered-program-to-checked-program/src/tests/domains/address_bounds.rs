@@ -57,9 +57,9 @@ machine build_entry() { sized(1); }"
 /// target's address model" and "grants no storage or access authority". A
 /// value of it is carried and compared like any scalar. Exact subtraction
 /// has its separate count/address signature and fit proof. Address addition
-/// to another address and arbitrary value/address casts remain refused.
+/// to another address remains refused.
 #[test]
-fn address_comparisons_keep_unlicensed_arithmetic_and_casts_refused() {
+fn address_comparisons_keep_unlicensed_arithmetic_refused() {
     let using = |body: &str| {
         format!(
             "machine probe(base: address, limit: address) -> bool {{ {body} }}
@@ -75,10 +75,6 @@ machine build_entry(base: address, limit: address) {{ let seen: bool = probe(bas
     assert_eq!(
         verdict(&using("(base + limit) == limit")),
         "expression arithmetic on an address while reading the body of `probe`"
-    );
-    assert_eq!(
-        verdict(&using("(base as u64) == 64")),
-        "expression cast to or from an address while reading the body of `probe`"
     );
 }
 
@@ -230,7 +226,7 @@ machine build_entry() {}",
     assert!(
         qualified_count
             .message
-            .contains("takes unqualified operands only")
+            .contains("requires unqualified operands")
             || qualified_count.message.contains("arithmetic on an address"),
         "{}",
         qualified_count.message
@@ -292,7 +288,7 @@ machine build_entry() {}",
     assert!(
         qualified_count
             .message
-            .contains("takes unqualified operands only")
+            .contains("requires unqualified operands")
             || qualified_count.message.contains("arithmetic on an address"),
         "{}",
         qualified_count.message
@@ -449,6 +445,38 @@ machine build_entry() { let checked: u64 = check(3); }",
     );
 }
 
+/// A named proposition over plain numbers unfolds wherever a clause applies
+/// it, as the `let` spelling of the same formula does. `value >= 0` gives
+/// the reader no expected type for `value`, and the reader used to look the
+/// parameter up among the machine's own slots there instead of taking the
+/// argument written for it. The alias applies `bounded` to its own
+/// parameter inside a sum, so both substitutions chain. The twin calls
+/// with 11, one input apart, and its premise is unproved.
+#[test]
+fn a_named_proposition_over_numbers_unfolds_at_its_arguments() {
+    let program = |argument: &str| {
+        format!(
+            "proposition bounded(value: i32) = value >= 0 && value <= 10;
+proposition bounded_alias(value: i32) = bounded(value + 0);
+machine check(input: i32) -> i32 requires bounded_alias(input) ensures bounded(result) {{ input }}
+machine build_entry() {{ let checked: i32 = check({argument}); }}"
+        )
+    };
+    assert_eq!(verdict(&program("7")), "accepted");
+    let unproved = match judge_build(&program("11")) {
+        Ok(RouteVerdict::Incomplete(unproved)) | Ok(RouteVerdict::Rejected { unproved, .. }) => {
+            unproved
+        }
+        other => panic!("an argument past the bound must leave the premise unproved: {other:?}"),
+    };
+    assert_eq!(unproved.len(), 1, "{unproved:?}");
+    assert!(
+        matches!(unproved[0].kind, ObligationKind::CallRequirement { .. })
+            && unproved[0].statement.contains("bounded_alias(11)"),
+        "{unproved:?}",
+    );
+}
+
 /// Adjoining address ranges share a mathematical endpoint. Its checked
 /// equality remains available beneath a sum, including at a one-past bound.
 #[test]
@@ -587,5 +615,147 @@ machine build_entry(value: address, origin: address) {
             .iter()
             .any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. })),
         "{unproved:?}"
+    );
+}
+
+/// counts_and_addresses.md: "Interpreting a count as address geometry requires
+/// an occurrence-specific fit proof", and "Exact narrowing requires positive
+/// evidence that the value fits". `as` between a fixed-width integer and
+/// `address` is that exact conversion. The checker owes the destination's
+/// range at the cast, judged against the one carrier the lowered form gives
+/// `address`. Each refused twin drops or weakens the one fact its accepted
+/// twin proves the fit from.
+#[test]
+fn an_exact_cast_between_a_count_and_an_address_owes_its_fit() {
+    let twins = [
+        (
+            "a signed count is not negative",
+            "machine convert(value: i64) -> address requires value >= 0 { value as address }
+machine build_entry(value: i64) requires value >= 0 { let seen: address = convert(value); }",
+            "requires value >= 0 { value as address }",
+            "requires value >= -1 { value as address }",
+            "to `address`",
+        ),
+        (
+            "a wider count is below the address bound",
+            "machine convert(value: u128) -> address
+requires embed(value) < address::Bound { value as address }
+machine build_entry(value: u128) requires embed(value) < address::Bound {
+    let seen: address = convert(value);
+}",
+            "requires embed(value) < address::Bound { value as address }",
+            "requires embed(value) <= address::Bound { value as address }",
+            "to `address`",
+        ),
+        (
+            "a wider count is below an address witness",
+            "machine convert(value: u128, witness: address) -> address
+requires embed(value) < embed(witness) { value as address }
+machine build_entry(value: u128, witness: address) requires embed(value) < embed(witness) {
+    let seen: address = convert(value, witness);
+}",
+            "requires embed(value) < embed(witness) { value as address }",
+            "requires embed(value) <= embed(witness) + 1 { value as address }",
+            "to `address`",
+        ),
+        (
+            "an address fits a narrower count",
+            "machine convert(value: address) -> u32 requires value <= 4096 { value as u32 }
+machine build_entry(value: address) requires value <= 4096 { let seen: u32 = convert(value); }",
+            "requires value <= 4096 { value as u32 }",
+            "requires value <= 4294967296 { value as u32 }",
+            "to `u32`",
+        ),
+        (
+            "an address equals a signed witness",
+            "machine convert(value: address, witness: i64) -> i64
+requires embed(value) == embed(witness) { value as i64 }
+machine build_entry(value: address, witness: i64) requires embed(value) == embed(witness) {
+    let seen: i64 = convert(value, witness);
+}",
+            "requires embed(value) == embed(witness) { value as i64 }",
+            "requires embed(value) >= embed(witness) { value as i64 }",
+            "to `i64`",
+        ),
+        (
+            "the converted field still holds the proved value",
+            "data Cell { value: u128; }
+machine convert(cell: @mutable Cell) -> address requires cell.value <= 4096 {
+    let saved: u128 = cell.value;
+    cell.value = 18446744073709551616;
+    saved as address
+}
+machine build_entry() {
+    let mutable cell: Cell = Cell { value: 4096 };
+    let seen: address = convert(@mutable cell);
+}",
+            "saved as address",
+            "cell.value as address",
+            "to `address`",
+        ),
+    ];
+    for (name, accepted, proved, weakened, destination) in twins {
+        let refused = accepted.replace(proved, weakened);
+        assert_ne!(accepted, refused, "{name}");
+        assert_eq!(verdict(accepted), "accepted", "{name}");
+        let judged = judge_build(&refused);
+        let Ok(RouteVerdict::Rejected { unproved, .. }) = judged else {
+            panic!("{name}: the cast must fail its fit proof: {judged:?}");
+        };
+        assert!(
+            unproved.iter().any(|failure| matches!(
+                failure.kind,
+                ObligationKind::OperationSafety { .. }
+            ) && failure.statement.starts_with("Exact integer cast")
+                && failure.statement.contains(destination)),
+            "{name}: {unproved:?}"
+        );
+    }
+}
+
+/// A count and an address of the lowered form's one address carrier convert
+/// in both directions, and the converted value is the operand's: the round
+/// trip proves the entry's guarantee.
+#[test]
+fn an_exact_address_cast_keeps_the_value() {
+    let judged = judge_build(
+        "machine round_trip(value: u64) -> u64 ensures result == value {
+    let held: address = value as address;
+    held as u64
+}
+machine build_entry(value: u64) { let seen: u64 = round_trip(value); }",
+    );
+    assert!(
+        matches!(judged, Ok(RouteVerdict::Accepted(_))),
+        "{judged:?}"
+    );
+}
+
+/// An exact conversion reaches `address` only from a fixed-width integer.
+/// domains.md, "Carrier casts": `as` is "exact widening, or narrowing with
+/// representability proved", and neither a Boolean nor an unbounded integer
+/// has such a conversion to `address`.
+#[test]
+fn an_address_cast_takes_only_a_fixed_width_integer() {
+    let converting = |parameter: &str| {
+        format!(
+            "machine probe(value: {parameter}) -> address {{ value as address }}
+machine build_entry() {{}}"
+        )
+    };
+    assert_eq!(
+        verdict(&converting("bool")),
+        "expression cast to or from an address while reading the body of `probe`"
+    );
+    assert_eq!(
+        verdict(&converting("u")),
+        "expression cast with no exact conversion while reading the body of `probe`"
+    );
+    assert_eq!(
+        verdict(
+            "machine probe(value: address) -> u { value as u }
+machine build_entry() {}"
+        ),
+        "expression cast with no exact conversion while reading the body of `probe`"
     );
 }

@@ -1,0 +1,1 @@
+machine read(bytes:@[u8],i:u64,mid:u64)->u8 requires i<=mid,mid<=bytes.length{bytes[i]} machine main()->u8{let b:[u8;3]=[0,42,4];read(@b[..],1,2)}

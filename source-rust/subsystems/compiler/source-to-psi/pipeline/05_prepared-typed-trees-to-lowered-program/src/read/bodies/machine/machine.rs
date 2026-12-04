@@ -199,6 +199,19 @@ pub(in crate::read) struct MachineRow {
     pub(in crate::read) context: MachineContext,
 }
 
+/// The formal of a generic check form that stands for its `index`th open
+/// computed length (`OpenExtent`). It is a plain `u64` with no definition.
+pub(in crate::read) fn open_extent_binder(index: usize) -> ValueBinder {
+    ValueBinder {
+        symbol: SymbolHandle::invalid(),
+        name: format!("__array_extent_{index}"),
+        value_type: ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 is a fixed integer carrier"),
+        )),
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct MachineContext {
     pub(crate) names: MachineNames,
@@ -212,6 +225,8 @@ pub(crate) struct MachineContext {
         crate::read::carriers::CarrierFacts,
     )>,
     pub(in crate::read) synthetic_width_binders: usize,
+    /// Inputs after the width binders, one per open computed length.
+    pub(in crate::read) open_extents: Vec<crate::read::OpenExtent>,
     /// When a requirement row is keyed by a binder or member symbol (`Chosen::hand`),
     /// its signature's declared and elided lifetimes still belong to `declared.symbol`
     /// (`Handoff::hand`).

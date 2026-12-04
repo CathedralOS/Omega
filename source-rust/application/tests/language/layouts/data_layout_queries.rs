@@ -59,6 +59,357 @@ fn layout_queries_observe_the_selected_c_layout_in_native_and_psi() {
         .expect("the saved schema reconstructs the target's address field geometry");
 }
 
+const TAGGED_READING: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/layouts/run/tagged_reading/main.omg"
+));
+const TAGGED_BUILD: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/layouts/run/tagged_reading/build.omg"
+));
+
+#[test]
+fn tagged_generic_policies_write_distinct_physical_tags_for_the_same_case() {
+    let (policy, _) = TAGGED_READING
+        .split_once("machine observed_degrees")
+        .unwrap();
+    let policy = policy
+        .replace(
+            "ReadingLayout satisfies",
+            "ReadingLayout<const Tag: u64> satisfies",
+        )
+        .replace("width: 8, value: 7 }", "width: 8, value: Tag }");
+    let source = format!(
+        r#"{policy}
+public machine main() crashes? Trap {{
+    let first: |layout|::LayoutStorage<Reading, ReadingLayout<7u64>> = Reading::Temperature {{ degrees: -1i8 }};
+    let second: |layout|::LayoutStorage<Reading, ReadingLayout<11u64>> = Reading::Temperature {{ degrees: -1i8 }};
+    let first_bytes: @[u8; 2] = @first as @[u8; 2];
+    let second_bytes: @[u8; 2] = @second as @[u8; 2];
+    transition first_bytes[0] == 7u8 && second_bytes[0] == 11u8 {{
+        true -> done(),
+        false -> bad(),
+    }}
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+    );
+    let project = project::stage(
+        "tagged-generic-policies",
+        &[
+            ("main.omg", &source),
+            ("build.omg", TAGGED_BUILD),
+            (
+                "expected_native_exit.txt",
+                "0
+",
+            ),
+        ],
+    );
+    declared_exit::assert_declared_exit(project.path(), "build.omg");
+}
+
+fn check_reading(source: &str) -> (Output, String) {
+    let project = project::stage(
+        "tagged-reading",
+        &[("main.omg", source), ("build.omg", TAGGED_BUILD)],
+    );
+    check(project.path(), "build.omg")
+}
+
+fn assert_reading_refused(source: &str, expected: &str) {
+    let (output, report) = check_reading(source);
+    assert!(
+        !output.status.success() && report.contains(expected),
+        "{report}"
+    );
+}
+
+#[test]
+fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
+    let program = fixture("source-rust/application/tests/fixtures/layouts/run/tagged_reading");
+    declared_exit::assert_declared_exit(&program, "build.omg");
+
+    let consumer = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "saved-tagged-reading",
+        false,
+    )
+    .unwrap();
+    let file = consumer.path().join("reading.psi");
+    let target = target::TargetProfile::host().target_name();
+    let emitted = project::omega(
+        &program,
+        &[
+            "--emit-psi",
+            file.to_str().unwrap(),
+            "--target",
+            target,
+            "build.omg",
+        ],
+    );
+    assert!(emitted.status.success(), "{emitted:?}");
+    let bytes = std::fs::read(&file).unwrap();
+    let saved =
+        std::sync::Arc::new(terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap());
+    let module = saved.semantic_module();
+    let mut layouts = module
+        .layouts
+        .target_layout_applications
+        .iter()
+        .flat_map(|application| {
+            application.realizations.iter().filter_map(move |layout| {
+                let tags = layout.tagged.as_ref()?;
+                (layout.target == target).then_some((application, layout, tags))
+            })
+        });
+    let (application, layout, tags) = layouts.next().expect("Reading has a saved layout");
+    assert!(layouts.next().is_none());
+    assert_eq!(
+        (layout.storage.byte_size, layout.storage.byte_alignment),
+        (2, 1)
+    );
+    assert_eq!((tags.tag_byte_offset, tags.tag_byte_size), (0, 1));
+    let [temperature, error] = &tags.cases[..] else {
+        panic!("both case declarations must survive")
+    };
+    assert_eq!(
+        (temperature.identity, temperature.ordinal, temperature.tag),
+        (Some(3), 1, 7)
+    );
+    assert_eq!((error.identity, error.ordinal, error.tag), (Some(9), 0, 42));
+    let [degrees] = &temperature.fields[..] else {
+        panic!("temperature has one payload field")
+    };
+    let [code] = &error.fields[..] else {
+        panic!("device error has one payload field")
+    };
+    assert_eq!((degrees.identity, code.identity), (Some(1), Some(1)));
+    assert_ne!(degrees.key, code.key);
+    let (fields, cases) = module
+        .structural_type(application.record)
+        .unwrap()
+        .shape
+        .sum_members()
+        .unwrap();
+    let geometry = layout.sum_geometry(fields, cases).unwrap();
+    assert_eq!(geometry.case_field_offsets, [vec![1], vec![1]]);
+    assert_eq!(geometry.case_for_tag(7), Some(1));
+    assert_eq!(geometry.case_for_tag(42), Some(0));
+    assert_eq!(geometry.case_for_tag(0), None);
+
+    assert_returned_error(saved.clone(), error, temperature);
+    let ran = project::omega(consumer.path(), &["run", "--target", target, "reading.psi"]);
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        ran.status.success() && stderr.lines().any(|line| line == "Psi exit 0"),
+        "{ran:?}"
+    );
+}
+
+fn assert_returned_error(
+    saved: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+    error: &terminal_psi::TargetSumCase,
+    temperature: &terminal_psi::TargetSumCase,
+) {
+    use semantic_vocabulary::{CanonicalStructuralPathSegment as Segment, IntegerValue};
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalObservationRoot::Result,
+        TerminalScalarValue, TerminalStorageContents as Contents,
+        TerminalStorageObservationValue::Storage,
+    };
+
+    let module = saved.semantic_module();
+    let entry = module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine
+                .declaration
+                .as_ref()
+                .and_then(|declaration| module.identities.text(declaration.machine.identity()))
+                .is_some_and(|name| name.contains("returned_error"))
+        })
+        .expect("emitted returned_error machine")
+        .id;
+    let host = psi_authorization::HostProducerTrust::accept("tagged result test");
+    let authorized = psi_authorization::authorize_terminal_artifact(saved, Some(&host)).unwrap();
+    let program = terminal_interpreter::TerminalProgram::admit(&authorized);
+    let target = target::TargetProfile::host();
+    let artifact = authorized.artifact().view();
+    let machines = psi_target_layouts::terminal_target_context(artifact, target.target_name());
+    let layouts = psi_target_layouts::admit_target_layouts(
+        artifact,
+        &machines,
+        &target.layout_target_facts().unwrap(),
+    )
+    .unwrap();
+    let installation = program
+        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
+            entry: Some(terminal_psi::TargetMachineCallable::Machine(entry)),
+            target_machines: Some(&machines),
+            target_layouts: Some(&layouts),
+            native_code_layouts: None,
+            x86_flags: None,
+            memory_ordering: None,
+            installation: None,
+            host_imports: &[],
+            external_completions: &[],
+        })
+        .unwrap();
+    let mut instance = program
+        .instantiate(terminal_interpreter::TerminalInstantiation {
+            installation: Some(&installation),
+            ..Default::default()
+        })
+        .unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(100_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::ScalarCase(_))
+        ),
+        "{status:?}"
+    );
+    assert_eq!(
+        instance.observe_storage(Result, &[]).unwrap(),
+        Storage(Contents::Case(error.record_case))
+    );
+    let payload = |case: &terminal_psi::TargetSumCase| {
+        [
+            Segment::Case(case.record_case),
+            Segment::Field(case.fields[0].record_field),
+        ]
+    };
+    assert!(matches!(
+        instance.observe_storage(Result, &payload(error)).unwrap(),
+        Storage(Contents::Scalar {
+            value: TerminalScalarValue::Integer {
+                value: IntegerValue::Unsigned(255),
+                ..
+            },
+            ..
+        })
+    ));
+    assert_eq!(
+        instance
+            .observe_storage(Result, &payload(temperature))
+            .unwrap_err(),
+        terminal_interpreter::TerminalStorageObservationError::UnknownPath
+    );
+}
+
+#[test]
+fn tagged_layouts_refuse_invalid_placements_and_unproved_payload_access() {
+    let inputs = [
+        ("value: 42", "value: 7", "layout cases share a tag value"),
+        (
+            "value: 42",
+            "value: 256",
+            "layout case value exceeds the tag width",
+        ),
+        (
+            "At { offset: 1 }",
+            "At { offset: 0 }",
+            "simultaneously live layout placements overlap",
+        ),
+        ("entry_count: 4", "entry_count: 3", "layout omits field key"),
+        (
+            "degrees == -1i8",
+            "reading.code == 255u8",
+            "cannot prove selected case for payload access",
+        ),
+        (
+            "let temperature_bytes: @[u8; 2] = @temperature as @[u8; 2];",
+            "let raw: [u8; 2] = [8u8, 255u8];
+             let decoded: @|layout|::LayoutStorage<Reading, ReadingLayout> =
+                 @raw as @|layout|::LayoutStorage<Reading, ReadingLayout>;
+             let temperature_bytes: @[u8; 2] = decoded as @[u8; 2];",
+            "reference view requires target validity not established by its source bits",
+        ),
+    ];
+    for (before, after, expected) in inputs {
+        let twin = TAGGED_READING.replacen(before, after, 1);
+        assert_ne!(twin, TAGGED_READING);
+        assert_reading_refused(&twin, expected);
+    }
+
+    let write_during_byte_loan = TAGGED_READING
+        .replace("let temperature:", "let mutable temperature:")
+        .replace(
+            "let error_bytes:",
+            "temperature = Reading::DeviceError { code: 255u8 };\n    let error_bytes:",
+        );
+    assert_reading_refused(&write_during_byte_loan, "conflicting loans");
+}
+
+#[test]
+fn tagged_raw_views_require_every_case_to_initialize_the_observed_bytes() {
+    let (policy, _) = TAGGED_READING
+        .split_once("machine observed_degrees")
+        .unwrap();
+    let policy = policy.replace(
+        "#9 case DeviceError(#1 code: u8);",
+        "#9 case DeviceError(#1 code: u8, #2 detail: u8);",
+    ).replace(
+        "|layout|::LayoutPlan { entries: entries, entry_count: 4, size_fixed: 2",
+        "entries[4] = |layout|::FieldEntry { key: schema.cases[1].payload_fields[1].key, representation: |layout|::FieldPlan::At { offset: 2 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 5, size_fixed: 3",
+    );
+    let program = format!(
+        "{policy}
+public machine main() crashes? Trap {{
+            let value: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature {{ degrees: -1i8 }};
+            transition size_of::<|layout|::LayoutStorage<Reading, ReadingLayout>>() == 3u64 {{
+                true -> done(), false -> bad()
+            }}
+            machine done() {{}}
+            machine bad() crashes Trap {{ crash Trap; }}
+        }}"
+    );
+    let (checked, report) = check_reading(&program);
+    assert!(checked.status.success(), "{report}");
+    // DeviceError writes detail to byte two. Temperature has no field there.
+    let with_view = program.replace(
+        "transition size_of",
+        "let bytes: @[u8; 3] = @value as @[u8; 3];
+            transition bytes[2] == 0u8 && size_of",
+    );
+    assert_reading_refused(
+        &with_view,
+        "shared storage view contains bytes not initialized in every case",
+    );
+}
+
+#[test]
+fn tagged_storage_requires_the_constructor_of_its_exact_semantic_application() {
+    let wrong_declaration = TAGGED_READING.replace("public data Reading", "data OtherReading [copy] { #9 case DeviceError(#1 code: u8); #3 case Temperature(#1 degrees: i8); }\npublic data Reading")
+        .replace("= Reading::Temperature {", "= OtherReading::Temperature {");
+    assert_reading_refused(
+        &wrong_declaration,
+        "incompatible data types because their declarations differ",
+    );
+
+    let applied = TAGGED_READING
+        .replace(
+            "data Reading [copy]",
+            "data Reading<const Revision: u64> [copy]",
+        )
+        .replace("FixedLayout<Reading>", "FixedLayout<Reading<1u64>>")
+        .replace("LayoutStorage<Reading,", "LayoutStorage<Reading<1u64>,")
+        .replace("= Reading::", "= Reading::<1u64>::");
+    let (output, report) = check_reading(&applied);
+    assert!(output.status.success(), "{report}");
+    let wrong_argument = applied.replace(
+        "= Reading::<1u64>::Temperature",
+        "= Reading::<2u64>::Temperature",
+    );
+    assert_ne!(wrong_argument, applied);
+    assert_reading_refused(&wrong_argument, "Revision = 1");
+}
+
 #[test]
 fn a_layout_query_of_a_record_the_policy_cannot_lay_out_is_refused() {
     let project = fixture(
@@ -491,6 +842,8 @@ fn code_layout_selected_machine_agrees_native_and_retained_psi() {
             output_limits: None,
             standard_input: None,
             clock: None,
+            program_launch: Default::default(),
+            guest_arguments: Vec::new(),
             containment: None,
         },
         Some(native),
@@ -584,4 +937,180 @@ machine main() crashes? Trap {
             "{name} expected `{expected}` in: {report}"
         );
     }
+}
+
+#[test]
+fn untagged_integer_views_observe_each_others_writes() {
+    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+    let program = project::stage(
+        "untagged-reading",
+        &[
+            ("main.omg", source),
+            ("build.omg", TAGGED_BUILD),
+            ("expected_native_exit.txt", "0"),
+        ],
+    );
+    declared_exit::assert_declared_exit(program.path(), "build.omg");
+    let target = target::TargetProfile::host().target_name();
+    let file = program.path().join("reading.psi");
+    let emitted = project::omega(
+        program.path(),
+        &[
+            "--emit-psi",
+            file.to_str().unwrap(),
+            "--target",
+            target,
+            "build.omg",
+        ],
+    );
+    assert!(emitted.status.success(), "{emitted:?}");
+    let run = project::omega(program.path(), &["run", "--target", target, "reading.psi"]);
+    let (ok, stderr) = project::status(&run);
+    assert!(
+        ok && stderr.lines().any(|line| line == "Psi exit 0"),
+        "{run:?}"
+    );
+
+    let bytes = std::fs::read(file).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let mut module = artifact.semantic_module().clone();
+    let layout = module
+        .layouts
+        .target_layout_applications
+        .iter_mut()
+        .flat_map(|application| &mut application.realizations)
+        .find(|layout| layout.target == target && !layout.overlay_members.is_empty())
+        .unwrap();
+    let [first, second] = layout.overlay_members.as_mut_slice() else {
+        panic!("two overlay members")
+    };
+    assert_eq!(first.group, second.group);
+    second.group = first.group.wrapping_add(1);
+    let encoded = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+    let error = terminal_codec::ClosedTerminalModule::from_semantic_bytes(encoded.semantic_bytes())
+        .unwrap_err();
+    assert!(error.to_string().contains("overlap"), "{error}");
+}
+
+#[test]
+fn zeroed_array_elements_share_bits_within_each_element() {
+    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+    let program = source
+        .replace(
+            "let mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;",
+            "let mutable readings: [|layout|::LayoutStorage<Reading, ReadingLayout>; 2];",
+        )
+        .replace("reading.", "readings[1].")
+        .replace(
+            "transition cold &&",
+            "transition readings[0].code == 0u8 && cold &&",
+        );
+    let project = project::stage(
+        "zeroed-array-overlay",
+        &[
+            ("main.omg", &program),
+            ("build.omg", TAGGED_BUILD),
+            ("expected_native_exit.txt", "0"),
+        ],
+    );
+    declared_exit::assert_declared_exit(project.path(), "build.omg");
+}
+
+fn separate_reading_fields(source: &str) -> String {
+    source
+        .replace(
+            "schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 }",
+            "schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 1 }",
+        )
+        .replace("size_fixed: 1", "size_fixed: 2")
+}
+
+#[test]
+fn overlay_writes_invalidate_facts_only_on_intersecting_fields() {
+    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+    let (policy, _) = source.split_once("public machine main()").unwrap();
+    let program = [
+        policy,
+        r"public machine main() crashes? Trap {
+    let mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
+    reading.code = 1u8;
+    reading.temperature = -1i8;
+    let diff: u8 = 7u8 - reading.code;
+    transition diff == 6u8 { true -> done(), false -> bad(), }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+",
+    ]
+    .concat();
+    assert_reading_refused(&program, "the operands are not provably in range");
+    let (accepted, report) = check_reading(&separate_reading_fields(&program));
+    assert!(accepted.status.success(), "{report}");
+}
+
+#[test]
+fn exclusive_overlay_borrows_depend_on_the_occupied_bits() {
+    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+    let (policy, _) = source.split_once("public machine main()").unwrap();
+    let siblings = format!(
+        r#"{policy}
+machine set_both(code: @mutable u8, temperature: @mutable i8) {{
+    $code = 8u8;
+    $temperature = 3i8;
+}}
+public machine main() crashes? Trap {{
+    let mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
+    set_both(@mutable reading.code, @mutable reading.temperature);
+    transition reading.code == 8u8 && reading.temperature == 3i8 {{
+        true -> done(), false -> bad(),
+    }}
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+    );
+    assert_reading_refused(&siblings, "conflicting loans");
+
+    let separate = separate_reading_fields(&siblings);
+    let project = project::stage(
+        "disjoint-overlay-borrows",
+        &[
+            ("main.omg", &separate),
+            ("build.omg", TAGGED_BUILD),
+            ("expected_native_exit.txt", "0"),
+        ],
+    );
+    declared_exit::assert_declared_exit(project.path(), "build.omg");
+}
+
+#[test]
+fn overlay_construction_requires_values_that_share_one_representation() {
+    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+    let (policy, _) = source.split_once("public machine main()").unwrap();
+    let compatible = format!(
+        r#"{policy}
+public machine main() crashes? Trap {{
+    let reading: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading {{ code: 3u8, temperature: 3i8 }};
+    transition reading.code == 3u8 && reading.temperature == 3i8 {{
+        true -> done(), false -> bad(),
+    }}
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+    );
+    let incompatible = compatible.replace("temperature: 3i8", "temperature: 4i8");
+    assert_reading_refused(
+        &incompatible,
+        "overlay field values disagree on shared bits",
+    );
+    let project = project::stage(
+        "compatible-overlay-construction",
+        &[
+            ("main.omg", &compatible),
+            ("build.omg", TAGGED_BUILD),
+            ("expected_native_exit.txt", "0"),
+        ],
+    );
+    declared_exit::assert_declared_exit(project.path(), "build.omg");
 }

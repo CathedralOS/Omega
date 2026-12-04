@@ -1,0 +1,40 @@
+; Independently observe each Console operation starting with 'A' already written.
+(def console_line ((backing EpsilonRuntimeViewBacking) (low Int) (high Int)) Bytes
+  (invariant_observe (epsilon_evaluator_console_value 4
+    (EpsilonRuntimeViewValue (EpsilonRuntimeViewAt backing (EpsilonU8Type 0 0) low high))
+    (invariant_store) (invariant_output))))
+
+(def console_literal () Bytes
+  (let backing EpsilonRuntimeViewBacking
+    (EpsilonRuntimeLiteralBacking (bytes_concat (bytes_single 0) (bytes_single 255)))
+    (bytes_concat (console_line backing 0 2)
+      (bytes_concat (console_line backing 1 2)
+        (bytes_concat (console_line backing 2 2)
+          (bytes_concat (console_line backing 0 3) (console_line backing -1 1)))))))
+
+(def console_element ((value EpsilonRuntimeValue)) Bytes
+  (console_line (EpsilonRuntimeSnapshotBacking
+    (EpsilonRuntimeAggregate (EpsilonArrayType 0 0 (EpsilonU8Type 0 0) (EpsilonIntegerSpan 0 0 1))
+      (EpsilonRuntimeIndexedChildren 1 (LeafEpsilonRuntimeArrayTree 0 value)))) 0 1))
+
+(def console_invalid_values () Bytes
+  (bytes_concat
+    (console_line (EpsilonRuntimePlaceBacking
+      (EpsilonRuntimePlaceAt 7 NoEpsilonRuntimePath (EpsilonU8Type 0 0))) 0 1)
+    (bytes_concat (console_element (invariant_array))
+      (bytes_concat (console_element (invariant_view))
+        (console_element (EpsilonRuntimeSumValue
+          (EpsilonResolvedSumCaseSyntax 0 0 (EpsilonNameSpan 0 0) NoEpsilonParameters)
+          NoEpsilonRuntimePayloads))))))
+
+(def console_scalar ((byte Int)) Bytes
+  (let value EpsilonRuntimeValue (EpsilonRuntimeInteger byte)
+    (bytes_concat (console_element value)
+      (invariant_observe (epsilon_evaluator_console_value 2 value (invariant_store) (invariant_output))))))
+
+(def main ((input Bytes)) Bytes
+  (bytes_concat (console_literal)
+    (bytes_concat (console_invalid_values)
+      (bytes_concat (console_scalar -1)
+        (bytes_concat (console_scalar 0)
+          (bytes_concat (console_scalar 255) (console_scalar 256)))))))

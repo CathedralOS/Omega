@@ -64,8 +64,8 @@ machine main(main: @mutable Main) {
     main.packed.present = true;
     main.packed.mode = 5;
     main.packed.code = 10;
-    transition main.packed.present == true && main.packed.mode == 5
-        && main.packed.code == 10 {
+    transition main.packed.present == true && (main.packed.mode as -Mode) == 5
+        && (main.packed.code as -Code) == 10 {
         true -> done(),
         false -> bad()
     }

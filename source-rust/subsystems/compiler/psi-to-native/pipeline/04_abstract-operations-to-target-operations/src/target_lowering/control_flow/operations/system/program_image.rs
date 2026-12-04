@@ -24,13 +24,13 @@ pub(crate) fn lower(
         boundary,
         arguments,
         structural_arguments,
-        completion_claim_sources,
+        completion_claim_sources: _,
         completion_receipts,
     } = operation
     else {
         return Err(LoweringError::ProviderInstallationIdentityMismatch);
     };
-    let mismatch = LoweringError::BoundaryRealizationMismatch(*boundary);
+    let mismatch = |reason: String| LoweringError::boundary_realization(*boundary, reason);
     let binding = settlements
         .get(boundary)
         .ok_or(LoweringError::MissingBoundarySettlement(*boundary))?;
@@ -40,29 +40,52 @@ pub(crate) fn lower(
     let execution = BoundaryExecutionBinding::CompilerBuiltin(
         CompilerBuiltinExecution::ProgramImageRetainedSuffixStart,
     );
-    let scalar = ScalarType::Integer(IntegerType::address(64).map_err(|_| mismatch.clone())?);
+    let scalar = ScalarType::Integer(
+        IntegerType::address(64)
+            .map_err(|_| mismatch("invalid 64-bit address scalar type".into()))?,
+    );
     let AbstractBoundaryResult::Scalar(result) = result else {
-        return Err(mismatch);
+        return Err(mismatch(format!("expected scalar result, got {result:?}")));
     };
-    if profile != Some(target::TargetProfile::UefiX64)
-        || binding.execution != execution
+    if profile != Some(target::TargetProfile::UefiX64) {
+        return Err(mismatch(format!(
+            "requires UefiX64 profile, got {profile:?}"
+        )));
+    }
+    if binding.execution != execution
         || binding.realization
             != BoundarySettlementRealization::Builtin(
                 BoundaryRealization::ProgramImageRetainedSuffixStart,
             )
-        || !declaration.scalar_parameters.is_empty()
+    {
+        return Err(mismatch(format!(
+            "unexpected settlement binding: execution={:?} realization={:?}",
+            binding.execution, binding.realization
+        )));
+    }
+    if !declaration.scalar_parameters.is_empty()
         || !declaration.structural_parameters.is_empty()
-        || declaration.result != terminal_psi::BoundaryMachineResult::Scalar(scalar.into())
-        || result.scalar_type != scalar
         || !arguments.is_empty()
         || !structural_arguments.is_empty()
-        || !completion_claim_sources.is_empty()
-        || !completion_receipts.is_empty()
     {
-        return Err(mismatch);
+        return Err(mismatch("expected zero parameters and arguments".into()));
     }
-    let shape =
-        crate::target_lowering::scalar_abi::fixed_native_scalar_shape(scalar).ok_or(mismatch)?;
+    if declaration.result != terminal_psi::BoundaryMachineResult::Scalar(scalar.into())
+        || result.scalar_type != scalar
+    {
+        return Err(mismatch(format!(
+            "expected address(64) result, got decl={:?} op={:?}",
+            declaration.result, result.scalar_type
+        )));
+    }
+    if !completion_receipts.is_empty() {
+        return Err(mismatch(format!(
+            "unexpected completion receipts: {}",
+            completion_receipts.len()
+        )));
+    }
+    let shape = crate::target_lowering::scalar_abi::fixed_native_scalar_shape(scalar)
+        .ok_or_else(|| mismatch("missing native scalar shape for address(64)".into()))?;
     let result_home = TargetUnitScalarHomeRequirement {
         defining_operation: *psi_operation,
         source_value: result.value,

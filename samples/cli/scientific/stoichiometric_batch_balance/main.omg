@@ -20,7 +20,7 @@ data Input {
 }
 
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let produced: |model|::Signature = |balance|::signature_of(3, 2, 1, 2, 1);
+    let produced: |model|::Signature = |balance|::signature_of(3 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping);
     let local_fourth: i64 in |numeric_policy|::Wrapping = produced.fourth;
     transition { _ -> blocks? hold(context, produced, local_fourth) }
     machine hold(context: @mutable Main, parameter: |model|::Signature, local_fourth: i64 in |numeric_policy|::Wrapping) blocks? {
@@ -31,16 +31,16 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
     }
     machine store(context: @mutable Main, parameter: |model|::Signature) blocks? {
         context.signature = parameter;
-        let called: |model|::Signature = |balance|::signature_of(4, 1, 1, 1, 1);
+        let called: |model|::Signature = |balance|::signature_of(4 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping);
         transition context.signature.active == 3 && context.signature.fourth == 0 && called.active == 4 && called.fourth == 1 {
             true -> blocks? rows(context),
             false -> signature_mismatch(context)
         }
     }
     machine rows(context: @mutable Main) blocks? {
-        let first: [i64 in |numeric_policy|::Wrapping; 4] = [2, 0, 1, 0];
-        let second: [i64 in |numeric_policy|::Wrapping; 4] = [0, 1, 0, 0];
-        let third: [i64 in |numeric_policy|::Wrapping; 4] = [0, 0, 0, 1];
+        let first: [i64 in |numeric_policy|::Wrapping; 4] = [2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
+        let second: [i64 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
+        let third: [i64 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping];
         let selected: @[i64 in |numeric_policy|::Wrapping; 4] = |balance|::axis(@first, @second, @third, 0);
         let held: |model|::Held = |model|::Held { row: selected };
         let via_parameter: i64 in |numeric_policy|::Wrapping = |balance|::read_axis(selected);
@@ -51,7 +51,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         }
     }
     machine windows(context: @mutable Main) blocks? {
-        let mutable coefficients: [i64 in |numeric_policy|::Wrapping; 4] = [0, 0, 0, 0];
+        let mutable coefficients: [i64 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
         let reactants_mut: @mutable [i64 in |numeric_policy|::Wrapping] = |balance|::mutable_reactant_window(@mutable coefficients, 0);
         |balance|::write_reactants(reactants_mut);
         let reactants: @[i64 in |numeric_policy|::Wrapping] = |balance|::reactant_window(@coefficients, 0);
@@ -209,7 +209,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
 machine read(context: @mutable Main, input: @mutable Input) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     input.count = 0;
     input.status = 0;
-    transition { _ -> blocks? scan(context, input, 0, false, 0) }
+    transition { _ -> blocks? scan(context, input, 0 as + |numeric_policy|::Wrapping, false, 0 as + |numeric_policy|::Wrapping) }
     machine scan(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping) blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
@@ -247,7 +247,7 @@ machine read(context: @mutable Main, input: @mutable Input) reaches |process_exi
     machine whitespace(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool, consumed: i64 in |numeric_policy|::Wrapping) blocks? {
         transition digits {
             true -> blocks? commit(context, input, value, consumed),
-            false -> blocks? scan(context, input, 0, false, consumed)
+            false -> blocks? scan(context, input, 0 as + |numeric_policy|::Wrapping, false, consumed)
         }
     }
     machine commit(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, consumed: i64 in |numeric_policy|::Wrapping) blocks? {
@@ -261,7 +261,7 @@ machine read(context: @mutable Main, input: @mutable Input) reaches |process_exi
     requires index < 19 blocks? {
         input.values[index] = value;
         input.count = index + 1;
-        transition { _ -> blocks? scan(context, input, 0, false, consumed) }
+        transition { _ -> blocks? scan(context, input, 0 as + |numeric_policy|::Wrapping, false, consumed) }
     }
     machine end(context: @mutable Main, input: @mutable Input, value: i64 in |numeric_policy|::Wrapping, digits: bool) {
         transition digits {

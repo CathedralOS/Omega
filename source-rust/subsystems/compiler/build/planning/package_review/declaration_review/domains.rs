@@ -168,7 +168,7 @@ impl PolicySource<'_> {
             let application = if description.1[1] != description.1[0] {
                 Some(
                     std::str::from_utf8(&description.1[1])
-                        .map_err(|_| unavailable("an access caller's canonical application"))?
+                        .map_err(|_| unavailable("an access caller's resolved application"))?
                         .to_owned(),
                 )
             } else {

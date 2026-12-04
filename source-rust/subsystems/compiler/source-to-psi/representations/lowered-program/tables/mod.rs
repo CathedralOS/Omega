@@ -83,36 +83,34 @@ check_id!(
     "One core collection operation contract occurrence (`contracts::CollectionOperationContract`)."
 );
 
-/// A point in one machine's lowered graph at which a row becomes available.
+/// Point in a machine's lowered graph where a row becomes available.
 ///
 /// `wiki/spec/terminal-psi/fact_validity.md`: "A premise must dominate its use
-/// and remain valid on every path to it." Availability is stated at the point
-/// the lowered form makes explicit, so dominance is a graph question over
-/// these identities and never a question about source order.
+/// and remain valid on every path to it." Making these points explicit turns
+/// dominance into a graph check over IDs instead of source order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ProgramPoint {
-    /// On entry to a block, after its parameters are bound.
+    /// Entry to a block, after binding its parameters.
     BlockEntry(BlockId),
-    /// On the normal continuation of an operation. fact_validity.md: "A
-    /// partial operation establishes its result equation only on its normal
-    /// successor, after its safety obligation is discharged."
+    /// Normal continuation of an operation. fact_validity.md: "A partial
+    /// operation establishes its result equation only on its normal successor,
+    /// after its safety obligation is discharged."
     AfterOperation(OperationId),
-    /// On one edge, after its transfers and cleanup and before the
-    /// destination binds. fact_validity.md: "Each successor applies its own
-    /// argument-to-parameter substitution."
+    /// On an edge, after transfers and cleanup and before destination binding.
+    /// fact_validity.md: "Each successor applies its own argument-to-parameter
+    /// substitution."
     Edge(EdgeId),
-    /// The selected edge has captured successor operands, and all preceding
-    /// cleanup actions have completed. The named action has not run yet.
+    /// After capturing successor operands and completing earlier cleanup
+    /// actions, before running `action_ordinal`.
     BeforeCleanup { edge: EdgeId, action_ordinal: u32 },
-    /// Normal completion of this exact action, before its successor action.
+    /// After `action_ordinal` completes normally, before the next cleanup action.
     AfterCleanup { edge: EdgeId, action_ordinal: u32 },
 }
 
-/// The lowered construct a refusal concerns.
+/// Lowered construct a refusal refers to.
 ///
-/// Source spans are not repeated here: `LoweredSourceCustody` is the single
-/// source-to-lowered correspondence, and a diagnostic resolves this construct
-/// through it once.
+/// Diagnostics resolve source spans once through `LoweredSourceCustody` rather
+/// than duplicating them here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Construct {
     Machine,
@@ -153,106 +151,84 @@ pub enum LoanConflict {
     AccessExceedsParent,
 }
 
-/// Why a checking step refused. Closed: a lane that needs a new reason adds a
-/// variant here, never a free-form code.
+/// Why a checking step refused the program. Add new variants here rather than
+/// using free-form codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefusalReason {
-    /// The construct is outside the construct families this checker serves.
-    /// Fail closed: an unserved construct is never accepted by default.
+    /// Construct outside what this checker supports; fails closed.
     Unsupported,
-    /// An obligation was reconstructed and its evidence did not check. The
-    /// cause is typed so a diagnostic reports it without reading `detail`.
+    /// Proof evidence did not verify; the typed cause lets diagnostics report
+    /// it without parsing `detail`.
     Unproved(UnprovedCause),
-    /// Storage is used on a path where nothing established it: a compile
-    /// error of the program, neither an unserved construct nor an unproved
-    /// proposition. For plain storage that is today the zeroed storage of a
-    /// gated type. A scalar or data local declared without an initializer
-    /// is not otherwise such storage: it is zero-constructed, and
-    /// established whenever zero satisfies its type
-    /// (`local-without-initializer`), as it does for every builtin scalar. `wiki/spec/language/dependent_values.md`: "If
-    /// zero satisfies the default domain, the value is zero-constructible.
-    /// Otherwise the type is gated: construction or checked qualification
-    /// must establish the domain before observation." It is a structural
-    /// judgment over the checker's write log and the lowered graph, so it has
-    /// no obligation row and no certificate.
+    /// Storage read on a path where nothing initialized it (compile error).
+    /// Uninitialized locals are zero-constructed when zero satisfies the type
+    /// (`local-without-initializer`); gated types require explicit setup
+    /// (`wiki/spec/language/dependent_values.md`: "If zero satisfies the
+    /// default domain, the value is zero-constructible. Otherwise the type is
+    /// gated: construction or checked qualification must establish the domain
+    /// before observation."). Structural check with no certificate.
     ///
-    /// The same reason covers the two structural judgments over a sum. A
-    /// case payload named where its case is not established on every path:
-    /// structural_access.md, "Each `Case` step requires source admission to
-    /// establish the selected case for the same root and prefix at the
-    /// read's observation epoch." And a dispatch with no edge for a declared
-    /// case: `wiki/spec/language/patterns.md`, "Every dispatch must cover
-    /// the admitted subject. Missing runtime coverage is a compile error,
-    /// not an implicit trap or fallthrough."
+    /// Also covers two sum checks: reading a case payload without proving that
+    /// case on every path (structural_access.md: "Each `Case` step requires
+    /// source admission to establish the selected case for the same root and
+    /// prefix at the read's observation epoch."), and missing a dispatch arm
+    /// (`wiki/spec/language/patterns.md`: "Every dispatch must cover the
+    /// admitted subject. Missing runtime coverage is a compile error, not an
+    /// implicit trap or fallthrough.").
     Unestablished,
-    /// An edge did not account for an incoming conserved obligation exactly
-    /// once. ownership.md: "every incoming owned obligation occurs exactly once
-    /// in the edge's transfer map, explicit terminal consumption, eligible
+    /// Edge did not account for an incoming conserved resource exactly once.
+    /// ownership.md: "every incoming owned obligation occurs exactly once in
+    /// the edge's transfer map, explicit terminal consumption, eligible
     /// automatic cleanup, or validated no-code affine discard."
     NotConserved,
-    /// Two live obligations or accesses conflict (overlap, aliasing, access).
+    /// Two live resources or accesses conflict (overlap, aliasing, or access mode).
     Conflict,
-    /// A semantic access conflict at a successor, which forwards existing
-    /// storage without necessarily creating a new loan obligation.
+    /// Access conflict at a successor forwarding existing storage without
+    /// necessarily creating a new loan.
     ConflictingLoan(LoanConflict),
-    /// An identity is past the end of the table it was looked up in. This
-    /// catches only out-of-range identities; see `row`.
+    /// ID is past the end of the table it was looked up in; see `row`.
     ForeignIdentity,
-    /// The program breaks a rule of the language: a value whose type
-    /// carries other domains than its destination declares, or a cast that
-    /// lacks both existing membership and an authorized establishment route.
-    /// The source reader or lowered-form checker judges the rule from its
-    /// own input representation. It is a compile
-    /// error of the program and is published as a rejection, never as "not
-    /// supported". `detail` states the rule. A step
-    /// gives this reason only where the specification defines the error for
-    /// every program of that form: a form the step merely cannot judge is
-    /// `Unsupported`.
+    /// Program violates a language rule (such as mismatched domains or an
+    /// unauthorized cast). Published as a rejection (`detail` states the rule),
+    /// never as unsupported. Use `Unsupported` if the checker merely cannot
+    /// check a valid form.
     Violation,
 }
 
-/// Why an obligation's evidence did not check. Closed like `RefusalReason`:
-/// a prover that finds a new way to fail names it here.
+/// Why proof evidence did not verify.
 ///
-/// None of these claims the obligation is false.
-/// `wiki/spec/build/compiler_request.md`, "Outcomes": "Failure to find a
-/// proof is not proof of falsehood", and "Diagnostics distinguish failed
-/// source checking, invalid proof, unavailable evidence and receiving-policy
-/// refusal." Every cause but `NoRuleForGoalForm` publishes `Reject` with no
-/// artifact (`wiki/spec/packages/review.md`: "Unproved source contracts
-/// reject in Psi checking"). `NoRuleForGoalForm` publishes `Incomplete`: the
-/// program may be valid and the prover cannot judge it, which is the
-/// outcome table's "unsupported valid case" (owner ruling on
-/// `unproved-goal-form-outcome`). `GoalStepsExhausted` publishes `Incomplete`
-/// at its resource code (`wiki/spec/build/configuration.md`: "Exhaustion
-/// leaves an unproved obligation and a resource diagnostic; it grants no ...
-/// runtime fallback").
+/// None of these claims the goal is false (`wiki/spec/build/compiler_request.md`:
+/// "Failure to find a proof is not proof of falsehood", "Diagnostics distinguish
+/// failed source checking, invalid proof, unavailable evidence and
+/// receiving-policy refusal."). Every cause except `NoRuleForGoalForm` and the
+/// budget exhaustions publishes `Reject` (`wiki/spec/packages/review.md`:
+/// "Unproved source contracts reject in Psi checking"). `NoRuleForGoalForm`
+/// publishes `Incomplete` (`unproved-goal-form-outcome`), and
+/// `GoalStepsExhausted` publishes `Incomplete` at its resource code
+/// (`wiki/spec/build/configuration.md`: "Exhaustion leaves an unproved
+/// obligation and a resource diagnostic; it grants no ... runtime fallback").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnprovedCause {
-    /// The prover has rules for the goal's form and found no derivation of
-    /// it from the knowledge available at the obligation's point.
+    /// The prover supports this goal form but found no derivation from
+    /// available facts.
     NoDerivation,
-    /// Proof search or kernel conversion reached its configured work limit.
+    /// Proof search or kernel conversion hit its configured work limit.
     BudgetExhausted,
-    /// One goal's proof search ran out of its step budget, `limit` steps
-    /// (`proof_search_goal_steps`, code 37). It says nothing about the goal.
+    /// Proof search for one goal hit its step budget (`limit` steps,
+    /// `proof_search_goal_steps`, code 37).
     GoalStepsExhausted { limit: u32 },
-    /// The prover has no rule for the goal's form (an order or equality over
-    /// non-integers, a proposition form it does not reason about), so it
-    /// cannot judge the obligation either way.
+    /// The prover has no rule for this goal form (such as non-integer orders or
+    /// unsupported propositions) and cannot decide it.
     NoRuleForGoalForm,
-    /// The prover built a certificate and the proof kernel refused it: an
-    /// invalid proof ("an invalid certificate is `Reject`").
+    /// The proof kernel refused the certificate ("an invalid certificate is `Reject`").
     KernelRefused,
-    /// A normal return does not establish a published `ensures` clause: the
-    /// guarantee owed on that return edge is unproved or was never owed.
+    /// A normal return failed to prove a published `ensures` clause.
     ReturnDoesNotEstablish,
 }
 
 impl UnprovedCause {
-    /// The cause as a program diagnostic states it. Stable wording: corpus
-    /// expectations match it. It says what was not shown, never that the
-    /// obligation is false.
+    /// Diagnostic text for this cause. Keep wording stable for tests; state
+    /// what was not proved, never that the goal is false.
     pub const fn describe(self) -> &'static str {
         match self {
             Self::BudgetExhausted => "mathematical proof budget exhausted",
@@ -297,18 +273,17 @@ impl From<MachineId> for RefusalSite {
     }
 }
 
-/// The negative result of a checking step, with its reason and exact site. A retained authored source span can accompany any reason.
+/// Failure result from a checking step, with its reason, site, and optional source span.
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub reason: RefusalReason,
     pub site: RefusalSite,
-    /// The retained source span, when the authored construct carries one.
+    /// Source span when the authored construct carries one.
     pub source_span: Option<source_text::SourceSpan>,
-    /// Diagnostic text only. Nothing may branch on it or compare it.
+    /// Diagnostic text only; never branch on or compare it.
     pub detail: String,
-    /// The obligation left unproved, for an `Unproved` refusal whose site
-    /// names its owner rather than the obligation (a contract implication).
+    /// Unproved check ID when `site` names its owner instead of the check itself.
     pub obligation: Option<ObligationId>,
 }
 
@@ -323,8 +298,7 @@ impl Refusal {
         }
     }
 
-    /// The obligation an `Unproved` refusal leaves unproved: the one its
-    /// site names, else the one it carries.
+    /// Returns the unproved check ID from `site`, or falls back to `self.obligation`.
     pub fn unproved_obligation(&self) -> Option<ObligationId> {
         match self.site {
             RefusalSite::Machine(_, Construct::Obligation(obligation)) => Some(obligation),
@@ -341,15 +315,13 @@ impl Refusal {
 /// Every later checking step returns `Checked<T>`: a row or a refusal.
 pub type Checked<T> = Result<T, Refusal>;
 
-/// Looks up a row, refusing an identity past the end of the table.
+/// Looks up a row, refusing any ID past the end of `table`.
 ///
-/// It cannot tell an identity minted by another machine's table: identities
-/// are machine-local integers with no machine tag, so a foreign identity that
-/// is in range resolves to the wrong row. The rule that prevents this is
-/// structural, not checked here: identities never cross `MachineTables`, and
-/// every checking API takes exactly one `MachineTables` and only identities
-/// read from it. Crossing machines goes through an `InvocationRow`, which
-/// holds a `MachineId` and positions, never the callee's local identities.
+/// IDs are machine-local integers without a machine tag, so this cannot catch
+/// an in-range ID from another machine. Instead, APIs enforce isolation
+/// structurally: every checking function accepts one `MachineTables` and only
+/// IDs from it, and cross-machine calls go through `InvocationRow` (which
+/// stores `MachineId` and positions, never callee-local IDs).
 pub fn row<Id: NumericId, T>(
     table: &IdTable<Id, T>,
     identity: Id,
@@ -390,60 +362,49 @@ pub struct QuotientSoundness {
     pub related: semantic_vocabulary::ClauseIdentity,
 }
 
-/// What a call of one machine returns, stated over that machine's own
-/// formals: its result is its selected operation applied to its inputs, as
-/// `Identity<bool>(CoinByValue::equals(left, right), result)` for a selected
-/// comparison row. The machine's clauses name that operation; every call of
-/// `callee` this machine makes returns the operation's value at the call's
-/// unchanged arguments, so a call is congruent with the clause that names
-/// the same operation on the same values (wiki/spec/proofs/contracts.md,
-/// "Equality bridges and comparison facts": "Repeated admitted pure
-/// comparisons with the same selected operation and exact unchanged
-/// arguments have the same Boolean denotation"). The callee's body never
-/// owes it: the statement is what the operation means, not a guarantee.
+/// Return-value equation for a called machine, stated over its formals (such as
+/// `Identity<bool>(CoinByValue::equals(left, right), result)` for a comparison).
+/// Repeated pure calls with unchanged arguments produce the same result
+/// (wiki/spec/proofs/contracts.md, "Equality bridges and comparison facts":
+/// "Repeated admitted pure comparisons with the same selected operation and
+/// exact unchanged arguments have the same Boolean denotation"). This defines
+/// the operation's meaning, not a guarantee the callee body must prove.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedOperation {
     pub callee: semantic_vocabulary::MachineId,
-    /// When `Some(site)`, the statement applies only to that exact invocation
-    /// site (for example, a forwarded generic call whose callback binders
-    /// differ across sites calling the same template).
+    /// When `Some(site)`, applies only to that exact call site (e.g. a
+    /// forwarded generic call whose callback binders vary per site).
     pub site: Option<semantic_vocabulary::InvocationSite>,
     pub statement: semantic_vocabulary::Proposition,
 }
 
-/// One `ensures` clause a member of an implementation writes for itself,
-/// beyond its requirement's, over its formals and result. A call this
-/// machine makes of `callee` establishes it on normal return when the two
-/// are members of the same implementation: a law of the implementation is
-/// about "the final selected implementation of that member", whose
-/// consequences are exposed "through checked contracts"
-/// (wiki/spec/proofs/contracts.md, "Equality bridges and comparison
-/// facts"). The member's own body owes the clause through the
-/// implementation's conformance witness. Calls from anywhere else keep the
-/// requirement's contract: "Private strengthening does not become a public
-/// guarantee".
+/// Extra `ensures` clause written on an implementation member beyond its
+/// requirement's contract. Calls to `callee` within the same implementation
+/// gain this guarantee on normal return (wiki/spec/proofs/contracts.md,
+/// "Equality bridges and comparison facts": "the final selected implementation
+/// of that member", "through checked contracts"). The member's conformance
+/// proof verifies it; external callers still see only the requirement contract
+/// ("Private strengthening does not become a public guarantee").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RealizedGuarantee {
     pub callee: semantic_vocabulary::MachineId,
-    /// The clause's position among the member's own `ensures`.
+    /// Position of the clause among the member's own `ensures`.
     pub clause: u32,
     pub statement: semantic_vocabulary::Proposition,
 }
 
-/// Everything the checker holds for one machine. Value, place, claim and
-/// edge identities are machine-local in the lowered form (ownership.md:
-/// "Claim identities stay machine-local"), so these tables are too.
+/// Checker tables for one machine. Value, place, claim, and edge IDs are
+/// machine-local in the lowered form (ownership.md: "Claim identities stay
+/// machine-local"), so these tables are machine-local too.
 #[derive(Debug, Clone, Default)]
 pub struct MachineTables {
     pub values: MachineValues,
     pub knowledge: MachineKnowledge,
-    /// The propositions knowledge rows state, minted by `push`. Machine-local
-    /// like every other identity here: Terminal Psi keeps contract
-    /// propositions inline and has no proposition table of its own.
+    /// Propositions stored for knowledge rows, allocated by `push`. Terminal
+    /// Psi stores contract propositions inline and has no separate table.
     pub propositions: MachinePropositions,
     pub places: CheckingRows<ExactPlaceId, bindings::PlaceRow>,
-    /// The `ExactPlaceId` of each root `PlaceId`. Elaboration mints root
-    /// `PlaceId`s densely too, so interning a root is one index.
+    /// Maps each dense root `PlaceId` to its `ExactPlaceId` in O(1).
     pub roots: CheckingRows<PlaceId, ExactPlaceId>,
     pub obligations: CheckingRows<ObligationId, obligations::ObligationRow>,
     pub edges: CheckingRows<EdgeId, edges::EdgeRow>,
@@ -451,36 +412,71 @@ pub struct MachineTables {
     pub collection_contracts:
         CheckingRows<CollectionContractId, contracts::CollectionOperationContract>,
     pub erased_field_terms: Vec<ErasedFieldTerm>,
-    /// A literal whose omitted defaults initialize mutable storage. Its
-    /// constructor owes every default predicate until that storage is consumed.
+    /// Literals whose omitted defaults initialize mutable storage; their
+    /// default predicates remain due until that storage is consumed.
     pub mutable_omission_constructions: Vec<OperationId>,
-    /// Direct assignments associate the literal with the store into its
-    /// destination. Copying a local containing such a literal is a normal use.
+    /// Maps each omitted-default literal to its direct assignment store.
+    /// Copying a local holding such a literal is an ordinary use.
     pub mutable_omission_stores: Vec<(OperationId, OperationId)>,
-    /// A synthesized structural zero initializes this field of its enclosing
-    /// mutable literal. Any unproved predicate belongs to that field once
-    /// construction has completed. Authored operands are consumed normally.
+    /// Synthesized zero initializers for fields of a mutable literal. Any
+    /// unproved predicate stays on that field once construction completes.
     pub omitted_field_initializations: Vec<(
         OperationId,
         OperationId,
         semantic_vocabulary::StructuralFieldId,
     )>,
-    /// A normal arm exit ends a locally bound home even when its copyable
-    /// type requires no executable cleanup. The checker fences pending
-    /// initialization on that home at the exit's jump.
+    /// Normal arm exits that end a local home even for copyable types needing
+    /// no runtime cleanup. The checker fences pending initialization there.
     pub omission_scope_exits: Vec<(BlockId, PlaceId)>,
-    /// Each Identity of two classes this machine's contracts state over a
-    /// quotient of data that has storage, with what relates them.
+    /// Quotient class equalities in this machine's contracts and their relations.
     pub quotient_soundness: Vec<QuotientSoundness>,
-    /// The machines whose calls this machine's clauses name by their
-    /// selected operation, with what each call returns.
+    /// Callees named by operation in this machine's clauses, with return equations.
     pub applied_operations: Vec<AppliedOperation>,
-    /// The other members of this machine's implementation, with what each
-    /// one's own written contract ensures (`RealizedGuarantee`).
+    /// Sibling implementation members and their extra `ensures` (`RealizedGuarantee`).
     pub realized_guarantees: Vec<RealizedGuarantee>,
-    /// Index equalities owed by same-family record transport
+    /// Index equalities required by same-family record transport
     /// (`wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport`).
     pub record_index_equalities: Vec<semantic_vocabulary::Proposition>,
+    /// Crash routes proved from the bodies of machines in this verification
+    /// unit that are narrower than their authored ceilings, sorted by machine:
+    /// this machine's own, which its crash sites must stay within, and those
+    /// of the machines it calls, which its call sites read in place of the
+    /// callee's ceiling. effects.md, "Guarded crashes": "Only a body in the
+    /// same fingerprinted verification unit may supply a local summary". The
+    /// published contract keeps the authored ceiling.
+    pub crash_summaries: Vec<(
+        semantic_vocabulary::MachineId,
+        Vec<terminal_psi::CrashRouteBucket>,
+    )>,
+}
+
+impl MachineTables {
+    /// The crash routes this machine's checks read for `machine`: its local
+    /// summary when one was proved, otherwise `published`.
+    pub fn crash_routes<'a>(
+        &'a self,
+        machine: semantic_vocabulary::MachineId,
+        published: &'a [terminal_psi::CrashRouteBucket],
+    ) -> &'a [terminal_psi::CrashRouteBucket] {
+        self.crash_summaries
+            .binary_search_by_key(&machine, |(id, _)| *id)
+            .map_or(published, |found| &self.crash_summaries[found].1)
+    }
+
+    /// Records `routes` as the local crash summary of `machine`.
+    pub fn summarize_crashes(
+        &mut self,
+        machine: semantic_vocabulary::MachineId,
+        routes: Vec<terminal_psi::CrashRouteBucket>,
+    ) {
+        match self
+            .crash_summaries
+            .binary_search_by_key(&machine, |(id, _)| *id)
+        {
+            Ok(found) => self.crash_summaries[found].1 = routes,
+            Err(position) => self.crash_summaries.insert(position, (machine, routes)),
+        }
+    }
 }
 
 /// One checked mathematical-evidence field citation in a record or

@@ -11,18 +11,23 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/nat.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine write_bytes(out: @mutable [u8; 17], value: u8, width: u64) -> u64 {
     transition {
         _ -> fill(out, value, width, 0)
     }
-    machine fill(out: @mutable [u8; 17], value: u8, width: u64, position: u64) -> u64 {
+    machine fill(out: @mutable [u8; 17], value: u8, width: u64, position: u64) -> u64
+    terminates by position -> |nat|::Nat::IncreasingTo(17)
+    {
         transition (position < width && position < out.length) {
             true -> write_digit(out, value, width, position),
             false -> (width)
         }
     }
-    machine write_digit(out: @mutable [u8; 17], value: u8, width: u64, position: u64) -> u64 {
+    machine write_digit(out: @mutable [u8; 17], value: u8, width: u64, position: u64) -> u64
+    terminates by position -> |nat|::Nat::IncreasingTo(17)
+    {
         out[position] = value;
         transition {
             _ -> fill(out, value, width, ((position as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping)

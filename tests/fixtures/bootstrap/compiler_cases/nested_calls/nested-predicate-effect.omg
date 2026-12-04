@@ -1,0 +1,15 @@
+data Counter { changed: bool; }
+        machine main() -> u8 {
+            let mutable counter: Counter;
+            run(@mutable counter)
+        }
+        machine run(counter: @mutable Counter) -> u8 {
+            transition { advance(counter) -> selected(counter.changed), _ -> 7 }
+            machine advance(counter: @mutable Counter) -> bool {
+                counter.changed = !counter.changed;
+                counter.changed
+            }
+            machine selected(changed: bool) -> u8 {
+                transition changed { true -> 42, _ -> 7 }
+            }
+        }

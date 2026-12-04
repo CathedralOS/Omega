@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 pub struct CaseRunRequest {
     pub run_directories: platform_custody::directory_mappings::DirectoryMappings,
+    pub program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
+    pub guest_arguments: Vec<String>,
     pub build_snapshot: Option<BuildSnapshotRequest>,
     pub private_entry_ram: Vec<psi_entry_memory::PrivateEntryRamInitialization>,
     pub root_path: PathBuf,
@@ -116,6 +118,8 @@ pub fn run_project_cases(
         &report,
         budget,
         &request.run_directories,
+        &request.program_launch,
+        &request.guest_arguments,
     )?;
     std::fs::write(directory.join("results.tsv"), table).map_err(RunError::ReferenceOutput)?;
     Ok(CaseRunOutcome { build_dir, cases })
@@ -127,6 +131,8 @@ fn psi_cases(
     report: &compilation::RunProduct,
     budget: u64,
     directories: &platform_custody::directory_mappings::DirectoryMappings,
+    program_launch: &terminal_runtime::TerminalProgramLaunchDelegation,
+    guest_arguments: &[String],
 ) -> Result<(Vec<CaseOutcome>, String), RunError> {
     let mut cases = Vec::with_capacity(inputs.len());
     let mut table = String::from("case\ttermination\tdetail\n");
@@ -136,6 +142,8 @@ fn psi_cases(
             Some(Box::new(input.open()?)),
             budget,
             directories.clone(),
+            program_launch.clone(),
+            guest_arguments.to_vec(),
         ));
         if let TerminalOutcome::Completed(observation) = &outcome {
             input.write_observation(directory, "stdout", &observation.stdout)?;

@@ -2,7 +2,7 @@
 ; method. Only a receiver declaration takes and retains an actual receiver.
 (def epsilon_delta_receiver_text ((context EpsilonDeltaContext) (present Bytes) (absent Bytes)) Bytes
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match declaration
         ((EpsilonDataDeclaration start end name members) absent)
         ((EpsilonBoundaryDeclaration start end name members) absent)
@@ -12,53 +12,36 @@
             ((EpsilonPlainMachineInputs low high parameters) absent)
             ((EpsilonReceiverMachineInputs low high parameter parameters) present)))))))
 
-; Stored parameters have mutable homes. Lifted states capture the original
-; machine homes, while their own parameters receive fresh homes on transfer.
-; All block-local homes follow the machine parameters in allocation order.
-(def epsilon_delta_stored_parameter_names ((source EpsilonSourceView)
-  (parameters EpsilonParameterList) (homes Int)) Bytes
-  (match parameters
-    (NoEpsilonParameters "")
-    ((MoreEpsilonParameters parameter rest)
-      (match parameter
-        ((EpsilonParameterSyntax start end name typeValue)
-          (epsilon_emit_spaced
-            (if homes (epsilon_delta_home_name source name)
-              (epsilon_compiled_parameter_name source name))
-            (epsilon_delta_stored_parameter_names source rest homes)))))))
-
-; A checked call supplies one immutable runtime value per parameter. Its
-; fresh home holds that snapshot even when a later argument mutates the
-; caller. A state captures the machine's existing home by its identifier.
 (def epsilon_delta_stored_signature ((source EpsilonSourceView)
-  (parameters EpsilonParameterList) (homes Int)) Bytes
+  (parameters EpsilonParameterList)) Bytes
   (match parameters
     (NoEpsilonParameters "")
     ((MoreEpsilonParameters parameter rest)
       (match parameter
         ((EpsilonParameterSyntax start end name typeValue)
-          (epsilon_emit_spaced
-            (if homes (epsilon_emit_call (epsilon_delta_home_name source name) "Int")
-              (epsilon_emit_call (epsilon_compiled_parameter_name source name) "EpsilonRuntimeValue"))
-            (epsilon_delta_stored_signature source rest homes)))))))
+          (epsilon_emit_spaced (epsilon_emit_call (epsilon_compiled_parameter_name source name) "EpsilonRuntimeValue")
+            (epsilon_delta_stored_signature source rest)))))))
 
-(def epsilon_delta_stored_bind_parameters ((source EpsilonSourceView)
+; The argument value is already the binding for a read-only view. Its backing
+; stays in the caller's store. Assignable parameters get a fresh snapshot.
+(def epsilon_delta_stored_bind_parameters ((source EpsilonSourceView) (writes EpsilonDeltaBindingWrites)
   (parameters EpsilonParameterList) (store Bytes) (continuation Bytes)) Bytes
   (match parameters
     (NoEpsilonParameters (epsilon_emit_call "let"
-      (epsilon_emit_spaced "ep_store EpsilonRuntimeStore"
-        (epsilon_emit_spaced store continuation))))
+      (epsilon_emit_spaced "ep_store EpsilonRuntimeStore" (epsilon_emit_spaced store continuation))))
     ((MoreEpsilonParameters parameter rest)
-      (match parameter
-        ((EpsilonParameterSyntax start end name typeValue)
-          (let nextStore Bytes (epsilon_emit_generated "bound_store" start)
-            (let pattern Bytes (epsilon_emit_call "EpsilonRuntimeAllocated"
-              (epsilon_emit_spaced (epsilon_delta_home_name source name) nextStore))
-              (epsilon_emit_match
-                (epsilon_emit_call "epsilon_runtime_allocate"
-                  (epsilon_emit_spaced (epsilon_compiled_parameter_name source name) store))
-                (epsilon_emit_case pattern
-                  (epsilon_delta_stored_bind_parameters source rest nextStore continuation))))))))))
+      (match (epsilon_delta_parameter_capture writes parameter)
+        ((EpsilonDeltaValueCapture name) (epsilon_delta_stored_bind_parameters source writes rest store continuation))
+        ((EpsilonDeltaHomeCapture name)
+          (match parameter
+            ((EpsilonParameterSyntax start end parameterName typeValue)
+              (let nextStore Bytes (epsilon_emit_generated "bound_store" start)
+                (epsilon_emit_match
+                  (epsilon_emit_call "epsilon_runtime_allocate"
+                    (epsilon_emit_spaced (epsilon_compiled_parameter_name source name) store))
+                  (epsilon_emit_case (epsilon_emit_call "EpsilonRuntimeAllocated"
+                    (epsilon_emit_spaced (epsilon_delta_home_name source name) nextStore))
+                    (epsilon_delta_stored_bind_parameters source writes rest nextStore continuation)))))))))))
 
 (def epsilon_delta_stored_function ((name Bytes) (signature Bytes) (body Bytes)) Bytes
   (bytes_concat "(def " (bytes_concat name (bytes_concat " ("
@@ -73,18 +56,18 @@
       (let source EpsilonSourceView (epsilon_delta_context_source context)
         (match body
           ((EpsilonStateBodySyntax bodyStart bodyEnd statements terminal)
-            (let captures EpsilonNameList (epsilon_delta_stored_parameter_names_list machineParameters
-              (epsilon_delta_stored_parameter_names_list parameters NoEpsilonNames))
+            (let captures EpsilonDeltaCaptures (epsilon_delta_parameter_captures (epsilon_delta_context_writes context) machineParameters
+              (epsilon_delta_parameter_captures (epsilon_delta_context_writes context) parameters NoEpsilonDeltaCaptures))
               (match (epsilon_delta_stored_chunk context captures statements terminal bodyStart
                 "ep_store" "ep_output" (epsilon_delta_stored_block_chunk_size))
                 ((EpsilonDeltaBlockCompiled inlineBody definitions)
                   (let signature Bytes (epsilon_emit_spaced
                     (epsilon_delta_receiver_text context "(ep_receiver EpsilonRuntimePlace) (ep_floor Int)" "(ep_floor Int)") (epsilon_emit_spaced
-                      captureSignature (epsilon_emit_spaced (epsilon_delta_stored_signature source parameters 0)
+                      captureSignature (epsilon_emit_spaced (epsilon_delta_stored_signature source parameters)
                         "(ep_input_store EpsilonRuntimeStore) (ep_output Bytes)")))
                     (epsilon_delta_append (EpsilonDeltaCompiled (epsilon_delta_stored_function
                       (epsilon_delta_state_name source state) signature
-                      (epsilon_delta_stored_bind_parameters source parameters "ep_input_store" inlineBody)))
+                      (epsilon_delta_stored_bind_parameters source (epsilon_delta_context_writes context) parameters "ep_input_store" inlineBody)))
                       (EpsilonDeltaCompiled definitions))))
                 ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
                 ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
@@ -106,17 +89,17 @@
     (let parameters EpsilonParameterList (epsilon_machine_input_parameters inputs)
       (match body
         ((EpsilonMachineBodySyntax start end statements terminal states)
-          (let captures EpsilonNameList (epsilon_delta_stored_parameter_names_list parameters NoEpsilonNames)
+          (let captures EpsilonDeltaCaptures (epsilon_delta_parameter_captures (epsilon_delta_context_writes context) parameters NoEpsilonDeltaCaptures)
             (match (epsilon_delta_stored_chunk context captures statements terminal start
               "ep_store" "ep_output" (epsilon_delta_stored_block_chunk_size))
               ((EpsilonDeltaBlockCompiled inlineBody definitions)
                 (let signature Bytes (epsilon_emit_spaced
                   (epsilon_delta_receiver_text context "(ep_receiver EpsilonRuntimePlace)" "") (epsilon_emit_spaced
-                    (epsilon_delta_stored_signature source parameters 0)
+                    (epsilon_delta_stored_signature source parameters)
                     "(ep_input_store EpsilonRuntimeStore) (ep_output Bytes)"))
                   (let definition Bytes (epsilon_delta_stored_function
                     (epsilon_compiled_function_name source name) signature
-                    (epsilon_delta_stored_bind_parameters source parameters "ep_input_store"
+                    (epsilon_delta_stored_bind_parameters source (epsilon_delta_context_writes context) parameters "ep_input_store"
                       (epsilon_emit_call "let" (epsilon_emit_spaced "ep_floor Int"
                         (epsilon_emit_spaced "(epsilon_runtime_next_identifier ep_store)"
                           (epsilon_emit_call "epsilon_compiled_finish_call"
@@ -125,7 +108,7 @@
                     (epsilon_delta_append (EpsilonDeltaCompiled definition)
                       (epsilon_delta_append (EpsilonDeltaCompiled definitions)
                         (epsilon_delta_stored_states context parameters
-                          (epsilon_delta_stored_signature source parameters 1) states))))))
+                          (epsilon_delta_stored_capture_signature source captures) states))))))
               ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
               ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
               ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaInternal offset)))))))))

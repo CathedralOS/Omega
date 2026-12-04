@@ -408,8 +408,20 @@ impl<'source> ApplicationPreparation<'source> {
                 Err("data implementation argument must name a selected implementation".into())
             };
         }
+        // The implementation's lifetime arguments belong to its supplying
+        // operand, even when the data declaration has no lifetime parameters.
+        let supplier = program
+            .type_reference_table
+            .operand_lifetime_owner(argument);
         let actual = program
-            .applied_requirement_scope(data.symbol, argument)
+            .applied_requirement_scope(
+                if supplier.is_valid() {
+                    supplier
+                } else {
+                    data.symbol
+                },
+                argument,
+            )
             .ok_or("data implementation argument lacks a complete selected application")?;
         if !expected.same_application(program, &actual) {
             return Err(format!(

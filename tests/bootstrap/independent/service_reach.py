@@ -12,72 +12,19 @@ sys.path.insert(0, str(ROOT / 'tests/bootstrap'))
 from compiled import add_invocation_budget, execute, pack, stamp
 from conformance.vectors import epsilon_request
 from independent.byte_input_cases import byte_input_cases
+from independent.compiler_cases import fixture_rows
 
 
-def cases():
-    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
-    core = ROOT / 'source/library/core'
-    app_import = b'use {dep}/read.omg;\n'
-    core_import = b'use {omega}/language/core/process_authority.omg;\n'
-    helper = core_import + b'public machine read_value()->u8 reaches |process_authority|::StandardOutput {42}'
-    packages = [('app', 0), ('provider_free_library', 0), ('omega_language_core', 1)]
-    sites = [(0, 1, 'dep')]
-
-    def trial(name, app, expected=None, *, helper_source=helper, edges=sites, roles=packages):
-        rows = [(0, app), (1, helper_source), (2, (core / 'process_authority.omg').read_bytes())]
-        paths = ['main.omg', 'read.omg', 'process_authority.omg']
-        packet, _, _, units = encode(roles, edges, rows, 0, b'main', paths=paths)
-        if expected is None:
-            return name, packet, None
-        unit, token = expected
-        coordinate = units[unit][1] + rows[unit][1].rindex(token)
-        return name, packet, b'\0' + struct.pack('<II', 1, coordinate)
-
-    # An imported parent denotes the exact declaration in the dependency.
-    parent_source = b'public boundary trait Device {}'
-    child_app = app_import + b'boundary trait LocalDevice: |read|::Device {}\n' + (
-        b'machine read()->u8 reaches |read|::Device {42}\n'
-        b'machine main()->u8 reaches LocalDevice {read()}')
-    yield trial('exported-boundary-parent', child_app, helper_source=parent_source)
-    yield trial('private-boundary-parent', app_import + b'boundary trait LocalDevice: |read|::Device {} machine main()->u8 {42}',
-                (0, b'|read|::Device'), helper_source=parent_source.replace(b'public ', b''))
-
-    relay = b'machine relay()->u8 {|read|::read_value()}\n'
-    main = b'machine main()->u8 reaches |process_authority|::StandardOutput + |process_authority|::StandardOutput {relay()}'
-    app = app_import + core_import + relay + main
-    yield trial('same-service', app)
-    yield trial('inferred', app.replace(b' reaches |process_authority|::StandardOutput + |process_authority|::StandardOutput', b''))
-    yield trial('separate-ceilings', app.replace(b'|process_authority|::StandardOutput + |process_authority|::StandardOutput',
-                b'|process_authority|::StandardInput reaches |process_authority|::StandardOutput'))
-    yield trial('pure', app.replace(b'|process_authority|::StandardOutput + |process_authority|::StandardOutput', b'none'),
-                helper_source=helper.replace(b'reaches |process_authority|::StandardOutput', b'reaches none'))
-    yield trial('empty', app.replace(b'|process_authority|::StandardOutput + |process_authority|::StandardOutput', b'none'), (0, b'relay()'))
-    yield trial('wrong-service', app.replace(b'|process_authority|::StandardOutput + |process_authority|::StandardOutput', b'|process_authority|::StandardInput'), (0, b'relay()'))
-    yield trial('same-spelling-other-owner', app.replace(core_import, b'boundary trait StandardOutput {}\n').replace(b'|process_authority|::StandardOutput', b'StandardOutput'),
-                (0, b'relay()'))
-    yield trial('absent-edge', app, (0, b'use {dep}'), edges=[])
-    yield trial('untrusted-core', app, (0, b'use {omega}'), roles=[*packages[:2], ('omega_language_core', 0)])
-    yield trial('ordinary-name', app.replace(b'|process_authority|::StandardOutput + |process_authority|::StandardOutput', b'read_value'),
-                (0, b'read_value'))
-    yield trial('mixed-empty', app.replace(b'|process_authority|::StandardOutput + |process_authority|::StandardOutput', b'none + |process_authority|::StandardOutput'),
-                (0, b'none'))
-    yield trial('duplicate-declaration', app.replace(relay, b'boundary trait A {} boundary trait A {} ' + relay),
-                (0, b'A {}'))
-    yield trial('reserved-type', app.replace(relay, b'boundary trait u97 {} ' + relay), (0, b'u97'))
-    yield trial('retired-marker', app.replace(relay, b'boundary trait Block {} ' + relay)
-                .replace(b'|process_authority|::StandardOutput + |process_authority|::StandardOutput', b'Block'), (0, b'Block'))
-    yield trial('private-import', app, (0, b'|read|::read_value'), helper_source=helper.replace(b'public machine', b'machine'))
-
-    # A compiler role and an explicit reach ceiling cannot install ProcessExit.
-    terminal = (b'use {omega}/language/core/process_exit.omg; machine main()->u8 reaches |process_exit|::ProcessExit '
-                b'{ |process_exit|::ProcessExit::exit_process(253); }')
-    declaration = (core / 'process_exit.omg').read_bytes()
-    units = [(0, terminal), (1, declaration), (1, (core / 'never.omg').read_bytes())]
-    packet, _, _, rows = encode([('app', 0), ('omega_language_core', 1)], [], units, 0, b'main',
-                                paths=['main.omg', 'process_exit.omg', 'never.omg'])
-    coordinate = rows[1][1] + declaration.index(b'boundary trait ProcessExit')
-    yield 'uninstalled-exit', packet, b'\0' + struct.pack('<II', 2, coordinate)
-
+def authored_cases(suite):
+    directory = ROOT / 'tests/fixtures/bootstrap/compiler_cases' / suite
+    for name, packet, outcome, result in fixture_rows(directory):
+        if outcome == 'exit':
+            # The service runner uses None for its standard exit of 42.
+            yield name, packet, None if result == 42 else result
+        elif isinstance(result, tuple):
+            yield name, packet, struct.pack('<BII', 0, *result)
+        else:
+            raise ValueError(f'{directory}: {name} needs an exact refusal coordinate')
 
 
 def terminal_cases():
@@ -144,13 +91,7 @@ def terminal_cases():
                 b'machine main()->u8 {fake()}', (1, 0, b'fake()'))
 
 
-    call = import_exit + b'machine main()->u8 reaches |process_exit|::ProcessExit {|process_exit|::ProcessExit::exit_process('
-    yield trial('terminal-argument-type', call + b'true);}', (1, 0, b'true'))
-    yield trial('terminal-argument-carrier', call + b'255u32);}', (1, 0, b'255u32'))
-    yield trial('terminal-missing-argument', call + b');}', (1, 0, b'|process_exit|::ProcessExit::exit_process'))
-    yield trial('terminal-extra-argument', call + b'0, 1);}', (1, 0, b'|process_exit|::ProcessExit::exit_process'))
-    yield trial('terminal-valid-negative', call + b'-2147483648i32);}', (2, 1, b'boundary trait ProcessExit'))
-    yield trial('terminal-expression-type', call + b'false)}', (1, 0, b'false'))
+    yield from authored_cases('terminal_call_arguments')
 
     yield trial('pure-unit-entry', b'machine main(){}', 0, standalone=True)
     yield trial('unit-entry-calls-helper', b'machine helper(){} machine main(){helper();}', 0)
@@ -189,6 +130,11 @@ def provider_cases():
     binding = slot + b' = ' + target + b';'
     selected_map = header + b'\n' + binding + b'\n}'
     yield trial('named-provider', wrapper=selected_map)
+    # A large file can still fit in the pooled syntax tables. The selected
+    # provider and a syntax error after it must keep their usual behavior.
+    padded = selected_map + b' ' * 262144
+    yield trial('large-file-named-provider', wrapper=padded)
+    yield trial('large-file-late-error', wrapper=padded + b'machine (', outcome=(1, 4, b'('))
     yield trial('named-provider-caller', app=b'use {stdlib}/process_exit.omg; machine main()->u8 {'
                 b'|process_exit|::NativeProcessExit::exit_process(253);}',
                 wrapper=selected_map, outcome=(2, 4, b'NativeProcessExit satisfies'))
@@ -213,6 +159,12 @@ def provider_cases():
     yield trial('mixed-duplicate-binding', wrapper=provider.replace(b'    machine exit_process',
                 binding + b'\n    machine exit_process'), outcome=(1, 4, b'NativeProcessExit satisfies'))
     yield trial('unselected-provider')
+    yield trial('generic-inline-provider', wrapper=provider.replace(
+        b'machine exit_process(', b'machine exit_process<const Count: u64>('),
+        outcome=(2, 4, b'Count'))
+    yield trial('duplicate-inline-binder', wrapper=provider.replace(
+        b'machine exit_process(', b'machine exit_process<const Count: u64, const Count: u64>('),
+        outcome=(1, 4, b'Count'))
     yield trial('forwarded-name', wrapper=provider.replace(b'return_code', b'status'))
     body = b'{|process_exit|::ProcessExit::exit_process(253);}'
     yield trial('provider-does-not-install', marker.replace(b'{42}', body), (2, 1, b'boundary trait ProcessExit'))
@@ -228,10 +180,16 @@ def provider_cases():
                 .replace(b'|exit_primitive|::ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(return_code)'))
     yield trial('wrong-forwarded-place', outcome=(2, 4, b'exit_process(return_code'),
                 wrapper=provider.replace(b'ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(other)'))
+    yield trial('generic-primitive-needs-specialization', outcome=(2, 3, b'public boundary machine'),
+                boundary=primitive.replace(b'ProcessExitPrimitive(', b'ProcessExitPrimitive<Unused>('))
     yield trial('wrong-primitive-requirement', outcome=(1, 3, b'ProcessExitPrimitive('),
                 boundary=primitive.replace(b'satisfies |process_exit|::ProcessExit::exit_process', b'satisfies |process_exit|::ProcessExit::other'))
     yield trial('wrong-provider-result', outcome=(1, 4, b'exit_process(return_code'),
                 wrapper=provider.replace(b') -> |never|::Never', b') -> u8'))
+    # The provider's head names ProcessExit, but its type application differs.
+    yield trial('applied-provider-is-distinct', outcome=(2, 4, b'NativeProcessExit satisfies'),
+                wrapper=provider.replace(b'satisfies |process_exit|::ProcessExit {',
+                                         b'satisfies |process_exit|::ProcessExit<u8> {'))
     yield trial('wrong-provider-owner', outcome=(2, 4, b'NativeProcessExit satisfies'),
                 wrapper=provider.replace(b'public NativeProcessExit satisfies |process_exit|::ProcessExit',
                                          b'boundary trait Other {} public NativeProcessExit satisfies Other'))
@@ -295,12 +253,8 @@ def byte_output_cases():
                 b'{true -> yes(), _ -> no()} machine yes()->u8{42} machine no()->u8{9}}', 42)
     yield trial('zero-mask-still-evaluates', b'machine fail()->i32 crashes? Trap {crash Trap;} '
                 b'machine main()->u8 crashes? Trap {(0i32 & fail()) as u8}', 'trap')
-    yield trial('unproved-byte-cast', b'machine f(x:i32)->u8{x as u8} machine main()->u8{f(7)}', (2, b'x as'))
-    yield trial('nine-bit-mask', b'machine f(x:i32)->u8{(x & 0x1FF) as u8} machine main()->u8{f(7)}', (2, b'(x &'))
-    yield trial('noncontiguous-mask', b'machine f(x:i32)->u8{(x & 0xAA) as u8} machine main()->u8{f(7)}', (2, b'&'))
-    yield trial('overflow-hex', b'machine main()->u8{0x100u8}', (1, b'0x100'))
-    yield trial('overflow-wide-hex', b'machine main()->u8{let x:u64=0x1_0000_0000_0000_0000u64;42}', (1, b'0x1'))
-    yield trial('hex-carrier', b'machine main()->u8{0x2Au32}', (1, b'0x2A'))
+    yield from authored_cases('byte_conversion_refusals')
+
 
 def build_scope_cases():
     encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
@@ -385,6 +339,8 @@ def rooted_application_cases():
             position = wire[-length:].index(fallback if entry_unit else build)
         return name, wire, b'\0' + struct.pack('<II', 2, position)
 
+    yield trial('literal-in-service-position', config.replace(b'|process_exit|::ProcessExit,', b'4096,'))
+    yield trial('literal-in-provider-position', config.replace(b'|main_file|::NativeProcessExit>', b'true>'))
     yield trial('build-bound-entry', outcome=42)
     yield trial('build-entry-without-selection', config.replace(selection, b''), outcome=42)
     yield trial('build-selection-grants-no-domain', entry=effect, outcome='service')
@@ -393,6 +349,11 @@ def rooted_application_cases():
     input_build = b'use native_exit.omg;' + config.replace(b'|main_file|::NativeProcessExit', b'|native_exit|::NativeProcessExit')
     yield trial('construction-input-reader', input_build, input_driver, 'service', entry_prefix=b'',
                 application_files=[('input.omg', packet_storage), ('native_exit.omg', wrapper)])
+    table_driver = (ROOT / 'tests/fixtures/bootstrap/construction_input/pass/source_tables/main.omg').read_bytes()
+    table_checker = (ROOT / 'source/application/construction/build_sources.omg').read_bytes()
+    yield trial('construction-source-tables', input_build, table_driver, 'service', entry_prefix=b'',
+                application_files=[('input.omg', packet_storage), ('build_sources.omg', table_checker),
+                                   ('native_exit.omg', wrapper)])
     yield trial('build-missing-provider-no-domain', config.replace(selection, b''), effect, 'service')
     yield trial('build-unknown-provider', config.replace(b'NativeProcessExit>', b'NoSuchProvider>'))
     yield trial('build-handle-shadows-file-alias', config.replace(b'builder', b'main_file'))
@@ -441,7 +402,8 @@ def main():
         evaluator = pack('bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources', work / 'evaluator.delta')
         compiler = pack('bootstrap/omega/compiler/omega_compiler.epsilon.sources', work / 'omega.epsilon')
         compiler += (ROOT / 'bootstrap/omega/construct_omega.epsilon').read_bytes()
-    subjects = [*cases(), *terminal_cases(), *provider_cases(), *byte_output_cases(), *byte_input_cases(ROOT), *build_scope_cases(), *rooted_application_cases()]
+    subjects = [*authored_cases('service_identity'), *terminal_cases(), *provider_cases(),
+                *byte_output_cases(), *byte_input_cases(ROOT), *build_scope_cases(), *rooted_application_cases()]
     unknown = set(args.case or ()) - {name for name, _, _ in subjects}
     if unknown:
         parser.error(f"unknown cases {sorted(unknown)}")

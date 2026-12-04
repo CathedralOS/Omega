@@ -1307,6 +1307,16 @@ requires ncp < 256 terminates? {
     let kd: u32 = ts.cd[ncp];
     let ke: u32 = ts.ce[ncp];
     let kf: u32 = ts.cf[ncp];
+    transition tag <= 35 {
+        true -> pop_k_lo(la, ta, sa, rs, ws, ts, inf, budget, tag, vkind, vval, ka, kb, kc, kd, ke, kf),
+        _ -> pop_k_hi(la, ta, sa, rs, ws, ts, inf, budget, tag, vkind, vval, ka, kb, kc, kd, ke, kf)
+    }
+    machine pop_k_lo(
+        la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch,
+        inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget,
+        tag: u8, vkind: u8, vval: u32, ka: u32, kb: u32, kc: u32, kd: u32, ke: u32, kf: u32
+    ) -> StepOut terminates? {
     transition tag {
         1  -> k_rem_inf(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
         2  -> k_conv_type(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
@@ -1343,6 +1353,16 @@ requires ncp < 256 terminates? {
         33 -> k_empty_tgt(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
         34 -> tr_resume(VAL_INFERRED, ka),
         35 -> k_ra_ret(la, ta, sa, rs, ws, ts, inf, budget, ka, kb),
+        _  -> tr_resume(VAL_INFERRED, ka)
+    }
+    }
+    machine pop_k_hi(
+        la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch,
+        inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget,
+        tag: u8, vkind: u8, vval: u32, ka: u32, kb: u32, kc: u32, kd: u32, ke: u32, kf: u32
+    ) -> StepOut terminates? {
+    transition tag {
         36 -> k_mot_ty(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, kf, vval),
         37 -> k_mot_dom(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
         38 -> k_cmp_mot(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, kf, vval),
@@ -1379,6 +1399,7 @@ requires ncp < 256 terminates? {
         71 -> k_cmp_ebx(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, vval),
         72 -> k_cmp_bxty(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, vval),
         _  -> k_cmp_bxscr(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval)
+    }
     }
 }
 machine k_rem_inf(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, sc: u32, term: u32, ty: u32) -> StepOut terminates? {

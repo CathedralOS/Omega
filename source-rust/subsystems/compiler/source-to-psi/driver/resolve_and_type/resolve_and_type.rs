@@ -2,8 +2,14 @@
 //! and generated source can resume from the same declarations and source identities.
 
 use crate::compile_time_invocations::PreCheckEvaluation;
-use artifacts::compile_timings::{CompileTimings, source as stages};
+use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use declaration_scope::PackageDeclarationScope;
+
+fn typed_node_count(typed: &typed_trees::TypedTrees) -> u64 {
+    (typed.expression_table.expression_count()
+        + typed.statement_table.statement_count()
+        + typed.type_reference_table.type_reference_count()) as u64
+}
 use diagnostics::{Diagnostic, DiagnosticStage, DriverRefusalKind};
 use std::sync::Arc;
 use symbol_resolved_trees_to_typed_trees as typing;
@@ -179,44 +185,63 @@ impl ResolveAndTypeRequest {
         }
         let syntax = self.syntax.trees;
         let pre_check = PreCheckEvaluation::new(self.selection_authority);
-        let (mut typing, mut pending_bodies, mut pending_pre_checks) = if let Some(mut activation) =
-            activation
-        {
-            let base = activation.typing.resolved_base_for_extension()?;
-            let (typing, frontier) = extend_declarations(
-                activation.typing,
-                resolution::ExtensionRequest {
-                    base,
-                    syntax,
-                    sources: self.sources,
-                    // Activation already installed the complete binding set for these sources.
-                    top_level_bindings: Vec::new(),
-                },
-                timings,
-            )?;
-            (typing, frontier, activation.pre_checks)
-        } else {
-            let frontier = resolve_eager_bodies(
-                resolution::ResolutionRequest {
-                    syntax,
-                    sources: Some(self.sources),
-                    top_level_bindings: self.top_level_bindings,
-                    retained_base: None,
-                },
-                eager_scope,
-                &body_demand,
-                timings,
-            )?;
-            let typing = {
-                timings
-                    .record_result(stages::TYPE, || {
-                        typing::lower_symbol_resolved_trees_to_seeded_base(frontier.shared_trees())
-                            .map_err(|diagnostic| vec![diagnostic])
-                    })
-                    .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?
+        let (mut typing, mut pending_bodies, mut pending_pre_checks) =
+            if let Some(mut activation) = activation {
+                let base = activation.typing.resolved_base_for_extension()?;
+                let (typing, frontier) = extend_declarations(
+                    activation.typing,
+                    resolution::ExtensionRequest {
+                        base,
+                        syntax,
+                        sources: self.sources,
+                        // Activation already installed the complete binding set for these sources.
+                        top_level_bindings: Vec::new(),
+                    },
+                    timings,
+                )?;
+                (typing, frontier, activation.pre_checks)
+            } else {
+                let frontier = resolve_eager_bodies(
+                    resolution::ResolutionRequest {
+                        syntax,
+                        sources: Some(self.sources),
+                        top_level_bindings: self.top_level_bindings,
+                        retained_base: None,
+                    },
+                    eager_scope,
+                    &body_demand,
+                    timings,
+                )?;
+                let typing = {
+                    let input_symbols = timings
+                        .is_enabled()
+                        .then(|| frontier.trees().symbols.symbols().nodes().len() as u64);
+                    timings
+                        .record_result_counted(
+                            stages::TYPE,
+                            || {
+                                typing::lower_symbol_resolved_trees_to_seeded_base(
+                                    frontier.shared_trees(),
+                                )
+                                .map_err(|diagnostic| vec![diagnostic])
+                            },
+                            |result| {
+                                let input = input_symbols.unwrap_or(0);
+                                match result {
+                                    Ok(seeded) => BoundaryCounts::new(
+                                        input,
+                                        "symbols",
+                                        typed_node_count(seeded.typed()),
+                                        "typed_nodes",
+                                    ),
+                                    Err(_) => BoundaryCounts::input(input, "symbols"),
+                                }
+                            },
+                        )
+                        .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?
+                };
+                (typing, frontier, Vec::new())
             };
-            (typing, frontier, Vec::new())
-        };
         // Each typed cohort records the requests of the whole program it
         // returns (`type_completed_bodies`). Only a typing that no cohort
         // completed still needs its requests recorded here.
@@ -234,8 +259,25 @@ impl ResolveAndTypeRequest {
                         pending_bodies.complete_machine_bodies(&build_bodies)
                     })
                     .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
+                let nodes_before = timings
+                    .is_enabled()
+                    .then(|| typed_node_count(typing.typed()));
                 (typing, pending_bodies) = timings
-                    .record_result(stages::TYPE, || type_completed_bodies(typing, completed))
+                    .record_result_counted(
+                        stages::TYPE,
+                        || type_completed_bodies(typing, completed),
+                        |result| match (nodes_before, result) {
+                            (Some(before), Ok((typed, _))) => {
+                                let delta = typed_node_count(typed.typed()).saturating_sub(before);
+                                if delta > 0 {
+                                    BoundaryCounts::output(delta, "typed_nodes")
+                                } else {
+                                    BoundaryCounts::none()
+                                }
+                            }
+                            _ => BoundaryCounts::none(),
+                        },
+                    )
                     .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?;
                 requests_recorded = true;
             },
@@ -519,8 +561,25 @@ fn complete_demanded_typed_bodies(
                 pending_bodies.complete_machine_bodies(&selected)
             })
             .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
+        let nodes_before = timings
+            .is_enabled()
+            .then(|| typed_node_count(typing.typed()));
         (typing, pending_bodies) = timings
-            .record_result(stages::TYPE, || type_completed_bodies(typing, resolved))
+            .record_result_counted(
+                stages::TYPE,
+                || type_completed_bodies(typing, resolved),
+                |result| match (nodes_before, result) {
+                    (Some(before), Ok((typed, _))) => {
+                        let delta = typed_node_count(typed.typed()).saturating_sub(before);
+                        if delta > 0 {
+                            BoundaryCounts::output(delta, "typed_nodes")
+                        } else {
+                            BoundaryCounts::none()
+                        }
+                    }
+                    _ => BoundaryCounts::none(),
+                },
+            )
             .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?;
         typed_cohort = true;
     }
@@ -533,16 +592,34 @@ fn resolve_eager_bodies(
     body_demand: &BodyDemandRequest,
     timings: &mut CompileTimings,
 ) -> Result<resolution::DeferredResolvedFrontier, Vec<Diagnostic>> {
+    let syntax_nodes = timings
+        .is_enabled()
+        .then(|| request.syntax.syntax_node_count() as u64);
     let mut frontier = timings
-        .record_result(stages::RESOLVE, || match body_demand {
-            BodyDemandRequest::DeclarationEntryFiles(files) => {
-                resolution::resolve(resolution::EntryFileResolution {
-                    request,
-                    entry_files: files,
-                })
-            }
-            _ => resolution::resolve(request),
-        })
+        .record_result_counted(
+            stages::RESOLVE,
+            || match body_demand {
+                BodyDemandRequest::DeclarationEntryFiles(files) => {
+                    resolution::resolve(resolution::EntryFileResolution {
+                        request,
+                        entry_files: files,
+                    })
+                }
+                _ => resolution::resolve(request),
+            },
+            |result| {
+                let input = syntax_nodes.unwrap_or(0);
+                match result {
+                    Ok(frontier) => BoundaryCounts::new(
+                        input,
+                        "syntax_nodes",
+                        frontier.trees().symbols.symbols().nodes().len() as u64,
+                        "symbols",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "syntax_nodes"),
+                }
+            },
+        )
         .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
     if matches!(body_demand, BodyDemandRequest::Default) {
         loop {
@@ -550,10 +627,26 @@ fn resolve_eager_bodies(
             if selected.is_empty() {
                 return Ok(frontier);
             }
+            let symbols_before = timings
+                .is_enabled()
+                .then(|| frontier.trees().symbols.symbols().nodes().len() as u64);
             frontier = timings
-                .record_result(stages::RESOLVE, || {
-                    frontier.advance_machine_bodies(&selected)
-                })
+                .record_result_counted(
+                    stages::RESOLVE,
+                    || frontier.advance_machine_bodies(&selected),
+                    |result| match (symbols_before, result) {
+                        (Some(before), Ok(after)) => {
+                            let delta = (after.trees().symbols.symbols().nodes().len() as u64)
+                                .saturating_sub(before);
+                            if delta > 0 {
+                                BoundaryCounts::output(delta, "symbols")
+                            } else {
+                                BoundaryCounts::none()
+                            }
+                        }
+                        _ => BoundaryCounts::none(),
+                    },
+                )
                 .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
         }
     }
@@ -573,10 +666,26 @@ fn resolve_eager_bodies(
         if selected.is_empty() {
             return Ok(frontier);
         }
+        let symbols_before = timings
+            .is_enabled()
+            .then(|| frontier.trees().symbols.symbols().nodes().len() as u64);
         frontier = timings
-            .record_result(stages::RESOLVE, || {
-                frontier.advance_machine_bodies(&selected)
-            })
+            .record_result_counted(
+                stages::RESOLVE,
+                || frontier.advance_machine_bodies(&selected),
+                |result| match (symbols_before, result) {
+                    (Some(before), Ok(after)) => {
+                        let delta = (after.trees().symbols.symbols().nodes().len() as u64)
+                            .saturating_sub(before);
+                        if delta > 0 {
+                            BoundaryCounts::output(delta, "symbols")
+                        } else {
+                            BoundaryCounts::none()
+                        }
+                    }
+                    _ => BoundaryCounts::none(),
+                },
+            )
             .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
     }
 }
@@ -766,15 +875,52 @@ fn extend_declarations(
     ),
     Vec<Diagnostic>,
 > {
+    let syntax_nodes = timings
+        .is_enabled()
+        .then(|| request.syntax.syntax_node_count() as u64);
+    let symbols_before = timings
+        .is_enabled()
+        .then(|| typing.typed().symbols.symbols().nodes().len() as u64);
+    let nodes_before = timings
+        .is_enabled()
+        .then(|| typed_node_count(typing.typed()));
     let extension = timings
-        .record_result(stages::RESOLVE, || resolution::resolve(request))
+        .record_result_counted(
+            stages::RESOLVE,
+            || resolution::resolve(request),
+            |_| {
+                syntax_nodes
+                    .map(|count| BoundaryCounts::input(count, "syntax_nodes"))
+                    .unwrap_or_default()
+            },
+        )
         .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
     timings
-        .record_result(stages::TYPE, || {
-            let (source, frontier) = extension
-                .rebase_for_typed_continuation(typing.typed().authored_declaration_selections())?;
-            Ok((typing.append_resolved(source)?, frontier))
-        })
+        .record_result_counted(
+            stages::TYPE,
+            || {
+                let (source, frontier) = extension.rebase_for_typed_continuation(
+                    typing.typed().authored_declaration_selections(),
+                )?;
+                Ok((typing.append_resolved(source)?, frontier))
+            },
+            |result| match (symbols_before, nodes_before, result) {
+                (Some(prev_symbols), Some(prev_nodes), Ok((typed, frontier))) => {
+                    let delta_symbols = (frontier.trees().symbols.symbols().nodes().len() as u64)
+                        .saturating_sub(prev_symbols);
+                    let delta_nodes = typed_node_count(typed.typed()).saturating_sub(prev_nodes);
+                    let mut counts = BoundaryCounts::none();
+                    if delta_symbols > 0 {
+                        counts = counts.with_input(delta_symbols, "symbols");
+                    }
+                    if delta_nodes > 0 {
+                        counts = counts.with_output(delta_nodes, "typed_nodes");
+                    }
+                    counts
+                }
+                _ => BoundaryCounts::none(),
+            },
+        )
         .map_err(|rows| DiagnosticStage::Typing.attribute(rows))
 }
 
@@ -803,9 +949,26 @@ fn complete_pending_bodies(
                 })
                 .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?
         };
+        let nodes_before = timings
+            .is_enabled()
+            .then(|| typed_node_count(typing.typed()));
         (typing, pending_bodies) = {
             timings
-                .record_result(stages::TYPE, || type_completed_bodies(typing, resolved))
+                .record_result_counted(
+                    stages::TYPE,
+                    || type_completed_bodies(typing, resolved),
+                    |result| match (nodes_before, result) {
+                        (Some(before), Ok((typed, _))) => {
+                            let delta = typed_node_count(typed.typed()).saturating_sub(before);
+                            if delta > 0 {
+                                BoundaryCounts::output(delta, "typed_nodes")
+                            } else {
+                                BoundaryCounts::none()
+                            }
+                        }
+                        _ => BoundaryCounts::none(),
+                    },
+                )
                 .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?
         };
     }

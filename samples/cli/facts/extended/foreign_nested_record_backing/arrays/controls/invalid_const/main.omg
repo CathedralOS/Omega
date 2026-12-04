@@ -46,13 +46,16 @@ public boundary trait Writer {
     reaches none
     ensures result in Capacity::Available crashes? Trap;
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
+    machine adopt(buffer: @mutable Buffer) reaches none ensures buffer in Buffer::Owned crashes? Trap;
 }
 
 const ORIGINAL: [Cell; 3] = [Cell { value: 305419896u64 as +ResidentValue }, Cell { value: 2147483648u64 as +ResidentValue }, Cell { value: 1515863100u64 as +ResidentValue }];
 data Main {}
 machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91u64 as +MarkerValue, cells: ORIGINAL } as +Buffer::Owned;
+    let mutable fresh: Buffer = Buffer { marker: 91u64 as +MarkerValue, cells: ORIGINAL };
+    Writer::adopt(@mutable fresh);
+    let mutable buffer: Buffer in Buffer::Owned = fresh as +Buffer::Owned;
     let original: u64 = buffer.cells[1].value as -ResidentValue;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let mutable observed: u64 = 0;

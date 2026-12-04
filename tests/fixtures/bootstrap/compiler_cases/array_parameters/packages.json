@@ -1,0 +1,17 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "packets"
+    ]
+  },
+  {
+    "name": "packets",
+    "files": [
+      "read.omg"
+    ]
+  }
+]

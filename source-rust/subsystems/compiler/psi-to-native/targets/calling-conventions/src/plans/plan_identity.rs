@@ -36,7 +36,7 @@ impl Fnv1a {
         }
     }
 
-    pub(crate) const fn finish(self) -> u64 {
+    pub(crate) fn finish(self) -> u64 {
         self.compact.finish()
     }
 

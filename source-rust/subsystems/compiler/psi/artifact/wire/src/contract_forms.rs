@@ -1,4 +1,4 @@
-//! Canonical forms shared by contract production and receiving checks.
+//! Canonical contract clause forms shared by lowering and checking.
 
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, CrashCause, PlaceId, Proposition, ScalarReadProjection,
@@ -13,8 +13,7 @@ pub enum RepeatedClauses {
 }
 
 pub fn equal(left: ScalarTerm, right: ScalarTerm) -> Result<Proposition, String> {
-    // Binding a scalar formal also reduces closed Boolean equality. Keep
-    // a declared predicate identical to the obligation at its cast edge.
+    // Reduce closed Boolean equality here so declared predicates match cast checks.
     if let (ScalarTerm::Boolean(left), ScalarTerm::Boolean(right)) = (&left, &right) {
         return Ok(if left == right {
             Proposition::Truth
@@ -145,20 +144,15 @@ pub fn routes(
     buckets
 }
 
-/// The storage a structural formal stands for in a restated clause: a place
-/// of the restating scope and the path below it that the actual projects.
-/// A whole actual (`@items`) has an empty prefix; a field actual
-/// (`@pair.items`) keeps `items`, so a clause term `items[index]` becomes
-/// `pair.items[index]` and names only that field's storage. An element
-/// chosen at run time (`@rows[row]`) keeps its selector as an index over the
-/// restating scope's value: `items[0]` becomes `rows[row][0]`.
+/// Caller storage mapped to a structural parameter: root place plus projected path.
+/// Whole arguments (`@items`) have an empty prefix; field (`@pair.items`) and
+/// indexed (`@rows[row]`) arguments prepend their path to clause reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormalStorage {
     pub root: PlaceId,
     pub prefix: Vec<ScalarReadProjection>,
-    /// A simple renaming, or a readable borrow of the same whole storage.
-    /// A transported value may occupy a new home; a projection can change
-    /// the layout that caps an observed alignment.
+    /// True only for whole-storage renamings or readable borrows; copies or
+    /// projections can change the layout that bounds observed alignment.
     same_location_view: bool,
 }
 
@@ -172,11 +166,8 @@ impl FormalStorage {
     }
 }
 
-/// Where each structural actual of a call stands in the caller. A projected
-/// actual keeps its exact path below its root, each element chosen at run
-/// time as an index over its selector (`value_type` names the selector's
-/// type). One whose path has no canonical form stands for no storage, so a
-/// clause that names its formal is refused by name.
+/// Maps each structural call argument to its caller storage (`None` when the
+/// argument has no canonical path; clauses referencing it are then rejected).
 pub fn call_storage(
     types: &[terminal_psi::StructuralTypeDeclaration],
     root_type: impl Fn(PlaceId) -> Option<semantic_vocabulary::StructuralTypeId>,
@@ -211,15 +202,9 @@ pub fn call_storage(
         .collect()
 }
 
-/// Retain every published crash alternative under simultaneous actuals.
-/// This operation does not prove a route impossible or remove one.
-///
-/// A guard over a structural formal (`items[index] == 0`) names the storage
-/// the call's structural actual in that lane stands for (`call_storage`),
-/// read when the call is made. An actual with no canonical path has no
-/// storage to name, so a guard over that formal is refused rather than dropped: an
-/// untranslated continuation cannot erase a crash (calls_and_outcomes.md,
-/// "Call contracts").
+/// Substitutes actual arguments into published crash routes without dropping
+/// any route. Rejects guards over structural parameters whose actuals have no
+/// canonical path (calls_and_outcomes.md, "Call contracts").
 pub fn substituted_routes(
     routes: &[CrashRouteBucket],
     actuals: &[ValueId],
@@ -249,35 +234,28 @@ pub fn substitute(proposition: &Proposition, actuals: &[ValueId]) -> Result<Prop
     substitute_formals(proposition, actuals, &[], &mut CallActuals)
 }
 
-/// What a restated clause may keep beyond the renamed formals. Each consumer
-/// says which sources it can trace; the defaults refuse, because a consumer
-/// that cannot trace a source must not invent one.
+/// Policy for extra sources a restated clause may keep; defaults reject
+/// anything the caller cannot trace.
 pub trait RestatedSources {
-    /// Accept the source of a float meaning projection
-    /// (`float_conversion_roundtrip(x, ..)`) after renaming.
+    /// Validates the source of `float_conversion_roundtrip(x, ..)` after renaming.
     fn float_meaning_source(&mut self, _source: &ScalarTerm) -> Result<(), &'static str> {
         Err("float meaning projection has no actual owner correspondence")
     }
 
-    /// Whether a byte predicate over a structural formal keeps its renamed
-    /// place. A consumer that proves the restated clause at each arrival can
-    /// keep it; a call's crash continuation cannot.
+    /// Returns true if the caller can re-check byte predicates on renamed places
+    /// (false for call crash continuations).
     fn keeps_byte_predicates(&self) -> bool {
         false
     }
 }
 
-/// A call's crash continuation: it renames formals and traces no other source.
+/// Call crash-continuation policy: renames parameters and traces nothing else.
 struct CallActuals;
 
 impl RestatedSources for CallActuals {}
 
-/// Substitute exact scalar and storage formal identities together, then
-/// restore canonical order. Storage observations remain predicates to prove,
-/// not facts introduced by this step. `places` holds the storage each
-/// structural formal stands for, or `None` when its actual has none to name.
-/// A crash continuation and a stage 05 loop header or record cast restate
-/// their clauses through this one binding.
+/// Substitutes scalar and structural parameters together and restores canonical
+/// wire order. Shared by crash continuations, loop headers, and record casts.
 pub fn substitute_formals(
     proposition: &Proposition,
     actuals: &[ValueId],
@@ -296,9 +274,7 @@ pub fn substitute_formals(
     canonical_clause(substituted)
 }
 
-/// Substitution can reverse equality order or make conjuncts identical, at
-/// any depth. Restore the artifact's canonical form without changing the
-/// clause's meaning; source lowering and call restatement share this one form.
+/// Restores canonical wire order and deduplicates connectives after substitution.
 pub fn canonical_clause(mut proposition: Proposition) -> Result<Proposition, String> {
     match &mut proposition {
         Proposition::Equal(left, right) => {
@@ -341,8 +317,7 @@ pub fn canonical_clause(mut proposition: Proposition) -> Result<Proposition, Str
 
 struct ScalarFormals<'a, S> {
     values: &'a [ValueId],
-    /// The storage each structural formal stands for, or `None` when its
-    /// actual has none to name.
+    /// Storage for each structural parameter, or `None` if unmappable.
     places: &'a [Option<FormalStorage>],
     sources: &'a mut S,
 }
@@ -358,8 +333,7 @@ impl<S> ScalarFormals<'_, S> {
             .ok_or("clause names a structural formal whose actual has no canonical path")
     }
 
-    /// The formal's element read restated below the storage its actual
-    /// stands for: the actual's prefix first, then the formal's own steps.
+    /// Prepends the argument's storage prefix to a structural read path.
     fn read_path(
         &self,
         formal: PlaceId,
@@ -372,9 +346,7 @@ impl<S> ScalarFormals<'_, S> {
         Ok((storage.root, restated))
     }
 
-    /// The formal's static path restated below its actual's storage, for a
-    /// field, extent or byte predicate. `None` when the actual selects an
-    /// element at run time, which no static path can name.
+    /// Prepends the argument's static prefix; returns `None` if it uses a runtime index.
     fn static_path(
         &self,
         formal: PlaceId,
@@ -426,8 +398,8 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
             return Err("a restated clause cannot name a prior invocation's storage snapshot");
         }
         let Some((root, path)) = self.static_path(root, path)? else {
-            // Below an element chosen at run time the field is that
-            // element's read: `p.a` over `@rows[row]` is `rows[row].a`.
+            // Below a runtime-indexed element, lower field reads to `StructuralRead`
+            // (`rows[row].a`).
             let path = path
                 .iter()
                 .copied()
@@ -470,9 +442,7 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
         path: &[ScalarReadProjection],
         scalar_type: semantic_vocabulary::ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        // Substitution already renamed each selector into the consumer's
-        // scope. The restated clause names the observation; the checker reads
-        // that storage where the call is made or the edge arrives.
+        // Selectors are already renamed; the checker reads the storage at the call or arrival.
         if matches!(path.last(), Some(ScalarReadProjection::Alignment))
             && !self.place(root)?.same_location_view
         {
@@ -600,9 +570,8 @@ mod tests {
         }
     }
 
-    /// A callee's guard `x == y -> x == y` restated with actuals whose IDs
-    /// sort the other way must still be in canonical wire order, including
-    /// inside an implication.
+    /// Restating `x == y -> x == y` with reversed IDs restores canonical wire
+    /// order inside implications.
     #[test]
     fn substitution_restores_equality_order_inside_an_implication() {
         let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Boolean);
@@ -618,9 +587,7 @@ mod tests {
         assert_eq!(restated, implication(3, 9));
     }
 
-    /// A guard `items[i] == i` over a formal lent `@pair.items` names the
-    /// element below the actual's field: `pair.items[i]`, with the field
-    /// segment before the selector.
+    /// A projected argument (`@pair.items`) prefixes its field segment (`pair.items[i]`).
     #[test]
     fn a_projected_actual_prefixes_its_static_path() {
         use semantic_vocabulary::{IntegerSign, IntegerType, StructuralFieldId};
@@ -662,10 +629,8 @@ mod tests {
         );
     }
 
-    /// An actual that lends an element chosen at run time (`@rows[row]`)
-    /// keeps its selector: the guard `items[i] == i` names `rows[row][i]`,
-    /// and a field guard below it, `p.a == 0`, names the read `rows[row].a`
-    /// because no static path reaches it.
+    /// A runtime-indexed argument (`@rows[row]`) prefixes its selector and turns
+    /// nested field reads (`p.a == 0`) into `StructuralRead` (`rows[row].a`).
     #[test]
     fn a_runtime_selected_actual_prefixes_its_selector() {
         use semantic_vocabulary::{IntegerSign, IntegerType, StructuralFieldId};

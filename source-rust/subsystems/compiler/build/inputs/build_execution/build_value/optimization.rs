@@ -35,7 +35,7 @@ pub(super) fn extract(
     };
     if type_name != "Optimizations" {
         return Err(format!(
-            "Build.optimizations has nominal type `{type_name}` instead of `Optimizations`"
+            "Build.optimizations has type `{type_name}` instead of `Optimizations`"
         ));
     }
     let Some((_, report_count)) = fields.iter().find(|(field, _)| field == "human_report") else {
@@ -43,7 +43,7 @@ pub(super) fn extract(
     };
     let BuildTimeValue::Int(report_count) = report_count else {
         return Err(format!(
-            "Build.optimizations.human_report is not an integer request counter: {report_count:?}"
+            "Build.optimizations.human_report must be an integer counter, got {report_count:?}"
         ));
     };
     let report = match *report_count {
@@ -63,7 +63,7 @@ pub(super) fn extract(
     };
     let BuildTimeValue::Array(counters) = counters else {
         return Err(format!(
-            "Build.optimizations.selected is not a counter array: {counters:?}"
+            "Build.optimizations.selected must be an array of counters, got {counters:?}"
         ));
     };
     if counters.len() != Optimization::ALL.len() {
@@ -78,7 +78,7 @@ pub(super) fn extract(
         let name = optimization.build_case_name();
         let BuildTimeValue::Int(count) = value else {
             return Err(format!(
-                "Build.optimizations.selected counter for `{name}` is not an integer: {value:?}"
+                "Build.optimizations.selected counter for `{name}` must be an integer, got {value:?}"
             ));
         };
         match *count {

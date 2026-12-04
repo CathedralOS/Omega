@@ -32,8 +32,7 @@ pub(super) fn publish(
         match rows.iter().find(|row| row.type_identity == type_identity) {
             Some(row) if row.carrier_key == carrier.carrier_key => {}
             Some(_) => {
-                published =
-                    Err("a data declaration's type already has another mathematical carrier");
+                published = Err("data declaration already has a different mathematical type");
                 break;
             }
             None => rows.push(TerminalMathematicalCarrier {

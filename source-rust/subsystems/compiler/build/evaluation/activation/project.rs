@@ -101,7 +101,7 @@ fn returned_case_handle(
 ) -> Result<terminal_interpreter::TerminalStructuralValue, String> {
     let program = instance.program();
     let terminal_psi::StructuralFieldType::Structural(product) = field.field_type else {
-        return Err("returned selection has no structural carrier".into());
+        return Err("internal compiler error: returned selection has no composite type".into());
     };
     let product = program
         .structural_type(product)

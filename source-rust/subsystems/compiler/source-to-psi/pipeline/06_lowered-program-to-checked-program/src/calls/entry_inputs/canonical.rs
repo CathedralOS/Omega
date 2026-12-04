@@ -1,5 +1,5 @@
-//! Canonicalize inferred input predicates and synthesize missing entry-input
-//! requirements when a private callee's obligations are not yet discharged.
+//! Canonicalizes inferred input predicates and adds missing `requires` clauses
+//! when a private callee's proof checks are not yet proved.
 
 use super::call_sites::{CallPosition, CallSites};
 use super::{InferredCalls, integer_cases};
@@ -38,8 +38,8 @@ pub(crate) fn canonical(mut proposition: Proposition, id: MachineId) -> Checked<
         }
         Proposition::Conjunction(parts) => canonical_parts(std::mem::take(parts), true, id)?,
         Proposition::Disjunction(parts) => canonical_parts(std::mem::take(parts), false, id)?,
-        // Renaming a caller's formals can reverse an equality inside a
-        // logical premise or conclusion, just as it can at the top level.
+        // Renaming parameters can swap equality operands inside premises or
+        // conclusions, just like at the top level.
         Proposition::Implication {
             premise,
             conclusion,
@@ -74,9 +74,8 @@ fn canonical_parts(
         (Proposition::Falsehood, Proposition::Truth)
     };
     while let Some(mut part) = parts.pop() {
-        // An inferred caller condition can itself join several arrivals.
-        // Flatten the same connective before ordering: Terminal's canonical
-        // contract encoding refuses nested conjunctions and disjunctions.
+        // Flatten nested conjunctions and disjunctions before sorting because
+        // Terminal Psi's canonical contract encoding rejects nesting.
         let mut part = match &mut part {
             Proposition::Conjunction(nested) if conjunction => {
                 parts.extend(std::mem::take(nested));
@@ -88,8 +87,8 @@ fn canonical_parts(
             }
             _ => canonical(part, id)?,
         };
-        // Normalizing the other connective can collapse a singleton and
-        // reveal this connective too; it has the same associative meaning.
+        // Normalizing a child can collapse a singleton and expose another
+        // nested instance of this same connective.
         match &mut part {
             Proposition::Conjunction(nested) if conjunction => {
                 parts.extend(std::mem::take(nested));
@@ -122,8 +121,8 @@ fn canonical_parts(
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
     keyed.dedup_by(|left, right| left.0 == right.0);
     let mut parts: Vec<_> = keyed.into_iter().map(|(_, part)| part).collect();
-    // Projecting a guard can leave both possible values of a Boolean in a
-    // connective. Settle that pair before passing the clause to proof search.
+    // Collapse contradictory Boolean equalities (`b == true` and `b == false`)
+    // before passing the clause to proof search.
     let mut boolean_values: Vec<_> = parts
         .iter()
         .filter_map(|part| match part {
@@ -144,9 +143,8 @@ fn canonical_parts(
         return Ok(zero);
     }
     if !conjunction && parts.len() > 1 {
-        // A caller's entry condition can reach the same helper by several
-        // paths. State their common facts once so checking any arrival need
-        // only distinguish what changed between those paths.
+        // Factor facts shared by every disjunct out to the front so callers
+        // only need to prove what differs between paths.
         let mut common: std::collections::BTreeSet<_> = conjuncts(&parts[0]).iter().collect();
         for part in &parts[1..] {
             if common.is_empty() {
@@ -188,49 +186,25 @@ pub(super) fn conjuncts(proposition: &Proposition) -> &[Proposition] {
     }
 }
 
-/// Add the inferred predicate to the contract and mint its obligation at
-/// every real call. Existing clauses retain their obligation identities when
-/// canonical ordering moves their positions.
-/// The part of an inferred condition whose arithmetic forms in the callee's
-/// contract and fits within the proof kernel's predicate evaluation budget.
-/// Nobody wrote the condition, so a conjunct that cannot form (a product like
-/// `pi == e * 26` that arrived without the bound on `e` that keeps it total) or
-/// a disjunction across many arrivals that exceeds the kernel's size limit is
-/// not the program's error: leave it out. Keeping fewer conjuncts only gives
-/// the body fewer premises, and every arrival still proves what is kept.
-/// Conjuncts are retried while any joins, so a bound that sorts after the term
-/// it protects still admits that term.
+/// Filters an inferred condition down to the conjuncts whose arithmetic is
+/// well-formed in the callee's contract and fits the kernel size budget.
+/// Because the author did not write these clauses, drop any ill-formed or
+/// oversized conjunct instead of rejecting the program. Retries remaining
+/// conjuncts until fixpoint so a bound can admit a term that sorted before it.
 pub(super) fn formed(
     elaboration: &Elaboration,
     callee: MachineId,
     predicate: Proposition,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<Option<Proposition>> {
-    // Projecting a branch condition can leave all outcomes of a comparison
-    // in a helper's inferred input. Omit these universal conditions before
-    // assigning them to callers. Written requirements keep their own checks.
+    // Drop tautologies (like covering all cases of an integer comparison) from
+    // inferred inputs; written `requires` keep their own checks.
     let mut predicate = predicate;
-    let predicate = match &mut predicate {
-        Proposition::Disjunction(parts) if integer_cases::exhaustive(parts) => {
-            return Ok(None);
-        }
-        Proposition::Conjunction(parts) => {
-            parts.retain(|part| {
-                !matches!(part, Proposition::Disjunction(arms) if integer_cases::exhaustive(arms))
-            });
-            match parts.len() {
-                0 => return Ok(None),
-                1 => parts.pop().expect("one inferred conjunct"),
-                _ => predicate,
-            }
-        }
-        _ => predicate,
-    };
-    if predicate == Proposition::Truth {
+    if integer_cases::omit_exhaustive(&mut predicate) {
         return Ok(None);
     }
     let contract = &terminal_machine(&elaboration.module.machines, callee, callee)?.contract;
-    // A defect in the module itself is still reported, never left out.
+    // Still report defects in the module itself instead of dropping them.
     let forms = |clause: &Proposition, activity: &mut crate::ProofSearchActivity| {
         let mut proposed = contract.clone();
         proposed.requires.push(clause.clone());
@@ -279,13 +253,12 @@ pub(crate) fn require(
     sites: &CallSites,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<Vec<MachineId>> {
-    // An inferred condition becomes a premise for later callers in this
-    // pass. Its arithmetic must form before publishing that new contract.
+    // Check that the inferred condition's arithmetic is well-formed before
+    // publishing it as a premise for callers.
     let Some(predicate) = formed(elaboration, callee, predicate, activity)? else {
         return Ok(Vec::new());
     };
-    // Formation can retain a subset of the proposed conjunction. Publish its
-    // wire order even when proof search grouped candidates in structural order.
+    // Re-canonicalize after `formed` so the retained subset stays in wire order.
     let predicate = canonical(predicate, callee)?;
     let machine = usize::try_from(callee.get() - 1).map_err(|_| {
         refusal(
@@ -352,9 +325,8 @@ pub(crate) fn require(
         changed.push(callee);
         target.contract.requires.clone_from(&clauses);
     }
-    // An inferred index equality (such as `i == j` on a nested branch target)
-    // can resolve a runtime-indexed store whose disposition lowering could not
-    // yet classify before contract inference.
+    // An inferred index equality (such as `i == j`) can let us classify a
+    // runtime-indexed store that lowering could not resolve yet.
     if has_runtime_indexed_store
         && let Ok(plan) = terminal_semantics::plain_affine::plan_in(&elaboration.module, callee)
         && !plan.stores.is_empty()
@@ -372,8 +344,8 @@ pub(crate) fn require(
             }
         }
     }
-    // Only a newly inserted clause belongs to this inference. An identical
-    // written or type-derived condition keeps its original authority.
+    // Only record genuinely new clauses as inferred; an existing authored or
+    // type-derived clause keeps its original source.
     let added = if clauses.len() > previous.len()
         && elaboration.module.identities.invocation_scope().is_some()
     {
@@ -384,8 +356,8 @@ pub(crate) fn require(
     } else {
         None
     };
-    // Synthesized clauses have no authored text. Keep diagnostics aligned
-    // with the canonical positions of any existing authored clauses.
+    // Inferred clauses have no source text; keep existing clause text aligned
+    // with each clause's new canonical position.
     if let Some(names) = elaboration.names.get_mut(callee) {
         let old = names.requires.clone();
         names.requires = clauses
@@ -571,9 +543,8 @@ pub(crate) fn require(
                             "a planned private arrival has no call operation",
                         )
                     })?;
-                // Every direct call lowering makes, whatever its result and
-                // argument lanes: a private helper that returns Unit or
-                // takes a record owes its inferred input like any other.
+                // Update requirement checks on every direct call form,
+                // including Unit-returning and structural calls.
                 let (OperationKind::Call {
                     requirement_obligations,
                     ..
@@ -634,9 +605,8 @@ pub(crate) fn require(
             }
         }
     }
-    // Frame reuse changes a call into an edge, not its entry requirement.
-    // Each copied head receives the same condition over its own formals,
-    // and the existing arrival judgment checks every edge before using it.
+    // Loop-folded calls become jump edges, so propagate the inferred condition
+    // onto each copied loop head's invariant over its own parameters.
     let heads = terminal_check_tables::row(&sites.heads, callee, callee, Construct::Machine)?;
     if heads.is_empty() {
         return Ok(changed);
@@ -678,8 +648,7 @@ pub(crate) fn require(
             .zip(&block.structural_parameters)
             .map(|(formal, actual)| (formal.place, (actual.place, Vec::new())))
             .collect();
-        // A clause may itself be an inferred conjunction; the published
-        // invariant must be Terminal's canonical flat, ordered form.
+        // Keep the published block invariant flat and canonically ordered.
         let predicate = joins::connective(
             clauses
                 .iter()

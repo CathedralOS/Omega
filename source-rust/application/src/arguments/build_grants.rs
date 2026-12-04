@@ -1,4 +1,4 @@
-//! Parse the root Build's explicit network and program launch grants.
+//! Parse Build and runtime Product network and program launch grants.
 use package_compilation::build_execution::{
     BuildNetworkInvocation, BuildNetworkPeer, BuildProgramBinding, BuildProgramInvocation,
 };
@@ -6,9 +6,166 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[derive(Clone, Copy)]
+struct ProgramFlagSpelling {
+    allow_flag: &'static str,
+    program_flag: &'static str,
+    read_flag: &'static str,
+    write_flag: &'static str,
+    timeout_flag: &'static str,
+    scope: &'static str,
+}
+
+const BUILD_PROGRAM_FLAGS: ProgramFlagSpelling = ProgramFlagSpelling {
+    allow_flag: "--allow",
+    program_flag: "--program",
+    read_flag: "--program-read",
+    write_flag: "--program-write",
+    timeout_flag: "--program-timeout",
+    scope: "root Build",
+};
+
+const RUN_PROGRAM_FLAGS: ProgramFlagSpelling = ProgramFlagSpelling {
+    allow_flag: "--run-allow",
+    program_flag: "--run-program",
+    read_flag: "--run-program-read",
+    write_flag: "--run-program-write",
+    timeout_flag: "--run-program-timeout",
+    scope: "runtime Product",
+};
+
+/// Shared parser for `--[run-]allow ProgramLaunch` and `--[run-]program*` flags.
+#[derive(Default)]
+pub(super) struct ProgramGrantArguments {
+    pub(super) allow: bool,
+    pub(super) bindings: Vec<BuildProgramBinding>,
+}
+
+impl ProgramGrantArguments {
+    fn take(
+        &mut self,
+        argument: &OsStr,
+        arguments: &mut super::Arguments,
+        flags: ProgramFlagSpelling,
+    ) -> Result<bool, String> {
+        let Some(token) = argument.to_str() else {
+            return Ok(false);
+        };
+        if token == flags.allow_flag {
+            let name = super::take_text(arguments, flags.allow_flag)?;
+            if name == "ProgramLaunch" {
+                let label = format!("{} ProgramLaunch", flags.allow_flag);
+                super::set_flag(&mut self.allow, &label)?;
+                return Ok(true);
+            }
+            return Err(format!("unsupported {} service `{name}`", flags.scope));
+        }
+        if token == flags.program_flag {
+            let logical_path = super::take_text(arguments, flags.program_flag)?;
+            if self
+                .bindings
+                .iter()
+                .any(|binding| binding.logical_path == logical_path)
+            {
+                return Err(format!("duplicate program grant for `{logical_path}`"));
+            }
+            let executable = PathBuf::from(super::take_value(arguments, flags.program_flag)?);
+            self.bindings
+                .push(BuildProgramBinding::new(logical_path, executable)?);
+            return Ok(true);
+        }
+        if token == flags.read_flag || token == flags.write_flag || token == flags.timeout_flag {
+            let binding = self
+                .bindings
+                .last_mut()
+                .ok_or_else(|| format!("{token} must follow a {} binding", flags.program_flag))?;
+            let value = super::take_text(arguments, token)?;
+            if token == flags.timeout_flag {
+                let milliseconds = value
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&value| value > 0)
+                    .ok_or_else(|| {
+                        format!(
+                            "{} requires a positive millisecond count",
+                            flags.timeout_flag
+                        )
+                    })?;
+                if binding
+                    .timeout
+                    .replace(Duration::from_millis(milliseconds))
+                    .is_some()
+                {
+                    return Err("duplicate timeout for one program binding".into());
+                }
+            } else {
+                binding.add_path(value.into_bytes(), token == flags.write_flag)?;
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(super) fn take_run(
+        &mut self,
+        argument: &OsStr,
+        arguments: &mut super::Arguments,
+    ) -> Result<bool, String> {
+        self.take(argument, arguments, RUN_PROGRAM_FLAGS)
+    }
+
+    pub(super) fn finish_run(self) -> Result<RunProgramLaunchConfig, String> {
+        if !self.bindings.is_empty() && !self.allow {
+            return Err(
+                "runtime program bindings require the `--run-allow ProgramLaunch` permission"
+                    .into(),
+            );
+        }
+        Ok(RunProgramLaunchConfig {
+            allow: self.allow,
+            bindings: self.bindings,
+        })
+    }
+}
+
+/// Unpinned runtime Product `ProgramLaunch` grants parsed from `omega run`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RunProgramLaunchConfig {
+    pub(crate) allow: bool,
+    pub(crate) bindings: Vec<BuildProgramBinding>,
+}
+
+impl RunProgramLaunchConfig {
+    /// Resolve and pin every runtime `--run-program` binding before execution.
+    pub(crate) fn pin(self) -> Result<terminal_runtime::TerminalProgramLaunchDelegation, String> {
+        if !self.allow {
+            if !self.bindings.is_empty() {
+                return Err(
+                    "runtime program bindings require the `--run-allow ProgramLaunch` permission"
+                        .into(),
+                );
+            }
+            return Ok(terminal_runtime::TerminalProgramLaunchDelegation::Unprovided);
+        }
+        let mut table = terminal_runtime::RuntimeProgramLaunchTable::new();
+        for binding in self.bindings {
+            table.pin(
+                binding.logical_path,
+                &binding.executable,
+                binding.read,
+                binding.write,
+                binding.timeout,
+            )?;
+        }
+        Ok(terminal_runtime::TerminalProgramLaunchDelegation::Granted(
+            table,
+        ))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Arguments {
-    programs: BuildProgramInvocation,
+    programs: ProgramGrantArguments,
     allow_network: bool,
     peer: Option<std::net::SocketAddr>,
     max_datagram_bytes: Option<u16>,
@@ -20,86 +177,59 @@ impl Arguments {
         argument: &OsStr,
         arguments: &mut super::Arguments,
     ) -> Result<bool, String> {
-        let programs = &mut self.programs;
         match argument.to_str() {
             Some("--allow") => {
                 let name = super::take_text(arguments, "--allow")?;
                 match name.as_str() {
                     "ProgramLaunch" => {
-                        super::set_flag(&mut programs.allow, "--allow ProgramLaunch")?
+                        super::set_flag(&mut self.programs.allow, "--allow ProgramLaunch")?
                     }
                     "Network" => super::set_flag(&mut self.allow_network, "--allow Network")?,
                     _ => return Err(format!("unsupported root Build service `{name}`")),
                 }
+                return Ok(true);
             }
-            Some("--network-peer") => super::set_once(&mut self.peer, "--network-peer", || {
-                super::take_text(arguments, "--network-peer")?
-                    .parse()
-                    .map_err(|_| {
-                        "--network-peer requires a numeric socket address with port".to_string()
-                    })
-            })?,
-            Some("--network-max-datagram") => super::set_once(
-                &mut self.max_datagram_bytes,
-                "--network-max-datagram",
-                || {
-                    super::take_text(arguments, "--network-max-datagram")?
+            Some("--network-peer") => {
+                super::set_once(&mut self.peer, "--network-peer", || {
+                    super::take_text(arguments, "--network-peer")?
                         .parse()
                         .map_err(|_| {
-                            "--network-max-datagram requires a byte count from 0 through 65507"
-                                .to_string()
+                            "--network-peer requires a numeric socket address with port".to_string()
                         })
-                },
-            )?,
-            Some("--program") => {
-                let logical_path = super::take_text(arguments, "--program")?;
-                if programs
-                    .bindings
-                    .iter()
-                    .any(|binding| binding.logical_path == logical_path)
-                {
-                    return Err(format!("duplicate program grant for `{logical_path}`"));
-                }
-                let executable = PathBuf::from(super::take_value(arguments, "--program")?);
-                programs
-                    .bindings
-                    .push(BuildProgramBinding::new(logical_path, executable)?);
+                })?;
+                return Ok(true);
             }
-            Some(option @ ("--program-read" | "--program-write" | "--program-timeout")) => {
-                let binding = programs
-                    .bindings
-                    .last_mut()
-                    .ok_or_else(|| format!("{option} must follow a --program binding"))?;
-                let value = super::take_text(arguments, option)?;
-                if option == "--program-timeout" {
-                    let milliseconds = value
-                        .parse::<u64>()
-                        .ok()
-                        .filter(|&value| value > 0)
-                        .ok_or("--program-timeout requires a positive millisecond count")?;
-                    if binding
-                        .timeout
-                        .replace(Duration::from_millis(milliseconds))
-                        .is_some()
-                    {
-                        return Err("duplicate timeout for one program binding".into());
-                    }
-                } else {
-                    binding.add_path(value.into_bytes(), option == "--program-write")?;
-                }
+            Some("--network-max-datagram") => {
+                super::set_once(
+                    &mut self.max_datagram_bytes,
+                    "--network-max-datagram",
+                    || {
+                        super::take_text(arguments, "--network-max-datagram")?
+                            .parse()
+                            .map_err(|_| {
+                                "--network-max-datagram requires a byte count from 0 through 65507"
+                                    .to_string()
+                            })
+                    },
+                )?;
+                return Ok(true);
             }
-            _ => return Ok(false),
+            _ => {}
         }
-        Ok(true)
+        self.programs.take(argument, arguments, BUILD_PROGRAM_FLAGS)
     }
 
     pub(super) fn finish(self) -> Result<(BuildProgramInvocation, BuildNetworkInvocation), String> {
-        let mut programs = self.programs;
+        let mut programs = BuildProgramInvocation {
+            allow: self.programs.allow,
+            bindings: self.programs.bindings,
+            ..Default::default()
+        };
         if self.max_datagram_bytes.is_some() && self.peer.is_none() {
             return Err("--network-max-datagram requires --network-peer".into());
         }
         if self.peer.is_some() && !self.allow_network {
-            return Err("--network-peer requires the root --allow Network ceiling".into());
+            return Err("--network-peer requires --allow Network".into());
         }
         let peer = self
             .peer
@@ -113,7 +243,9 @@ impl Arguments {
             .transpose()?;
 
         if !programs.bindings.is_empty() && !programs.allow {
-            return Err("program bindings require the root --allow ProgramLaunch ceiling".into());
+            return Err(
+                "program bindings require the root `--allow ProgramLaunch` permission".into(),
+            );
         }
         if programs.allow {
             programs.worker = Some(
@@ -180,15 +312,15 @@ mod tests {
             ("--program /tools/packer ./packer", "--allow ProgramLaunch"),
             (
                 "--allow ProgramLaunch --program Packer ./packer",
-                "canonical absolute path",
+                "normalized absolute path",
             ),
             (
                 "--allow ProgramLaunch --program / ./packer",
-                "canonical absolute path",
+                "normalized absolute path",
             ),
             (
                 "--allow ProgramLaunch --program /tools/../packer ./packer",
-                "canonical absolute path",
+                "normalized absolute path",
             ),
             (
                 "--allow ProgramLaunch --program /tools/packer ./a --program /tools/packer ./b",

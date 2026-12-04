@@ -890,11 +890,22 @@ pub struct PlanLaidLayout {
 pub struct PlanLaidSchemaArgument {
     pub abi_version: u16,
     pub fields: arena::HandleSpan<PlanLaidSchemaField>,
-    pub retired_field_identities: arena::HandleSpan<PlanLaidRetiredFieldIdentity>,
+    pub cases: arena::HandleSpan<PlanLaidSchemaCase>,
+    pub retired_identities: arena::HandleSpan<PlanLaidRetiredIdentity>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
-pub struct PlanLaidRetiredFieldIdentity {
+pub struct PlanLaidSchemaCase {
+    pub symbol: symbols::SymbolHandle,
+    pub key: u64,
+    pub identity: Option<u64>,
+    pub ordinal: u32,
+    pub fields: arena::HandleSpan<PlanLaidSchemaField>,
+    pub retired: arena::HandleSpan<PlanLaidRetiredIdentity>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
+pub struct PlanLaidRetiredIdentity {
     pub identity: u64,
 }
 
@@ -902,6 +913,7 @@ pub struct PlanLaidRetiredFieldIdentity {
 pub struct PlanLaidSchemaField {
     pub schema_field: symbols::SymbolHandle,
     pub key: u64,
+    pub declaration_position: u32,
     pub identity: Option<u64>,
     pub byte_size: u64,
     pub byte_alignment: u64,
@@ -1052,9 +1064,46 @@ pub struct PrivateCallbackSlotApplication {
     pub selection: application_identity::callback_declarations::PrivateCallbackSlotSelection,
 }
 
+/// The selected geometry for an exact policy application and target. Consumers
+/// that use record offsets must establish that the plan represents a record.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub enum FixedStoragePlan {
+    Record(layout_plans::LayoutPlanReport),
+    Tagged(layout_plans::tagged::TaggedSumLayout),
+    Overlay {
+        record: layout_plans::LayoutPlanReport,
+        /// (schema field key, group) in the supplying schema's field order.
+        members: Vec<(u64, u64)>,
+    },
+}
+
+impl FixedStoragePlan {
+    pub fn record(&self) -> Result<&layout_plans::LayoutPlanReport, &'static str> {
+        match self {
+            Self::Record(record) => Ok(record),
+            Self::Overlay { .. } => Err("operation requires disjoint record storage"),
+            Self::Tagged(_) => {
+                Err("operation requires a record layout, but the plan describes a tagged sum")
+            }
+        }
+    }
+
+    pub fn extent(&self) -> Option<layout_plans::StorageGeometry> {
+        match self {
+            Self::Record(record) | Self::Overlay { record, .. } => {
+                Some(layout_plans::StorageGeometry {
+                    byte_size: record.size?,
+                    byte_alignment: record.align,
+                })
+            }
+            Self::Tagged(sum) => Some(sum.storage),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PlanLaidGeometry {
-    pub validated_layout: layout_plans::LayoutPlanReport,
+    pub validated_layout: FixedStoragePlan,
     pub private_callback_demands:
         Vec<layout_plans::PrivateCallbackLayoutDemandReport<PrivateCallbackSlotApplication>>,
 }
@@ -1062,11 +1111,19 @@ pub struct PlanLaidGeometry {
 impl PlanLaidGeometry {
     pub fn native_layout_report(
         &self,
-    ) -> layout_plans::NativeLayoutPlanReport<
-        application_identity::callback_declarations::PrivateCallbackSlotSelection,
+    ) -> Result<
+        layout_plans::NativeLayoutPlanReport<
+            application_identity::callback_declarations::PrivateCallbackSlotSelection,
+        >,
+        &'static str,
     > {
-        layout_plans::NativeLayoutPlanReport {
-            layout: self.validated_layout.clone(),
+        Ok(layout_plans::NativeLayoutPlanReport {
+            layout: match &self.validated_layout {
+                FixedStoragePlan::Record(record) | FixedStoragePlan::Overlay { record, .. } => {
+                    record.clone()
+                }
+                FixedStoragePlan::Tagged(_) => return Err("a tagged sum requires its case layout"),
+            },
             private_callback_demands: self
                 .private_callback_demands
                 .iter()
@@ -1078,20 +1135,20 @@ impl PlanLaidGeometry {
                     placements: demand.placements.clone(),
                 })
                 .collect(),
-        }
+        })
     }
 }
 
 impl Default for PlanLaidGeometry {
     fn default() -> Self {
         Self {
-            validated_layout: layout_plans::LayoutPlanReport {
+            validated_layout: FixedStoragePlan::Record(layout_plans::LayoutPlanReport {
                 schema_report_fingerprint: 0,
                 entries: Vec::new(),
                 offsets: None,
                 size: None,
                 align: 0,
-            },
+            }),
             private_callback_demands: Vec::new(),
         }
     }

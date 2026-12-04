@@ -47,7 +47,7 @@
   (match parents
     (NoEpsilonRuntimeParents (EpsilonRuntimePathChanged value))
     ((MoreEpsilonRuntimeParents projection parent rest)
-      (match (epsilon_runtime_with_child parent projection value)
+      (match (epsilon_runtime_rebuild_child parent projection value)
         (NoEpsilonRuntimeValue EpsilonRuntimePathInvalid)
         ((SomeEpsilonRuntimeValue updated)
           (epsilon_runtime_rebuild_parents updated rest))))))

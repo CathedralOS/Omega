@@ -33,10 +33,12 @@ pub(crate) use selected_instructions::{
 pub(crate) use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType, ValueId};
 
 pub(crate) fn value_provenance(value: ValueId) -> SelectedInstructionProvenance {
-    SelectedInstructionProvenance {
-        values: vec![value],
-        ..Default::default()
-    }
+    SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            values: vec![value],
+            ..Default::default()
+        },
+    )
 }
 
 /// Emits a multi-instruction sequence that defines one source value. Every
@@ -52,7 +54,7 @@ pub(crate) struct ValueSequence<'state, 'catalog> {
 impl ValueSequence<'_, '_> {
     pub(crate) fn provenance(&mut self) -> SelectedInstructionProvenance {
         let provenance = self.provenance.clone();
-        self.provenance.work.clear();
+        self.provenance.clear_work();
         provenance
     }
 
@@ -439,11 +441,13 @@ pub(crate) fn select_function(
                     },
                     key,
                     &[],
-                    SelectedInstructionProvenance {
-                        operations: vec![operation.operation],
-                        work: operation.work.clone(),
-                        ..Default::default()
-                    },
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            operations: vec![operation.operation],
+                            work: operation.work.clone(),
+                            ..Default::default()
+                        },
+                    ),
                 )?;
                 continue;
             }
@@ -456,11 +460,13 @@ pub(crate) fn select_function(
                     SelectedInstructionKind::AtomicFence,
                     key,
                     &[],
-                    SelectedInstructionProvenance {
-                        operations: vec![operation.operation],
-                        work: operation.work.clone(),
-                        ..Default::default()
-                    },
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            operations: vec![operation.operation],
+                            work: operation.work.clone(),
+                            ..Default::default()
+                        },
+                    ),
                 )?;
                 continue;
             }
@@ -986,6 +992,7 @@ impl Builder<'_> {
             return provenance;
         }
         let mut pending = std::mem::take(&mut self.pending_provenance);
+        let provenance = provenance.into_data();
         pending.operations.extend(provenance.operations);
         pending.values.extend(provenance.values);
         pending.edges.extend(provenance.edges);

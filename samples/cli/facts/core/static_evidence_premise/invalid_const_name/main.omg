@@ -4,7 +4,7 @@
 // Place: const_name.
 // Expected exit: 0
 trait Kept {
-    machine holds(value: bool) -> bool;
+    machine holds(value: bool) -> bool reaches none;
 }
 
 data Yes {}

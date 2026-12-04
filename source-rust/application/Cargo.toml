@@ -52,7 +52,7 @@ build-execution = { path = "../subsystems/compiler/build/evaluation" }
 build-time-evaluation = { path = "../subsystems/compiler/build/build-time" }
 calling-conventions = { path = "../subsystems/compiler/psi-to-native/targets/calling-conventions" }
 runtime-abi = { path = "../subsystems/compiler/psi-to-native/targets/runtime-abi" }
-sha2 = "0.10.9"
+blake3 = "1.8.7"
 
 # Preserve target names for test commands and nextest filters across these directories.
 
@@ -377,6 +377,10 @@ name = "core_indexing_contracts"
 path = "tests/library/core_indexing_contracts.rs"
 
 [[test]]
+name = "core_blake3_digest"
+path = "tests/library/core_blake3_digest.rs"
+
+[[test]]
 name = "core_sha256_digest"
 path = "tests/library/core_sha256_digest.rs"
 
@@ -441,12 +445,20 @@ name = "texture_lookup"
 path = "tests/native/optimizations/texture_lookup.rs"
 
 [[test]]
+name = "x86_branch_layout"
+path = "tests/native/optimizations/x86_branch_layout.rs"
+
+[[test]]
 name = "unimplemented_native_optimizations"
 path = "tests/native/optimizations/unimplemented_native_optimizations.rs"
 
 [[test]]
 name = "uefi_returning_adapter"
 path = "tests/native/uefi_returning_adapter.rs"
+
+[[test]]
+name = "uefi_physical_entry"
+path = "tests/native/uefi_physical_entry.rs"
 
 [[test]]
 name = "components"
@@ -507,3 +519,11 @@ path = "tests/runtime/system/process_exit_operand.rs"
 [[test]]
 name = "runtime_platform_providers"
 path = "tests/runtime/system/runtime_platform_providers.rs"
+
+[[test]]
+name = "runtime_program_launch"
+path = "tests/runtime/system/runtime_program_launch.rs"
+
+[[test]]
+name = "bench_psi_runner"
+path = "tests/runtime/system/bench_psi_runner.rs"

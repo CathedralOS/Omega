@@ -1,0 +1,9 @@
+use part1.omg; use part2.omg;
+machine main()->u8 {
+    let mutable rows:[|part2|::Row;3];
+    rows[1]=|part2|::Row{first:101,second:202,tag:42};
+    let saved:|part2|::Row=|part1|::read(@rows[1..3],0);
+    let by_range:u8=|part1|::middle(@rows[..],1,2);
+    rows[1]=|part2|::Row{first:0,second:0,tag:9};
+    match saved.first==101 && saved.second==202 && saved.tag==42 && by_range==42 && rows[1].tag==9 {true->42,_->7}
+}

@@ -1,0 +1,2 @@
+const TABLE: [u8; 3] = [7u8, 42u8];
+machine main() -> u8 { 42 }

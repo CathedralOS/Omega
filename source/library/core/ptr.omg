@@ -1,23 +1,16 @@
-// Core pointer primitive surface.
+// Internal low-level pointer primitives.
 //
-// `Ptr` is not intended to be ordinary application-facing data. It names the
-// low-level compiler/runtime boundary that safe core views such as `Slice`,
-// `Array`, `Vec`, and future text views lower through after proof checking.
-//
-// Public core types expose access contracts over authority-bearing views and
-// owners. A raw pointer remains inert even when a calling plan describes its
-// native representation; it is never itself a read or write capability.
+// `Ptr` is not for general application code. Safe core types such as `Slice`,
+// `Array`, and `Vec` lower through it after proof checking. A raw `Ptr` is
+// inert and grants no read or write permission on its own.
 
-// Opaque, provider-minted carriers. Representation and minting are independent:
-// target semantics supplies the compiler-sealed pointer/extent shape, while
-// only authorized compiler/provider operations mint occurrences with valid
-// provenance. Knowing the target representation never grants construction,
-// bounds, access, or other authority to ordinary source.
+// Opaque pointer and pointer-range types created only by authorized compiler
+// or provider operations. Knowing their target ABI representation does not let
+// user code construct, offset, or dereference them.
 boundary data Ptr<T>;
 boundary data PtrRange<T>;
 
-// Pointer arithmetic is a runtime boundary operation on explicit `Ptr`
-// arguments; the carrier owns no code.
+// Runtime boundary operations for pointer offsetting and range construction.
 boundary trait PointerArithmetic {
     machine offset<T>(ptr: Ptr<T>, count: u64) -> Ptr<T> reaches none;
 

@@ -1,0 +1,9 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+data Stack [copy] {
+    slots: [i32 in |numeric_policy|::Saturating; 4];
+}
+
+machine write_past_top(stack: @mutable Stack, value: i32 in |numeric_policy|::Saturating) {
+    stack.slots[4] = value;
+}

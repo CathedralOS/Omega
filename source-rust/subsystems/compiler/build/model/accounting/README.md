@@ -1,80 +1,19 @@
 # Evaluation accounting
 
-This module holds source-neutral resource accounts, movable storage leases and
-tagged measurement records for compile-time evaluation. It has no interpreter, source admission, Build execution
-or filesystem code.
+This module defines source-neutral resource accounts, movable storage leases, and tagged measurement records for compile-time evaluation. It contains no interpreter, source loading, Build execution, or filesystem code.
 
-`BuildEvaluationSponsor::new` records the current Terminal Psi measurement;
-`new_with_measurement` fixes an explicit supported one. One account is shared
-across a package closure and its retries; another storage schedule cannot
-spend its ceilings. Equal work markers never mean equal work or storage units.
+`BuildEvaluationSponsor::new` records the current Terminal Psi measurement; `new_with_measurement` pins an explicit supported version. One account spans a package closure and its retries, and another storage schedule cannot draw from its limits. Matching work markers never imply matching work or storage units.
 
-Before the engine runs, `EvaluationInvocationAccount::reserve_site` checks
-work and live storage in one all-or-nothing step, shared total first. A refusal changes neither counter; dropping the returned lease frees
-only live storage. The engine moves leases between frames and maps and shares
-an owning backing's lease through `Arc`; copy-on-write reserves the
-overlapping replacement before allocating. `EvaluationStorageLease::absorb`
-merges reservations within one invocation without charging twice.
-`truncate_cells` frees an owner's removed rows without changing its payload
-reservation. Result preparation reserves copied live storage before
-allocating; publication charges the cumulative result before exposing it.
-That charge is not refunded on teardown or retry.
+Before execution, `EvaluationInvocationAccount::reserve_site` checks work and live storage atomically, checking the shared total first. A refusal leaves both counters unchanged, and dropping a returned lease frees only live storage. The engine moves leases across frames and maps and shares an owning backing's lease via `Arc`; copy-on-write reserves the overlapping replacement before allocating. `EvaluationStorageLease::absorb` merges reservations within an invocation without double-charging. `truncate_cells` releases removed rows without changing payload reservations. Result preparation reserves copied live storage before allocating, and publication charges the cumulative result before exposing it—a charge never refunded on teardown or retry.
 
-Terminal Psi measurement uses schema 8, operation/edge work schedule 1 and
-logical storage schedule 1. Usage schema 7 is rejected. Terminal storage counts logical runtime rows, frame headers,
-array and case payload elements, and each kept byte backing in full, once per
-owner. It is not heap capacity, allocator overhead or process memory.
+Terminal Psi measurement uses schema 8, operation/edge work schedule 1, and logical storage schedule 1; usage schema 7 is rejected. Terminal storage counts logical runtime rows, frame headers, array and case payload elements, and each kept byte backing once per owner—not heap capacity, allocator overhead, or process memory.
 
-Usage records are telemetry: they admit nothing and are not transferable. In-process `EvaluationInvocationUsage` keeps the exact account for
-issuer checks. Cache records keep the explicit measurement, work and storage
-identities and reject unknown versions; an unknown measurement tag never
-decodes as this account's Terminal Psi measurement.
+Usage records are telemetry only: they grant no permissions and cannot transfer across accounts. In-process `EvaluationInvocationUsage` retains the exact account for issuer checks. Cache records store explicit measurement, work, and storage IDs and reject unknown versions; an unknown tag never decodes as this account's Terminal Psi measurement.
 
-The shared Terminal work meter can hold an invocation account and pay it
-before each operation or selected edge. Its local resumable allowance is
-separate from the shared invocation and total ceilings: refilling or cloning
-the meter cannot enlarge them. A refused shared charge changes neither count
-and stays a host error. A Build integration test checks that an exact
-budget completes and one unit less is refused, across two activations with ordered binding effects.
+The shared Terminal work meter can hold an invocation account and charge it before each operation or taken edge. Its local resumable allowance is separate from the shared invocation and total limits, so refilling or cloning the meter never raises them. A refused shared charge leaves both counts unchanged and surfaces as a host error. Build integration tests verify that an exact budget succeeds while one unit less fails across two activations with ordered binding effects.
 
-Terminal byte backings get leases before entry allocation. Aliases share the
-whole backing's reservation, copy-on-write reserves the overlapping
-replacement, and boundary buffers hand the same owner back at writeback. Build
-runs test exact and one-byte-short live payload budgets. Scalar and
-structural runtime tables reserve each new row and overlapping copy; frame
-moves and joins transfer leases; retiring rows frees their cells. The same
-Build test checks exact and one-cell-short budgets across work-budget pauses.
-Root activations and saved call headers each reserve one cell; saved headers
-are freed on return, the root at instance close. Empty calls built from source test peak depth, not total calls.
-Packed scalar-array elements hold reservations through construction, guest
-copies, frame transfers and inspection of kept results. Inspection aliases
-share one reservation; a mutation pays for a detached replacement first.
-Frame-local descriptor tables use the same row reservation; staged arguments
-and joins transfer leases instead of allocating unpaid maps. A failed return
-keeps the outgoing backing and continuation, even partly installed. Global descriptor, placed and case rows, provider
-records, and codec and field-transfer payloads carry their own leases.
+Terminal byte backings obtain leases before entry allocation. Aliases share one reservation for the full backing, copy-on-write reserves the overlapping replacement, and boundary buffers return the same owner on writeback; Build tests verify exact and one-byte-short payload budgets. Scalar and structural runtime tables reserve each new row and overlapping copy, frame moves and joins transfer leases, and retiring rows frees their cells, tested at exact and one-cell-short budgets across work-budget pauses. Root activations and saved call headers each reserve one cell—saved headers free on return, the root at instance close—and empty source-built calls test peak depth rather than total calls. Packed scalar-array elements hold reservations through construction, guest copies, frame transfers, and result inspection; inspection aliases share one reservation, while mutation pays for a detached copy first. Frame-local descriptor tables use the same row reservation so staged arguments and joins transfer leases instead of allocating uncharged maps. A failed return keeps outgoing backings and continuations even if partly installed. Global descriptor, placed, and case rows, provider records, and codec/field-transfer payloads hold their own leases.
 
-Publishing a Terminal result charges one envelope cell, even for Unit, then
-its kept payload rows and array and case elements. An immutable byte backing
-counts its full length once per backing in a publication, including windows
-and descriptor or reference edges. Provider allocation records and resident
-records they keep count once per owning handle; provider-supplied bytes,
-metadata and borrowed referents are not result payload. A returned
-descriptor's identity does not permit counting storage that merely coincides
-with its referent. Scalar-case inspection shares its paid payload, like
-packed-array inspection. Root descriptors keep their backing until instance
-close. A failed publication keeps everything outgoing; cached completion and
-inspection do not charge again. Separate invocations and component
-completions share cumulative ceilings, and each publication pays. These
-partial counts are not complete Build budgeting; do not publish them as production Build accounting receipts. The ordinary
-package-aware CLI stays on the checked Build evaluator until accounting and
-host adapters are complete.
+Publishing a Terminal result charges one envelope cell (even for Unit), plus its retained payload rows and array/case elements. An immutable byte backing counts its full length once per publication, including windows and descriptor or reference edges. Provider allocation and resident records count once per owning handle; provider-supplied bytes, metadata, and borrowed referents are not result payload, and a returned descriptor's identity never causes storage that merely coincides with its referent to be counted. Scalar-case inspection shares its paid payload just like packed-array inspection, and root descriptors hold their backing until instance close. Failed publication keeps everything outgoing; cached completion and inspection do not charge again. Separate invocations and component completions share cumulative limits, and each publication pays. Because these partial counts do not cover full Build budgeting, do not publish them as production Build accounting receipts; the package-aware CLI stays on the checked Build evaluator until accounting and host adapters are finished.
 
-`BuildEvaluationSponsor::charge_pure_usage` pays, in one step, the checked
-recorded cost of an already admitted pure result. It checks the exact engine
-and schedule, refuses usage that observed the filesystem, spends cumulative
-work, log and result quotas, and admits the recorded peak beside existing
-reservations as a reservation freed at once. It returns current-account telemetry
-without keeping the producing account. The caller must still
-prove the result's identity, current admission and lack of effects; a usage
-record proves none of these.
+`BuildEvaluationSponsor::charge_pure_usage` charges the recorded cost of a previously accepted pure result in one step. It checks the exact engine and schedule, rejects runs that touched the filesystem, deducts cumulative work, log, and result quotas, and checks the recorded peak against existing reservations via an immediate reserve-and-release. It returns current-account telemetry without retaining the producing account. The caller must still verify the result's identity, validity, and purity; a usage record proves none of those.

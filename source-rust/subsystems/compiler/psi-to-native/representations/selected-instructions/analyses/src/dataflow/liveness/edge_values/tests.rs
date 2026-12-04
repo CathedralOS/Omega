@@ -21,10 +21,12 @@ fn function() -> SelectedFunction {
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
         clobbers: Vec::new(),
-        provenance: SelectedInstructionProvenance {
-            operations: vec![operation],
-            ..Default::default()
-        },
+        provenance: SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![operation],
+                ..Default::default()
+            },
+        ),
     };
     let successor = |block| SelectedSuccessor {
         role: SelectedSuccessorRole::OperationContinuation { operation },

@@ -1,0 +1,224 @@
+use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+
+// The public CLI stores at most 2048 argument bytes. Leave space for a
+// fixed-length sibling name even when the destination basename is very short.
+public data StagedImage {
+    name: [u8; 2080];
+    len: u64;
+    file: |fs|::File;
+}
+
+public machine begin(path: @[u8] in |paths|::Path, stage: @mutable StagedImage) -> bool
+blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+      + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+      + |authority|::FilesystemNamespaceMutation terminates? {
+    let raw: @[u8] = path as - |paths|::Path;
+    let posix: u64 = directory_end(raw, raw.length, false);
+    let windows: u64 = directory_end(raw, raw.length, true);
+    let split: u64 = match windows != posix {
+        true -> blocks? select_separator(posix, windows),
+        _ -> posix
+    };
+    transition split < path.length && split <= 2048 {
+        true -> blocks? prepare(path as - |paths|::Path, stage, split),
+        _ -> false
+    }
+    // A backslash can be a literal POSIX filename byte. Consult the host's
+    // permission representation only when Windows and POSIX parse differently.
+    machine select_separator(posix: u64, windows: u64) -> u64
+    blocks? reaches |authority|::FilesystemMetadataQuery terminates? {
+        let res: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path("." as + |paths|::Path);
+        transition res {
+            |fs|::MetadataResult::Ok { meta } -> match meta.permissions {
+                |fs|::Permissions::Posix { mode } -> posix,
+                |fs|::Permissions::Readonly { value } -> windows,
+                _ -> 2081
+            },
+            _ -> 2081
+        }
+    }
+    machine directory_end(path: @[u8], end: u64, windows: bool) -> u64
+    requires end <= path.length terminates? {
+        transition end > 0 {
+            true -> step(path, end, windows),
+            _ -> 0
+        }
+        machine step(path: @[u8], end: u64, windows: bool) -> u64
+        requires end > 0 && end <= path.length terminates? {
+            let last: u8 = path[end - 1];
+            transition last == 47 || (windows && (last == 92 || (end == 2 && last == 58))) {
+                true -> end,
+                _ -> directory_end(path, end - 1, windows)
+            }
+        }
+    }
+    machine prepare(path: @[u8], stage: @mutable StagedImage, split: u64) -> bool
+    requires split < path.length, split <= 2048
+    blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+          + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation terminates? {
+        copy_prefix(stage, path, split, 0);
+        // Keep this name distinct even if the caller asks for our staging name.
+        stage.name[split] = match path[split] == 46 { true -> 95, _ -> 46 };
+        copy_label(stage, split, 1);
+        stage.len = split + 30;
+        blocks? claim(stage, split, 0)
+    }
+    machine copy_prefix(stage: @mutable StagedImage, path: @[u8], split: u64, i: u64)
+    requires split < path.length, split <= 2048 terminates? {
+        transition i < split {
+            true -> { stage.name[i] = path[i]; transition { _ -> copy_prefix(stage, path, split, i + 1) } },
+            _ -> {}
+        }
+    }
+    machine copy_label(stage: @mutable StagedImage, split: u64, i: u64)
+    requires split <= 2048 terminates? {
+        let label: [u8; 14] = ".omega-native-";
+        transition i < 14 {
+            true -> { stage.name[split + i] = label[i]; transition { _ -> copy_label(stage, split, i + 1) } },
+            _ -> {}
+        }
+    }
+    machine write_digits(stage: @mutable StagedImage, split: u64, i: u64, number: u64)
+    requires split <= 2048, i <= 16 terminates? {
+        let digits: [u8; 16] = "0123456789abcdef";
+        transition i > 0 {
+            true -> {
+                stage.name[split + 14 + (i - 1)] = digits[number & 15];
+                transition { _ -> write_digits(stage, split, i - 1, number >> 4) }
+            },
+            _ -> {}
+        }
+    }
+    machine claim(stage: @mutable StagedImage, split: u64, attempt: u64) -> bool
+    requires split <= 2048
+    blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+          + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation terminates? {
+        write_digits(stage, split, 16, attempt);
+        let opened: |fs|::OpenResult = blocks? create_candidate(@stage.name[0..split + 30]);
+        transition opened {
+            |fs|::OpenResult::Ok { file } -> { stage.file = file; true },
+            |fs|::OpenResult::Error { kind } -> match kind {
+                |fs|::ErrorKind::AlreadyExists -> match attempt < 18446744073709551615u64 {
+                    true -> blocks? claim(stage, split, attempt + 1),
+                    _ -> false
+                },
+                _ -> false
+            }
+        }
+    }
+    machine create_candidate(temp: @[u8]) -> |fs|::OpenResult
+    blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+          + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation terminates? {
+        transition |bytes|::no_nul(temp) {
+            true -> blocks? create_checked(temp),
+            _ -> (|fs|::OpenResult::Error { kind: |fs|::ErrorKind::InvalidInput })
+        }
+    }
+    machine create_checked(temp: @[u8]) -> |fs|::OpenResult
+    requires |bytes|::no_nul(temp)
+    blocks? reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+          + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation terminates? {
+        blocks? |fs|::Filesystem::create_new(temp as + |paths|::Path)
+    }
+}
+
+public machine write_image(path: @[u8] in |paths|::Path, data: @[u8]) -> bool
+blocks?
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+      + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+      + |authority|::FilesystemNamespaceMutation terminates? {
+    let mutable stage: StagedImage;
+    transition blocks? begin(path, @mutable stage) {
+        true -> {
+            let written: bool = blocks? write_bytes(stage.file, data);
+            blocks? finish(@stage, path, written)
+        },
+        _ -> false
+    }
+}
+
+public machine write_bytes(file: |fs|::File, data: @[u8]) -> bool
+blocks? reaches |authority|::FilesystemContentWrite terminates? {
+    blocks? write_from(file, data, 0)
+    machine write_from(file: |fs|::File, data: @[u8], off: u64) -> bool
+    requires off <= data.length
+    blocks? reaches |authority|::FilesystemContentWrite terminates? {
+        transition off < data.length {
+            true -> blocks? write_chunk(file, data, off),
+            _ -> true
+        }
+    }
+    machine write_chunk(file: |fs|::File, data: @[u8], off: u64) -> bool
+    requires off < data.length
+    blocks? reaches |authority|::FilesystemContentWrite terminates? {
+        let rem: u64 = data.length - off;
+        let chunk: u64 = match rem > 65536 { true -> 65536, _ -> rem };
+        let wr: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, @data[off..off + chunk]);
+        transition wr {
+            |fs|::IoResult::Ok { count } -> match count > 0 && count <= chunk && count <= rem {
+                true -> blocks? write_from(file, data, off + count),
+                _ -> false
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine finish(stage: @StagedImage, path: @[u8] in |paths|::Path, written: bool) -> bool
+blocks? reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+      + |authority|::FilesystemNamespaceMutation terminates? {
+    let ready: bool = written && blocks? prepare_permissions(stage.file);
+    let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(stage.file);
+    let complete: bool = match closed { |fs|::UnitResult::Ok -> ready, _ -> false };
+    let len: u64 = stage.len;
+    transition len > 0 && len <= 2080 {
+        true -> blocks? install_candidate(@stage.name[0..len], path, complete),
+        _ -> false
+    }
+    machine install_candidate(temp: @[u8], path: @[u8] in |paths|::Path, complete: bool) -> bool
+    blocks? reaches |authority|::FilesystemNamespaceMutation terminates? {
+        transition |bytes|::no_nul(temp) {
+            true -> blocks? install(temp, path, complete),
+            _ -> false
+        }
+    }
+    machine install(temp: @[u8], path: @[u8] in |paths|::Path, complete: bool) -> bool
+    requires |bytes|::no_nul(temp)
+    blocks? reaches |authority|::FilesystemNamespaceMutation terminates? {
+        let installed: bool = complete && match blocks? |fs|::Filesystem::rename(temp as + |paths|::Path, path) {
+            |fs|::UnitResult::Ok -> true,
+            _ -> false
+        };
+        transition installed {
+            true -> true,
+            _ -> { _ = blocks? |fs|::Filesystem::remove(temp as + |paths|::Path); false }
+        }
+    }
+
+    machine prepare_permissions(file: |fs|::File) -> bool
+    blocks? reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation terminates? {
+        let res: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata(file);
+        transition res {
+            |fs|::MetadataResult::Ok { meta } -> match |fs|::metadata_is_file(@meta) {
+                true -> blocks? set_mode(file, meta.permissions),
+                _ -> false
+            },
+            _ -> false
+        }
+    }
+    machine set_mode(file: |fs|::File, permissions: |fs|::Permissions) -> bool
+    blocks? reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation terminates? {
+        transition permissions {
+            |fs|::Permissions::Posix { mode } -> {
+                // Match the native process root mode of the Rust publisher (0755).
+                let updated: |fs|::UnitResult = blocks? |fs|::Filesystem::set_file_permissions(file, |fs|::Permissions::Posix { mode: 493 });
+                match updated { |fs|::UnitResult::Ok -> true, _ -> false }
+            },
+            |fs|::Permissions::Readonly { value } -> true,
+            _ -> false
+        }
+    }
+}

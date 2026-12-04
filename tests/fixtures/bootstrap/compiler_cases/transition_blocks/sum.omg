@@ -1,0 +1,5 @@
+data Switch [copy] {case On;case Off;}
+        machine pick(s:Switch)->u8 {
+            transition s {Switch::On->{let n:u8=42;n}, Switch::Off->{let n:u8=7;n}}
+        }
+        machine main()->u8 {pick(Switch::On)}

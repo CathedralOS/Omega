@@ -1,6 +1,6 @@
 {
   "role": "intended-invalid",
   "rejection_contains": [
-    "this write left the `requires` facts of `main` (data `Main`) unproved"
+    "cannot prove requires clause 1 of a data type"
   ]
 }

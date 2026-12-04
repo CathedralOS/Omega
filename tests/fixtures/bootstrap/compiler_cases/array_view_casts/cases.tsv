@@ -1,0 +1,15 @@
+shared-parameter	exit	42
+shared-local	exit	42
+local-full-range	exit	42
+projected-field	exit	42
+u16-stride	exit	42
+following-write	exit	42
+owned-array	refuse	1
+bare-array-reference	refuse	1
+overlapping-borrow	refuse	2
+held-local-array	refuse	2
+through-return-conflict	refuse	1
+escaping-local	refuse	1
+incompatible-element	refuse	2
+destination-access	refuse	2
+unsupported-bit-pattern	refuse	2

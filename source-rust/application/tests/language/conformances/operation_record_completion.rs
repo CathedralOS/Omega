@@ -77,7 +77,8 @@ machine main() {
     let (output, report) = program::invoke(rebind_conformer, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("cannot rebind a machine that already satisfies a requirement"),
+        report.contains("cannot bind declared conformer")
+            && report.contains("already bound to its requirement and cannot be rebound"),
         "{report}"
     );
 
@@ -93,7 +94,7 @@ machine main() {}
     let (output, report) = program::invoke(bind_param, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("requirement binding operand must be a plain machine declaration"),
+        report.contains("only a plain machine declaration may be bound"),
         "{report}"
     );
 }

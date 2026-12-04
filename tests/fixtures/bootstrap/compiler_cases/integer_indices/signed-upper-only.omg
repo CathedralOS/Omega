@@ -1,0 +1,1 @@
+machine read(i:i32)->u8 requires i<3 {let mutable items:[u8;3];items[i]=42;items[i]} machine main()->u8{read(-1)}

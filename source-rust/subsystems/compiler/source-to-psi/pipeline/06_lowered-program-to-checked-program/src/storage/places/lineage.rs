@@ -29,6 +29,12 @@ impl StorageAddresses for Lineage {
     }
 }
 
+pub(in crate::storage::places) enum CallWriteAccess {
+    Ordinary,
+    BorrowUpgrade,
+    SharedAtomic,
+}
+
 /// Descriptor storage and the payload it permits access to are different
 /// places. Initializing or replacing a descriptor does not write payload bytes.
 pub(in crate::storage::places) enum StorageEffect {
@@ -36,7 +42,7 @@ pub(in crate::storage::places) enum StorageEffect {
     CallWrite {
         place: Lineage,
         backing: Backing,
-        may_upgrade: bool,
+        access: CallWriteAccess,
     },
     NativeWrite(Lineage, Backing),
     Storage(Lineage),
@@ -93,14 +99,18 @@ pub(crate) fn lineage(
 
 /// The shared conservative comparison for storage addresses.
 ///
-/// Different roots, record fields and fixed indices are disjoint. A place
+/// Different roots and fixed indices are disjoint. Record fields can share physical bits. A place
 /// shares storage with its ancestors and descendants. Variant payloads can
 /// overlay, and different runtime selectors alone do not prove disjointness
 /// (structural_access.md). The semantic path comparison owns these rules.
 ///
 /// This operation accepts a single lineage or a complete captured-address
 /// family, including leaves the place table has not interned.
-pub(crate) fn overlap(left: &impl StorageAddresses, right: &impl StorageAddresses) -> bool {
+pub(crate) fn overlap(
+    fields: &terminal_psi::OverlappingFields,
+    left: &impl StorageAddresses,
+    right: &impl StorageAddresses,
+) -> bool {
     // The admitted families are complete, nonempty and sorted by root/path.
     // Partition them by common prefixes rather than multiplying arrivals.
     fn partition(
@@ -127,9 +137,11 @@ pub(crate) fn overlap(left: &impl StorageAddresses, right: &impl StorageAddresse
         right: &impl StorageAddresses,
         right_range: std::ops::Range<usize>,
         depth: usize,
+        fields: &terminal_psi::OverlappingFields,
     ) -> bool {
         if left_range.len() == 1 && right_range.len() == 1 {
-            return terminal_semantics::storage::place_paths::may_overlap(
+            return terminal_psi::types::descriptor_locations::may_overlap(
+                fields,
                 &left.address(left_range.start).segments[depth..],
                 &right.address(right_range.start).segments[depth..],
             );
@@ -156,13 +168,39 @@ pub(crate) fn overlap(left: &impl StorageAddresses, right: &impl StorageAddresse
         {
             if segment != first {
                 differing = true;
-                if terminal_semantics::storage::place_paths::may_overlap(&[first], &[segment]) {
+                if terminal_semantics::storage::place_paths::may_overlap(
+                    &Default::default(),
+                    &[first],
+                    &[segment],
+                ) {
                     return true;
                 }
             }
         }
         if !differing {
-            return paths(left, left_range, right, right_range, depth + 1);
+            return paths(left, left_range, right, right_range, depth + 1, fields);
+        }
+        if !fields.is_empty() {
+            // Distinct ordered field groups can intersect. Look up just their
+            // declared neighbors in the opposite family at this common prefix.
+            let mut at = left_range.start;
+            while at < left_range.end {
+                let segment = left.address(at).segments[depth];
+                if let Segment::Field(field) = segment {
+                    for other in fields.siblings(field) {
+                        let other = Segment::Field(other);
+                        let i = partition(right, right_range.clone(), |path, _| {
+                            path.segments[depth] < other
+                        });
+                        if i < right_range.end && right.address(i).segments[depth] == other {
+                            return true;
+                        }
+                    }
+                }
+                at = partition(left, at..left_range.end, |path, _| {
+                    path.segments[depth] == segment
+                });
+            }
         }
         let mut left_index = left_range.start;
         let mut right_index = right_range.start;
@@ -185,6 +223,7 @@ pub(crate) fn overlap(left: &impl StorageAddresses, right: &impl StorageAddresse
                         right,
                         right_index..right_end,
                         depth + 1,
+                        fields,
                     ) {
                         return true;
                     }
@@ -217,7 +256,14 @@ pub(crate) fn overlap(left: &impl StorageAddresses, right: &impl StorageAddresse
             std::cmp::Ordering::Less => left_index = left_end,
             std::cmp::Ordering::Greater => right_index = right_end,
             std::cmp::Ordering::Equal => {
-                if paths(left, left_index..left_end, right, right_index..right_end, 0) {
+                if paths(
+                    left,
+                    left_index..left_end,
+                    right,
+                    right_index..right_end,
+                    0,
+                    fields,
+                ) {
                     return true;
                 }
                 left_index = left_end;

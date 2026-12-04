@@ -7,7 +7,7 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 // IND11: complete runtime research-experiment admission, Pareto selection and report.
 
-machine main(application: @mutable |model|::Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(application: @mutable |model|::Application) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let count: |numbers|::Parsed = blocks? |numbers|::read_number();
     let budget: |numbers|::Parsed = blocks? |numbers|::read_number();
     let deadline: |numbers|::Parsed = blocks? |numbers|::read_number();
@@ -17,21 +17,21 @@ machine main(application: @mutable |model|::Application) reaches |process_exit|:
         true -> blocks? configure(application, count.value, budget.value, deadline.value, risk_limit.value),
         false -> invalid(application)
     }
-    machine configure(application: @mutable |model|::Application, count: u64, budget: u64, deadline: u64, risk_limit: u64) blocks? {
+    machine configure(application: @mutable |model|::Application, count: u64, budget: u64, deadline: u64, risk_limit: u64) crashes? Trap terminates? blocks? {
         application.count = count;
         application.budget = budget;
         application.deadline = deadline;
         application.risk_limit = risk_limit;
         transition { _ -> blocks? load(application, 0) }
     }
-    machine load(application: @mutable |model|::Application, index: u64) blocks? {
+    machine load(application: @mutable |model|::Application, index: u64) crashes? Trap terminates? blocks? {
         transition index < application.count && index < 12 {
             true -> blocks? read_row(application, index),
             false -> blocks? trailing(application)
         }
     }
     machine read_row(application: @mutable |model|::Application, index: u64)
-    requires index < 12 blocks? {
+    crashes? Trap terminates? requires index < 12 blocks? {
         let identifier: |numbers|::Parsed = blocks? |numbers|::read_number();
         let provenance: |numbers|::Parsed = blocks? |numbers|::read_number();
         let cost: |numbers|::Parsed = blocks? |numbers|::read_number();
@@ -46,16 +46,16 @@ machine main(application: @mutable |model|::Application) reaches |process_exit|:
         }
     }
     machine store(application: @mutable |model|::Application, index: u64, identifier: u64, provenance: u64, cost: u64, days: u64, gain: u64, risk: u64)
-    requires index < 12 blocks? {
+    crashes? Trap terminates? requires index < 12 blocks? {
         application.rows[index] = |model|::Experiment { identifier: identifier, provenance: provenance, position: index + 1,
             cost: cost, days: days, gain: gain, risk: risk };
         transition { _ -> blocks? load(application, index + 1) }
     }
-    machine trailing(application: @mutable |model|::Application) blocks? {
+    machine trailing(application: @mutable |model|::Application) crashes? Trap terminates? blocks? {
         let clean: bool = blocks? |numbers|::only_whitespace();
         transition clean { true -> accepted(application), false -> invalid(application) }
     }
-    machine accepted(application: @mutable |model|::Application) {
+    machine accepted(application: @mutable |model|::Application) terminates? {
         |render|::report(application);
         |process_exit|::ProcessExit::exit_process(0);
     }
@@ -66,7 +66,7 @@ machine main(application: @mutable |model|::Application) reaches |process_exit|:
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: |model|::Application;
     blocks? main(@mutable entry_storage);
 }

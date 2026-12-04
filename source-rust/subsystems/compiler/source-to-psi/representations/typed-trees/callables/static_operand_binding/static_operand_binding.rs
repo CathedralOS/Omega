@@ -1,5 +1,5 @@
-//! Bind a single static argument tuple against its declared parameters. Source
-//! calls and Build operands use the same typed identities and requirement headers.
+//! Binds a static argument tuple to its declared parameters. Source calls and
+//! Build operands share the same typed identities and requirement headers.
 use crate::data::TypeParameterKind;
 use crate::expression::{ExpressionNode, StaticMachineArgument};
 use crate::static_applications::{
@@ -15,15 +15,15 @@ mod requirement;
 use nominal_callback::require_nominal_selection;
 pub use requirement::{prepare_requirement_application, prepare_requirement_in_scope};
 
-/// Why one application was left as typing wrote it.
+/// Why an application could not be specialized.
 #[derive(Debug)]
 pub enum Stop {
-    /// A request this binding does not serve yet, with the check that stopped it.
-    /// Owned helper errors must survive until the demanded holder reports them.
+    /// Unsupported request, with the check that stopped it. Owned helper errors
+    /// must survive until the caller reports them.
     Unserved(Cow<'static, str>),
-    /// The application is wrong as the author wrote it.
+    /// Invalid application in the source program.
     Rejected(String),
-    /// A retained typed operation broke an invariant.
+    /// Internal invariant failure in a typed operation.
     Defect(&'static str),
 }
 
@@ -33,37 +33,32 @@ pub fn unserved(reason: impl Into<Cow<'static, str>>) -> Stop {
     Stop::Unserved(reason.into())
 }
 
-/// What a static argument is, as the identity an application is keyed by:
-/// two applications of one machine are the same application when each
-/// parameter is given the same declaration or the same value.
+/// Key identity for one static argument. Two applications of the same machine
+/// match when every parameter binds the same declaration or value.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Identity {
     Type(crate::source_state::type_identity::TypeIdentityId),
-    /// The declaration the argument names: a type, an implementation, a
-    /// callable, or a parameter of the enclosing generic machine.
+    /// Named declaration: type, implementation, callable, or enclosing parameter.
     Declaration(SymbolHandle),
-    /// A static callable selection explicitly bound to a named requirement,
-    /// `(machine satisfies Trait<Args>::member)`. Its identity is the machine
-    /// together with the route (conformances.md, Decision 6).
+    /// Static callable bound to a named requirement, `(machine satisfies Trait<Args>::member)`.
+    /// Keyed by the machine and its trait route (conformances.md, Decision 6).
     BoundCallable {
         machine: SymbolHandle,
         requirement: SymbolHandle,
         trait_arguments: Vec<crate::source_state::type_identity::TypeIdentityId>,
     },
-    /// A closed scalar value, by its canonical spelling. The parameter it is
-    /// given to fixes its type.
+    /// Closed scalar value by canonical spelling; the parameter fixes its type.
     Scalar(String),
-    /// A structural static value, keyed by its complete canonical encoding.
+    /// Structural static value keyed by its canonical encoding.
     Value(String),
-    /// A runtime value passed to a non-`const` value binder (`Count: u32`).
-    /// Keyed only by the binder's normalized carrier type so all runtime calls
-    /// share one generated body taking the value as an ordinary parameter
-    /// (generics.md, "Value binders and const requirements").
+    /// Runtime value passed to a non-`const` value parameter (`Count: u32`).
+    /// Keyed only by the parameter's normalized type so all runtime calls share
+    /// one generated body (generics.md, "Value binders and const requirements").
     RuntimeValue(crate::source_state::type_identity::TypeIdentityId),
 }
 
-/// Applications are indexed in sorted order by template and operands. The
-/// order only has to agree with equality: same variant and same payload.
+/// Sort order for indexing applications by template and operands; matches
+/// equality by comparing variant rank then payload.
 impl Ord for Identity {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         match (self, other) {
@@ -121,19 +116,16 @@ impl Identity {
     }
 }
 
-/// One static argument read for the parameter it is given to. Every kind of
-/// parameter is bound through this one shape; a kind with no reading yet is
-/// unserved.
+/// One static argument bound to its parameter. Unsupported parameter kinds
+/// return `Stop::Unserved`.
 pub struct Operand {
     pub parameter: SymbolHandle,
-    /// What an application is keyed by and what is substituted for the
-    /// parameter.
+    /// Key used to deduplicate applications and substitute for the parameter.
     pub identity: Identity,
-    /// The argument as the author wrote it, which replaces the parameter
-    /// where a copied body passes it on as a static argument.
+    /// Original argument expression, forwarded when a copied body passes it on.
     pub argument: StaticMachineArgument,
     pub value: StaticMachineBindingValue,
-    /// The checked value substituted for this parameter in a copied expression.
+    /// Checked constant value substituted for this parameter in copied expressions.
     pub closed_value: Option<Value>,
 }
 
@@ -147,16 +139,27 @@ impl Operand {
         Self::read_after(program, binder, argument, supplying_owner, &[])
     }
 
-    /// [`Operand::read`], given the operands already read for the binders
-    /// before this one. An implementation binder bounded by an applied trait,
-    /// `E satisfies EqualImpliesIdentity<T>`, is given an implementation of
-    /// that trait at the types those operands supply.
+    /// Like [`Operand::read`], using operands already bound for earlier parameters.
+    /// Needed for implementation bounds like `E satisfies EqualImpliesIdentity<T>`.
     pub fn read_after(
         program: &mut TypedTrees,
         binder: &crate::source_state::data::TypeParameter,
         argument: &StaticMachineArgument,
         supplying_owner: SymbolHandle,
         earlier: &[Operand],
+    ) -> Served<Self> {
+        Self::read_after_with_lifetimes(program, binder, argument, supplying_owner, earlier, &[])
+    }
+
+    /// Like [`Operand::read_after`], with explicit invocation lifetime bindings from
+    /// the enclosing static application.
+    pub fn read_after_with_lifetimes(
+        program: &mut TypedTrees,
+        binder: &crate::source_state::data::TypeParameter,
+        argument: &StaticMachineArgument,
+        supplying_owner: SymbolHandle,
+        earlier: &[Operand],
+        explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
     ) -> Served<Self> {
         use crate::source_state::data::TypeParameterKind;
         let parameter = binder.symbol;
@@ -206,6 +209,7 @@ impl Operand {
                     reference,
                     supplying_owner,
                     earlier,
+                    explicit_lifetimes,
                 )?;
                 let identity = match selected {
                     StaticRecordSelection::Parameter(parameter) => Identity::Declaration(parameter),
@@ -230,10 +234,9 @@ impl Operand {
                 };
                 (identity, StaticMachineBindingValue::Const(reference))
             }
-            // A `const` parameter of `|reflect|::CallableInfo` or
-            // `[|reflect|::CallableInfo; N]` carries checked reflection
-            // description expression(s) evaluated in the supplying author's
-            // scope (access.md, `IssuedBy` / `IssuedByAny`).
+            // A `const` `|reflect|::CallableInfo` or `[|reflect|::CallableInfo; N]` parameter
+            // takes reflection descriptions evaluated in the caller's scope
+            // (access.md, `IssuedBy` / `IssuedByAny`).
             TypeParameterKind::Const { type_reference }
                 if is_callable_info_type(program, *type_reference)
                     || callable_info_array_length(program, *type_reference, earlier).is_some() =>
@@ -249,12 +252,10 @@ impl Operand {
                 closed_value = value;
                 (identity, StaticMachineBindingValue::Const(reference))
             }
-            // A value binder also admits a static argument, which selects its
-            // specialization like a `const` one (generics.md, "Value binders
-            // and const requirements"). Resolve the parameter's carrier under
-            // any earlier type/const operands (`<T, const N: T>` or
-            // `<const M: u8, const N: u8 in At<M>>`) before checking whether
-            // the argument is a closed aggregate or scalar.
+            // Value parameters also accept static arguments to select a specialization
+            // (generics.md, "Value binders and const requirements"). Resolve the type
+            // under earlier operands (`<T, const N: T>` or `<const M: u8, const N: u8 in At<M>>`)
+            // before checking for a closed aggregate or scalar.
             TypeParameterKind::Const { type_reference }
             | TypeParameterKind::Value { type_reference } => {
                 let resolved_type = if earlier.is_empty() {
@@ -281,8 +282,8 @@ impl Operand {
                         carrier: resolved_type,
                         value,
                     };
-                    // Later stages recover the exact checked declaration from this
-                    // binding. The canonical identity groups equal specializations.
+                    // Later stages recover the checked declaration from this binding; the canonical
+                    // identity deduplicates equal specializations.
                     let reference = if argument.symbol.is_valid() {
                         let name = crate::name::Identifier::generated(
                             program.symbols.name(argument.symbol),
@@ -328,10 +329,9 @@ impl Operand {
                                     });
                                     identity
                                 }
-                                // A `const` parameter needs a value that is static in
-                                // the caller's own body. A caller's value binder may be
-                                // runtime there, so it does not supply one ("A static-only
-                                // use of a dynamic binder rejects").
+                                // A `const` parameter requires a static value in the caller. A
+                                // caller's non-`const` value parameter may be runtime
+                                // ("A static-only use of a dynamic binder rejects").
                                 Scalar::Parameter(symbol)
                                     if matches!(kind, TypeParameterKind::Const { .. })
                                         && program
@@ -411,8 +411,8 @@ impl Operand {
                         || program.trait_machine_signature(owner).is_some()
                 } =>
             {
-                // A nominal contract is judged by `require_nominal_callbacks`
-                // once the whole application's type arguments are known.
+                // `require_nominal_callbacks` checks nominal contracts once all type arguments
+                // are known.
                 let (chosen, mut resolved_arg) = resolve_callable_operand(program, argument)?;
                 if !resolved_arg.type_reference.is_valid()
                     && let Ok(reference) = program.static_operand_type_reference(&resolved_arg)
@@ -505,17 +505,31 @@ impl Operand {
         Ok(bindings)
     }
 
-    /// Judge every nominal callback of one application after all of its
-    /// operands are read. The receiving trait may name the callee's own type
-    /// or machine parameters, such as `for_each<Element, const Step: ElementStep<Element>::apply>`
-    /// or `StaticInterruptTableValidation<Table, Valid>::validate`;
-    /// the callback must satisfy that trait with the arguments this call supplies,
-    /// whichever order the parameters are declared in.
+    /// Checks every nominal callback after all operands are read. The receiving
+    /// trait can reference any callee parameter, such as
+    /// `for_each<Element, const Step: ElementStep<Element>::apply>` or
+    /// `StaticInterruptTableValidation<Table, Valid>::validate`, in any order.
     pub fn require_nominal_callbacks(
         program: &mut TypedTrees,
         parameters: &[crate::source_state::data::TypeParameter],
         operands: &[Operand],
         supplying_owner: SymbolHandle,
+    ) -> Served<()> {
+        Self::require_nominal_callbacks_with_lifetimes(
+            program,
+            parameters,
+            operands,
+            supplying_owner,
+            &[],
+        )
+    }
+
+    pub fn require_nominal_callbacks_with_lifetimes(
+        program: &mut TypedTrees,
+        parameters: &[crate::source_state::data::TypeParameter],
+        operands: &[Operand],
+        supplying_owner: SymbolHandle,
+        explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
     ) -> Served<()> {
         let bindings = Self::operand_type_bindings(program, operands)?;
         for operand in operands {
@@ -564,20 +578,144 @@ impl Operand {
                 &bindings,
             )?;
         }
-        Self::require_static_records(program, parameters, operands, supplying_owner)
+        Self::require_static_records_with_lifetimes(
+            program,
+            parameters,
+            operands,
+            supplying_owner,
+            explicit_lifetimes,
+        )
     }
 
-    /// Judge every static record operand against its declared schema after all
-    /// operands of the application are read, so a schema that mentions another
-    /// parameter (`use_map<T, const E: Render<T>>`) is instantiated with the
-    /// call's arguments before comparing against the supplied conformance.
+    /// Checks every static record operand against its schema after all operands
+    /// are read, instantiating schemas that reference other parameters
+    /// (`use_map<T, const E: Render<T>>`) before comparing conformances.
     pub fn require_static_records(
         program: &mut TypedTrees,
         parameters: &[crate::source_state::data::TypeParameter],
         operands: &[Operand],
         supplying_owner: SymbolHandle,
     ) -> Served<()> {
+        Self::require_static_records_with_lifetimes(
+            program,
+            parameters,
+            operands,
+            supplying_owner,
+            &[],
+        )
+    }
+
+    pub fn require_static_records_with_lifetimes(
+        program: &mut TypedTrees,
+        parameters: &[crate::source_state::data::TypeParameter],
+        operands: &[Operand],
+        supplying_owner: SymbolHandle,
+        explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
+    ) -> Served<()> {
+        use crate::source_state::type_identity::lifetime_parameter_identity;
+
         let bindings = Self::operand_type_bindings(program, operands)?;
+        let mut unified_lifetimes = explicit_lifetimes.to_vec();
+        if explicit_lifetimes.is_empty() {
+            for operand in operands {
+                let Some(binder) = parameters
+                    .iter()
+                    .find(|binder| binder.symbol == operand.parameter)
+                else {
+                    return Err(Stop::Defect("an operand lost its declared parameter"));
+                };
+                let TypeParameterKind::Const { type_reference } = binder.kind else {
+                    continue;
+                };
+                let owner = program.symbols.get(operand.parameter).parent;
+                let Some(raw_required) = program.static_record_schema(type_reference, owner) else {
+                    continue;
+                };
+                let inferred = if let Some(conformance) =
+                    applied_implementation(program, &operand.argument)
+                    && !program.implementation_is_closed_value(conformance.symbol)
+                {
+                    let StaticMachineBindingValue::Const(reference) = operand.value else {
+                        return Err(Stop::Defect(
+                            "an applied static record operand lost its retained type reference",
+                        ));
+                    };
+                    let Some(actual) = crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
+                        program,
+                        reference,
+                        supplying_owner,
+                    ) else {
+                        continue;
+                    };
+                    let Some(inferred) = infer_owner_lifetime_bindings(
+                        program,
+                        owner,
+                        supplying_owner,
+                        &raw_required,
+                        &actual,
+                    ) else {
+                        return Err(Stop::Rejected(conformance_schema_mismatch_message(
+                            program,
+                            operand.parameter,
+                            conformance.symbol,
+                            &raw_required,
+                        )));
+                    };
+                    inferred
+                } else if program.symbols.get(operand.argument.symbol).kind
+                    == SymbolKind::TypeParameter
+                    && let Some(declaration) =
+                        program.data_type_parameter_by_symbol(operand.argument.symbol)
+                    && let TypeParameterKind::Const {
+                        type_reference: actual_type,
+                    } = declaration.kind
+                    && let Some(actual) = program.static_record_schema(
+                        actual_type,
+                        program.symbols.get(operand.argument.symbol).parent,
+                    )
+                {
+                    infer_owner_lifetime_bindings(
+                        program,
+                        owner,
+                        supplying_owner,
+                        &raw_required,
+                        &actual,
+                    )
+                    .unwrap_or_default()
+                } else {
+                    continue;
+                };
+                for binding in inferred {
+                    let Some(new_region) = lifetime_parameter_identity(
+                        program,
+                        supplying_owner,
+                        binding.argument.as_str(),
+                    ) else {
+                        continue;
+                    };
+                    if let Some(existing) = unified_lifetimes
+                        .iter()
+                        .find(|existing| existing.parameter == binding.parameter)
+                    {
+                        let existing_region = lifetime_parameter_identity(
+                            program,
+                            supplying_owner,
+                            existing.argument.as_str(),
+                        );
+                        if existing_region != Some(new_region) {
+                            return Err(Stop::Rejected(conformance_schema_mismatch_message(
+                                program,
+                                operand.parameter,
+                                operand.argument.symbol,
+                                &raw_required,
+                            )));
+                        }
+                    } else {
+                        unified_lifetimes.push(binding);
+                    }
+                }
+            }
+        }
         for operand in operands {
             let Some(binder) = parameters
                 .iter()
@@ -589,14 +727,9 @@ impl Operand {
                 continue;
             };
             let owner = program.symbols.get(operand.parameter).parent;
-            let Some(required) = program.static_record_schema(type_reference, owner) else {
+            let Some(raw_required) = program.static_record_schema(type_reference, owner) else {
                 continue;
             };
-            let required = required
-                .under_invocation(program, owner, supplying_owner, &bindings, &[])
-                .ok_or(unserved(
-                    "a static record binder needs its call's static arguments",
-                ))?;
             if let Some(conformance) = applied_implementation(program, &operand.argument)
                 && !program.implementation_is_closed_value(conformance.symbol)
             {
@@ -607,20 +740,34 @@ impl Operand {
                 };
                 require_applied_implementation_schema(
                     program,
+                    owner,
                     operand.parameter,
                     conformance.symbol,
                     reference,
                     supplying_owner,
-                    &required,
+                    &raw_required,
+                    &bindings,
+                    &unified_lifetimes,
                 )?;
             } else {
+                let required = raw_required
+                    .under_invocation(
+                        program,
+                        owner,
+                        supplying_owner,
+                        &bindings,
+                        &unified_lifetimes,
+                    )
+                    .ok_or(unserved(
+                        "a static record binder needs its call's static arguments",
+                    ))?;
                 require_static_record_schema(program, &required, operand.argument.symbol)?;
             }
         }
         Ok(())
     }
 
-    /// The declaration this operand names, if it names one.
+    /// Returns the declaration symbol this operand names, if any.
     pub fn declaration(&self) -> Option<SymbolHandle> {
         match &self.identity {
             Identity::Declaration(symbol)
@@ -636,7 +783,7 @@ impl Operand {
         }
     }
 
-    /// Nested type and callable arguments stay open with their enclosing binders.
+    /// Nested type and callable arguments stay open with their enclosing parameters.
     pub fn is_open(&self, program: &TypedTrees) -> bool {
         if let StaticMachineBindingValue::RuntimeValue { type_reference, .. } = self.value {
             return !crate::source_state::domain::index_argument_is_closed(program, type_reference);
@@ -646,8 +793,8 @@ impl Operand {
             || !crate::source_state::domain::static_argument_is_closed(program, &self.argument)
     }
 
-    /// A receiving application keeps the caller that supplied each named lifetime.
-    /// Its executable specialization still uses the erased type identity.
+    /// Keeps the caller that supplied each named lifetime on the receiving
+    /// application while executable specialization uses the erased type identity.
     pub fn supplied_value(
         &self,
         program: &mut TypedTrees,
@@ -676,7 +823,7 @@ impl Operand {
         Ok(StaticMachineBindingValue::Type(actual))
     }
 
-    /// How this operand is spelled in a generated machine's name.
+    /// Formats this operand for a generated machine name.
     pub fn spelled(&self, program: &TypedTrees) -> String {
         match &self.identity {
             Identity::Declaration(symbol) => program.symbols.name(*symbol).to_owned(),
@@ -700,15 +847,14 @@ impl Operand {
     }
 }
 
-/// A closed value supplied to a static parameter, retained for substitution.
+/// Closed value supplied to a static parameter for body substitution.
 #[derive(Clone)]
 pub enum Value {
-    /// An integer literal, landed in the parameter's type.
+    /// Integer literal typed to the parameter's integer type.
     Integer(numeric_literals::IntegerLiteral),
     Boolean(bool),
-    /// A checked scalar value whose parameter carries declared domain
-    /// qualifications (`const N: u8 in Positive`). Body substitution
-    /// re-establishes those domains via `materialize_canonical_const_value`.
+    /// Checked scalar whose parameter carries domain qualifications (`const N: u8 in Positive`).
+    /// Substitution re-establishes those domains via `materialize_canonical_const_value`.
     QualifiedScalar {
         carrier: TypeReferenceHandle,
         scalar: Box<Value>,
@@ -717,9 +863,8 @@ pub enum Value {
         carrier: TypeReferenceHandle,
         value: application_identity::const_value::CanonicalConstValue,
     },
-    /// A checked source expression (such as `|reflect|::callable(..)` or an
-    /// array of callable descriptions) whose substitution retains its exact
-    /// supplying author for visibility and reflection authentication.
+    /// Checked source expression (such as `|reflect|::callable(..)`) that keeps
+    /// its supplying owner for visibility and reflection checks.
     SourceExpression {
         expression: crate::expression::ExpressionHandle,
         lexical_owner: SymbolHandle,
@@ -728,8 +873,7 @@ pub enum Value {
 }
 
 impl Value {
-    /// The underlying integer literal, if this value is a closed integer
-    /// (plain or domain-qualified).
+    /// Returns the underlying integer literal for plain or qualified integers.
     pub fn integer_literal(&self) -> Option<&numeric_literals::IntegerLiteral> {
         match self {
             Self::Integer(literal) => Some(literal),
@@ -738,8 +882,8 @@ impl Value {
         }
     }
 
-    /// The canonical spelling an application is keyed by. The parameter's
-    /// type tells `1` from `true`.
+    /// Canonical spelling used as an application key; the parameter type
+    /// distinguishes `1` from `true`.
     pub fn spelled(&self) -> String {
         match self {
             Self::Integer(literal) => literal.canonical_spelling().to_string(),
@@ -1049,26 +1193,21 @@ fn read_callable_info_operand(
     ))
 }
 
-/// A value argument as this pass reads one.
+/// Parsed form of a static value argument.
 enum Scalar {
-    /// A closed value of the parameter's type.
+    /// Closed value of the parameter's type.
     Closed(Value),
-    /// A value parameter of the enclosing generic machine, passed on.
+    /// Forwarded value parameter of the enclosing generic machine.
     Parameter(SymbolHandle),
-    /// An open constant expression referencing an enclosing static binder
-    /// (such as `Base + 4`), retained as its typed expression until the
-    /// enclosing generic machine is specialized.
+    /// Open constant expression mentioning an enclosing static parameter (such
+    /// as `Base + 4`), kept as a typed expression until specialization.
     OpenExpression(TypeReferenceHandle),
 }
 
-/// The value a static argument gives a value parameter of type
-/// `parameter_type`, when the argument is closed: one integer literal and
-/// nothing else, for a parameter of a fixed-width builtin integer type;
-/// `true` or `false` and nothing else, for a parameter of type `bool`; or
-/// only the name of a parameter in scope; or an open constant expression
-/// mentioning an enclosing static binder. A literal that states another type
-/// than the parameter's is not the parameter's value. An argument that
-/// names a completed constant uses its canonical value; no machine runs here.
+/// Reads a static value argument for `parameter_type`: a fixed-width integer
+/// literal, `true`/`false` for `bool`, a parameter name in scope, or an open
+/// constant expression. Mismatched literal types fail; completed constants use
+/// their canonical values without running a machine.
 fn closed_scalar(
     program: &TypedTrees,
     parameter_type: TypeReferenceHandle,
@@ -1113,9 +1252,8 @@ fn closed_scalar(
     Err(unserved(reason))
 }
 
-/// Whether a static argument is a name and nothing else, so that replacing
-/// the declaration it names replaces all of it. Typing may keep the same
-/// name a second time as a type; that says nothing more.
+/// Returns true if the argument is just a bare name, so replacing its symbol
+/// replaces the whole argument (ignoring a duplicate `Named` type reference).
 fn only_a_name(program: &TypedTrees, argument: &StaticMachineArgument) -> bool {
     let named_again = !argument.type_reference.is_valid()
         || matches!(
@@ -1125,8 +1263,8 @@ fn only_a_name(program: &TypedTrees, argument: &StaticMachineArgument) -> bool {
     argument.application.is_none() && argument.evidence_projection.is_none() && named_again
 }
 
-/// Resolve a static callable operand, expanding either an explicit
-/// `(machine satisfies Trait::member)` binding or a `const` alias holding one.
+/// Resolves a static callable operand, expanding `(machine satisfies Trait::member)`
+/// or a `const` alias holding one.
 fn resolve_callable_operand(
     program: &TypedTrees,
     argument: &StaticMachineArgument,
@@ -1153,8 +1291,7 @@ fn resolve_callable_operand(
     Ok((chosen, argument.clone()))
 }
 
-/// Keep a named callable's exact declaration as the application key. A
-/// parameter remains open until the caller supplies its own selected machine.
+/// Keeps a named callable's declaration as the key; parameters stay open until supplied.
 fn named_callable(program: &TypedTrees, argument: &StaticMachineArgument) -> Served<SymbolHandle> {
     let symbol = argument.symbol;
     let retained_matches = !argument.type_reference.is_valid()
@@ -1194,17 +1331,13 @@ fn named_callable(program: &TypedTrees, argument: &StaticMachineArgument) -> Ser
     Ok(symbol)
 }
 
-/// The implementation a static argument names when it is only a name, as
-/// the declaration that stands for its value: an implementation parameter
-/// in scope, or a named implementation with no parameters of its own, of
-/// exactly the trait `parameter` is bound by, at the bound's arguments with
-/// the `earlier` type operands in place of their binders. An applied
-/// implementation and a projection are unserved here.
+/// Matches a bare-name implementation argument against the parameter's trait
+/// bound (substituted with `earlier` operands). Applied implementations and
+/// projections are not handled here.
 ///
-/// conformances.md, "Resulting-value identity": "A name or unused
-/// constructor argument creates no additional identity", so two names that
-/// construct one value are one argument, and the application is keyed by the
-/// first declaration constructing it (`implementation_value_head`).
+/// Per conformances.md ("Resulting-value identity"): "A name or unused
+/// constructor argument creates no additional identity", so equal values key
+/// by `implementation_value_head`.
 fn applied_implementation<'a>(
     program: &'a TypedTrees,
     argument: &StaticMachineArgument,
@@ -1294,9 +1427,8 @@ fn named_implementation(
     }
 }
 
-/// Whether an implementation's trait arguments are its binder's bound
-/// arguments with each earlier type or const binder replaced by its operand.
-/// A bound argument still naming an open binder matches no closed implementation.
+/// Checks whether an implementation's trait arguments match the parameter's
+/// bound after substituting `earlier` operands. Open binders never match.
 fn bound_arguments_match(
     program: &mut TypedTrees,
     owner: SymbolHandle,
@@ -1327,17 +1459,16 @@ fn bound_arguments_match(
     Ok(true)
 }
 
-/// What a static record operand resolves to before specialization.
+/// Resolution result for a static record operand before specialization.
 enum StaticRecordSelection {
     Parameter(SymbolHandle),
-    /// A generic named implementation applied to explicit static arguments
-    /// (`Selected<Base + 4>` or `Selected<7>`) whose resulting value depends
-    /// on those arguments.
+    /// Generic implementation applied to explicit static arguments
+    /// (`Selected<Base + 4>` or `Selected<7>`).
     AppliedImplementation,
     Target(crate::source_state::trait_definition::StaticRecordTarget),
 }
 
-/// Compare a selected operation record against the complete schema of its receiving binder.
+/// Checks a selected operation record against the receiving parameter's schema.
 pub fn require_static_record_schema(
     program: &TypedTrees,
     required: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
@@ -1371,13 +1502,344 @@ fn conformance_schema_mismatch_message(
     )
 }
 
-fn require_applied_implementation_schema(
-    program: &TypedTrees,
+pub fn infer_owner_lifetime_bindings<'program>(
+    program: &'program TypedTrees,
+    owner: SymbolHandle,
+    supplying_owner: SymbolHandle,
+    required: &crate::source_state::trait_definition::AppliedTraitScope<'program>,
+    actual: &crate::source_state::trait_definition::AppliedTraitScope<'program>,
+) -> Option<Vec<crate::source_state::static_applications::StaticMachineLifetimeBinding>> {
+    use crate::source_state::static_applications::StaticMachineLifetimeBinding;
+    use crate::source_state::type_identity::{
+        AppliedTypeIdentityScope, LifetimeParameterIdentity,
+        applied_lifetime_parameter_identity_with_supplier,
+        apply_resolved_lifetime_parameter_identity, lifetime_parameter_identity,
+        lifetime_parameter_name,
+    };
+
+    let projected_actual;
+    let actual = if actual.declaration.symbol == required.declaration.symbol {
+        actual
+    } else if let Some(inherited) = actual.declaring_scope(program, required.declaration.symbol) {
+        projected_actual = inherited;
+        &projected_actual
+    } else {
+        return Some(Vec::new());
+    };
+    let owner_declaration = program.lifetime_declaration_owner(owner);
+    let mut bindings: Vec<(
+        LifetimeParameterIdentity,
+        LifetimeParameterIdentity,
+        StaticMachineLifetimeBinding,
+    )> = Vec::new();
+
+    let mut record_match = |req_region: LifetimeParameterIdentity,
+                            act_region: LifetimeParameterIdentity|
+     -> Option<()> {
+        if req_region.declaration != owner_declaration {
+            return Some(());
+        }
+        let formal = lifetime_parameter_name(program, req_region)?.clone();
+        let argument = lifetime_parameter_name(program, act_region)?.clone();
+        if lifetime_parameter_identity(program, supplying_owner, argument.as_str())
+            != Some(act_region)
+        {
+            return None;
+        }
+        if let Some((_, previous, _)) = bindings
+            .iter()
+            .find(|(existing, _, _)| *existing == req_region)
+        {
+            return (*previous == act_region).then_some(());
+        }
+        bindings.push((
+            req_region,
+            act_region,
+            StaticMachineLifetimeBinding {
+                parameter: formal,
+                argument,
+            },
+        ));
+        Some(())
+    };
+
+    fn resolve_reference_lifetime(
+        program: &TypedTrees,
+        reference: TypeReferenceHandle,
+        slot: usize,
+        name: &str,
+        fallback_owner: SymbolHandle,
+        scopes: &[AppliedTypeIdentityScope<'_>],
+    ) -> Option<LifetimeParameterIdentity> {
+        let table = &program.type_reference_table;
+        if let Some(region) = table
+            .operand_lifetimes(reference)
+            .get(slot)
+            .copied()
+            .filter(|region| region.declaration.is_valid())
+        {
+            return apply_resolved_lifetime_parameter_identity(program, region, scopes)
+                .map(|(resolved, _)| resolved);
+        }
+        let operand_owner = table.operand_lifetime_owner(reference);
+        let owner = if operand_owner.is_valid() {
+            operand_owner
+        } else {
+            fallback_owner
+        };
+        applied_lifetime_parameter_identity_with_supplier(program, owner, name, scopes)
+            .map(|(resolved, _)| resolved)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_type_pair(
+        program: &TypedTrees,
+        req_ref: TypeReferenceHandle,
+        req_owner: SymbolHandle,
+        req_scopes: &[AppliedTypeIdentityScope<'_>],
+        act_ref: TypeReferenceHandle,
+        act_owner: SymbolHandle,
+        act_scopes: &[AppliedTypeIdentityScope<'_>],
+        depth: usize,
+        record: &mut impl FnMut(LifetimeParameterIdentity, LifetimeParameterIdentity) -> Option<()>,
+    ) -> Option<()> {
+        if depth >= 64
+            || !program
+                .type_reference_table
+                .contains_type_reference(req_ref)
+            || !program
+                .type_reference_table
+                .contains_type_reference(act_ref)
+        {
+            return Some(());
+        }
+        let req_node = program.type_reference_table.type_reference(req_ref);
+        let act_node = program.type_reference_table.type_reference(act_ref);
+        if let TypeReferenceNode::Constrained { base_type, .. } = req_node {
+            return walk_type_pair(
+                program,
+                *base_type,
+                req_owner,
+                req_scopes,
+                act_ref,
+                act_owner,
+                act_scopes,
+                depth + 1,
+                record,
+            );
+        }
+        if let TypeReferenceNode::Constrained { base_type, .. } = act_node {
+            return walk_type_pair(
+                program,
+                req_ref,
+                req_owner,
+                req_scopes,
+                *base_type,
+                act_owner,
+                act_scopes,
+                depth + 1,
+                record,
+            );
+        }
+        match (req_node, act_node) {
+            (
+                TypeReferenceNode::Reference {
+                    lifetime: req_lt,
+                    referee: req_inner,
+                    ..
+                },
+                TypeReferenceNode::Reference {
+                    lifetime: act_lt,
+                    referee: act_inner,
+                    ..
+                },
+            ) => {
+                if let (Some(req_name), Some(act_name)) = (req_lt, act_lt)
+                    && let Some(req_region) = resolve_reference_lifetime(
+                        program,
+                        req_ref,
+                        0,
+                        req_name.as_str(),
+                        req_owner,
+                        req_scopes,
+                    )
+                    && let Some(act_region) = resolve_reference_lifetime(
+                        program,
+                        act_ref,
+                        0,
+                        act_name.as_str(),
+                        act_owner,
+                        act_scopes,
+                    )
+                {
+                    record(req_region, act_region)?;
+                }
+                walk_type_pair(
+                    program,
+                    *req_inner,
+                    req_owner,
+                    req_scopes,
+                    *act_inner,
+                    act_owner,
+                    act_scopes,
+                    depth + 1,
+                    record,
+                )
+            }
+            (
+                TypeReferenceNode::Generic {
+                    base_symbol: req_base,
+                    lifetime_arguments: req_lts,
+                    arguments: req_args,
+                    ..
+                },
+                TypeReferenceNode::Generic {
+                    base_symbol: act_base,
+                    lifetime_arguments: act_lts,
+                    arguments: act_args,
+                    ..
+                },
+            ) if req_base == act_base && req_lts.len() == act_lts.len() => {
+                for (slot, (req_name, act_name)) in req_lts.iter().zip(act_lts.iter()).enumerate() {
+                    if let Some(req_region) = resolve_reference_lifetime(
+                        program,
+                        req_ref,
+                        slot,
+                        req_name.as_str(),
+                        req_owner,
+                        req_scopes,
+                    ) && let Some(act_region) = resolve_reference_lifetime(
+                        program,
+                        act_ref,
+                        slot,
+                        act_name.as_str(),
+                        act_owner,
+                        act_scopes,
+                    ) {
+                        record(req_region, act_region)?;
+                    }
+                }
+                let req_children = program
+                    .type_reference_table
+                    .type_reference_handles(*req_args);
+                let act_children = program
+                    .type_reference_table
+                    .type_reference_handles(*act_args);
+                if req_children.len() == act_children.len() {
+                    for (&req_child, &act_child) in req_children.iter().zip(act_children.iter()) {
+                        walk_type_pair(
+                            program,
+                            req_child,
+                            req_owner,
+                            req_scopes,
+                            act_child,
+                            act_owner,
+                            act_scopes,
+                            depth + 1,
+                            record,
+                        )?;
+                    }
+                }
+                Some(())
+            }
+            (
+                TypeReferenceNode::Slice {
+                    element_type: req_el,
+                },
+                TypeReferenceNode::Slice {
+                    element_type: act_el,
+                },
+            )
+            | (
+                TypeReferenceNode::FixedArray {
+                    element_type: req_el,
+                    ..
+                },
+                TypeReferenceNode::FixedArray {
+                    element_type: act_el,
+                    ..
+                },
+            ) => walk_type_pair(
+                program,
+                *req_el,
+                req_owner,
+                req_scopes,
+                *act_el,
+                act_owner,
+                act_scopes,
+                depth + 1,
+                record,
+            ),
+            _ => Some(()),
+        }
+    }
+
+    let ok = required.with_identity_scopes(program, |req_scopes| {
+        actual.with_identity_scopes(program, |act_scopes| {
+            for parameter in &required.declaration.lifetime_parameters {
+                let (req_region, _) = applied_lifetime_parameter_identity_with_supplier(
+                    program,
+                    required.declaration.symbol,
+                    parameter.as_str(),
+                    req_scopes,
+                )?;
+                let (act_region, _) = applied_lifetime_parameter_identity_with_supplier(
+                    program,
+                    actual.declaration.symbol,
+                    parameter.as_str(),
+                    act_scopes,
+                )?;
+                record_match(req_region, act_region)?;
+            }
+            for parameter in program.trait_type_parameters(required.declaration) {
+                let Some((req_ref, req_outer)) =
+                    required.supplied_parameter_application(program, parameter.symbol)
+                else {
+                    continue;
+                };
+                if program.trait_argument_uses_index_value(&parameter.kind, req_ref) {
+                    continue;
+                }
+                let Some((act_ref, act_outer)) =
+                    actual.supplied_parameter_application(program, parameter.symbol)
+                else {
+                    continue;
+                };
+                walk_type_pair(
+                    program,
+                    req_ref,
+                    required.argument_owner,
+                    &req_scopes[..req_outer],
+                    act_ref,
+                    actual.argument_owner,
+                    &act_scopes[..act_outer],
+                    0,
+                    &mut record_match,
+                )?;
+            }
+            Some(())
+        })
+    });
+    ok?;
+    Some(
+        bindings
+            .into_iter()
+            .map(|(_, _, binding)| binding)
+            .collect(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn require_applied_implementation_schema<'program>(
+    program: &'program TypedTrees,
+    owner: SymbolHandle,
     parameter: SymbolHandle,
     conformance_symbol: SymbolHandle,
     reference: TypeReferenceHandle,
     supplying_owner: SymbolHandle,
-    required: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
+    raw_required: &crate::source_state::trait_definition::AppliedTraitScope<'program>,
+    earlier_bindings: &[(SymbolHandle, TypeReferenceHandle)],
+    explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
 ) -> Served<()> {
     let actual =
         crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
@@ -1386,21 +1848,59 @@ fn require_applied_implementation_schema(
             supplying_owner,
         )
         .ok_or_else(|| unserved("a static record operand lost its complete schema application"))?;
-    let matches = required.same_application(program, &actual)
-        || required
-            .same_family_index_differences(program, &actual)
-            .is_some();
-    if !matches {
+    let inferred_lifetimes;
+    let lifetime_bindings = if explicit_lifetimes.is_empty() {
+        let Some(inferred) =
+            infer_owner_lifetime_bindings(program, owner, supplying_owner, raw_required, &actual)
+        else {
+            return Err(Stop::Rejected(conformance_schema_mismatch_message(
+                program,
+                parameter,
+                conformance_symbol,
+                raw_required,
+            )));
+        };
+        inferred_lifetimes = inferred;
+        inferred_lifetimes.as_slice()
+    } else {
+        explicit_lifetimes
+    };
+    let required = if !earlier_bindings.is_empty() || !lifetime_bindings.is_empty() {
+        raw_required
+            .clone()
+            .under_invocation(
+                program,
+                owner,
+                supplying_owner,
+                earlier_bindings,
+                lifetime_bindings,
+            )
+            .ok_or_else(|| {
+                Stop::Rejected(conformance_schema_mismatch_message(
+                    program,
+                    parameter,
+                    conformance_symbol,
+                    raw_required,
+                ))
+            })?
+    } else {
+        raw_required.clone()
+    };
+    if actual
+        .matched_schema_scope(program, &required, true)
+        .is_none()
+    {
         return Err(Stop::Rejected(conformance_schema_mismatch_message(
             program,
             parameter,
             conformance_symbol,
-            required,
+            &required,
         )));
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn named_static_record(
     program: &TypedTrees,
     parameter: SymbolHandle,
@@ -1409,6 +1909,7 @@ fn named_static_record(
     reference: TypeReferenceHandle,
     supplying_owner: SymbolHandle,
     earlier: &[Operand],
+    explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
 ) -> Served<StaticRecordSelection> {
     let applied = applied_implementation(program, argument);
     if (!only_a_name(program, argument) && applied.is_none())
@@ -1420,7 +1921,7 @@ fn named_static_record(
         ));
     }
     let owner = program.symbols.get(parameter).parent;
-    let required = program
+    let raw_required = program
         .static_record_schema(declared_type, owner)
         .ok_or(unserved(
             "a static record parameter lost its exact declared schema",
@@ -1440,27 +1941,54 @@ fn named_static_record(
         declared_type,
         &earlier_bindings,
     );
-    let required = if !earlier_bindings.is_empty() {
-        required
-            .clone()
-            .under_invocation(program, owner, supplying_owner, &earlier_bindings, &[])
-            .unwrap_or(required)
-    } else {
-        required
-    };
     if let Some(conformance) = applied
         && !program.implementation_is_closed_value(conformance.symbol)
     {
         require_applied_implementation_schema(
             program,
+            owner,
             parameter,
             conformance.symbol,
             reference,
             supplying_owner,
-            &required,
+            &raw_required,
+            &earlier_bindings,
+            explicit_lifetimes,
         )?;
         return Ok(StaticRecordSelection::AppliedImplementation);
     }
+    let inferred_lifetimes = if explicit_lifetimes.is_empty()
+        && program.symbols.get(argument.symbol).kind == SymbolKind::TypeParameter
+        && let Some(declaration) = program.data_type_parameter_by_symbol(argument.symbol)
+        && let crate::source_state::data::TypeParameterKind::Const { type_reference } =
+            declaration.kind
+        && let Some(actual) = program
+            .static_record_schema(type_reference, program.symbols.get(argument.symbol).parent)
+    {
+        infer_owner_lifetime_bindings(program, owner, supplying_owner, &raw_required, &actual)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let lifetime_bindings = if explicit_lifetimes.is_empty() {
+        inferred_lifetimes.as_slice()
+    } else {
+        explicit_lifetimes
+    };
+    let required = if !earlier_bindings.is_empty() || !lifetime_bindings.is_empty() {
+        raw_required
+            .clone()
+            .under_invocation(
+                program,
+                owner,
+                supplying_owner,
+                &earlier_bindings,
+                lifetime_bindings,
+            )
+            .unwrap_or(raw_required)
+    } else {
+        raw_required
+    };
     selected_static_record(program, &required, argument.symbol, closed_schema).map_err(|stop| {
         match stop {
             Stop::Rejected(reason)
@@ -1526,14 +2054,10 @@ fn selected_static_record(
     }
 }
 
-/// A type binder's `[copy]` or `[linear]` property fixes the multiplicity
-/// every use of the parameter receives (ownership.md, "Property
-/// declarations"), so each application must supply a type with exactly that
-/// multiplicity (generics.md: an application validates its complete tuple,
-/// including constraints). The copied body is later checked as a closed
-/// machine, but that check judges the body's uses, not the declared contract
-/// callers rely on. An unbounded (affine) binder admits any type and leaves
-/// the uses to that closed check.
+/// Checks `[copy]` and `[linear]` multiplicity bounds on a type argument
+/// (ownership.md, generics.md). Later closed-body checking only checks body
+/// uses, not the declared contract callers rely on. Unbounded (affine) binders
+/// accept any type.
 pub fn type_argument_meets_bounds(
     program: &TypedTrees,
     binder: &crate::source_state::data::TypeParameter,
@@ -1544,7 +2068,7 @@ pub fn type_argument_meets_bounds(
     if required == Multiplicity::Affine {
         return Ok(());
     }
-    // A supplied exclusive reference carries one loan, even if its referent is copyable.
+    // Exclusive references carry a loan even when their referent is copyable.
     let actual = program.stored_value_multiplicity(reference);
     if actual == required {
         return Ok(());
@@ -1563,9 +2087,8 @@ pub fn type_argument_meets_bounds(
     )))
 }
 
-/// Type arguments may contain the supplying declaration's binders. They retain
-/// their complete type and scope; the application cannot generate executable
-/// code until the ordinary static-argument closure check succeeds.
+/// Resolves a type argument while preserving enclosing binders and scope;
+/// code generation waits until static-argument closure succeeds.
 pub fn named_type(
     program: &mut TypedTrees,
     argument: &StaticMachineArgument,
@@ -1646,14 +2169,10 @@ pub fn named_type(
     Ok(reference)
 }
 
-/// Refuses a written type argument that names borrow-carrying data without its
-/// lifetime arguments, such as `forward::<Loan>` for `data Loan<'lender>`.
-/// lifetimes.md, "Binders and source applications": named data applications
-/// "must match the declaration's lifetime arity and use binders declared in
-/// the lexical owner". No rule supplies a fresh lifetime for a data type
-/// argument (the per-invocation lifetimes in generics.md belong to static
-/// callable requirements), so the bare name is an error in the program, not
-/// a form the compiler has yet to serve.
+/// Rejects borrow-carrying data type arguments written without lifetimes, such
+/// as `forward::<Loan>` for `data Loan<'lender>` (lifetimes.md: named data
+/// applications "must match the declaration's lifetime arity and use binders
+/// declared in the lexical owner").
 fn require_written_lifetime_arity(
     program: &TypedTrees,
     argument: &StaticMachineArgument,
@@ -1687,7 +2206,7 @@ fn require_written_lifetime_arity(
     )))
 }
 
-/// Records, on the application, which parameter each argument is for.
+/// Records which parameter each static argument binds on `application`.
 pub fn bind(
     program: &mut TypedTrees,
     application: StaticMachineApplicationHandle,

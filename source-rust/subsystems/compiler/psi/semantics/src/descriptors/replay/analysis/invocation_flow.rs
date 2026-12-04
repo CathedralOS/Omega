@@ -112,7 +112,12 @@ impl<'a> DescriptorAnalysis<'a> {
                 .replay
                 .contents_targets(machine, before, &query)
                 .ok_or_else(incomplete_step)?;
-            let strong = targets.len() == 1
+            let preserves_incoming = effect
+                .origins
+                .iter()
+                .any(|origin| effect.keeps_incoming(origin));
+            let strong = !preserves_incoming
+                && targets.len() == 1
                 && matches!(
                     targets.first(),
                     Some(DescriptorPayloadTarget::Storage {
@@ -126,7 +131,12 @@ impl<'a> DescriptorAnalysis<'a> {
                         location: destination,
                         completed: None,
                     } => {
-                        outputs.push((destination, effect.origins.as_slice(), strong));
+                        outputs.push((
+                            destination,
+                            effect.origins.as_slice(),
+                            strong,
+                            Some(effect),
+                        ));
                     }
                     DescriptorPayloadTarget::Storage {
                         completed: Some(_), ..
@@ -196,7 +206,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 slot.visit(result_type, &mut Vec::new(), &mut |path, _, slot| {
                     let mut destination = result.clone();
                     destination.path.extend_from_slice(path);
-                    outputs.push((destination, slot.origins.as_slice(), true));
+                    outputs.push((destination, slot.origins.as_slice(), true, None));
                     Ok::<(), DescriptorGraphError>(())
                 })?;
             }
@@ -222,7 +232,12 @@ impl<'a> DescriptorAnalysis<'a> {
                         if produced.structural_type != expected {
                             return Err(incomplete_step());
                         }
-                        outputs.push((destination.clone(), std::slice::from_ref(origin), true));
+                        outputs.push((
+                            destination.clone(),
+                            std::slice::from_ref(origin),
+                            true,
+                            None,
+                        ));
                         continue;
                     }
                     let source = self
@@ -280,7 +295,7 @@ impl<'a> DescriptorAnalysis<'a> {
             }
         }
         let mut strong_outputs = Vec::new();
-        for (destination, origins, strong) in outputs {
+        for (destination, origins, strong, source_effect) in outputs {
             let destination = canonical(&destination)?;
             if strong {
                 strong_outputs.push(destination.clone());
@@ -293,6 +308,11 @@ impl<'a> DescriptorAnalysis<'a> {
                 .map(|origin| (origin, true))
                 .collect::<Vec<_>>();
             while let Some((origin, spatial)) = pending.pop() {
+                if !strong && source_effect.is_some_and(|effect| effect.keeps_incoming(origin)) {
+                    // A weak stored effect does not kill `destination`, so the
+                    // slot's existing contents already remain live there.
+                    continue;
+                }
                 let dependencies = match origin {
                     DescriptorStoredOrigin::Provider(provider) => {
                         Some(&provider.lifetime_dependencies)
@@ -363,6 +383,28 @@ impl<'a> DescriptorAnalysis<'a> {
                         query.steps.extend_from_slice(steps);
                         if let Some(exact) = query.exact_location() {
                             exact
+                        } else if let Some(targets) =
+                            self.replay.contents_targets(machine, before, &query)
+                            && !targets.is_empty()
+                            && targets.iter().all(|target| {
+                                matches!(
+                                    target,
+                                    DescriptorPayloadTarget::Storage {
+                                        completed: None,
+                                        ..
+                                    }
+                                )
+                            })
+                        {
+                            for target in targets {
+                                if let DescriptorPayloadTarget::Storage { location, .. } = target {
+                                    let pair = (canonical(&location)?, destination.clone());
+                                    if !step.derivations.contains(&pair) {
+                                        step.derivations.push(pair);
+                                    }
+                                }
+                            }
+                            continue;
                         } else {
                             step.inputs.push((Some(query.observation()), None));
                             step.may_escape = true;

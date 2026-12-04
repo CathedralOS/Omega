@@ -2,21 +2,21 @@
 // Geometry validation bounds phase to 8*pi; the sine shift adds pi/2, requiring <=5 turns.
 // Taylor remainder <= pi^22/22! < 8e-11. No shared numerics imports.
 public data Phasor { }
-public machine cosine(angle: f64) -> f64 {
+public machine cosine(angle: f64) -> f64 terminates? {
     transition { _ -> reduce(angle) }
-    machine reduce(angle: f64) -> f64 {
+    machine reduce(angle: f64) -> f64 terminates? {
         transition angle > 3.141592653589793 {
             true -> reduce(angle - 6.283185307179586),
             false -> reduce_lower(angle)
         }
     }
-    machine reduce_lower(angle: f64) -> f64 {
+    machine reduce_lower(angle: f64) -> f64 terminates? {
         transition angle < -3.141592653589793 {
             true -> reduce(angle + 6.283185307179586),
             false -> polynomial(angle)
         }
     }
-    machine polynomial(angle: f64) -> f64 {
+    machine polynomial(angle: f64) -> f64 terminates? {
         let square: f64 = angle * angle;
         let mutable value: f64 = 0.0000000000000000004110317623312165;
         value = -1.56192069685862253e-16 + square * value;
@@ -32,7 +32,7 @@ public machine cosine(angle: f64) -> f64 {
         transition { _ -> (value) }
     }
 }
-public machine sine(angle: f64) -> f64 {
+public machine sine(angle: f64) -> f64 terminates? {
     let result: f64 = cosine(angle - 1.5707963267948966);
     transition { _ -> (result) }
 }

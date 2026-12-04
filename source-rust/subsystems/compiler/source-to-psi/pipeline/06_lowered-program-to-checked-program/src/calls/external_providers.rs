@@ -166,7 +166,7 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
                 .and_then(|position| position.checked_add(1))
                 .and_then(ObligationId::new)
                 .ok_or_else(|| {
-                    refuse("native conformance goal namespace exceeds its coordinate width")
+                    refuse("internal compiler error: native conformance goal namespace exceeds its ID limit")
                 })?;
             crate::derive_contract_obligation(
                 RefusalSite::Program,

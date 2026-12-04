@@ -53,7 +53,7 @@ pub(crate) fn normalize(
                 }
                 let [_, leaf] = members else {
                     return Err(vec![Diagnostic::error(format!(
-                        "domain alias carrier type binder `{}` must be followed by one domain name",
+                        "domain alias type parameter `{}` must be followed by a single domain name",
                         carrier.as_str(syntax)
                     ))
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier)
@@ -61,7 +61,7 @@ pub(crate) fn normalize(
                 };
                 if named_carrier(syntax, domain.target_type) != Some(carrier.as_str(syntax)) {
                     return Err(vec![Diagnostic::error(format!(
-                        "domain alias constituent `{}::{}` must name this alias's carrier type binder",
+                        "domain alias member `{}::{}` must name this alias's base type parameter",
                         carrier.as_str(syntax), leaf.as_str(syntax)
                     ))
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier)
@@ -146,7 +146,7 @@ pub(crate) fn normalize(
                         }
                         if named_carrier(syntax, *base_type) != Some(carrier) {
                             return Err(vec![Diagnostic::error(format!(
-                                "domain qualification `{}` must name this field's carrier type binder",
+                                "domain qualification `{}` must name this field's base type parameter",
                                 domain.name.as_str(syntax)
                             ))
                             .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier)
@@ -208,7 +208,7 @@ pub(crate) fn normalize(
         else {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "carrier-qualified domain `{leaf}` does not select one exposed generic-carrier family"
+                    "type-qualified domain `{leaf}` does not match a single visible generic domain family"
                 ))
                 .with_source_span(reference)
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier),
@@ -240,7 +240,7 @@ pub(crate) fn normalize(
         else {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "carrier-qualified domain `{leaf}` does not select one exposed generic-carrier family"
+                    "type-qualified domain `{leaf}` does not match a single visible generic domain family"
                 ))
                 .with_source_span(reference)
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier),

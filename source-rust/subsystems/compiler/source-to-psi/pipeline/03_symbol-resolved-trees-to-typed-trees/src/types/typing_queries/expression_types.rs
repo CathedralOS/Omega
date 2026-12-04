@@ -19,8 +19,7 @@ pub(crate) fn declared_expression_type(
     DeclaredExpressionTypes::default().get(program, owner, expression)
 }
 
-/// Scratch for one immutable typing frontier. Reuse it across operator sites so
-/// nested operand trees are read once per actual owner, not once per parent.
+/// Per-pass cache so nested operands are typed once per owner.
 #[derive(Default)]
 pub(crate) struct DeclaredExpressionTypes {
     rows: std::collections::HashMap<
@@ -44,17 +43,15 @@ impl DeclaredExpressionTypes {
         if let Some(result) = self.rows.get(&key) {
             return *result;
         }
-        // A malformed cyclic expression yields no type; it cannot recurse into
-        // invented operand information. Storage grows only with queried pairs.
+        // Break cycles on malformed expressions by pre-inserting `None`.
         self.rows.insert(key, None);
         let result = self.read(program, owner, expression);
         self.rows.insert(key, result);
         result
     }
 
-    /// Selection supplies the exact declared return type of an operator
-    /// declaration that needs no static application, before an enclosing cast
-    /// is accounted. No contract or membership evidence is inferred.
+    /// Returns a non-generic selected operator's declared return type without
+    /// inferring contracts or domain membership.
     pub(super) fn selected_operator_result(
         &mut self,
         program: &TypedTrees,
@@ -114,17 +111,14 @@ impl DeclaredExpressionTypes {
         {
             return Some(retained);
         }
-        // A domain declaration binds its own self to the declared carrier.
-        // Its refinement facts can therefore select indexed parents before
-        // any machine binds or supplies a value of this domain.
+        // Inside a domain declaration, `self` has the domain's target type.
         if matches!(table.expression(expression), ExpressionNode::Name(_))
             && let Some(domain) = program.domain_definition(owner)
             && crate::source_state::domain::domain_subject_reference(program, domain, expression)
         {
             return Some(domain.target_type);
         }
-        // A runtime callable's declared contract fixes its exact result type
-        // before any surrounding domain cast accounts for that result.
+        // A runtime callable's contract fixes its return type before any outer cast.
         if let ExpressionNode::Call(call) = table.expression(expression)
             && let Some(binding) = call.runtime_call
             && program
@@ -141,7 +135,7 @@ impl DeclaredExpressionTypes {
                 .contains_type_reference(result)
                 .then_some(result);
         }
-        // A static machine parameter's declared signature fixes its result type.
+        // A static machine parameter's signature fixes its return type.
         if let ExpressionNode::Call(call) = table.expression(expression)
             && call.static_machine_parameter.is_valid()
             && let Some((_, signature)) =
@@ -153,9 +147,7 @@ impl DeclaredExpressionTypes {
                     || crate::source_state::domain::index_argument_is_closed(program, result)))
             .then_some(result);
         }
-        // A requirement's namespace receiver is not a value argument. Read its
-        // exact public signature before a surrounding cast accounts for the
-        // result's domains; the receiving type cannot supply that information.
+        // For namespace-receiver calls, read the public requirement signature directly.
         if let ExpressionNode::Call(call) = table.expression(expression)
             && call.selects_only_nominal_route()
             && table.expression_is_valid(call.receiver)
@@ -200,9 +192,8 @@ impl DeclaredExpressionTypes {
                         .trait_machine_signature(call.target_symbol)
                         .map(|(_, signature)| signature.return_type)
                 })?;
-            // A static selection cannot change a result with no free
-            // parameters. When the return type directly names one of the
-            // callee's own type parameters, read the supplied type argument.
+            // Closed return types need no substitution; direct type-parameter returns
+            // read the supplied type argument.
             if program.type_reference_table.contains_type_reference(result)
                 && (call.carries_only_positional_arguments()
                     || crate::source_state::domain::index_argument_is_closed(program, result))
@@ -247,10 +238,43 @@ impl DeclaredExpressionTypes {
                 let receiver = self.get(program, owner, member.receiver)?;
                 selected_member_value_type(program, receiver, member.selection)
             }
-            // A value `match` has the one type all its arms have. Arms that
-            // disagree give no type here; the receiving judgment reports
-            // them. Anonymous numeric arms adopt the carrier fixed by the
-            // remaining typed arms.
+            // An atomic load observes the cell's resident type, which
+            // `Atomic<T>` writes as its one argument (concurrency.md,
+            // "Atomic operations"). A shorthand's resident is a bare carrier
+            // with no written reference.
+            ExpressionNode::Atomic(atomic)
+                if matches!(
+                    atomic.ordering,
+                    language_core::atomic::AtomicOrderingPlan::Load(_)
+                ) =>
+            {
+                let mut cell = self.get(program, owner, atomic.value)?;
+                loop {
+                    match program.type_reference_table.type_reference(cell) {
+                        TypeReferenceNode::Reference { referee, .. } => cell = *referee,
+                        TypeReferenceNode::Generic {
+                            base_symbol,
+                            arguments,
+                            lifetime_arguments,
+                            ..
+                        } if lifetime_arguments.is_empty()
+                            && program.symbols.builtin_type_atom(*base_symbol)
+                                == Some(BuiltinTypeAtom::Atomic) =>
+                        {
+                            let [resident] = program
+                                .type_reference_table
+                                .type_reference_handles(*arguments)
+                            else {
+                                return None;
+                            };
+                            return Some(*resident);
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            // A `match` has the common type of its typed arms; anonymous numeric arms
+            // adopt that numeric type, and disagreeing arms yield `None`.
             ExpressionNode::Match(dispatch) => {
                 let mut joined: Option<TypeReferenceHandle> = None;
                 let mut has_anonymous = false;
@@ -306,8 +330,7 @@ impl DeclaredExpressionTypes {
             | ExpressionNode::Call(_) => {
                 declared_callable_value_type(program, owner, expression).ok()
             }
-            // An accounted entry and a settled cast carry their result. A plain
-            // carrier cast results in the carrier it names.
+            // Resolved casts carry `result_type`; plain exact value casts yield `target_type`.
             ExpressionNode::Cast(cast) if cast.result_type.is_valid() => Some(cast.result_type),
             ExpressionNode::Cast(cast)
                 if cast.form == language_core::CastForm::Value
@@ -335,8 +358,7 @@ impl DeclaredExpressionTypes {
                 if crate::source_state::operator::core_integer_operand(program, operand).is_some() {
                     return Some(operand);
                 }
-                // A bare type parameter keeps its carrier across builtin `~`;
-                // fixed-width integer eligibility remains the checker's obligation.
+                // Builtin `~` preserves a bare type parameter; the checker verifies eligibility.
                 matches!(
                     program.type_reference_table.type_reference(operand),
                     TypeReferenceNode::Named { symbol, .. }
@@ -360,8 +382,7 @@ impl DeclaredExpressionTypes {
                             .find_named_type_reference(symbol)
                     })
             }
-            // Selection supplies the exact declared return type before an enclosing
-            // cast is accounted. No contract or membership evidence is inferred.
+            // Use the selected operator's declared return type before any outer cast.
             ExpressionNode::Binary(binary) if binary.operator.is_arithmetic() => {
                 let mut operands = Vec::with_capacity(2);
                 for operand in [binary.left, binary.right] {
@@ -390,8 +411,7 @@ impl DeclaredExpressionTypes {
                 ) {
                     return Some(result);
                 }
-                // A builtin shift returns the shifted operand's bare carrier even
-                // when value (`T`) and count (`U`) use distinct type parameters.
+                // Builtin shifts return the left operand's type even when value and count differ.
                 if binary.operator.is_shift() {
                     let is_bare_scalar_or_parameter = |reference: TypeReferenceHandle| {
                         matches!(
@@ -411,9 +431,7 @@ impl DeclaredExpressionTypes {
                     }
                     return None;
                 }
-                // Keep the existing bare float and open-carrier queries.
-                // A suffixed policy or bitwise primitive returns the same bare
-                // carrier; its integer eligibility remains the checker's obligation.
+                // Policy and bitwise ops preserve a bare type parameter; the checker verifies eligibility.
                 let allows_type_parameter = binary.policy != ArithmeticDomain::Exact
                     || matches!(
                         binary.operator,

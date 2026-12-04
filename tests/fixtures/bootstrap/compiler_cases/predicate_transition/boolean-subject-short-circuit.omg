@@ -1,0 +1,19 @@
+data Trace { step: u8; }
+
+machine mark(trace: @mutable Trace, expected: u8, step: u8, answer: bool) -> bool {
+    let next: u8 = match trace.step == expected { true -> step, _ -> 9u8 };
+    trace.step = next;
+    answer
+}
+
+machine main() -> u8 {
+    let mutable trace: Trace;
+    transition (mark(@mutable trace, 0, 1, false) && mark(@mutable trace, 1, 2, true))
+        || !mark(@mutable trace, 1, 3, true) {
+        false -> check(trace.step),
+        _ -> 8
+    }
+    machine check(step: u8) -> u8 {
+        transition step == 3u8 { true -> 42, _ -> 9 }
+    }
+}

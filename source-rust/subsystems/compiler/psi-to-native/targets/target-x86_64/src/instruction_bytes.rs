@@ -466,6 +466,24 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
     if bytes.first() == Some(&0xc3) {
         return Ok((DecodedInstruction::Return, 1));
     }
+    if let [op @ 0xb8..=0xbf, i0, i1, i2, i3, ..] = bytes {
+        return Ok((
+            DecodedInstruction::Materialize {
+                destination: op & 7,
+                value: u64::from(u32::from_le_bytes([*i0, *i1, *i2, *i3])),
+            },
+            5,
+        ));
+    }
+    if let [0x41, op @ 0xb8..=0xbf, i0, i1, i2, i3, ..] = bytes {
+        return Ok((
+            DecodedInstruction::Materialize {
+                destination: (op & 7) | 8,
+                value: u64::from(u32::from_le_bytes([*i0, *i1, *i2, *i3])),
+            },
+            6,
+        ));
+    }
     if let Some(decoded) = decode_atomic(bytes) {
         return Ok(decoded);
     }

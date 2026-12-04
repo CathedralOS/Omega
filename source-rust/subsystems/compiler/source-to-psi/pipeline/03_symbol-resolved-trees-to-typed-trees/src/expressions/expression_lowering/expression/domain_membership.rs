@@ -236,8 +236,10 @@ fn lower_atomic_domain_membership_expression(
                     .then_some(family.target_type)
             })
             .ok_or_else(|| {
-                Diagnostic::error("indexed membership needs the operand's resolved carrier")
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
+                Diagnostic::error(
+                    "indexed domain membership requires the operand's base type to be known",
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
             })?;
         let indices = target
             .type_reference_table

@@ -2,7 +2,7 @@
 //! overlapping write or a change in its captured selector.
 use super::super::{
     Backing, BlockId, Construct, DescriptorAnalysis, Lineage, MachineTables, ObservedRead,
-    ProgramPoint, Storage, index, overlap,
+    ProgramPoint, Storage, index,
 };
 use terminal_check_tables::{Checked, RefusalReason};
 
@@ -81,6 +81,23 @@ impl<'a> Storage<'a> {
                     let Some(at) = self.descriptor_position((block.id, before)) else {
                         continue;
                     };
+                    // A provider-returned view may alias external memory not
+                    // represented in local payload backings, so treat reads
+                    // through it as fresh values just like provider references.
+                    if let Some(location) = descriptor.descriptor_location()
+                        && references
+                            .symbolic_source_origins(self.machine, at, &location)
+                            .is_some_and(|origins| {
+                                origins.iter().any(|origin| {
+                                    matches!(
+                                        origin,
+                                        terminal_semantics::descriptor_results::DescriptorSourceOrigin::Provider(_)
+                                    )
+                                })
+                            })
+                    {
+                        continue;
+                    }
                     let origins = match self.payload_backings(references, &descriptor, at, concerns)
                     {
                         Ok(origins) if origins.is_empty() => continue,
@@ -136,24 +153,37 @@ impl<'a> Storage<'a> {
         {
             return Ok(false);
         }
-        if read.payloads.is_empty() {
+        self.payloads_unchanged_at(&read.payloads, Some((read_block, read.position)), used)
+    }
+
+    /// With no producing operation, the observation was made on machine entry.
+    pub(in crate::storage::places) fn payloads_unchanged_at(
+        &self,
+        payloads: &[Backing],
+        producer: Option<(BlockId, usize)>,
+        used: ProgramPoint,
+    ) -> Checked<bool> {
+        if payloads.is_empty() {
             return Ok(true);
         }
         let mut pending = vec![self.graph.locate(used)?];
         let mut visited = vec![false; self.graph.block_count()];
         while let Some((block, end)) = pending.pop() {
-            let reaches_read = block == read_block && end >= read.position;
-            let start = if reaches_read { read.position } else { 0 };
-            for payload in &read.payloads {
+            let start = producer.and_then(|(origin, position)| {
+                (block == origin && end >= position).then_some(position)
+            });
+            for payload in payloads {
                 if self
                     .reaching_writes_rev(block, end, payload)
-                    .take_while(|(_, row)| row.position > start)
-                    .any(|(_, row)| overlap(&row.backing, payload))
+                    .take_while(|(_, row)| row.position > start.unwrap_or(0))
+                    .any(|(_, row)| {
+                        crate::places::overlap(&self.field_overlaps, &row.backing, payload)
+                    })
                 {
                     return Ok(false);
                 }
             }
-            if !reaches_read {
+            if start.is_none() {
                 for &predecessor in self.graph.predecessors(block)? {
                     if !std::mem::replace(&mut visited[index(predecessor.get())], true) {
                         pending.push((predecessor, usize::MAX));
