@@ -27,7 +27,6 @@ pub struct PropositionDefinition {
 )]
 pub enum PropositionBody {
     Primitive,
-    Witness { evidence: TypeReferenceHandle },
     Transparent { proposition: ExpressionHandle },
 }
 

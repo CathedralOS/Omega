@@ -42,7 +42,6 @@ pub struct PackageReviewCallableContract {
     pub kind: PackageReviewContractKind,
     pub result_case: Option<PackageReviewResultCaseIdentity>,
     pub binding: Option<String>,
-    pub evidence_lane_position: Option<u32>,
     pub fact: PackageReviewContractFact,
 }
 
@@ -53,8 +52,6 @@ impl PackageReviewCallableContract {
     pub fn binding(&self) -> Option<&str> {
         self.binding.as_deref()
     }
-
-    field_projection_accessors!(copied evidence_lane_position: Option<u32>);
     field_projection_accessors!(borrowed fact: &PackageReviewContractFact);
 }
 

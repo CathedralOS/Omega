@@ -1,7 +1,7 @@
 // Full public declaration vocabulary recovery under the enclosing policy reader.
 
 use super::Error;
-use super::contracts::{contract_fact, evidence_interface, proposition_binder};
+use super::contracts::{contract_fact, proposition_binder};
 use super::identity::{nominal, type_identity};
 use super::reader::Reader;
 use crate::record::{
@@ -98,7 +98,7 @@ pub(in crate::encoding::recovery) fn proposition_shape(
         parameter_types: reader.sequence(8, type_identity)?,
         body: super::tag!(reader => {
             0 => PackageReviewPublicPropositionBody::Primitive,
-            1 => PackageReviewPublicPropositionBody::Witness(evidence_interface(reader)?),
+            1 => return Err(Error::RetiredVocabulary),
             2 => PackageReviewPublicPropositionBody::Transparent(contract_fact(reader)?),
         }),
     })
