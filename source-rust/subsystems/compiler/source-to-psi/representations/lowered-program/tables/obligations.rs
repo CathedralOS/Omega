@@ -21,9 +21,8 @@ use semantic_vocabulary::{
 
 use crate::{CollectionContractId, ExactPlaceId, InvocationId, ProgramPoint};
 
-/// One obligation, indexed by the lowered form's `ObligationId`. Elaboration
-/// mints an `ObligationId` for every obligation it reconstructs, of either
-/// family.
+/// One requirement or tracked resource, indexed by `ObligationId`.
+/// Elaboration allocates an `ObligationId` for each entry of either kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObligationRow {
     pub kind: ObligationKind,
@@ -32,27 +31,26 @@ pub struct ObligationRow {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObligationKind {
-    // Conserved obligations.
-    /// An owned claim. `wiki/spec/terminal-psi/ownership.md`: "Structural
+    // Conserved resources.
+    /// Owned claim (`wiki/spec/terminal-psi/ownership.md`: "Structural
     /// ownership is an exact live set of roots, projected claims, and
-    /// remaining subtrees". `established_at` is where it was established, not
-    /// its current home: "A claim declaration's path describes its
-    /// establishment, not its permanent location." `frontier` is the
-    /// lowered form's claim identity for the same claim.
+    /// remaining subtrees"). `established_at` records where it was created
+    /// ("A claim declaration's path describes its establishment, not its
+    /// permanent location."); `frontier` is its lowered claim ID.
     Claim {
         established_at: ExactPlaceId,
         multiplicity: Multiplicity,
         frontier: ClaimId,
     },
-    /// A loan. `wiki/spec/terminal-psi/loans.md`: "Loan resource | Exact
+    /// Active borrow (`wiki/spec/terminal-psi/loans.md`: "Loan resource | Exact
     /// occurrence, owner lineage, captured place, access, parent lifetime,
-    /// and restoration obligation." The occurrence is `created_at`.
+    /// and restoration obligation."). Its occurrence is `created_at`.
     Loan {
         captured: ExactPlaceId,
         access: ReferenceAccess,
         lender: Lender,
     },
-    /// Restoration debt on a hole in borrowed storage.
+    /// Hole in borrowed storage that must be restored before the loan ends.
     /// `wiki/spec/language/ownership.md`: "The move transfers the removed
     /// value's exact custody to its destination and records a restoration
     /// obligation on the original place and loan."
@@ -60,127 +58,111 @@ pub enum ObligationKind {
         hole: ExactPlaceId,
         loan: ObligationId,
     },
-    /// A domain that a write broke and that must be proved again.
+    /// Domain broken by a write that must be re-proved before consumption.
     /// `wiki/spec/language/dependent_values.md`: "Otherwise the write opens a
     /// window on the place, whose actual new contents remain available to
     /// ordinary flow reasoning. The domain must be proved again at the next
-    /// consumption point". Distinct from `RestorationWindow`: "Ownership
+    /// consumption point". Separate from `RestorationWindow`: "Ownership
     /// restoration and domain restoration are separate obligations;
     /// satisfying one cannot discharge the other."
     DomainDebt {
         place: ExactPlaceId,
         domain: DomainSemanticId,
     },
-    /// Storage that must be established as a whole valid value before typed
-    /// use. dependent_values.md: "Exclusive storage recasts may open initial
+    /// Storage that must hold a valid value before typed use.
+    /// dependent_values.md: "Exclusive storage recasts may open initial
     /// target-establishment debt before a valid target value exists."
     EstablishmentDebt { place: ExactPlaceId },
 
-    // Proof questions.
-    /// `domains.md#refinement-and-tests`: an executable test of a routed
-    /// domain needs retained authorized provenance of this exact operand.
-    /// Testing it grants no new qualification or evidence.
+    // Proof checks.
+    /// Executable test of a routed domain (`domains.md#refinement-and-tests`):
+    /// requires authorized origin for this operand and grants no new qualification.
     ExecutableMembership { subject: MembershipSubject },
-    /// `wiki/spec/language/patterns.md#irrefutable-data-bindings`:
+    /// Case-headed `let` pattern (`wiki/spec/language/patterns.md#irrefutable-data-bindings`:
     /// "The subject's checked type and live facts must prove the pattern
-    /// irrefutable: every admitted value reaches that binding."
-    /// A case-headed `let` pattern owes a proof that `place` holds `case`
-    /// at the point where the binding runs, introducing no runtime branch.
+    /// irrefutable: every admitted value reaches that binding."). Must prove
+    /// `place` holds `case` at the binding without a runtime branch.
     IrrefutableCase {
         place: ExactPlaceId,
         case: StructuralCaseId,
     },
-    /// A used static integer width is positive at its owning entry.
-    /// `wiki/spec/language/numeric_values.md`, "Width-indexed integers":
+    /// Proves a static integer width is positive at its owning entry
+    /// (`wiki/spec/language/numeric_values.md`, "Width-indexed integers":
     /// "Generic formation proves positivity under the declaration's static
-    /// requirements." The subject is the actual const u64 input, not a
-    /// runtime formal or a value supplied by a current specialization.
+    /// requirements."). Subject is the const `u64` parameter, not a runtime formal.
     IntegerWidthPositive { parameter: ValueId },
-    /// Two index terms of the same originating record or requirement schema
-    /// must be proved equal for same-family record transport
+    /// Proves two index terms equal for same-family record transport
     /// (`wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport`).
     RecordIndexCompatibility { index: u32 },
-    /// A logical use owes its substituted premises before using its conclusions.
-    /// `wiki/spec/proofs/mathematical_bindings.md`, "Logical hypotheses and
-    /// machine use": "application supplies their proof at the exact substitution."
+    /// Proves a logical machine's substituted premises before using its
+    /// conclusions (`wiki/spec/proofs/mathematical_bindings.md`, "Logical
+    /// hypotheses and machine use": "application supplies their proof at the
+    /// exact substitution.").
     TheoremRequirement { edge: EdgeId, clause: u32 },
-    /// One callee `requires` clause at one invocation, by position.
-    /// `wiki/spec/terminal-psi/fact_validity.md`: "Call coverage reconstructs
-    /// one exact obligation for every callee `requires` clause."
+    /// One callee `requires` clause at a call site, by position
+    /// (`wiki/spec/terminal-psi/fact_validity.md`: "Call coverage reconstructs
+    /// one exact obligation for every callee `requires` clause.").
     CallRequirement {
         invocation: InvocationId,
         clause: u32,
     },
-    /// One `requires` clause of a selected core collection operation, by
-    /// position (`wiki/spec/language/expressions.md#contract-gated-core-operations`).
-    /// Proved by ordinary call-contract substitution against the occurrence's
-    /// exact actuals; when this obligation is the contract's
-    /// `terminal_obligation`, publication derives the Terminal Psi bound seal
-    /// directly from its accepted proof.
+    /// One `requires` clause of a core collection operation, by position
+    /// (`wiki/spec/language/expressions.md#contract-gated-core-operations`).
+    /// Proved against the site's actual arguments; when this matches the
+    /// contract's `terminal_obligation`, publication derives the Terminal Psi
+    /// bound seal directly from its proof.
     CollectionRequirement {
         contract: CollectionContractId,
         clause: u32,
     },
-    /// The safety of a partial operation, proved before it executes.
-    /// `wiki/spec/terminal-psi/control_flow.md`: "Each partial operation still
-    /// proves its own safety from facts available before it executes".
+    /// Safety precondition of a partial operation, proved before execution
+    /// (`wiki/spec/terminal-psi/control_flow.md`: "Each partial operation still
+    /// proves its own safety from facts available before it executes").
     OperationSafety { site: ExecutionSite },
-    /// One type-default or declared named-domain clause owed by one operation that
-    /// forms or changes a value of that type: a record or case construction,
-    /// a zero establishment, or a store into a field of a place of that type
-    /// or of a type that contains it. `wiki/spec/language/data_and_literals.md`:
-    /// "Construction and every restoring write prove the owning
-    /// default-domain clauses." The goal is the clause with `self` replaced
-    /// by the values the place holds once the operation completes, proved
-    /// from what is known before it.
-    /// `wiki/spec/terminal-psi/structural_access.md`: "The obligation binds
-    /// the initializer or replacement SSA value, never the old field
-    /// contents."
+    /// Type-default or declared domain clause checked when constructing,
+    /// zero-initializing, or storing into a field of a place of that type
+    /// (`wiki/spec/language/data_and_literals.md`: "Construction and every
+    /// restoring write prove the owning default-domain clauses."). Substitutes
+    /// `self` with post-operation values (`wiki/spec/terminal-psi/structural_access.md`:
+    /// "The obligation binds the initializer or replacement SSA value, never
+    /// the old field contents.").
     ///
-    /// One operation can owe clauses of several types: a store to `l.from.x`
-    /// owes `Point`'s for `l.from` and `Line`'s for `l`. `clause` is the
-    /// position in the operation's whole list: the types that own the
-    /// written path from the innermost outward, or for a zero establishment
-    /// the data-typed places of the zero value in declaration order, parent
-    /// first. At each owner, type clauses remain in authored order, followed
-    /// by predicate-bearing named domains and their required-membership
-    /// closure in canonical domain-identity order. Additional input facts and
-    /// result placeholders contribute no storage default. The shared
-    /// `DefaultRequirements` query reconstructs this exact ordinal roster.
+    /// One operation can check several types (e.g. storing `l.from.x` checks
+    /// `Point` for `l.from`, then `Line` for `l`). `clause` indexes the full
+    /// ordered list built by `DefaultRequirements`: innermost-outward for
+    /// writes or parent-first for zero-init; authored type clauses first, then
+    /// predicate-bearing named domains and their required-membership closure in
+    /// canonical domain-ID order.
     DataDomain { operation: OperationId, clause: u32 },
-    /// A block invariant on one incoming edge. control_flow.md: "A scalar
-    /// block invariant is a semantic row identifying a machine, destination
-    /// block, scalar predicate, and one obligation for every actual incoming
-    /// edge."
+    /// Block invariant on one incoming edge (control_flow.md: "A scalar block
+    /// invariant is a semantic row identifying a machine, destination block,
+    /// scalar predicate, and one obligation for every actual incoming edge.").
     ArrivalInvariant { edge: EdgeId },
-    /// One published guarantee, by position, on one normal exit edge.
-    /// control_flow.md: "All normal returns, including returns after a cycle,
-    /// must establish the published guarantees." The real obligation is per
-    /// return edge; `published` names the clause's `PublishedGuarantee`, the
-    /// identity the module's `ContractClause` carries.
+    /// Published guarantee checked on one normal exit edge (control_flow.md:
+    /// "All normal returns, including returns after a cycle, must establish the
+    /// published guarantees."). `published` links to the clause's
+    /// `PublishedGuarantee` carried by `ContractClause`.
     NormalGuarantee {
         exit: EdgeId,
         clause: u32,
         published: ObligationId,
     },
-    /// One published `ensures` clause, by position: the per-clause identity
-    /// Terminal Psi's `ContractClause` holds. It holds exactly when every
-    /// normal return edge's `NormalGuarantee` for this clause holds, which is
-    /// vacuously so for a machine with no normal return (control_flow.md:
-    /// "All normal returns ... must establish the published guarantees").
-    /// It is discharged from those rows, never proved on its own.
+    /// Published `ensures` clause carried by Terminal Psi's `ContractClause`.
+    /// Holds when every normal return edge's `NormalGuarantee` holds (vacuously
+    /// when there are no normal returns: "All normal returns ... must establish
+    /// the published guarantees"); derived from those rows, never proved alone.
     PublishedGuarantee { clause: u32 },
-    /// A crash site's guard and same-cause route coverage, one per site and
-    /// cause. `wiki/spec/terminal-psi/calls_and_outcomes.md`: "The verifier
-    /// proves every site guard from independent entry/CFG facts and checks
-    /// same-cause coverage".
+    /// Crash site guard and same-cause route coverage, one per site and cause
+    /// (`wiki/spec/terminal-psi/calls_and_outcomes.md`: "The verifier proves
+    /// every site guard from independent entry/CFG facts and checks same-cause
+    /// coverage").
     CrashCoverage { site: CrashSite, cause: CrashCause },
-    /// Well-foundedness of one recursive component's rank relation.
-    /// control_flow.md: "One grouped control judgment covers each
+    /// Well-foundedness of a recursive component's rank relation
+    /// (control_flow.md: "One grouped control judgment covers each
     /// reconstructed component, with a shared well-foundedness question and
-    /// comparison obligations for every internal edge."
+    /// comparison obligations for every internal edge.").
     WellFoundedness { component: CycleComponentId },
-    /// The rank comparison on one internal edge of that component.
+    /// Rank decrease comparison on one internal edge of that component.
     RankComparison {
         component: CycleComponentId,
         edge: EdgeId,
@@ -192,36 +174,33 @@ pub use terminal_psi::ExecutionSite;
 /// Crash coverage uses the same instruction and terminator coordinates.
 pub type CrashSite = ExecutionSite;
 
-/// Where a loan's authority comes from. loans.md: "A direct reborrow names
-/// its immediate parent resource, exact formation event, and projection. A
-/// multihop chain cannot skip intermediate parents."
+/// Source of a loan's authority (loans.md: "A direct reborrow names its
+/// immediate parent resource, exact formation event, and projection. A
+/// multihop chain cannot skip intermediate parents.").
 ///
-/// If this formation reborrows the final carrier of its own previous
-/// dynamic occurrence, that occurrence is the immediate parent on re-entry.
-/// The lender here names the source on initial arrivals. The checker
-/// reconstructs the recurrence from the operation and its carrier flow.
+/// For a loop reborrow of its own previous iteration's result, this field names
+/// the initial arrival's source; the checker reconstructs the recurrence from
+/// the operation and its flow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lender {
-    /// The specific raw-address formation vouches for this loan. The checker
-    /// still resolves any known backing and checks conflicts during its lifetime.
+    /// Raw-address loan; the checker still resolves any known backing and
+    /// checks conflicts over its lifetime.
     NativeAddress,
-    /// Lent directly from owned storage at the captured place's root.
+    /// Borrowed directly from owned storage at the captured place's root.
     Owner,
     /// Reborrowed from this immediate parent loan.
     Loan(ObligationId),
-    /// The checker finds the immediate lender on each incoming edge.
-    /// The first loop arrival can carry an input and later arrivals a local loan.
+    /// Checker selects the immediate lender per incoming edge (e.g., an input
+    /// on first loop entry and a local loan on back-edges).
     Selected,
-    /// Reborrowed from the loan the invocation passed in at the captured
-    /// place's root, a borrowed formal. That parent resource is the
-    /// caller's, so this machine has no row for it and names it by the
-    /// root; its access is the formal's declared access. loans.md: "A
-    /// direct reborrow names its immediate parent resource, exact formation
-    /// event, and projection."
+    /// Reborrowed from a borrowed formal passed into this call. Because the
+    /// parent loan lives in the caller, this machine names it by root place
+    /// with the formal's declared access (loans.md: "A direct reborrow names
+    /// its immediate parent resource, exact formation event, and projection.").
     Incoming,
-    /// A provider-established view permission at the captured descriptor.
-    /// This owns neither its payload nor an input's storage. The checker
-    /// reconstructs its exact provider invocation and retained dependencies.
+    /// Provider-established view permission at the captured descriptor, owning
+    /// neither payload nor input storage. The checker reconstructs its exact
+    /// provider call and dependencies.
     Provider,
 }
 
@@ -317,8 +296,8 @@ mod tests {
     }
 }
 
-/// The rigid const inputs named by array extents, including dormant nested
-/// storage. Inventory validates identity and carrier, and grants no N > 0 fact.
+/// Rigid const inputs used by array extents, including dormant nested storage.
+/// Validates IDs and types; does not prove `N > 0`.
 pub fn array_extent_parameters(
     module: &terminal_psi::TerminalModule,
 ) -> Result<
@@ -328,9 +307,9 @@ pub fn array_extent_parameters(
     parameter_inputs(module, true)
 }
 
-/// The actual width inputs each machine's declared carriers use, in machine
-/// order, including empty rows. Header storage is followed even when unread
-/// or behind a zero-sized array. This inventory grants no positivity fact.
+/// Width inputs used by each machine's declared types, in machine order
+/// (including empty rows). Follows header storage even when unread or behind a
+/// zero-sized array; does not prove positivity.
 pub fn integer_width_parameters(
     module: &terminal_psi::TerminalModule,
 ) -> Result<
@@ -632,7 +611,7 @@ fn width_type_index(
 ) -> Result<Option<usize>, (semantic_vocabulary::MachineId, &'static str)> {
     match catalog.binary_search_by_key(&identity, |declaration| declaration.id) {
         Ok(index) => Ok(Some(index)),
-        // An authenticated abstract referent grants no numeric carrier.
+        // Abstract referents have no numeric type.
         Err(_) if referents.binary_search(&identity).is_ok() => Ok(None),
         Err(_) => Err((
             owner,
