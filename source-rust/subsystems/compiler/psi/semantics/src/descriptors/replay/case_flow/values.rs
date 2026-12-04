@@ -322,11 +322,7 @@ impl Storage {
                         let DescriptorInvocationTarget::Machine(target) = call.target else {
                             return false;
                         };
-                        // A whole place has only this class as a prefix. Its
-                        // empty suffix was already visited in this iteration.
-                        if !target.path.is_empty() {
-                            pending.push(target);
-                        }
+                        pending.push(target);
                     }
                 }
             }
