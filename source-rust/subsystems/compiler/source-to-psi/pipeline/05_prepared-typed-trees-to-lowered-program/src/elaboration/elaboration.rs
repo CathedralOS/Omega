@@ -56,7 +56,8 @@ pub(crate) fn elaborate_source_for<'source>(
     ));
     program.publication = publication;
     program.declaration_metadata = compilation.declaration_metadata.to_vec();
-    program.clause_selections = read::clause_selections::ClauseSelections::new(compilation.providers);
+    program.clause_selections =
+        read::clause_selections::ClauseSelections::new(compilation.providers);
     let first = MachineId::new(1).expect("1 is nonzero");
     let alone = |refused: Refusal| vec![refused];
     program
