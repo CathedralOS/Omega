@@ -396,6 +396,13 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     expected = expected_exit + octets
     assert observe(executable) == reference(source, b'', 'literal-bytes-reference') == expected
     literal_report['output'] = identity(expected)
+    # Adjacent quoted runs and binary octets must survive tree merging in order.
+    # The escaped backslash before x00 is ordinary text.
+    spelling = br'prefix\x00\x22\x5c\n\x7fabc\x00z\x09\x0d\x0a\xff\\x00suffix'
+    mixed = b'prefix\0"\\\n\x7fabc\0z\t\r\n\xff\\x00suffix'
+    source = CONSOLE + fixture.replace(b'"test bytes"', b'"' + spelling + b'"')
+    executable, _ = program(source, 'mixed-literal')
+    assert observe(executable) == reference(source, b'', 'mixed-literal-reference') == expected_exit + mixed
     # A stored Unit result is valid. The same row with an explicit, unformed
     # return type is refused before a signature can be retained.
     library = pack('bootstrap/omega/compiler/omega_compiler.epsilon.sources', work / 'omega-compiler.epsilon')
