@@ -1,6 +1,7 @@
 //! Stage-wide typing unit tests.
 
 mod applied_service_tests;
+mod audit_guards_tests;
 mod bodyless_headers_tests;
 mod cohort_equivalence_tests;
 mod data_application_tests;

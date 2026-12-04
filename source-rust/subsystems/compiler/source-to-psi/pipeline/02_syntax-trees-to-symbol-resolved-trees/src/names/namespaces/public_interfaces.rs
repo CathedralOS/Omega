@@ -6,16 +6,18 @@
     call `public machine reveal(s: Secret)` but could never name `Secret` to
     build its argument, so the signature is rejected where it names `Secret`.
 
-    The check walks the parameter and result types of every selected public
-    machine once, through references, arrays, slices, constraints, generic
-    arguments and alias applications, and rejects a data declaration of the
-    machine's own package that is not `public`. A private declaration of
-    another package cannot be selected at all. The spec's exceptions (an
-    authorized public conformance's retained implementation identities, a
-    public domain's issuer catalog and access descriptors) are not signature
-    types and are not read here. A domain written as a constraint
-    (`x: u32 in Small`) is named by spelling at this stage and is not judged
-    here yet.
+    The check walks the consumer-nameable API of every selected public
+    machine (entry parameters and return type), public constant (declared
+    type), public domain (carrier, index arguments, and alias constituents),
+    and public conformance header (trait and type operands), through
+    references, arrays, slices, constraints, generic arguments and alias
+    applications, and rejects any data, trait, or domain declaration of the
+    same package that is not `public`. A private declaration of another
+    package cannot be selected at all. The spec's exceptions (an authorized
+    public conformance's retained implementation identities, a public domain's
+    issuer catalog and access descriptors) are not checked here. A domain
+    written as a constraint (`x: u32 in Small`) is named by spelling at this
+    stage and is not judged here yet.
 */
 
 use diagnostics::Diagnostic;
@@ -81,15 +83,71 @@ pub(crate) fn reject_private_types_in_public_signatures(
         .iter()
         .filter(|definition| !definition.is_public)
         .map(|definition| definition.symbol)
+        .chain(
+            program
+                .traits
+                .iter()
+                .filter(|definition| !definition.is_public)
+                .map(|definition| definition.symbol),
+        )
+        .chain(
+            program
+                .domain_definitions
+                .iter()
+                .filter(|definition| !definition.is_public)
+                .map(|definition| definition.symbol),
+        )
         .collect::<Vec<_>>();
     private.sort_by_key(|symbol| symbol.arena_index());
+    private.dedup();
     let is_private = |symbol: SymbolHandle| {
-        private
-            .binary_search_by_key(&symbol.arena_index(), |candidate| candidate.arena_index())
-            .is_ok_and(|position| private[position] == symbol)
+        symbol.is_valid()
+            && private
+                .binary_search_by_key(&symbol.arena_index(), |candidate| candidate.arena_index())
+                .is_ok_and(|position| private[position] == symbol)
     };
     let mut diagnostics = Vec::new();
     let mut named = Vec::new();
+    let check_symbol = |diagnostics: &mut Vec<Diagnostic>,
+                        owner_kind: &str,
+                        owner_name: &str,
+                        symbol: SymbolHandle,
+                        at: source_text::SourceSpan| {
+        if !is_private(symbol) {
+            return;
+        }
+        let declaration = program.symbols.symbol_provenance_source_span(symbol);
+        // Another package's private declaration is not selectable,
+        // and a declaration with no source is not authored API.
+        if !declaration
+            .is_some_and(|declaration| program.symbols.same_source_package(declaration, at))
+        {
+            return;
+        }
+        let name = program.symbols.display_path(symbol, "::");
+        diagnostics.push(
+            Diagnostic::error(format!(
+                "public {owner_kind} `{owner_name}` exposes private declaration `{name}` in its interface; mark `{name}` `public` or make the {owner_kind} private",
+            ))
+            .with_refusal_kind(
+                diagnostics::ResolutionRefusalKind::PrivateDeclarationInPublicInterface,
+            )
+            .with_source_span(at),
+        );
+    };
+    let mut check_type_reference =
+        |diagnostics: &mut Vec<Diagnostic>,
+         owner_kind: &str,
+         owner_name: &str,
+         reference: &TypeReference,
+         at: source_text::SourceSpan| {
+            named.clear();
+            named_symbols(program, reference, &mut named);
+            for symbol in named.iter().copied() {
+                check_symbol(diagnostics, owner_kind, owner_name, symbol, at);
+            }
+        };
+
     for machine in program.machines.iter().filter(|machine| {
         machine.is_public && program.symbols.symbol_source_is_selected(machine.symbol)
     }) {
@@ -108,32 +166,87 @@ pub(crate) fn reject_private_types_in_public_signatures(
                         .map(|result| (result, machine.name.source_span())),
                 );
             for (reference, at) in types {
-                named.clear();
-                named_symbols(program, reference, &mut named);
-                for symbol in named.iter().copied().filter(|symbol| is_private(*symbol)) {
-                    let declaration = program.symbols.symbol_provenance_source_span(symbol);
-                    // Another package's private declaration is not selectable,
-                    // and a declaration with no source is not authored API.
-                    if !declaration.is_some_and(|declaration| {
-                        program.symbols.same_source_package(declaration, at)
-                    }) {
-                        continue;
-                    }
-                    let name = program.symbols.display_path(symbol, "::");
-                    diagnostics.push(
-                        Diagnostic::error(format!(
-                            "public machine `{}` exposes private type `{name}` in its signature; mark `{name}` `public` or make the machine private",
-                            machine.name.as_str(),
-                        ))
-                        .with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::PrivateDeclarationInPublicInterface,
-                        )
-                        .with_source_span(at),
-                    );
-                }
+                check_type_reference(
+                    &mut diagnostics,
+                    "machine",
+                    machine.name.as_str(),
+                    reference,
+                    at,
+                );
             }
         }
     }
+
+    for constant in program.const_declarations.iter().filter(|constant| {
+        constant.is_public && program.symbols.symbol_source_is_selected(constant.symbol)
+    }) {
+        let Some(declared_type) = constant.declared_type.as_ref() else {
+            continue;
+        };
+        let at = program
+            .symbols
+            .symbol_provenance_source_span(constant.symbol)
+            .unwrap_or(constant.initializer_source_span);
+        let owner_name = program.symbols.display_path(constant.symbol, "::");
+        check_type_reference(&mut diagnostics, "const", &owner_name, declared_type, at);
+    }
+
+    for domain in program.domain_definitions.iter().filter(|domain| {
+        domain.is_public && program.symbols.symbol_source_is_selected(domain.symbol)
+    }) {
+        let at = domain.name.source_span();
+        check_type_reference(
+            &mut diagnostics,
+            "domain",
+            domain.name.as_str(),
+            &domain.target_type,
+            at,
+        );
+        for argument in program.child_type_references(domain.index_arguments) {
+            check_type_reference(
+                &mut diagnostics,
+                "domain",
+                domain.name.as_str(),
+                argument,
+                at,
+            );
+        }
+        if let Some(alias) = domain.alias.as_ref() {
+            for constituent in &alias.constituents {
+                check_symbol(
+                    &mut diagnostics,
+                    "domain",
+                    domain.name.as_str(),
+                    constituent.domain_symbol,
+                    at,
+                );
+            }
+        }
+    }
+
+    for conformance in program.conformances.iter().filter(|conformance| {
+        conformance.is_public
+            && program
+                .symbols
+                .symbol_source_is_selected(conformance.symbol)
+    }) {
+        let at = conformance.trait_name.source_span();
+        let owner_name = conformance
+            .alias
+            .as_ref()
+            .map_or(conformance.trait_name.as_str(), |alias| alias.as_str());
+        check_symbol(
+            &mut diagnostics,
+            "conformance",
+            owner_name,
+            conformance.trait_symbol,
+            at,
+        );
+        for argument in program.child_type_references(conformance.arguments) {
+            check_type_reference(&mut diagnostics, "conformance", owner_name, argument, at);
+        }
+    }
+
     if diagnostics.is_empty() {
         Ok(())
     } else {
