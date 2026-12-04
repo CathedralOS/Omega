@@ -23,6 +23,10 @@ pub(super) struct CallInput {
         crate::source_state::static_applications::StaticMachineApplicationHandle,
     pub(super) explicit: bool,
     pub(super) ordinary: bool,
+    /// The number of written static arguments when the call is otherwise
+    /// ordinary (`|float|::quiet::<f32>(value)`): no receiver value,
+    /// machine parameter, evidence or special route.
+    pub(super) explicitly_applied: Option<usize>,
     pub(super) selection: Option<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
     pub(super) source_span: source_text::SourceSpan,
     pub(super) arguments: Vec<ExpressionHandle>,
@@ -57,6 +61,12 @@ impl CallInput {
             application: call.authored_machine_application,
             explicit: !call.machine_arguments.is_empty(),
             ordinary: call.is_ordinary_positional_call(),
+            explicitly_applied: (!call.receiver.is_valid()
+                && !call.static_machine_parameter.is_valid()
+                && call.selects_only_nominal_route()
+                && call.evidence_arguments.is_empty()
+                && !call.machine_arguments.is_empty())
+            .then_some(call.machine_arguments.len()),
             selection: call.authored_call_selection,
             source_span: program.expression_table.source_span(expression),
             expected_result,
@@ -393,7 +403,73 @@ fn ordinary_call_target(
     {
         return select_overload(program, call, caller, call.expected_result, mutated);
     }
+    if let Some(written) = call.explicitly_applied
+        && !call.target.is_valid()
+        && call.binding.is_none()
+        && !call.trait_receiver.is_valid()
+        && ordinary_scope
+    {
+        return Ok(select_applied_overload(program, call, caller, written));
+    }
     Ok(None)
+}
+
+// A call that writes its static arguments (`|float|::quiet::<f32>(value)`)
+// names a family of generic declarations whose headers differ by arity or by
+// a fixed operand type. Only a member that every other member's header rules
+// out is selected: a sibling that survives on arity, result domains or an
+// operand whose type is not yet known keeps the choice open, so the call stays
+// unbound. Specialization still binds the written arguments to the selected
+// declaration and the lowered checker judges the call.
+fn select_applied_overload(
+    program: &TypedTrees,
+    call: &CallInput,
+    caller: SymbolHandle,
+    written: usize,
+) -> Option<SymbolHandle> {
+    let candidates = source_call_candidates(program, caller, call.name.as_str(), call.source_span)?;
+    let expected_dispatch = program.normalized_result_dispatch_set(
+        call.expected_result
+            .unwrap_or_else(TypeReferenceHandle::invalid),
+    );
+    let mut operand_types = crate::types::typing_queries::DeclaredExpressionTypes::default();
+    let mut selected = None;
+    for candidate in candidates {
+        let machine = program.machine_by_symbol(candidate)?;
+        if machine.has_data_owner()
+            || program.symbols.get(candidate).declaration_owner.is_valid()
+            || !program.machine_callable_identity(machine).is_valid()
+        {
+            return None;
+        }
+        let state = program.machine_states(machine).first()?;
+        let parameters = program.state_parameters(state);
+        if program.machine_type_parameters(machine).len() < written
+            || parameters.len() != call.arguments.len()
+            || program.normalized_result_dispatch_set(state.return_type) != expected_dispatch
+        {
+            continue;
+        }
+        let excluded = parameters
+            .iter()
+            .zip(&call.arguments)
+            .any(|(formal, argument)| {
+                let Some(expected) = fixed_nominal_head(program, formal.type_reference) else {
+                    return false;
+                };
+                operand_types
+                    .get(program, caller, *argument)
+                    .and_then(|actual| fixed_nominal_head(program, actual))
+                    .is_some_and(|actual| actual != expected)
+            });
+        if excluded {
+            continue;
+        }
+        if selected.replace(candidate).is_some() {
+            return None;
+        }
+    }
+    selected
 }
 
 pub(super) fn infer_call(

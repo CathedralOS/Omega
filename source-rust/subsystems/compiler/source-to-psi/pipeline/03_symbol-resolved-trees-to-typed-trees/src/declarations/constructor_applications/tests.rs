@@ -774,6 +774,95 @@ fn fields_select_overloads_by_their_declared_type() {
     }
 }
 
+/// A call that writes its static arguments still names a family when the
+/// declarations share a name (`|float|::quiet::<f32>(value)`). The family
+/// member the operands and arity leave alone is selected, also as another
+/// call's operand, and a member that survives keeps the call unbound.
+#[test]
+fn written_static_arguments_select_the_only_compatible_generic_member() {
+    let library = r#"
+            public machine quiet<T>(value: f32) -> f32 requires T == f32 { value }
+            public machine quiet<T>(value: f64) -> f64 requires T == f64 { value }
+            public machine nan<T>() -> u32 { 0u32 }
+            public machine nan<T>(payload: u32) -> u32 { payload }
+            public machine bits(value: f32) -> u32 { 0u32 }
+            public machine bits(value: f64) -> u64 { 0u64 }
+            public machine open<T>(value: T) -> u32 { 0u32 }
+            public machine open<T>(value: u32) -> u32 { value }
+        "#;
+    let client = r#"
+            use kit/floats.omg as kit;
+            machine applied(value: f32) -> f32 { |kit|::quiet::<f32>(value) }
+            machine wide(value: f64) -> f64 { |kit|::quiet::<f64>(value) }
+            machine arity() -> u32 { |kit|::nan::<f32>() }
+            machine nested(value: f32) -> u32 { |kit|::bits(|kit|::quiet::<f32>(value)) }
+            machine unknown(value: u32) -> u32 { |kit|::open::<u32>(value) }
+        "#;
+    let program = checked(&[("kit/floats.omg", library), ("client.omg", client)])
+        .expect("type written applications of source families");
+    let calls_in = |owner: &str| {
+        let machine = program
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == owner)
+            .expect("the actual caller declaration");
+        let owners = crate::source_state::references::collect_program_operand_owners(&program);
+        program
+            .expression_table
+            .expression_entries()
+            .filter_map(|(value, node)| match node {
+                ExpressionNode::Call(call)
+                    if owners
+                        .expression_owners(value)
+                        .any(|owner| owner == machine.symbol) =>
+                {
+                    Some(call.target_symbol)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let first_formal = |symbol: SymbolHandle| {
+        let declaration = program
+            .machine_by_symbol(symbol)
+            .expect("selected family member");
+        let state = &program.machine_states(declaration)[0];
+        program.state_parameters(state).first().map(|parameter| {
+            let TypeReferenceNode::Named { symbol, .. } = program
+                .type_reference_table
+                .type_reference(parameter.type_reference)
+            else {
+                panic!("expected a named formal");
+            };
+            program.symbols.builtin_type_atom(*symbol)
+        })
+    };
+    let [applied] = calls_in("applied")[..] else {
+        panic!("one call");
+    };
+    assert_eq!(first_formal(applied), Some(Some(BuiltinTypeAtom::F32)));
+    let [wide] = calls_in("wide")[..] else {
+        panic!("one call");
+    };
+    assert_eq!(first_formal(wide), Some(Some(BuiltinTypeAtom::F64)));
+    let [arity] = calls_in("arity")[..] else {
+        panic!("one call");
+    };
+    assert_eq!(first_formal(arity), None, "the zero-operand member");
+    let nested = calls_in("nested");
+    assert_eq!(nested.len(), 2);
+    for target in nested {
+        assert_eq!(first_formal(target), Some(Some(BuiltinTypeAtom::F32)));
+    }
+    let [unknown] = calls_in("unknown")[..] else {
+        panic!("one call");
+    };
+    assert!(
+        !unknown.is_valid(),
+        "a member whose generic formal admits the operand keeps the choice open"
+    );
+}
+
 #[test]
 fn closed_call_families_bind_complete_operands_in_every_call_position() {
     let library = r#"

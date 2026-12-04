@@ -151,7 +151,21 @@ pub(crate) fn prepare_in_cohort(
             continue;
         };
         let previous = (input.target, input.application);
-        let application = infer_call(program, &mut input, caller, &mut mutated_expressions)?;
+        // A written application of an overloaded family has no destination
+        // of its own when it is another call's operand
+        // (`to_bits(quiet::<f32>(value))`), so its operands select it here,
+        // before the enclosing call needs its result type.
+        let application = if input.explicitly_applied.is_some() && !input.target.is_valid() {
+            select_and_infer_call(
+                source,
+                program,
+                &mut input,
+                caller,
+                &mut mutated_expressions,
+            )?
+        } else {
+            infer_call(program, &mut input, caller, &mut mutated_expressions)?
+        };
         if application.is_some() || input.target != previous.0 {
             mutated_expressions.push(expression);
         }
@@ -201,6 +215,7 @@ pub(crate) fn prepare_in_cohort(
                                 name: call.target.clone(),
                                 application: call.authored_machine_application,
                                 explicit: !call.machine_arguments.is_empty(),
+                                explicitly_applied: None,
                                 ordinary: call.receiver.is_empty()
                                     && !call.static_machine_parameter.is_valid()
                                     && call.static_requirement_dispatch.is_none()
@@ -245,6 +260,7 @@ pub(crate) fn prepare_in_cohort(
                                     name: name.clone(),
                                     application: Default::default(),
                                     explicit: false,
+                                    explicitly_applied: None,
                                     ordinary: !path.receiver_symbol.is_valid()
                                         && !static_machine_parameter.is_valid()
                                         && evidence_arguments.is_empty(),
