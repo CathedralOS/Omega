@@ -83,13 +83,14 @@ def main():
     for tier, accepted in (("pass", True), ("fail", False)):
         directory = fixtures / tier / "record_copy_field_bounds"
         check(compilers, directory, "main.omg", f"{tier} record field overwrite", accepted)
-    aliases = repository / "samples" / "cli" / "facts" / "core" / "alias_fact_transfer"
+    language = repository / "samples/spec/language"
+    aliases = language / "alias_fact_transfer"
     for name, accepted in (("local", True), ("invalid_local", False)):
         check(compilers, aliases / name, "main.omg", name, accepted)
 
     # Copying a record can discharge a field precondition on the way to a
     # recursive call. The cycle must still strictly decrease its named measure.
-    ranks = aliases.parent / "nested_machine_lexicographic_rank"
+    ranks = language / "nested_machine_lexicographic_rank"
     check(compilers, ranks / "local", "main.omg", "record rank decreases", True)
     check(compilers, ranks / "invalid_local", "main.omg", "record rank preserved", False,
           ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
@@ -102,7 +103,7 @@ def main():
 
     # The self-host currently refuses standing data invariants through @write at
     # the field read. A declared machine contract can observe its own parameters.
-    standing = aliases.parent / "data_where_standing" / "write_only" / "controls"
+    standing = language / "data_where_standing" / "write_only" / "controls"
     for name in ("invalid_store", "relational_debt"):
         invariant = "cannot prove that this write preserves invariant"
         check([compilers[0]], standing / name, "main.omg", name, False, (invariant,))
