@@ -744,7 +744,14 @@ machine OmegaScalarCompiler::construction_field_array(@mutable self, source: @[u
         _ -> return -1
     }
     machine qualification(row: OmegaTypeReferenceSyntax) {
-        transition self.span_equals(source, row.payload1, row.payload2, "Trapping") {
+        let domain_index: i32 = self.simple_type_domain(row);
+        transition domain_index >= 0 {
+            true -> named_policy(row, self.parser.type_domains[domain_index].name)
+            _ -> return -1
+        }
+    }
+    machine named_policy(row: OmegaTypeReferenceSyntax, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "Trapping") {
             1 -> base(row.payload0)
             _ -> return -1
         }

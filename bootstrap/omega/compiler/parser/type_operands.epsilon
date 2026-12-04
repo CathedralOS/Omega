@@ -3,8 +3,8 @@ machine OmegaParser::try_equality_application(@mutable self, source: @[u8]) -> i
     let trial: OmegaParser = self;
     trial.member_count = self.argument_first_path_member;
     trial.cursor = self.members[self.argument_first_path_member].start;
-    trial.type_consumer = OmegaTypeConsumer::EqualityOperand;
-    trial.read_unit_grammar(source, OmegaGrammarGoal::EqualityOperand);
+    trial.type_consumer = OmegaTypeConsumer::AppliedOperand;
+    trial.read_unit_grammar(source, OmegaGrammarGoal::AppliedOperand);
     transition trial.status {
         OmegaParserStatus::Parsing -> parsed_type_equality(trial)
         _ -> return 0
@@ -17,12 +17,7 @@ machine OmegaParser::try_equality_application(@mutable self, source: @[u8]) -> i
     }
     machine commit_operand(trial: OmegaParser) {
         self.type_operand_start = self.members[self.argument_first_path_member].start;
-        self.type_references = trial.type_references;
-        self.type_reference_count = trial.type_reference_count;
-        self.members = trial.members;
-        self.member_count = trial.member_count;
-        self.expressions = trial.expressions;
-        self.expression_count = trial.expression_count;
+        self.commit_type_operand_syntax(trial);
         self.type_root = trial.type_root;
         self.type_end = trial.type_end;
         self.cursor = trial.cursor;
@@ -99,4 +94,17 @@ machine OmegaParser::ends_equality_operand(@mutable self, source: @[u8]) -> i32 
             _ -> frame(look, groups)
         }
     }
+}
+
+// Snapshot parsing commits only storage that the returned type can reference.
+machine OmegaParser::commit_type_operand_syntax(@mutable self, trial: OmegaParser) {
+    self.type_references = trial.type_references;
+    self.type_reference_count = trial.type_reference_count;
+    self.members = trial.members;
+    self.member_count = trial.member_count;
+    self.expressions = trial.expressions;
+    self.expression_count = trial.expression_count;
+    self.first_scoped_data_type = trial.first_scoped_data_type;
+    self.type_domains = trial.type_domains;
+    self.type_domain_count = trial.type_domain_count;
 }

@@ -1346,6 +1346,10 @@ def private_arrival_sources():
     yield 'field-upper-bound-inclusive', field.replace(b'index<box.count',b'index<=box.count'), (2,122)
     trapped=(b"machine choose(index:u64 in Trapping)->u8{transition index<2{true->read(index),_ ->0}machine read(index:u64 in Trapping)->u8{let bytes:[u8;2]=[41,42];bytes[index as -Trapping]}}machine main()->u8{choose(1u64 as +Trapping)}")
     yield 'carrier-preserving-removal', trapped, 42
+    for case, suffix in [("last", b"Trapping & Remaining"), ("first", b"Remaining & Trapping"),
+                         ("applied", b"Trapping<u8>")]:
+        qualified = trapped.replace(b"index:u64 in Trapping", b"index:u64 in " + suffix)
+        yield "unresolved-index-domain-" + case, qualified, (2, qualified.index(b"index:"))
     tighten=(b"machine choose(index:u64)->u8{transition index<1{true->read(index),_ ->0}machine read(index:u64)->u8{let a:[u8;2]=[41,42];let b:[u8;1]=[43];let first:u8=a[index];b[index]}}machine main()->u8{choose(0)}")
     yield 'tightened-index', tighten, 43
     yield 'tightened-index-bad-arrival', tighten.replace(b'index<1',b'index<2').replace(b'choose(0)',b'choose(1)'), (2,55)
