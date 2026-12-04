@@ -948,3 +948,50 @@ machine main() crashes? Trap {
         "{refusal:?}"
     );
 }
+
+/// A transition arm can end in a call through an implementation parameter,
+/// as `core::conversion::compose` does with `Second::try_from(value)`. Once
+/// a caller selects `Clear` for `Second`, that arm is a direct call of
+/// `Clear::apply` and owes the requirement's precondition (generics.md:
+/// "Each invocation of a static callable argument becomes a direct selected
+/// call after specialization"). The twin widens only what `chain` may
+/// assume about its input, so the same arm call can no longer prove it.
+#[test]
+fn an_arm_call_through_an_implementation_parameter_selects_its_member() {
+    let source = r#"trait Step {
+    machine apply(input: u64) -> u64 requires input < 8 ensures result < 4;
+}
+
+Halve satisfies Step {
+    machine apply(input: u64) -> u64 requires input < 8 ensures result < 4 { input / 2 }
+}
+
+Clear satisfies Step {
+    machine apply(input: u64) -> u64 requires input < 8 ensures result < 4 { 0 }
+}
+
+machine chain<const First: Step, const Second: Step>(input: u64, twice: bool) -> u64
+requires input < 4
+ensures result < 4
+{
+    transition twice {
+        true -> Second::apply(First::apply(input)),
+        _ -> Second::apply(input + 4)
+    }
+}
+
+machine main() crashes? Trap {
+    let items: [u8; 4] = [4, 7, 8, 9];
+    let index: u64 = chain::<Halve, Clear>(3, true);
+    transition items[index] == 4 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    Program::of(source).judged(|_| ()).accepted();
+
+    let wider = source.replace("requires input < 4\n", "requires input < 5\n");
+    assert_ne!(wider, source);
+    let rejection = Program::of(&wider).judged(|_| ()).rejected();
+    assert!(!rejection.unproved.is_empty(), "{rejection:?}");
+}
