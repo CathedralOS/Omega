@@ -564,7 +564,7 @@ mod tests {
         use terminal_psi::{ContractClause, ScalarConditions, TerminalMachineResult, Terminator};
 
         let (mut module, types, owner) = target_arithmetic_module();
-        let result = *module.machines[1].result.scalar().unwrap();
+        let result = module.machines[1].result.scalar().unwrap();
         let bound = |minimum| {
             Proposition::LessOrEqual(
                 ScalarTerm::integer(

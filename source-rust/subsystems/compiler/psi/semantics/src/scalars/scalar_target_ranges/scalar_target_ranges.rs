@@ -778,7 +778,7 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
             } if operation.static_reach_binding.is_none() => {
                 let header = self.module.boundary_machine(*boundary)?;
                 self.call_result(
-                    &header.scalar_contract_result()?,
+                    header.scalar_contract_result()?,
                     &header.scalar_contract_parameters()?,
                     arguments,
                     header.scalar_ensures.iter(),
@@ -818,7 +818,7 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
     #[allow(clippy::too_many_arguments)]
     fn call_result<'c>(
         &mut self,
-        result: &terminal_psi::ValueDeclaration,
+        result: terminal_psi::ValueDeclaration,
         parameters: &[terminal_psi::ValueDeclaration],
         arguments: &[ValueId],
         clauses: impl Iterator<Item = &'c Proposition> + Clone,

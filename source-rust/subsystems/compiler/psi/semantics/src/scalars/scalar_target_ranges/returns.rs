@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn collect<'a, 'machine, 'module>(
+pub(super) fn collect<'a, 'machine: 'a, 'module: 'a>(
     machine: &'machine TerminalMachine,
     block: &'machine Block,
     owner: Option<ProofDeclarationId>,
