@@ -1,0 +1,85 @@
+// Repeated timings of the same ordered compiler stages and work counts.
+use timings_tsv.omg as tsv;
+use text.omg as text;
+
+public data StageSamples {
+    elapsed: [[u64; 16]; |tsv|::MAX_STAGE_ROWS];
+    stage_totals: [u64; 16];
+    compiler_totals: [u64; 16];
+}
+
+machine same_label(left: @[u8], left_len: u64, right: @[u8], right_len: u64) -> bool terminates? {
+    transition left_len == right_len && left_len <= left.length && right_len <= right.length {
+        true -> |text|::bytes_eq(@left[0..left_len], @right[0..right_len]),
+        false -> false
+    }
+}
+
+machine same_work(a: @|tsv|::StageRow, b: @|tsv|::StageRow) -> bool terminates? {
+    a.measurements == b.measurements
+        && a.has_input == b.has_input && a.input_units == b.input_units
+        && a.has_output == b.has_output && a.output_units == b.output_units
+        && same_label(@a.scope[..], a.scope_len, @b.scope[..], b.scope_len)
+        && same_label(@a.stage[..], a.stage_len, @b.stage[..], b.stage_len)
+        && same_label(@a.input_kind[..], a.input_kind_len, @b.input_kind[..], b.input_kind_len)
+        && same_label(@a.output_kind[..], a.output_kind_len, @b.output_kind[..], b.output_kind_len)
+}
+
+machine same_counters(a: @|tsv|::WorkCounters, b: @|tsv|::WorkCounters) -> bool terminates? {
+    a.present == b.present && a.kernel_verifications == b.kernel_verifications
+        && a.join_prepares == b.join_prepares && a.join_plan_discards == b.join_plan_discards
+        && a.result_summary_evals == b.result_summary_evals
+        && a.compile_time_judgments == b.compile_time_judgments && a.lowered_machines == b.lowered_machines
+}
+
+public machine record(reference: @|tsv|::TimingsProfile, sample: @|tsv|::TimingsProfile, k: u64, times: @mutable StageSamples) -> bool
+requires k < 16 terminates? {
+    transition reference.row_count == sample.row_count && sample.row_count <= |tsv|::MAX_STAGE_ROWS && same_counters(@reference.counters, @sample.counters) {
+        true -> {
+            times.stage_totals[k] = sample.total_stage_us;
+            times.compiler_totals[k] = sample.counters.total_elapsed_us;
+            rows(reference, sample, k, times, 0)
+        },
+        false -> false
+    }
+
+    machine rows(reference: @|tsv|::TimingsProfile, sample: @|tsv|::TimingsProfile, k: u64, times: @mutable StageSamples, i: u64) -> bool
+    requires k < 16 && i <= |tsv|::MAX_STAGE_ROWS terminates? {
+        transition i < sample.row_count && i < |tsv|::MAX_STAGE_ROWS {
+            true -> {
+                transition k == 0 || same_work(@reference.rows[i], @sample.rows[i]) {
+                    true -> {
+                        times.elapsed[i][k] = sample.rows[i].elapsed_us;
+                        rows(reference, sample, k, times, i + 1)
+                    },
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+public machine finish(profile: @mutable |tsv|::TimingsProfile, times: @mutable StageSamples, count: u64)
+requires count >= 1 && count <= 15 terminates? {
+    profile.total_stage_us = median(@mutable times.stage_totals, count);
+    profile.counters.total_elapsed_us = median(@mutable times.compiler_totals, count);
+    rows(profile, times, count, 0)
+
+    machine rows(profile: @mutable |tsv|::TimingsProfile, times: @mutable StageSamples, count: u64, i: u64)
+    requires count >= 1 && count <= 15 && i <= |tsv|::MAX_STAGE_ROWS terminates? {
+        transition i < profile.row_count && i < |tsv|::MAX_STAGE_ROWS {
+            true -> {
+                profile.rows[i].elapsed_us = median(@mutable times.elapsed[i], count);
+                rows(profile, times, count, i + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine median(values: @mutable [u64; 16], count: u64) -> u64
+requires count >= 1 && count <= 15 terminates? {
+    |text|::sort_u64_prefix(values, count);
+    values[count / 2]
+}

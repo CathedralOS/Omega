@@ -686,6 +686,7 @@ impl Program<'_> {
                 }
                 let reference_identity =
                     identity(&application.scope, application.reference).map(|identity| {
+                        let identity = self.reference_identity_for_referent(identity, referent);
                         crate::read::places::storage_identity_for_inputs(
                             identity,
                             source.constant_input_owner,

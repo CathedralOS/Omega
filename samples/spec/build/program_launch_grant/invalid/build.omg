@@ -1,0 +1,22 @@
+use main.omg as app;
+use {omega}/build/program.omg;
+
+machine build(builder: @mutable BuildPlan) blocks? {
+    builder.product = BuildProduct::Application { name: "program_launch_grant_invalid" };
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    let take_branch: bool = false;
+    transition take_branch {
+        true -> blocks? untaken(),
+        false -> done()
+    }
+    machine untaken() blocks? {
+        let args: [@[u8]; 1] = ["probe"];
+        _ = blocks? |program|::launch_program("/tools/unused", @args[..]);
+    }
+    machine done() {}
+}

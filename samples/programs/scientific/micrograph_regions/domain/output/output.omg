@@ -12,9 +12,8 @@ machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_author
         false -> tens(value)
     }
     machine hundreds(value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value / 100 + 48) as - |numeric_policy|::Wrapping);
-        |console|::Console::write_byte((value / 10 % 10 + 48) as - |numeric_policy|::Wrapping);
-        |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Wrapping);
+        one(value / 100);
+        two(value % 100);
     }
     machine tens(value: i32 in |numeric_policy|::Wrapping) {
         transition value >= 10 {
@@ -23,8 +22,8 @@ machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_author
         }
     }
     machine two(value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value / 10 + 48) as - |numeric_policy|::Wrapping);
-        |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Wrapping);
+        one(value / 10);
+        one(value % 10);
     }
     machine one(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte((value + 48) as - |numeric_policy|::Wrapping);

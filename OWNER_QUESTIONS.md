@@ -65,18 +65,4 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-<a id="fact-only-citation-ownership"></a>
-
-### 1. Does a fact-only citation transfer a non-`copy` argument it receives by value?
-
-- **Customer:** The `representation_agreement` sample family (TASKS.md row 30). `use_agreement<Frame, ...>(value: Pair, frame: Frame, malformed: Frame)` cites `Agreement::encode_valid(value, frame)`, `Agreement::decode_covers(frame)`, `Agreement::round_trip(value, frame)` and then calls `require_round_trip::<Frame, Encode, Decode>(value, frame)`. `Frame` has no `copy` property, so the compiler refuses the second use of `frame` ("owned storage is used after its value was transferred").
-- **Contracts checked:**
-  - [Ownership, establishment and erasure](wiki/spec/language/ownership.md#establishment-and-erasure): "moves, calls, returns, receives, and storage operations transfer it rather than copying it", and "Explicitly erased Type witnesses likewise keep their identity, multiplicity, validity, and conservation."
-  - [Contracts](wiki/spec/proofs/contracts.md#citation-and-induction): "the compiler erases fact-only calls", and "Fact-only calls emit no runtime call or work."
-  - The sample's README: "A checked, fact-only citation performs no runtime write; an abstract subject alone cannot invalidate the facts it establishes. Mutable, linear and effectful calls retain their ordinary ownership and mutation obligations."
-- **Ambiguity:** The spec says a call transfers ownership and that erasure keeps multiplicity, and separately that a fact-only call emits no runtime work. It does not say that a fact-only call leaves its by-value arguments owned by the caller. The README reads it that way for an affine (non-`copy`, non-`linear`) generic argument.
-- **Reading the compiler follows now:** A fact-only call transfers its by-value arguments like any call, because ownership.md names calls without exception. Under that reading the sample needs `Frame [copy]` (as its concrete frames already are) or a borrowed `@Frame` parameter.
-- **Options:**
-  1. **Calls transfer, the sample changes (recommended):** the spec text stays as written, and the sample declares `Frame [copy]` or borrows the frame.
-  2. **Fact-only calls do not transfer affine arguments:** the checker treats a call whose callee emits no runtime work as a non-consuming use of its affine by-value arguments, and keeps linear arguments transferred. This needs a sentence in ownership.md.
-- **Status:** Raised from the `representation_agreement` sample (2026-12-04); awaiting Zac + Jarod ruling.
+1. **Which public provision should identify exhaustion of `index_expansion_terms`?** A root can grant one summand to automatic record-index proofs. Expanding `A * (B + C)` needs two. With a grant of two, the same generic body checks. With one, the compiler reports exhaustion at the transport but the public request exits 1. A build service needs to distinguish an insufficient grant it can raise from a rejected product. The Build policy specifies the allowance. The request format assigns code 36 to an unsupported goal form and code 37 to proof steps. Neither counts summands. I propose a dedicated scalar-resource entry carrying the granted summands, the requested count, and the obligation coordinate, so this case can return `Incomplete` (exit 2). Should the request format adopt that entry? [Proof-work policy](wiki/spec/build/configuration.md#proof-work-policy) · [Request outcomes](wiki/spec/build/compiler_request.md#outcomes)

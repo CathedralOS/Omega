@@ -19,7 +19,7 @@ impl<'program> Program<'program> {
         let typed = self.typed;
         if required.type_parameters.is_empty() && required.conformance_bounds.is_empty() {
             let header = typed
-                .applied_callable_signature(application, required.symbol)
+                .conformance_requirement_header(application, required.symbol)
                 .or_else(|| {
                     application
                         .keeps_declared_signatures(typed)

@@ -1287,11 +1287,11 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
     }
     order_provider_candidates(&identities, &mut candidates)?;
     module.identities = identities.build();
-    for candidate in &candidates {
+    module.interfaces.provider_candidates = candidates;
+    for candidate in &module.interfaces.provider_candidates {
         terminal_semantics::provider_candidates::conservation::verify(module, candidate)
             .map_err(|reason| fault(candidate.candidate, reason))?;
     }
-    module.interfaces.provider_candidates = candidates;
     external_completion_providers(module)
 }
 

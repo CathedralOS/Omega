@@ -1,5 +1,5 @@
 /*
-    Proposition definitions: binders, parameters, and primitive, witness, or
+    Proposition definitions: binders, parameters, and primitive or
     transparent bodies.
 */
 
@@ -27,9 +27,6 @@ pub(crate) fn lower_proposition_definition(
     let parameters = lower_state_parameters(lowerer, syntax_trees, proposition.parameters)?;
     let body = match proposition.body {
         syntax::item::PropositionBody::Primitive => PropositionBody::Primitive,
-        syntax::item::PropositionBody::Witness { evidence } => PropositionBody::Witness {
-            evidence: lower_type_reference_handle(lowerer, syntax_trees, evidence)?,
-        },
         syntax::item::PropositionBody::Transparent { proposition } => {
             PropositionBody::Transparent {
                 proposition: lower_expression_into_table(lowerer, syntax_trees, proposition)?,

@@ -26,6 +26,7 @@ pub(crate) fn occurrence_call(
     let expression = program
         .expression_table
         .insert(ExpressionNode::Call(TableCallExpression {
+            authored_operator: None,
             runtime_call: None,
             authored_call_selection: None,
             authored_call_binding: None,

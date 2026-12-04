@@ -21,23 +21,206 @@ pub fn resolve_spelling<'program>(
     spelled_candidates(program, spelling, receiver_type, use_site).collect()
 }
 
+/// Coarse parameter classification derived once when caching visible operator rows.
+/// Every rejection is a sound necessary condition of `operand_bindings_for_signature`.
+#[derive(Clone, Copy)]
+enum ParameterFilter {
+    Any,
+    /// Parameter carries non-empty constraints, so `has_no_qualifications` is always false
+    /// regardless of substitutions; unqualified actuals and anonymous literals cannot match.
+    RequiresQualification,
+    /// Unqualified concrete `Named { symbol }` (not a type parameter of the operator):
+    /// rejects qualified actuals and any unqualified builtin `Named` with a different symbol.
+    UnqualifiedNamed(SymbolHandle),
+    /// Unqualified concrete non-`Named` node (`Reference`, `FixedArray`, `Slice`, `Unit`,
+    /// `Callable`, or non-layout `Generic`): rejects any unqualified builtin `Named` actual.
+    UnqualifiedNonNamed,
+}
+
+#[derive(Clone, Copy)]
+enum ActualFilter {
+    Unknown,
+    UnqualifiedBuiltin(SymbolHandle),
+    UnqualifiedOther,
+    Qualified,
+}
+
+impl ActualFilter {
+    fn of(program: &TypedTrees, operand: Option<TypeReferenceHandle>) -> Self {
+        let Some(reference) = operand else {
+            return Self::Unknown;
+        };
+        if !program.contains_type_reference(reference) {
+            return Self::Qualified;
+        }
+        if let TypeReferenceNode::Named { symbol, .. } =
+            program.type_reference_table.type_reference(reference)
+            && symbol.is_valid()
+            && program.symbols.builtin_type_atom(*symbol).is_some()
+        {
+            return Self::UnqualifiedBuiltin(*symbol);
+        }
+        if has_no_qualifications(program, reference, &[]) {
+            Self::UnqualifiedOther
+        } else {
+            Self::Qualified
+        }
+    }
+}
+
+impl ParameterFilter {
+    fn from_expected(
+        program: &TypedTrees,
+        expected: TypeReferenceHandle,
+        type_parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+    ) -> Self {
+        if !program.contains_type_reference(expected) {
+            return Self::Any;
+        }
+        if expected_requires_qualification(program, expected) {
+            return Self::RequiresQualification;
+        }
+        match program.type_reference_table.type_reference(expected) {
+            TypeReferenceNode::Named { symbol, name } => {
+                if !symbol.is_valid()
+                    || type_parameters
+                        .iter()
+                        .any(|parameter| parameter.symbol == *symbol || parameter.name == *name)
+                {
+                    Self::Any
+                } else {
+                    Self::UnqualifiedNamed(*symbol)
+                }
+            }
+            TypeReferenceNode::Generic {
+                base_symbol,
+                base_name,
+                ..
+            } => {
+                if program.layout_storage_arguments(expected).is_some()
+                    || !base_symbol.is_valid()
+                    || type_parameters.iter().any(|parameter| {
+                        parameter.symbol == *base_symbol || parameter.name == *base_name
+                    })
+                {
+                    Self::Any
+                } else {
+                    Self::UnqualifiedNonNamed
+                }
+            }
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Unit
+            | TypeReferenceNode::Callable { .. } => Self::UnqualifiedNonNamed,
+            TypeReferenceNode::Constrained { .. } | TypeReferenceNode::ConstExpression(_) => {
+                Self::Any
+            }
+        }
+    }
+
+    fn may_match(self, actual: ActualFilter) -> bool {
+        match (self, actual) {
+            (Self::Any, _) => true,
+            (Self::RequiresQualification, ActualFilter::Qualified) => true,
+            (Self::RequiresQualification, _) => false,
+            (Self::UnqualifiedNamed(_), ActualFilter::Qualified) => false,
+            (Self::UnqualifiedNamed(expected), ActualFilter::UnqualifiedBuiltin(actual)) => {
+                expected == actual
+            }
+            (Self::UnqualifiedNamed(_), _) => true,
+            (Self::UnqualifiedNonNamed, ActualFilter::UnqualifiedBuiltin(_)) => false,
+            (Self::UnqualifiedNonNamed, _) => true,
+        }
+    }
+}
+
+fn expected_requires_qualification(
+    program: &TypedTrees,
+    mut reference: TypeReferenceHandle,
+) -> bool {
+    loop {
+        if !program.contains_type_reference(reference) {
+            return false;
+        }
+        match program.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Reference { referee, .. } => reference = *referee,
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                if program
+                    .type_reference_table
+                    .constraint_span(*constraints)
+                    .is_some_and(|nodes| !nodes.is_empty())
+                {
+                    return true;
+                }
+                reference = *base_type;
+            }
+            _ => match program.layout_storage_arguments(reference) {
+                Some(storage) => reference = storage.semantic_type,
+                None => return false,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CachedVisibleRow {
+    row: crate::source_state::declaration_index::OperatorSpellingRow,
+    arity: u8,
+    is_sealed_collection: bool,
+    filters: [ParameterFilter; 3],
+}
+
 /// Per-file cache of visible operator rows keyed by `(SourceId, OperatorSpelling)`
-/// so repeated operator sites avoid rescanning imports and visibility.
+/// so repeated operator sites avoid rescanning imports, visibility, and incompatible signatures.
 #[derive(Default)]
 pub struct VisibleOperatorIndex {
-    rows: std::collections::HashMap<
-        (source_text::SourceId, OperatorSpelling),
-        Vec<crate::source_state::declaration_index::OperatorSpellingRow>,
-    >,
+    rows:
+        std::collections::HashMap<(source_text::SourceId, OperatorSpelling), Vec<CachedVisibleRow>>,
+    boundary_operator_mask: Option<u32>,
 }
 
 impl VisibleOperatorIndex {
+    /// Returns whether any non-generic boundary trait in `program` declares a non-generic
+    /// requirement with `spelling`. Cached once across the cohort so ordinary builtin
+    /// operators skip scanning `program.traits()` when no boundary trait declares that spelling.
+    pub fn has_boundary_trait_operator(
+        &mut self,
+        program: &TypedTrees,
+        spelling: OperatorSpelling,
+    ) -> bool {
+        let mask = *self.boundary_operator_mask.get_or_insert_with(|| {
+            let mut bits = 0u32;
+            for declaration in program.traits() {
+                if !declaration.is_boundary
+                    || !program.trait_type_parameters(declaration).is_empty()
+                {
+                    continue;
+                }
+                for requirement in program.trait_machine_signatures(declaration) {
+                    if let Some(op) = requirement.spelling
+                        && program
+                            .state_signature_type_parameters(requirement)
+                            .is_empty()
+                    {
+                        bits |= 1u32 << (op as u32);
+                    }
+                }
+            }
+            bits
+        });
+        (mask & (1u32 << (spelling as u32))) != 0
+    }
+
     fn visible_rows(
         &mut self,
         program: &TypedTrees,
         spelling: OperatorSpelling,
         use_site: source_text::SourceSpan,
-    ) -> &[crate::source_state::declaration_index::OperatorSpellingRow] {
+    ) -> &[CachedVisibleRow] {
         self.rows
             .entry((use_site.source_id, spelling))
             .or_insert_with(|| {
@@ -45,9 +228,33 @@ impl VisibleOperatorIndex {
                     .operator_spelling_rows(spelling)
                     .into_iter()
                     .flat_map(|rows| (0..rows.len()).map(move |position| rows[position]))
-                    .filter(|&row| {
+                    .filter_map(|row| {
                         let candidate = row_to_spelled(program, row);
-                        spelled_candidate_visible(program, &candidate, use_site)
+                        if !spelled_candidate_visible(program, &candidate, use_site) {
+                            return None;
+                        }
+                        let parameters = program.operator_parameters(candidate.operator);
+                        let type_parameters = program.operator_type_parameters(candidate.operator);
+                        let arity = u8::try_from(parameters.len()).unwrap_or(u8::MAX);
+                        let mut filters = [ParameterFilter::Any; 3];
+                        if parameters.len() <= 3 {
+                            for (slot, parameter) in filters.iter_mut().zip(parameters.iter()) {
+                                *slot = ParameterFilter::from_expected(
+                                    program,
+                                    parameter.type_reference,
+                                    type_parameters,
+                                );
+                            }
+                        }
+                        Some(CachedVisibleRow {
+                            row,
+                            arity,
+                            is_sealed_collection: is_sealed_collection_operator(
+                                program,
+                                candidate.operator,
+                            ),
+                            filters,
+                        })
                     })
                     .collect()
             })
@@ -60,13 +267,20 @@ impl VisibleOperatorIndex {
         operand_types: &[Option<TypeReferenceHandle>],
         use_site: source_text::SourceSpan,
     ) -> Vec<SpelledOperator<'program>> {
+        let arity = operand_types.len();
+        let mut actual_filters = [ActualFilter::Unknown; 3];
+        if arity <= 3 {
+            for (slot, &reference) in actual_filters.iter_mut().zip(operand_types) {
+                *slot = ActualFilter::of(program, reference);
+            }
+        }
         let mut stack = [OperandType::Unknown; 3];
         let heap;
-        let operands: &[OperandType] = if operand_types.len() <= 3 {
+        let operands: &[OperandType] = if arity <= 3 {
             for (slot, &reference) in stack.iter_mut().zip(operand_types) {
                 *slot = OperandType::from_reference(reference);
             }
-            &stack[..operand_types.len()]
+            &stack[..arity]
         } else {
             heap = operand_types
                 .iter()
@@ -75,11 +289,29 @@ impl VisibleOperatorIndex {
                 .collect::<Vec<_>>();
             &heap
         };
-        self.visible_rows(program, spelling, use_site)
-            .iter()
-            .map(|&row| row_to_spelled(program, row))
-            .filter(|candidate| operator_matches_operands(program, candidate.operator, operands))
-            .collect()
+        let mut matches = Vec::new();
+        for cached in self.visible_rows(program, spelling, use_site) {
+            if arity <= 3 {
+                if cached.arity as usize != arity {
+                    continue;
+                }
+                let mut compatible = true;
+                for position in 0..arity {
+                    if !cached.filters[position].may_match(actual_filters[position]) {
+                        compatible = false;
+                        break;
+                    }
+                }
+                if !compatible {
+                    continue;
+                }
+            }
+            let candidate = row_to_spelled(program, cached.row);
+            if operator_matches_operands(program, candidate.operator, operands) {
+                matches.push(candidate);
+            }
+        }
+        matches
     }
 
     pub fn resolve_indexed_spelling_for_operands<'program>(
@@ -92,13 +324,20 @@ impl VisibleOperatorIndex {
         if !matches!(spelling, OperatorSpelling::Index | OperatorSpelling::Range) {
             return Vec::new();
         }
+        let arity = operand_types.len();
+        let mut actual_filters = [ActualFilter::Unknown; 3];
+        if arity <= 3 {
+            for (slot, &reference) in actual_filters.iter_mut().zip(operand_types) {
+                *slot = ActualFilter::of(program, reference);
+            }
+        }
         let mut stack = [OperandType::Unknown; 3];
         let heap;
-        let operands: &[OperandType] = if operand_types.len() <= 3 {
+        let operands: &[OperandType] = if arity <= 3 {
             for (slot, &reference) in stack.iter_mut().zip(operand_types) {
                 *slot = OperandType::from_reference(reference);
             }
-            &stack[..operand_types.len()]
+            &stack[..arity]
         } else {
             heap = operand_types
                 .iter()
@@ -107,19 +346,39 @@ impl VisibleOperatorIndex {
                 .collect::<Vec<_>>();
             &heap
         };
-        self.visible_rows(program, spelling, use_site)
-            .iter()
-            .map(|&row| row_to_spelled(program, row))
-            .filter(|candidate| {
-                !is_sealed_collection_operator(program, candidate.operator)
-                    && operator_matches_operands_with_indexed_collection(
-                        program,
-                        candidate.operator,
-                        operands,
-                        true,
-                    )
-            })
-            .collect()
+        let mut matches = Vec::new();
+        for cached in self.visible_rows(program, spelling, use_site) {
+            if cached.is_sealed_collection {
+                continue;
+            }
+            if arity <= 3 {
+                if cached.arity as usize != arity {
+                    continue;
+                }
+                // Slot 0 is the indexed collection and may unwrap references or collection views;
+                // slots 1..arity are ordinary index/endpoint operands.
+                let mut compatible = true;
+                for position in 1..arity {
+                    if !cached.filters[position].may_match(actual_filters[position]) {
+                        compatible = false;
+                        break;
+                    }
+                }
+                if !compatible {
+                    continue;
+                }
+            }
+            let candidate = row_to_spelled(program, cached.row);
+            if operator_matches_operands_with_indexed_collection(
+                program,
+                candidate.operator,
+                operands,
+                true,
+            ) {
+                matches.push(candidate);
+            }
+        }
+        matches
     }
 }
 

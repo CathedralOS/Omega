@@ -296,6 +296,7 @@ fn re_decide_in_mathematical_core(
         machine_parameter_values,
         proof,
         &mut Budget::default(),
+        true,
     )
     .map(|denoted| MathematicalCoreDecision::Judged(denoted.receipt()))
     .map_err(|error| ProofError::MathematicalCore(Box::new(error)))
@@ -336,17 +337,49 @@ pub(crate) mod subtract_order;
 /// Reusing that formation check does not establish the premise: the citation
 /// rule still checks its index and records it. Different spellings, including
 /// normalized citations, retain their own complete validation.
-pub(crate) fn cites_validated_premise(
+pub(crate) fn cites_validated_premise_split(
     proof: &ProofNode,
-    assumptions: &[Proposition],
+    ambient_assumptions: &[Proposition],
+    local_assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
 ) -> bool {
     let retained = match &proof.rule {
-        ProofRule::Assumption { index } => assumptions.get(*index),
+        ProofRule::Assumption { index } => {
+            if *index < ambient_assumptions.len() {
+                ambient_assumptions.get(*index)
+            } else {
+                local_assumptions.get(*index - ambient_assumptions.len())
+            }
+        }
         ProofRule::SemanticAxiom { index } => semantic_axioms.get(*index),
         _ => None,
     };
     retained.is_some_and(|retained| *retained == proof.conclusion)
+}
+
+#[derive(Clone, Copy)]
+struct AssumptionScope<'a> {
+    ambient: &'a [Proposition],
+    local: &'a [&'a Proposition],
+}
+
+impl<'a> AssumptionScope<'a> {
+    fn get(self, index: usize) -> Option<&'a Proposition> {
+        if index < self.ambient.len() {
+            self.ambient.get(index)
+        } else {
+            self.local.get(index - self.ambient.len()).copied()
+        }
+    }
+
+    fn cites_validated_premise(self, proof: &ProofNode, semantic_axioms: &[Proposition]) -> bool {
+        let retained = match &proof.rule {
+            ProofRule::Assumption { index } => self.get(*index),
+            ProofRule::SemanticAxiom { index } => semantic_axioms.get(*index),
+            _ => None,
+        };
+        retained.is_some_and(|retained| *retained == proof.conclusion)
+    }
 }
 
 mod traversal;
@@ -370,7 +403,7 @@ pub(crate) use dispatched_rule;
 #[derive(Clone, Copy)]
 struct RuleScope<'a> {
     context: &'a PropositionContext,
-    assumptions: &'a [Proposition],
+    assumptions: AssumptionScope<'a>,
     semantic_axioms: &'a [Proposition],
     machine_parameter_values: &'a BTreeSet<ValueId>,
 }
@@ -427,7 +460,7 @@ pub fn case_exhaustion_cases(
 
 fn check_node_locally(
     context: &PropositionContext,
-    assumptions: &[Proposition],
+    assumptions: AssumptionScope<'_>,
     semantic_axioms: &[Proposition],
     machine_parameter_values: &BTreeSet<ValueId>,
     proof: &ProofNode,

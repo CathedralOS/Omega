@@ -393,6 +393,11 @@ path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/sibling_memb
 required-features = ["test-support"]
 
 [[test]]
+name = "checking_named_implementation_laws"
+path = "pipeline/06_lowered-program-to-checked-program/tests/calls/named_implementation_laws.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "checking_unfolded_members"
 path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/unfolded_members.rs"
 required-features = ["test-support"]
@@ -405,6 +410,11 @@ required-features = ["test-support"]
 [[test]]
 name = "checking_convert_both_ways"
 path = "pipeline/06_lowered-program-to-checked-program/tests/calls/convert_both_ways.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "checking_congruent_decoders"
+path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/congruent_decoders.rs"
 required-features = ["test-support"]
 
 [[test]]

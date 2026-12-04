@@ -847,10 +847,13 @@ pub(crate) fn select_function(
         blocks: blocks.into(),
     };
     let dissolved = crate::instruction_selection::selection::shared_parameters::share(
+        function,
         &mut selected,
         &builder.edge_work,
         &owned_copies,
-    );
+        constraints,
+        catalog,
+    )?;
     crate::instruction_selection::selection::edge_transfers::prepare(
         function,
         &mut selected,
@@ -863,6 +866,7 @@ pub(crate) fn select_function(
         &mut selected,
         dissolved,
     );
+    crate::instruction_selection::selection::view_descriptor_loads::cleanup(&mut selected);
     if !selected.ids_are_positions() {
         return Err(SelectedInstructionError::custody_because(
             "selected block or virtual register ID differs from its position",

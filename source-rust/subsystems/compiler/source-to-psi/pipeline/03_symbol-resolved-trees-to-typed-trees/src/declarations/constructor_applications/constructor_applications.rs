@@ -61,14 +61,12 @@ pub(crate) fn prepare_in_cohort(
         .collect();
     // A call written as an operator's operand is selected the same way, so
     // `pick(get(x) | 2u32)` learns the type of `get(x)` before `pick`.
-    operands.extend(expressions.iter().flat_map(|&expression| {
-        match program.expression_table.expression(expression) {
-            ExpressionNode::Binary(binary) => {
-                vec![binary.left.arena_index(), binary.right.arena_index()]
-            }
-            _ => Vec::new(),
+    for &expression in &expressions {
+        if let ExpressionNode::Binary(binary) = program.expression_table.expression(expression) {
+            operands.push(binary.left.arena_index());
+            operands.push(binary.right.arena_index());
         }
-    }));
+    }
     // A constant's initializer has no statement of its own either, so
     // `const VALUE: f32 = |float|::from_bits(..)` selects its family here.
     // The materialized copy has no operand owner yet; the constant scopes it.
@@ -95,6 +93,8 @@ pub(crate) fn prepare_in_cohort(
     operands.dedup();
     let mut packages = Vec::new();
     let mut mutated_expressions = Vec::new();
+    let mut visiting = Vec::new();
+    let mut declared_types = crate::types::typing_queries::DeclaredExpressionTypes::default();
     for expression in expressions {
         if let ExpressionNode::StructLiteral(literal) =
             program.expression_table.expression(expression)
@@ -103,12 +103,8 @@ pub(crate) fn prepare_in_cohort(
         {
             packages.push(expression);
         }
-        infer_recording(
-            program,
-            expression,
-            &mut Vec::new(),
-            &mut mutated_expressions,
-        )?;
+        visiting.clear();
+        infer_recording(program, expression, &mut visiting, &mut mutated_expressions)?;
         let needs_owner = match program.expression_table.expression(expression) {
             ExpressionNode::Borrow(_) | ExpressionNode::Call(_) => true,
             ExpressionNode::Cast(cast) => cast.form.is_recast(),
@@ -173,9 +169,7 @@ pub(crate) fn prepare_in_cohort(
 
         if let ExpressionNode::Indexed(indexed) = program.expression_table.expression(expression) {
             let collection = indexed.collection;
-            let Some(collection) = crate::types::typing_queries::DeclaredExpressionTypes::default()
-                .get(program, caller, collection)
-            else {
+            let Some(collection) = declared_types.get(program, caller, collection) else {
                 continue;
             };
             if retain_builtin_range_type(program, caller, expression, collection)? {

@@ -115,15 +115,15 @@ fn the_symmetry_theorem_obligation_is_judged_by_the_kernel_at_admission() {
         .expect("the shipped symmetry certificate discharges the ensures obligation");
     // Three declarations — `Int` and the two mathematical endpoints —
     // all of which the judgment's closure commits to; one bound premise;
-    // 14 arena slots once the kernel has checked the judgment with its
-    // shared closed-term cache.
+    // 10 arena slots once the kernel has checked the judgment with its
+    // hash-consed term arena.
     assert_eq!(
         decision,
         MathematicalCoreDecision::Judged(MathematicalJudgmentReceipt {
             declarations: 3,
             assumption_closure: 3,
             context_depth: 1,
-            arena_slots: 14,
+            arena_slots: 10,
         })
     );
 }

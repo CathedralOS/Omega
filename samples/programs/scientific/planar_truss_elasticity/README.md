@@ -74,32 +74,28 @@ through EA/L; the frozen force comparisons and equilibrium thresholds remain
 unchanged. The energy/work identity must agree within 1e-8 times the larger of
 one, work and twice the energy.
 
-From the repository root, using a compiler built from recorded source:
+From the repository root, build and run the axial-bar case on Linux x86-64.
+The native program and Psi should produce the same displacement and bar force.
 
 ```sh
-omega packages update --project samples/cli/scientific/planar_truss_elasticity --target linux_x86_64
-# Inspect pending review decisions and accept only authorized decisions, then:
-omega packages update --resume --project samples/cli/scientific/planar_truss_elasticity
-omega run samples/cli/scientific/planar_truss_elasticity/main.omg < samples/cli/scientific/planar_truss_elasticity/input.txt
-/absolute/path/to/terminal-validator /absolute/path/to/sample /absolute/path/to/captures
+sample=samples/programs/scientific/planar_truss_elasticity
+out=$(mktemp -d)
+omega --target linux_x86_64 --build-dir "$out/native" "$sample/build.omg"
+"$out/native/omega-program" < "$sample/data/bar.txt" > "$out/bar.native"
+omega run --target linux_x86_64 --psi-work-budget 100000000 --input "$sample/data/bar.txt" --outputs "$out/psi" "$sample/build.omg"
+cmp "$out/bar.native" "$out/psi/bar.stdout"
+cat "$out/psi/results.tsv"
 ```
 
-The private test consumer links the exact compiler library fingerprints retained
-by its verified mbx CLI build. It uses ordinary package preparation and native
-compilation, then executes that retained Terminal artifact and its admitted
-provisions in a fresh isolated runtime per bounded stdin fixture. It captures
-both streams and completion before publishing the same native product. It never
-accepts packages or supplies expected-result callbacks. The application remains
-Omega; exit parity alone does not establish numerical agreement. Its 100-million
-work limit bounds interpretation; exhaustion is a validation failure.
+The Psi batch records `exit` and `0` for `bar`. To capture all 37 cases in
+one compilation, repeat `--input` for every `.txt` file under `data/` and
+choose a fresh output directory. Each input gets its own work budget.
 
-`controls/invalid_displacement` is a separate intended source-invalid project:
-reading `displacement[16]` from `[f64;16]` must reject specifically with
-`cannot prove index 16` and `within length 16`, rather than a
-package/provider/entry error.
+The source-invalid control reads `displacement[16]` from a 16-element array.
+The checker reports the index and the array length at the read.
 
 ```sh
-omega --check samples/cli/independent/planar_truss_elasticity/controls/invalid_displacement/main.omg < /dev/null
+omega --check --target linux_x86_64 "$sample/controls/invalid_displacement/main.omg"
 ```
 
 Generated locks, native programs, review records and execution captures stay in

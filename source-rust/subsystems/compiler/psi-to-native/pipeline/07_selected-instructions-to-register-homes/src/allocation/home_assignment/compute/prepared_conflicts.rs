@@ -100,6 +100,50 @@ impl PreparedNeighbor {
     }
 }
 
+/// Scratch shared by the large conflict rows of one function. Each bit in
+/// `occupied` identifies a neighbor whose relation mask belongs to this row.
+struct NeighborRelations {
+    masks: Vec<u8>,
+    occupied: Vec<u64>,
+    touched_words: Vec<usize>,
+}
+
+impl NeighborRelations {
+    fn new(domain_count: usize) -> Self {
+        Self {
+            masks: vec![0; domain_count],
+            occupied: vec![0; domain_count.div_ceil(64)],
+            touched_words: Vec::new(),
+        }
+    }
+
+    fn merge_sorted(&mut self, row: &mut [PreparedNeighbor]) -> usize {
+        for edge in row.iter() {
+            let neighbor = edge.neighbor() as usize;
+            let word = neighbor / 64;
+            if self.occupied[word] == 0 {
+                self.touched_words.push(word);
+            }
+            self.occupied[word] |= 1 << (neighbor % 64);
+            self.masks[neighbor] |= (edge.0 & 7) as u8;
+        }
+
+        self.touched_words.sort_unstable();
+        let mut written = 0;
+        for word in self.touched_words.drain(..) {
+            let mut bits = std::mem::take(&mut self.occupied[word]);
+            while bits != 0 {
+                let neighbor = word * 64 + bits.trailing_zeros() as usize;
+                let relations = std::mem::take(&mut self.masks[neighbor]);
+                row[written] = PreparedNeighbor(((neighbor as u32) << 3) | u32::from(relations));
+                written += 1;
+                bits &= bits - 1;
+            }
+        }
+        written
+    }
+}
+
 impl PreparedConflicts {
     pub(crate) fn new(
         function: usize,
@@ -220,7 +264,7 @@ impl PreparedConflicts {
         }
         if !neighbors_strictly_sorted {
             let mut write_pos = 0usize;
-            let mut domain_offset = vec![u32::MAX; domain_count];
+            let mut relations = None;
             for domain in 0..domain_count {
                 let start = offsets[domain] as usize;
                 let end = cursors[domain] as usize;
@@ -244,7 +288,7 @@ impl PreparedConflicts {
                     write_pos += len;
                     continue;
                 }
-                if len <= 32 {
+                let new_len = if len <= 32 {
                     row.sort_unstable();
                     let mut kept = 0usize;
                     for idx in 1..len {
@@ -258,42 +302,16 @@ impl PreparedConflicts {
                             }
                         }
                     }
-                    let new_len = kept + 1;
-                    if write_pos != start {
-                        entries.copy_within(start..start + new_len, write_pos);
-                    }
-                    write_pos += new_len;
+                    kept + 1
                 } else {
-                    let mut unique = 0usize;
-                    let mut monotonic = true;
-                    let mut prev = 0u32;
-                    for idx in 0..len {
-                        let entry = row[idx];
-                        let other = entry.neighbor();
-                        let off = domain_offset[other as usize];
-                        if off == u32::MAX {
-                            domain_offset[other as usize] = unique as u32;
-                            if unique > 0 && other < prev {
-                                monotonic = false;
-                            }
-                            prev = other;
-                            row[unique] = entry;
-                            unique += 1;
-                        } else {
-                            row[off as usize].merge(entry);
-                        }
-                    }
-                    for idx in 0..unique {
-                        domain_offset[row[idx].neighbor() as usize] = u32::MAX;
-                    }
-                    if !monotonic {
-                        row[..unique].sort_unstable();
-                    }
-                    if write_pos != start {
-                        entries.copy_within(start..start + unique, write_pos);
-                    }
-                    write_pos += unique;
+                    relations
+                        .get_or_insert_with(|| NeighborRelations::new(domain_count))
+                        .merge_sorted(row)
+                };
+                if write_pos != start {
+                    entries.copy_within(start..start + new_len, write_pos);
                 }
+                write_pos += new_len;
             }
             offsets[domain_count] = write_pos as u32;
             entries.truncate(write_pos);
@@ -689,4 +707,36 @@ fn definition_overwrites_use(definition: &RegisterView, used: &RegisterView) -> 
         .write_units
         .iter()
         .any(|unit| used.units.contains(unit))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NeighborRelations, PreparedNeighbor};
+
+    #[test]
+    fn large_rows_merge_relations_in_domain_order_and_clear_previous_rows() {
+        let mut scratch = NeighborRelations::new(1025);
+        for ids in [
+            &[1024u32, 64, 2, 63, 129, 127, 128, 0][..],
+            &[127, 1024, 0, 65],
+            &[],
+        ] {
+            let mut row = Vec::new();
+            let mut expected = std::collections::BTreeMap::new();
+            for mask in [1u32, 2, 4] {
+                for &id in ids {
+                    let relation = if id % 2 == 0 { mask } else { 2 };
+                    row.push(PreparedNeighbor((id << 3) | relation));
+                    *expected.entry(id).or_insert(0) |= relation;
+                }
+            }
+            let count = scratch.merge_sorted(&mut row);
+            let actual: Vec<_> = row[..count].iter().map(|edge| edge.0).collect();
+            let expected: Vec<_> = expected
+                .into_iter()
+                .map(|(id, mask)| (id << 3) | mask)
+                .collect();
+            assert_eq!(actual, expected);
+        }
+    }
 }

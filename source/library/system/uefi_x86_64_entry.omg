@@ -24,6 +24,7 @@ public data EfiSystemTableView = |tables|::EfiSystemTableView;
 public data EfiBootServicesTable = |tables|::EfiBootServicesTable;
 
 public data EfiTextOutputProtocol = |tables|::EfiTextOutputProtocol;
+public data EfiRuntimeServicesTable = |tables|::EfiRuntimeServicesTable;
 
 public data EfiStatus {
     code: u64;

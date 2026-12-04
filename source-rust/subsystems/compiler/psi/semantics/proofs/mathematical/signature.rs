@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use super::conversion::Budget;
@@ -260,53 +260,54 @@ pub fn extend_signature(
 
 fn check_from(
     arena: &mut TermArena,
-    mut signature: Signature,
+    signature: Signature,
     declarations: &[Declaration],
     mut position: usize,
     budget: &mut Budget,
     inferred: &mut crate::typing::InferredTypes,
 ) -> Result<Signature, SignatureCheckError> {
+    let mut context = Context::empty().with_signature(signature);
+    let mut pending = crate::typing::JudgmentStack::new();
     while position < declarations.len() {
         let declaration = &declarations[position];
         match declaration.kind {
             DeclarationKind::Ordinary => {
-                let formed = {
-                    let context = Context::with_level_arity(declaration.level_arity)
-                        .with_signature(signature.clone());
-                    (|| {
-                        if declaration.level_arity == 0 {
-                            inferred.clear_scoped();
-                            crate::typing::infer_sort_cached(
+                context.set_level_arity(declaration.level_arity);
+                let formed = (|| {
+                    if declaration.level_arity == 0 {
+                        inferred.clear_scoped();
+                        crate::typing::infer_sort_cached_in(
+                            arena,
+                            &mut context,
+                            &mut pending,
+                            declaration.ty,
+                            budget,
+                            inferred,
+                        )?;
+                        if let Some(body) = declaration.body {
+                            crate::typing::check_cached_in(
                                 arena,
-                                &context,
+                                &mut context,
+                                &mut pending,
+                                body,
                                 declaration.ty,
                                 budget,
                                 inferred,
                             )?;
-                            if let Some(body) = declaration.body {
-                                crate::typing::check_cached(
-                                    arena,
-                                    &context,
-                                    body,
-                                    declaration.ty,
-                                    budget,
-                                    inferred,
-                                )?;
-                            }
-                        } else {
-                            infer_sort(arena, &context, declaration.ty, budget)?;
-                            if let Some(body) = declaration.body {
-                                check_type(arena, &context, body, declaration.ty, budget)?;
-                            }
                         }
-                        Ok::<_, CoreError>(())
-                    })()
-                };
+                    } else {
+                        infer_sort(arena, &context, declaration.ty, budget)?;
+                        if let Some(body) = declaration.body {
+                            check_type(arena, &context, body, declaration.ty, budget)?;
+                        }
+                    }
+                    Ok::<_, CoreError>(())
+                })();
                 formed.map_err(|error| SignatureCheckError {
                     declaration: position,
                     error,
                 })?;
-                signature.push(declaration.clone());
+                context.signature_mut().push(declaration.clone());
                 position += 1;
             }
             DeclarationKind::Inductive {
@@ -323,7 +324,7 @@ fn check_from(
                 }
                 let consumed = check_inductive_block(
                     arena,
-                    &mut signature,
+                    context.signature_mut(),
                     declarations,
                     position,
                     num_mutual,
@@ -341,67 +342,109 @@ fn check_from(
             }
         }
     }
-    Ok(signature)
+    Ok(context.into_signature())
 }
 
-struct TermReferenceWalk<'arena> {
-    arena: &'arena TermArena,
-    seen: HashSet<TermHandle>,
-    pending: Vec<TermHandle>,
+fn mark_bitset(bits: &mut Vec<u64>, index: usize) -> bool {
+    let word = index / 64;
+    if word >= bits.len() {
+        bits.resize(word + 1, 0);
+    }
+    let mask = 1u64 << (index % 64);
+    let fresh = (bits[word] & mask) == 0;
+    bits[word] |= mask;
+    fresh
 }
 
-impl<'arena> TermReferenceWalk<'arena> {
-    fn new(arena: &'arena TermArena) -> Self {
-        Self {
-            arena,
-            seen: HashSet::new(),
-            pending: Vec::new(),
+fn walk_assumption_closure(
+    arena: &TermArena,
+    declarations: &[Declaration],
+    root_terms: impl IntoIterator<Item = TermHandle>,
+    root_decls: &[u32],
+    mut on_assumption: impl FnMut(u32),
+) {
+    let mut seen_terms = vec![0u64; (arena.len() + 65) / 64];
+    let mut visited_decls = vec![0u64; declarations.len().div_ceil(64)];
+    let mut term_stack = Vec::new();
+    let mut decl_stack = Vec::new();
+
+    for &index in root_decls {
+        if (index as usize) < declarations.len() && mark_bitset(&mut visited_decls, index as usize)
+        {
+            decl_stack.push(index);
         }
     }
 
-    fn collect(&mut self, term: TermHandle, out: &mut BTreeSet<u32>) {
-        self.pending.push(term);
-        while let Some(term) = self.pending.pop() {
-            if !self.seen.insert(term) {
+    let drain_terms = |term_stack: &mut Vec<TermHandle>,
+                       seen_terms: &mut Vec<u64>,
+                       visited_decls: &mut Vec<u64>,
+                       decl_stack: &mut Vec<u32>| {
+        while let Some(term) = term_stack.pop() {
+            let node = arena.node(term);
+            if !mark_bitset(seen_terms, term.arena_index() as usize) {
                 continue;
             }
-            let node = self.arena.node(term);
             if let Term::Constant { declaration, .. } = node {
-                out.insert(*declaration);
+                let index = *declaration;
+                if (index as usize) < declarations.len()
+                    && mark_bitset(visited_decls, index as usize)
+                {
+                    decl_stack.push(index);
+                }
             } else {
-                self.pending
-                    .extend(node.subterms().iter().rev().map(|(child, _)| child));
+                term_stack.extend(node.subterms().iter().rev().map(|(child, _)| child));
             }
         }
+    };
+
+    term_stack.extend(root_terms);
+    drain_terms(
+        &mut term_stack,
+        &mut seen_terms,
+        &mut visited_decls,
+        &mut decl_stack,
+    );
+
+    while let Some(index) = decl_stack.pop() {
+        let declaration = &declarations[index as usize];
+        if declaration.is_assumption() {
+            on_assumption(index);
+        }
+        term_stack.push(declaration.ty);
+        if let Some(body) = declaration.body {
+            term_stack.push(body);
+        }
+        drain_terms(
+            &mut term_stack,
+            &mut seen_terms,
+            &mut visited_decls,
+            &mut decl_stack,
+        );
     }
 }
 
-fn closure_over(
-    references: &mut TermReferenceWalk<'_>,
-    signature: &Signature,
-    seeds: BTreeSet<u32>,
+pub(crate) fn declaration_assumption_closure(
+    arena: &TermArena,
+    declarations: &[Declaration],
+    roots: impl IntoIterator<Item = TermHandle>,
 ) -> BTreeSet<u32> {
     let mut assumptions = BTreeSet::new();
-    let mut visited = BTreeSet::new();
-    let mut worklist: Vec<u32> = seeds.into_iter().collect();
-    while let Some(index) = worklist.pop() {
-        if !visited.insert(index) {
-            continue;
-        }
-        let Some(declaration) = signature.get(index) else {
-            continue;
-        };
-        if declaration.is_assumption() {
-            assumptions.insert(index);
-        }
-        let mut referenced = BTreeSet::new();
-        references.collect(declaration.ty, &mut referenced);
-        if let Some(body) = declaration.body {
-            references.collect(body, &mut referenced);
-        }
-        worklist.extend(referenced);
-    }
+    walk_assumption_closure(arena, declarations, roots, &[], |index| {
+        assumptions.insert(index);
+    });
     assumptions
+}
+
+pub(crate) fn declaration_assumption_closure_count(
+    arena: &TermArena,
+    declarations: &[Declaration],
+    roots: impl IntoIterator<Item = TermHandle>,
+) -> usize {
+    let mut count = 0;
+    walk_assumption_closure(arena, declarations, roots, &[], |_| {
+        count += 1;
+    });
+    count
 }
 
 pub fn assumption_closure(
@@ -409,8 +452,11 @@ pub fn assumption_closure(
     signature: &Signature,
     roots: &[u32],
 ) -> BTreeSet<u32> {
-    let mut references = TermReferenceWalk::new(arena);
-    closure_over(&mut references, signature, roots.iter().copied().collect())
+    let mut assumptions = BTreeSet::new();
+    walk_assumption_closure(arena, signature.declarations(), [], roots, |index| {
+        assumptions.insert(index);
+    });
+    assumptions
 }
 
 pub fn judgment_assumption_closure(
@@ -418,10 +464,5 @@ pub fn judgment_assumption_closure(
     signature: &Signature,
     terms: &[TermHandle],
 ) -> BTreeSet<u32> {
-    let mut references = TermReferenceWalk::new(arena);
-    let mut seeds = BTreeSet::new();
-    for &term in terms {
-        references.collect(term, &mut seeds);
-    }
-    closure_over(&mut references, signature, seeds)
+    declaration_assumption_closure(arena, signature.declarations(), terms.iter().copied())
 }

@@ -321,10 +321,21 @@ fn normal_form(root: &Level) -> NormalLevel {
 }
 
 pub(crate) fn levels_equal(left: &Level, right: &Level) -> bool {
-    normal_form(left) == normal_form(right)
+    match (left, right) {
+        (Level::Constant(l), Level::Constant(r)) | (Level::Parameter(l), Level::Parameter(r)) => {
+            l == r
+        }
+        _ => normal_form(left) == normal_form(right),
+    }
 }
 
 pub(crate) fn level_leq(left: &Level, right: &Level) -> bool {
+    match (left, right) {
+        (Level::Constant(l), Level::Constant(r)) => return l <= r,
+        (Level::Constant(0), _) => return true,
+        (Level::Parameter(l), Level::Parameter(r)) => return l == r,
+        _ => {}
+    }
     let left = normal_form(left);
     let right = normal_form(right);
     let floor = |form: &NormalLevel| {

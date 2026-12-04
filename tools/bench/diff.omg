@@ -30,6 +30,10 @@ data StageEntry [copy] {
     elapsed_us: u64;
     has_input: bool;
     input_units: u64;
+    kind_start: u64;
+    kind_end: u64;
+    line_start: u64;
+    line_end: u64;
     next_pos: u64;
 }
 
@@ -292,6 +296,8 @@ machine parse_stage_line_for(line: @[u8], wanted_name: @[u8], out: @mutable Stag
                 out.stage_len = |text|::copy_slice_clamped(@line[s3..t3], @mutable out.stage[..]);
                 out.elapsed_us = p_us.value;
                 let pin: |text|::ParsedU64 = |text|::parse_u64(@line[s6..t6]);
+                out.kind_start = s7;
+                out.kind_end = t7;
                 let in_k: @[u8] = @line[s7..t7];
                 match pin.ok && !|text|::bytes_eq(in_k, "-") {
                     true -> {
@@ -405,6 +411,8 @@ machine parse_stage_line_matching(
                 out.found = true;
                 out.elapsed_us = p_us.value;
                 let pin: |text|::ParsedU64 = |text|::parse_u64(@line[s6..t6]);
+                out.kind_start = s7;
+                out.kind_end = t7;
                 let in_k: @[u8] = @line[s7..t7];
                 match pin.ok && !|text|::bytes_eq(in_k, "-") {
                     true -> {
@@ -533,6 +541,8 @@ terminates? {
         let matched: bool = parse_stage_line_matching(@buf[pos..end], wanted, scope, stage, out);
         transition matched {
             true -> {
+                out.line_start = pos;
+                out.line_end = end;
                 out.next_pos = next_pos;
                 true
             },
@@ -789,10 +799,11 @@ terminates? {
     terminates? {
         let nl: u64 = |text|::find_byte(cand_bytes, pos, 10);
         let end: u64 = strip_line_cr(cand_bytes, pos, nl);
-        let ok: bool = parse_stage_line_for(@cand_bytes[pos..end], wname, cs);
+        let line: @[u8] = @cand_bytes[pos..end];
+        let ok: bool = parse_stage_line_for(line, wname, cs);
         let next_pos: u64 = match nl < cand_bytes.length { true -> nl + 1, false -> cand_bytes.length };
         let next_hint: u64 = match ok && cs.scope_len <= 40 && cs.stage_len <= 84 {
-            true -> emit_stage_diff(base_bytes, wname, base_block, base_hint, cs, bs, buf),
+            true -> emit_stage_diff(base_bytes, wname, base_block, base_hint, line, cs, bs, buf),
             false -> base_hint
         };
         transition { _ -> walk_stages(base_bytes, cand_bytes, wname, base_block, next_hint, next_pos, cs, bs, buf) }
@@ -803,6 +814,7 @@ terminates? {
         wname: @[u8],
         base_block: u64,
         base_hint: u64,
+        candidate_line: @[u8],
         cs: @StageEntry,
         bs: @mutable StageEntry,
         buf: @mutable |text|::TextBuf
@@ -836,7 +848,11 @@ terminates? {
                 let d_wall: SignedDelta = compute_delta_pct(bs.elapsed_us, cs.elapsed_us);
                 push_delta_col(buf, d_wall, 7);
                 |text|::buf_push_bytes(buf, " | ");
-                let has_both_in: bool = bs.has_input && cs.has_input;
+                let has_both_in: bool = match bs.has_input && cs.has_input &&
+                    bs.line_start <= bs.line_end && bs.line_end <= base_bytes.length {
+                    true -> same_input_kind(@base_bytes[bs.line_start..bs.line_end], bs, candidate_line, cs),
+                    false -> false
+                };
                 let d_in: SignedDelta = match has_both_in {
                     true -> compute_delta_pct(bs.input_units, cs.input_units),
                     false -> SignedDelta { valid: false, positive: true, abs_tenths: 0 }
@@ -873,6 +889,17 @@ terminates? {
         }
     }
 
+    machine same_input_kind(base: @[u8], bs: @StageEntry, candidate: @[u8], cs: @StageEntry) -> bool terminates? {
+        let b: u64 = bs.kind_start;
+        let be: u64 = bs.kind_end;
+        let c: u64 = cs.kind_start;
+        let ce: u64 = cs.kind_end;
+        transition b < be && be <= base.length && c < ce && ce <= candidate.length {
+            true -> |text|::bytes_eq(@base[b..be], @candidate[c..ce]),
+            false -> false
+        }
+    }
+
     machine emit_cause(
         buf: @mutable |text|::TextBuf,
         base_us: u64,
@@ -883,38 +910,22 @@ terminates? {
     ) terminates? {
         let slowed: bool = d_wall.valid && d_wall.positive && d_wall.abs_tenths > 50 && cand_us >= 200;
         let faster: bool = d_wall.valid && !d_wall.positive && d_wall.abs_tenths > 50 && base_us >= 200;
-        let more_in: bool = d_in.valid && d_in.positive && d_in.abs_tenths > 50;
-        let slower_rate: bool = d_rate.valid && !d_rate.positive && d_rate.abs_tenths > 50;
-        transition slowed {
-            true -> classify_slowdown(buf, more_in, slower_rate),
-            false -> check_faster(buf, faster)
-        }
-    }
-
-    machine classify_slowdown(buf: @mutable |text|::TextBuf, more_in: bool, slower_rate: bool) terminates? {
-        transition more_in && slower_rate {
-            true -> |text|::buf_push_bytes(buf, "MORE INPUT + SLOWER"),
-            false -> check_in_only(buf, more_in, slower_rate)
-        }
-    }
-
-    machine check_in_only(buf: @mutable |text|::TextBuf, more_in: bool, slower_rate: bool) terminates? {
-        transition more_in {
-            true -> |text|::buf_push_bytes(buf, "MORE INPUT"),
-            false -> check_rate_only(buf, slower_rate)
-        }
-    }
-
-    machine check_rate_only(buf: @mutable |text|::TextBuf, slower_rate: bool) terminates? {
-        transition slower_rate {
-            true -> |text|::buf_push_bytes(buf, "SLOWER RATE"),
-            false -> |text|::buf_push_bytes(buf, "slower")
-        }
-    }
-
-    machine check_faster(buf: @mutable |text|::TextBuf, faster: bool) terminates? {
-        transition faster {
-            true -> |text|::buf_push_bytes(buf, "faster"),
+        transition slowed || faster {
+            true -> {
+                let input_changed: bool = d_in.valid && d_in.abs_tenths > 50 && d_in.positive == slowed;
+                let rate_changed: bool = d_rate.valid && d_rate.abs_tenths > 50 && d_rate.positive == faster;
+                let label: @[u8] = match input_changed {
+                    true -> match rate_changed {
+                        true -> match slowed { true -> "MORE INPUT + SLOWER", false -> "LESS INPUT + FASTER RATE" },
+                        false -> match slowed { true -> "MORE INPUT", false -> "LESS INPUT" }
+                    },
+                    false -> match rate_changed {
+                        true -> match slowed { true -> "SLOWER RATE", false -> "FASTER RATE" },
+                        false -> match slowed { true -> "slower", false -> "faster" }
+                    }
+                };
+                |text|::buf_push_bytes(buf, label)
+            },
             false -> |text|::buf_push_bytes(buf, "ok")
         }
     }

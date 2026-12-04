@@ -95,9 +95,6 @@ pub mod proposition {
     pub enum PropositionBody {
         #[default]
         Primitive,
-        Witness {
-            evidence: TypeReference,
-        },
         Transparent {
             proposition: ExpressionHandle,
         },

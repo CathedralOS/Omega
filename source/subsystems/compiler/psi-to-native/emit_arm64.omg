@@ -2644,57 +2644,43 @@ public machine patch_output_view_arm64_call_fixups(
         }
     }
     machine patch_one(
-        code_bytes: @mutable [u8],
-        fk: @[u8], fp: @[u32], ft: @[u32],
-        doff: @[u64], dem: @[u8],
-        fcnt: u64, clen: u64, i: u64,
-        ppos: u64, tid: u64
+        code_bytes: @mutable [u8], fk: @[u8], fp: @[u32], ft: @[u32],
+        doff: @[u64], dem: @[u8], fcnt: u64, clen: u64, i: u64, pos: u64, target: u64
     ) -> bool
-    requires clen <= A64_MAX_STREAM_CODE, clen <= code_bytes.length, i < fcnt, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length terminates? {
-        transition (ppos & 3) == 0 && ppos <= A64_MAX_STREAM_CODE && ppos + 4 <= clen && tid < doff.length && tid < dem.length {
-            true -> do_patch(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i, ppos, tid),
+    requires clen <= A64_MAX_STREAM_CODE, clen <= code_bytes.length, i < fcnt,
+             fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length terminates? {
+        transition pos <= A64_MAX_STREAM_CODE && pos + 4 <= clen && pos + 4 <= code_bytes.length {
+            true -> match patch_call_site(@mutable code_bytes[pos..pos + 4], clen, pos, target, doff, dem) {
+                true -> walk(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i + 1),
+                _ -> false
+            },
             _ -> false
         }
     }
-    machine do_patch(
-        code_bytes: @mutable [u8],
-        fk: @[u8], fp: @[u32], ft: @[u32],
-        doff: @[u64], dem: @[u8],
-        fcnt: u64, clen: u64, i: u64,
-        ppos: u64, tid: u64
-    ) -> bool
-    requires clen <= A64_MAX_STREAM_CODE, clen <= code_bytes.length, i < fcnt, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length,
-             ppos <= A64_MAX_STREAM_CODE, ppos + 4 <= clen, tid < doff.length, tid < dem.length terminates? {
-        let tgt: u64 = doff[tid];
-        let fwd: bool = tgt >= ppos;
-        let mag: u64 = match fwd { true -> tgt - ppos, _ -> ppos - tgt };
-        transition dem[tid] == 1 && (tgt & 3) == 0 && tgt < clen && mag < A64_MAX_STREAM_CODE {
-            true -> write_bl(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i, ppos, tgt),
-            _ -> false
-        }
-    }
-    machine write_bl(
-        code_bytes: @mutable [u8],
-        fk: @[u8], fp: @[u32], ft: @[u32],
-        doff: @[u64], dem: @[u8],
-        fcnt: u64, clen: u64, i: u64,
-        ppos: u64, tgt: u64
-    ) -> bool
-    requires clen <= A64_MAX_STREAM_CODE, clen <= code_bytes.length, i < fcnt, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length,
-             ppos <= A64_MAX_STREAM_CODE, ppos + 4 <= clen terminates? {
-        let old_w: u32 = (code_bytes[ppos] as u32)
-            | ((code_bytes[ppos + 1] as u32) << 8)
-            | ((code_bytes[ppos + 2] as u32) << 16)
-            | ((code_bytes[ppos + 3] as u32) << 24);
-        let tw: u64 in |numeric_policy|::Wrapping = tgt as + |numeric_policy|::Wrapping;
-        let pw: u64 in |numeric_policy|::Wrapping = ppos as + |numeric_policy|::Wrapping;
-        let diff_w: u64 in |numeric_policy|::Wrapping = tw - pw;
-        let simm26: u32 = (((diff_w as - |numeric_policy|::Wrapping) >> 2) & 67108863) as u32;
-        let new_w: u32 = (old_w & 4227858432) | simm26;
-        code_bytes[ppos]     = (new_w & 255) as u8;
-        code_bytes[ppos + 1] = ((new_w >> 8) & 255) as u8;
-        code_bytes[ppos + 2] = ((new_w >> 16) & 255) as u8;
-        code_bytes[ppos + 3] = ((new_w >> 24) & 255) as u8;
-        transition { _ -> walk(code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i + 1) }
+}
+
+// Preserve the opcode when replacing a branch immediate at its linked text position.
+public machine patch_call_site(site: @mutable [u8], clen: u64, pos: u64, target: u64,
+    offsets: @[u64], emitted: @[u8]) -> bool terminates? {
+    transition site.length == 4 && (pos & 3) == 0 && pos <= A64_MAX_STREAM_CODE
+        && pos + 4 <= clen && clen <= A64_MAX_STREAM_CODE && (clen & 3) == 0
+        && target < offsets.length && target < emitted.length {
+        true -> {
+            let dest: u64 = offsets[target];
+            match emitted[target] == 1 && dest < clen && (dest & 3) == 0 {
+                true -> {
+                    let delta: u64 in |numeric_policy|::Wrapping =
+                        (dest as + |numeric_policy|::Wrapping) - (pos as + |numeric_policy|::Wrapping);
+                    let imm: u32 = (((delta as - |numeric_policy|::Wrapping) >> 2) & 67108863) as u32;
+                    site[0] = (imm & 255) as u8;
+                    site[1] = ((imm >> 8) & 255) as u8;
+                    site[2] = ((imm >> 16) & 255) as u8;
+                    site[3] = (site[3] & 252) | (((imm >> 24) & 3) as u8);
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> false
     }
 }
