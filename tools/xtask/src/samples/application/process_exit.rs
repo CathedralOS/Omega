@@ -216,7 +216,7 @@ fn observed_exit(
     // with " > ") after it, and after an interleaved "+++ exited" line for
     // the final call. Frames belong to the latest system call.
     let mut events: Vec<(&str, Vec<&str>)> = Vec::new();
-    let mut latest_call = None;
+    let mut latest_call: Option<usize> = None;
     for line in trace.lines() {
         if let Some(frame) = line.strip_prefix(" > ") {
             let at = latest_call.ok_or("strace stack frame without a system call")?;
