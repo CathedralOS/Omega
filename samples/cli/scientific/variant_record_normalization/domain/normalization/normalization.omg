@@ -48,8 +48,8 @@ public machine normalize(reference: @|sequence|::Sequence, position: u64 in |num
     machine construct(reference: @|sequence|::Sequence, position: u64 in |numeric_policy|::Wrapping,
                     removed: @|sequence|::Sequence, inserted: @|sequence|::Sequence, result: @mutable Normalization) terminates? {
         result.haplotype.length = 0 as + |numeric_policy|::Wrapping;
-        let prefix: bool = |sequence|::copy_range(reference, 0, position, @mutable result.haplotype);
-        let middle: bool = |sequence|::copy_range(inserted, 0, inserted.length, @mutable result.haplotype);
+        let prefix: bool = |sequence|::copy_range(reference, 0 as + |numeric_policy|::Wrapping, position, @mutable result.haplotype);
+        let middle: bool = |sequence|::copy_range(inserted, 0 as + |numeric_policy|::Wrapping, inserted.length, @mutable result.haplotype);
         let suffix: bool = |sequence|::copy_range(reference, position + removed.length,
             reference.length - position - removed.length, @mutable result.haplotype);
         transition prefix && middle && suffix {

@@ -14,9 +14,9 @@ public data Dataset {
     valid: bool;
 }
 public machine load(dataset: @mutable Dataset, tokens: @|parser|::Tokens) terminates? {
-    dataset.numerator = |parser|::at(tokens, 0);
-    dataset.denominator = |parser|::at(tokens, 1);
-    dataset.count = |parser|::at(tokens, 2);
+    dataset.numerator = |parser|::at(tokens, 0 as + |numeric_policy|::Saturating);
+    dataset.denominator = |parser|::at(tokens, 1 as + |numeric_policy|::Saturating);
+    dataset.count = |parser|::at(tokens, 2 as + |numeric_policy|::Saturating);
     dataset.valid = false;
     transition tokens.valid && dataset.count >= 2 && dataset.count <= 16 && dataset.numerator >= 1 && dataset.numerator < dataset.denominator && dataset.denominator <= 9 && tokens.count == 3 + 3 * dataset.count {
         true -> row(dataset, tokens, 0 as + |numeric_policy|::Saturating),

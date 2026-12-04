@@ -83,7 +83,7 @@ invokes |console|::Console terminates?
         transition { _ -> done(solver) }
     }
     machine initial(solver: @mutable Solver) terminates? {
-        transition |network|::residual(@solver.network, 0) == 0 {
+        transition |network|::residual(@solver.network, 0 as + |numeric_policy|::Wrapping) == 0 {
             true -> zero(solver),
             false -> scan(solver, 0 as + |numeric_policy|::Wrapping)
         }
