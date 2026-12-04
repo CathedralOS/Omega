@@ -239,6 +239,8 @@ def provider_cases():
                 .replace(b'|exit_primitive|::ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(return_code)'))
     yield trial('wrong-forwarded-place', outcome=(2, 4, b'exit_process(return_code'),
                 wrapper=provider.replace(b'ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(other)'))
+    yield trial('generic-primitive-needs-specialization', outcome=(2, 3, b'public boundary machine'),
+                boundary=primitive.replace(b'ProcessExitPrimitive(', b'ProcessExitPrimitive<Unused>('))
     yield trial('wrong-primitive-requirement', outcome=(1, 3, b'ProcessExitPrimitive('),
                 boundary=primitive.replace(b'satisfies |process_exit|::ProcessExit::exit_process', b'satisfies |process_exit|::ProcessExit::other'))
     yield trial('wrong-provider-result', outcome=(1, 4, b'exit_process(return_code'),

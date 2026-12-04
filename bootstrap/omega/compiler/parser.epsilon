@@ -10744,7 +10744,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine machine_static_list() {
-        transition (self.in_trait == 0) && (self.machine_is_boundary == 0) {
+        transition self.in_trait == 0 {
             true -> first_machine_static_list()
             _ -> incomplete_root()
         }

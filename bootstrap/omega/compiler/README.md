@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,714,542 bytes with SHA-256
-`f9fd400c26f926545619d0f26bccc74aee6f42bd67cc83b66b78f63d0adb3c23`.
+The manifest materializes 1,714,594 bytes with SHA-256
+`81b83df9f27ebc5b31736188293ed823f03c8b2a8f2aff9a9d99f31c4700f814`.
 The manifest itself is 9,874 bytes, SHA-256
-`acd61968398e9ebb148c86a9475f370a72446378c562fc7a436d354142a92cde`;
+`423d2811cbeb93280b288dbf0f4d587537ccda69c4d5cd99f736578a7c5d283b`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1004,6 +1004,10 @@ separate the cast from the comparison. A leading lifetime list
 belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+
+A bodyless boundary machine retains its ordered lifetime, type and static
+parameters on the same owned signature as an ordinary machine. Selecting the
+native process-exit primitive requires a concrete signature.
 
 An applied static machine operand, such as `compact_write_packed<Element>`,
 retains its head and nested arguments in the type-reference tree. A plain
