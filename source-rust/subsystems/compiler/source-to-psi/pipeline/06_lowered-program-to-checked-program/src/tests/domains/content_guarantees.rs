@@ -226,8 +226,15 @@ fn a_reunion_with_unrelated_content_marks_its_exact_published_guarantee() {
     let clause = "|proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Owned::content(old(@whole)), Owned::content(@result))";
     let rejoin = source.find("machine rejoin(").unwrap();
     let start = rejoin + source[rejoin..].find(clause).unwrap();
-    assert_eq!(failure.site.span().unwrap().span, source_text::Span::new(start, start + clause.len()));
-    assert!(diagnostic.message.contains("does not descend from its inputs"));
+    assert_eq!(
+        failure.site.span().unwrap().span,
+        source_text::Span::new(start, start + clause.len())
+    );
+    assert!(
+        diagnostic
+            .message
+            .contains("does not descend from its inputs")
+    );
 }
 
 #[test]

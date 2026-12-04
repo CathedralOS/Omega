@@ -181,7 +181,7 @@ pub(super) fn examine(
 /// Content replay can reject a published guarantee before machine verdicts
 /// exist. Resolve its contract coordinate against this machine's minted row.
 fn discharge_refusal(elaboration: &Elaboration, refused: Refusal) -> Checked<RouteVerdict> {
-    if let RefusalReason::Unproved(cause) = refused.reason
+    if refused.reason == RefusalReason::Unproved(UnprovedCause::NoDerivation)
         && let terminal_check_tables::RefusalSite::Machine(machine, Construct::Obligation(id)) =
             refused.site
         && let Some(tables) = elaboration.tables.machines.get(machine)
@@ -192,11 +192,13 @@ fn discharge_refusal(elaboration: &Elaboration, refused: Refusal) -> Checked<Rou
             .machine(machine)
             .and_then(|body| body.ensures.get(clause as usize))
         && guarantee.obligation == id
-        && matches!(guarantee.proposition, semantic_vocabulary::Proposition::ContentConservation(_))
+        && matches!(
+            guarantee.proposition,
+            semantic_vocabulary::Proposition::ContentConservation(_)
+        )
     {
-        let sources = terminal_check_tables::row(
-            &elaboration.sources, machine, machine, Construct::Machine,
-        )?;
+        let sources =
+            terminal_check_tables::row(&elaboration.sources, machine, machine, Construct::Machine)?;
         let site = source_of(sources, machine, Construct::Obligation(id))?;
         return Ok(RouteVerdict::Rejected {
             formations: Vec::new(),
@@ -206,7 +208,7 @@ fn discharge_refusal(elaboration: &Elaboration, refused: Refusal) -> Checked<Rou
                 source: ObligationSource::Lowered(id),
                 kind: row.kind,
                 site,
-                cause,
+                cause: UnprovedCause::NoDerivation,
                 detail: refused.detail,
                 statement: describe::unproved(elaboration, machine, tables, id, row.kind, site),
                 consumed: None,
