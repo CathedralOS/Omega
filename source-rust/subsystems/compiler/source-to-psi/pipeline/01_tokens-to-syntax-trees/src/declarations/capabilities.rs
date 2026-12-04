@@ -23,7 +23,7 @@ pub(crate) fn parse_capability_definition<'tokens, 'source>(
             let (_, after_entry) = input.take_identifier()?;
             if !after_entry.at_punctuation(PunctuationKind::Colon) {
                 return Err(input.error_here(
-                    "the legacy `capability { entry ... }` host scaffold is retired; declare a `boundary trait` requirement and bind native realizations with `Build::bind_native` in `build.omg`",
+                    "`capability { entry ... }` was removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`",
                 ));
             }
         }
@@ -137,7 +137,7 @@ fn parse_capability_contract<'tokens, 'source>(
 
     if input.at_contextual("boundary") {
         return Err(input.error_here(
-            "trailing `boundary host` and `boundary Name` contract clauses are retired; use a leading `boundary trait` or `boundary machine` declaration and bind native realizations with `Build::bind_native` in `build.omg`",
+            "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`",
         ));
     }
 

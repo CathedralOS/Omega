@@ -88,7 +88,7 @@ pub fn prove_callable_refinement(
             excess.at,
             match excess.axis {
                 crate::ceilings::Axis::Reach => {
-                    "supplied callable reaches a service outside the required ceiling"
+                    "supplied callable accesses a service outside the allowed set"
                 }
                 crate::ceilings::Axis::Entries => {
                     "supplied callable enters a callback outside the required invokes ceiling"

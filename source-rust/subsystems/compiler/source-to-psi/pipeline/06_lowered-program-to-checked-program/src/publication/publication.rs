@@ -328,7 +328,7 @@ fn goal_form_provision(
 
 fn route_defect(detail: &str) -> Diagnostic {
     Diagnostic::error(format!(
-        "not supported yet: the checker could not judge this program ({detail}); this is a defect of the checker, and the program is refused rather than accepted without a verdict"
+        "internal compiler error: checker could not verify this program ({detail})"
     ))
     .with_refusal_kind(CheckingRefusalKind::CheckerDefect)
 }

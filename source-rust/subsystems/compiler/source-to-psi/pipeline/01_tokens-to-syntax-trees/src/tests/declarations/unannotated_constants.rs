@@ -76,7 +76,10 @@ fn a_wholly_anonymous_initializer_is_refused_where_it_is_written() {
         ("const HALF = 0.5;", "0.5"),
     ] {
         let (message, at) = refusal(source);
-        assert!(message.contains("wholly anonymous"), "{source}: {message}");
+        assert!(
+            message.contains("constant needs a type annotation"),
+            "{source}: {message}"
+        );
         assert_eq!(at, written, "{source}");
     }
 }

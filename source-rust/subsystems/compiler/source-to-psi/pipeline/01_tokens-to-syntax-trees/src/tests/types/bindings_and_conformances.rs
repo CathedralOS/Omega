@@ -257,7 +257,9 @@ fn rejects_mixed_record_and_case_data_regardless_of_member_order() {
     ] {
         let error = crate::tests::parse_error(source);
         assert!(
-            error.message.contains("either fields or cases, not both")
+            error
+                .message
+                .contains("cannot declare both fields and cases")
                 && error.message.contains("data Kind"),
             "unexpected diagnostic for `{source}`: {}",
             error.message
@@ -527,7 +529,7 @@ fn data_subject_satisfaction_is_rejected() {
         "trait Ranked<Item> { } PowerOrder<Item>: Item satisfies Ranked<Item> { }",
     ] {
         let error = crate::tests::parse_error(source);
-        crate::tests::expect_error(&error, "data does not satisfy traits");
+        crate::tests::expect_error(&error, "`data` cannot satisfy traits directly");
     }
 }
 
@@ -536,7 +538,7 @@ fn qualified_trait_requirement_names_are_rejected() {
     let error = crate::tests::parse_error(
         "trait Ranked<Item> { machine Self::before(value: @Item, other: @Item) -> bool; }",
     );
-    crate::tests::expect_error(&error, "declares its bare name");
+    crate::tests::expect_error(&error, "must use a bare name");
 }
 
 #[test]
@@ -817,9 +819,8 @@ fn retired_provides_declarations_name_the_external_leaf_migration() {
         );
         let error = crate::tests::parse_error(&source);
         assert!(
-            error
-                .message
-                .contains("`provides` declarations are retired")
+            error.message.contains("`provides` declarations")
+                && error.message.contains("are removed")
                 && error.message.contains("Build::bind_native")
         );
     }
@@ -836,8 +837,8 @@ fn retired_library_block_names_the_boundary_provider_migration() {
     "#;
     let error = crate::tests::parse_error(source);
     assert!(
-        error.message.contains("legacy `library")
-            && error.message.contains("is retired")
+        error.message.contains("`library")
+            && error.message.contains("was removed")
             && error.message.contains("Build::bind_native")
             && error.message.contains("ForeignBinding::DllImport"),
         "got: {}",
@@ -850,7 +851,7 @@ fn retired_abi_declaration_names_requirement_owned_calling_policy() {
     let error = crate::tests::parse_error(r#"abi "C""#);
     assert!(error.message.contains("`boundary machine ...`"));
     assert!(error.message.contains("satisfied requirement"));
-    assert!(error.message.contains("wiki/spec/build/calling_plans.md"));
+    assert!(error.message.contains("calling convention"));
     assert!(!error.message.contains("inferred from the image"));
     assert!(!error.message.contains("boundary(<Plan>)"));
 }

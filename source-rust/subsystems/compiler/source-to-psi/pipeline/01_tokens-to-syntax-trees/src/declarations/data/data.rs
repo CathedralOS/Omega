@@ -394,7 +394,7 @@ fn parse_data_members<'tokens, 'source>(
     }
     if has_field && has_case {
         return Err(input.error_here(
-            "a `data` body declares either fields or cases, not both; hold the sum in a field of a record instead: `data Outer { field: T; kind: data Kind { case A; case B; }; }`",
+            "`data` cannot declare both fields and cases; put the sum in a field instead: `data Outer { field: T; kind: data Kind { case A; case B; }; }`",
         ));
     }
     validate_data_identity_modes(syntax_trees.items.data_members(members), input)?;
@@ -571,7 +571,7 @@ fn parse_data_member<'tokens, 'source>(
             let (_, after_name) = after_version.take_identifier()?;
             if after_name.at_punctuation(PunctuationKind::LeftBrace) {
                 return Err(input.error_here(
-                    "data `version` blocks are retired; declare immutable era data types and an ordinary sum envelope",
+                    "data `version` blocks are removed; declare immutable version data types and a sum type instead",
                 ));
             }
         }

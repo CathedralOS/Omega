@@ -214,9 +214,7 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
             }
             if input.at_contextual("by") {
                 return Err(input.error_here(
-                    "a ranking witness (`terminates by ...`) does not belong on a \
-                     bodyless requirement: termination is the default; the implementation \
-                     supplies the witness that discharges it",
+                    "`terminates by ...` is not allowed on a bodyless requirement; termination is the default and the implementation supplies the proof",
                 ));
             }
             return Err(input.error_here_with_kind(

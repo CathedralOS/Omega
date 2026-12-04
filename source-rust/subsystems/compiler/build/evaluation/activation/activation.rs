@@ -503,7 +503,7 @@ impl TerminalBuildHost {
                 .and_then(|declaration| artifact.module().identities.text(declaration.identity))
                 .ok_or("Build import has no callable identity")?;
             return Err(format!(
-                "Build import `{operation}` has no admitted host operation or installed provider"
+                "Build import `{operation}` has no allowed host operation or installed provider"
             ));
         }
 
@@ -656,10 +656,9 @@ impl TerminalBuildActivation {
             .map(|(_, provider)| provider)
             .ok_or("Build provider wait has no checked implementation")?;
         if !self.host.bindings.has_installed_backing(provider)? {
-            let profile = self
-                .host
-                .execution_profile
-                .ok_or("Build provider installation has no admitted execution profile")?;
+            let profile = self.host.execution_profile.ok_or(
+                "internal compiler error: Build provider installation has no execution profile",
+            )?;
             let bindings = provider_installation::prepare(
                 self.host.produced.view(),
                 &request,
@@ -773,7 +772,7 @@ impl TerminalBuildActivation {
                 (None, Some(dependency)) => TerminalBuildStep::Prepare(dependency),
                 (None, None) => {
                     return Err(refusal(
-                        "Build paused without an admitted provider or dependency demand",
+                        "internal compiler error: Build paused without a pending provider or dependency request",
                     ));
                 }
                 (Some(_), Some(_)) => {
@@ -788,7 +787,11 @@ impl TerminalBuildActivation {
                     .bindings
                     .awaiting_query()
                     .map_err(refusal)?
-                    .ok_or_else(|| refusal("Build paused without an admitted Product query"))?;
+                    .ok_or_else(|| {
+                        refusal(
+                            "internal compiler error: Build paused without a pending Product query",
+                        )
+                    })?;
                 TerminalBuildStep::Query(query)
             }
             other => return Err(refusal(format!("Build did not return normally: {other:?}"))),

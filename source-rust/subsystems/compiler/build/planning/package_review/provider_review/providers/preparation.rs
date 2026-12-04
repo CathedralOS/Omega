@@ -308,10 +308,10 @@ impl PolicySource<'_> {
                                     == method.requirement_owner_package_identity)
                                 .then_some(symbol)
                         })
-                        .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                        .ok_or_else(|| unavailable("a single declared service requirement"))?;
                     let (_, signature) = signatures
                         .remove(&omitted_symbol)
-                        .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                        .ok_or_else(|| unavailable("a single declared service requirement"))?;
                     let has_required_instance = module
                         .interfaces
                         .provider_instance_requirements
@@ -357,9 +357,9 @@ impl PolicySource<'_> {
                 let (declaring, signature) = signatures
                     .get(&template)
                     .copied()
-                    .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                    .ok_or_else(|| unavailable("a single declared service requirement"))?;
                 if retired.is_some_and(|known| known != template) {
-                    return Err(unavailable("one exact authored service requirement"));
+                    return Err(unavailable("a single declared service requirement"));
                 }
                 retired = Some(template);
                 let owner = declaring.declaration;
@@ -507,10 +507,10 @@ impl PolicySource<'_> {
         while let Some(receipt) = self
             .typed()
             .machine_instantiation(realization)
-            .map_err(|_| unavailable("the selected provider's authored declaration"))?
+            .map_err(|_| unavailable("the selected provider's declaration"))?
         {
             if seen.contains(&realization) {
-                return Err(unavailable("a non-cyclic authored provider realization"));
+                return Err(unavailable("a non-cyclic provider realization"));
             }
             seen.push(realization);
             realization = receipt.template();
@@ -553,7 +553,7 @@ impl PolicySource<'_> {
             || ((may_block || body.contract.published_may_block) && !ceiling.published_may_block)
         {
             return Err(unavailable(
-                "provider effects within the selected requirement's checked ceiling",
+                "provider effects within the selected requirement's checked limit",
             ));
         }
         Ok(PreparedRow {

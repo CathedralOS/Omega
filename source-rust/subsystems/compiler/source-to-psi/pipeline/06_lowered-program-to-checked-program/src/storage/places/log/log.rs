@@ -388,7 +388,7 @@ impl<'a> Storage<'a> {
                 {
                     return Err(self.unsupported(
                         concerns,
-                        "atomic resident requires its checked establishment obligation",
+                        "internal compiler error: atomic variable is missing its initialization proof check",
                     ));
                 }
                 if !event.ordering_is_legal() {

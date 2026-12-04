@@ -644,7 +644,7 @@ fn read_structural(
         StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_) => {
             read_leaf(instance, root, path)
         }
-        _ => Err("Terminal result has no plain vocabulary representation".into()),
+        _ => Err("internal compiler error: Psi result has no plain value representation".into()),
     }
 }
 

@@ -69,7 +69,7 @@ pub(super) fn load_provider_sources(
         if let Some(first) = unresolved.first() {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "interpreter provider import has no supplied source: {first:?}"
+                    "interpreter provider import has no source file: {first:?}"
                 ))
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
             ]);

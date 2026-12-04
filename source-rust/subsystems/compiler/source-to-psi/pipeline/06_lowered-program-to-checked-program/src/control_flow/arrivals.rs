@@ -118,7 +118,7 @@ pub(crate) fn admit(
             || enters != Some(Destination::Block(header))
         {
             return Err(refuse(
-                "a block invariant arrival names another edge or obligation",
+                "internal compiler error: block invariant arrival references a mismatched edge or proof check",
             ));
         }
     }

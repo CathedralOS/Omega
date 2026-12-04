@@ -74,7 +74,7 @@ impl CompletedProviderDefaults {
                     let file = application.sources.get(span.source_id).ok_or_else(|| {
                         vec![
                             Diagnostic::error(
-                                "retained application has a foreign source coordinate",
+                                "internal compiler error: saved application references a foreign source location",
                             )
                             .with_refusal_kind(
                                 diagnostics::BuildRefusalKind::PackageConstructionInvalid,

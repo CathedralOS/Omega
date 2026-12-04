@@ -1003,7 +1003,7 @@ fn a_real_helper_cannot_supply_an_unresolved_requirements_service_reach() {
     assert_eq!(refused.reason, RefusalReason::Unsupported);
     assert_eq!(
         refused.detail,
-        "open abstract service reach cannot establish a finite caller ceiling"
+        "open abstract service reach cannot establish a finite caller reach limit"
     );
 }
 
@@ -1714,7 +1714,7 @@ fn an_unselected_callback_cannot_prove_an_empty_reach_ceiling() {
     assert!(
         refusal
             .detail
-            .contains("open abstract service reach cannot establish a finite caller ceiling"),
+            .contains("open abstract service reach cannot establish a finite caller reach limit"),
         "{refusal:?}"
     );
 }
@@ -1841,7 +1841,7 @@ fn a_runtime_callback_remains_finite_beside_an_open_static_requirement() {
     let verdict = judge(callback_form(&finite)).unwrap();
     assert!(
         matches!(&verdict, RouteVerdict::FallBack(reason)
-        if reason.detail.contains("open abstract service reach cannot establish a finite caller ceiling")),
+        if reason.detail.contains("open abstract service reach cannot establish a finite caller reach limit")),
         "the static callback still has open reach: {verdict:?}"
     );
     let omitted = text.replace("u64 reaches none;", "u64;");
@@ -3726,7 +3726,7 @@ fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
     let vis_err = try_typed_or_message(more_visible_conformer)
         .expect_err("declared conformer more visible than its requirement must reject");
     assert!(
-        vis_err.contains("declared conformer cannot be more visible than the requirement"),
+        vis_err.contains("cannot declare `satisfies PrivateReq` because `PrivateReq` is private"),
         "declared conformer more visible than its requirement must reject with visibility refusal: {vis_err}"
     );
 

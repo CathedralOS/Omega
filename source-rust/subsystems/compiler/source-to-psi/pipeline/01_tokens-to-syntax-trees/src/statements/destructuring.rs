@@ -366,7 +366,7 @@ pub(crate) fn reject_retired_proof_output_binding(input: Input<'_, '_>) -> Resul
     };
     if rest.at_punctuation(PunctuationKind::Colon) {
         return Err(input.error_here(
-            "generated proof-output packages are retired; bind the ordinary result and selected proofs as `let (value; public_output: local_term) = call();`, or use `let (; public_output: local_term) = call();` for an evidence-only result",
+            "generated proof-output packages were removed; bind results and proofs with `let (value; out: local) = call();` or `let (; out: local) = call();`",
         ));
     }
     Ok(())

@@ -37,7 +37,7 @@ pub(crate) fn product_file_sources<'graph>(
             .map(|file| vec![file])
             .ok_or_else(|| {
                 vec![
-                    Diagnostic::error(format!("no admitted logical file `{logical}`"))
+                    Diagnostic::error(format!("no allowed source file `{logical}`"))
                         .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
                         .with_source_span(SourceSpan::new(author, import.span)),
                 ]

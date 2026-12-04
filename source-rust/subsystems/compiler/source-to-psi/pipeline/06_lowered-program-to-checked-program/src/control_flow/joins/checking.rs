@@ -322,10 +322,9 @@ pub(crate) fn check<'a>(
                         unreachable!("CacheOnly is not used when decided is Some")
                     }
                 });
-                *verdicts
-                    .get_mut(index)
-                    .ok_or_else(|| refuse("the obligation is past the end of the verdicts"))? =
-                    Some(verdict);
+                *verdicts.get_mut(index).ok_or_else(|| {
+                    refuse("internal compiler error: proof check index out of bounds for verdicts")
+                })? = Some(verdict);
             } else {
                 save_verdict(slot, index, verdict, &mut saved_verdicts);
             }

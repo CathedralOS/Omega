@@ -43,7 +43,7 @@ pub(super) fn validate_module_literal(
     };
     result.map_err(|reason| {
         Diagnostic::error(format!(
-            "module-owned nominal constant `{}` is invalid: {reason}",
+            "invalid module constant `{}`: {reason}",
             constant.name.as_str(syntax)
         ))
         .with_source_span(constant.name.source_span())

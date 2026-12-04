@@ -405,7 +405,7 @@ impl DeferredResolvedFrontier {
                 let sources = self.sources.as_ref().ok_or_else(|| {
                     vec![
                         Diagnostic::error(
-                            "selecting deferred bodies requires the frontier's admitted source files",
+                            "internal compiler error: selecting deferred bodies requires the incremental compilation's accepted source files",
                         )
                         .with_refusal_kind(
                             diagnostics::ResolutionRefusalKind::ResolutionStateDefect,

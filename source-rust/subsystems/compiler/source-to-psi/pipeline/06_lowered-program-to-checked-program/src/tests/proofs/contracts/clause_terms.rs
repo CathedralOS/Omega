@@ -200,7 +200,7 @@ const ALTERNATIVE_BAD: &str =
 /// What the prover says of a Boolean equality, such as a named case test,
 /// that no hypothesis states.
 const UNPROVED_BOOLEAN: &str =
-    "integer order antisymmetry requires one non-address integer carrier";
+    "integer order antisymmetry requires a single non-address integer type";
 
 /// One edit of the alternative program.
 fn alternative(old: &str, new: &str) -> String {

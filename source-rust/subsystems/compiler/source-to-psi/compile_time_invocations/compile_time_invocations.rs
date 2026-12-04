@@ -90,8 +90,7 @@ pub(crate) fn evaluate_specialized_layouts(
                     .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
             ]
         })?;
-    let mut layouts =
-        fixed_layouts::Layouts::inventory(program, &scopes, &checked, &dependencies)?;
+    let mut layouts = fixed_layouts::Layouts::inventory(program, &scopes, &checked, &dependencies)?;
     layouts.retain_missing_targets(program);
     if layouts.len() == 0 {
         return Ok(None);

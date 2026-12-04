@@ -226,7 +226,7 @@ machine build_entry() {}",
     assert!(
         qualified_count
             .message
-            .contains("takes unqualified operands only")
+            .contains("requires unqualified operands")
             || qualified_count.message.contains("arithmetic on an address"),
         "{}",
         qualified_count.message
@@ -288,7 +288,7 @@ machine build_entry() {}",
     assert!(
         qualified_count
             .message
-            .contains("takes unqualified operands only")
+            .contains("requires unqualified operands")
             || qualified_count.message.contains("arithmetic on an address"),
         "{}",
         qualified_count.message

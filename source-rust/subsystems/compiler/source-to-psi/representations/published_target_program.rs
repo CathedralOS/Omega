@@ -109,7 +109,9 @@ impl RuntimePermissionDeclarations {
                 };
                 let symbols = &source.symbols;
                 if !symbols.symbols().nodes().is_valid(symbol) {
-                    return Err(unavailable("stale nominal declaration"));
+                    return Err(unavailable(
+                        "internal compiler error: stale named declaration",
+                    ));
                 }
                 let owner = if let Some(package) = symbols.symbol_package_identity(symbol) {
                     RuntimeNominalOwner::Package(package)

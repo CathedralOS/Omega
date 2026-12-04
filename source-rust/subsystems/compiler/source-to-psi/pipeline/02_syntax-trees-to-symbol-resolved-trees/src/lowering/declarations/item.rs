@@ -322,7 +322,7 @@ fn lower_item_with_exposure(
                     )
                     .map_err(|reason| {
                         Diagnostic::error(format!(
-                            "public const `{}` has no canonical declaration identity: {reason}",
+                            "public const `{}` has no resolved declaration ID: {reason}",
                             crate::constants::semantic_const_name(syntax_trees, definition),
                         ))
                         .with_source_span(definition.name.source_span())

@@ -198,9 +198,9 @@ pub(crate) fn evaluate_const_fact_binary(
         Less => Ok(ConstFactValue::Boolean(left < right)),
         LessOrEqual => Ok(ConstFactValue::Boolean(left <= right)),
         And | Or => Err("logical operators require boolean operands".to_string()),
-        ShiftLeft | ShiftRight | BitwiseAnd | BitwiseOr | BitwiseXor => Err(
-            "shifts and bitwise operators require retained declared-width semantics".to_string(),
-        ),
+        ShiftLeft | ShiftRight | BitwiseAnd | BitwiseOr | BitwiseXor => {
+            Err("shifts and bitwise operators require a fixed-width integer type".to_string())
+        }
     }
 }
 
@@ -242,7 +242,7 @@ fn evaluate_declared_integer_fact(
         ) if !shift => *integer_type,
         _ => {
             return Err(
-                "const fact integer operation requires retained declared carriers".to_owned(),
+                "constant integer operation in a fact requires explicit integer types".to_owned(),
             );
         }
     };

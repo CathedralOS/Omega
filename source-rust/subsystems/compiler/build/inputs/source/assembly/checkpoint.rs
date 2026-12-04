@@ -43,7 +43,7 @@ impl DeferredProductSources {
         checkpoint.join_product_inputs(package_inputs, timings, catalogue)?;
         let roots = checkpoint.product_roots.take().ok_or_else(|| {
             vec![
-                Diagnostic::error("Product source continuation has already been consumed")
+                Diagnostic::error("internal compiler error: incremental Product source state was already consumed")
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
             ]
         })?;

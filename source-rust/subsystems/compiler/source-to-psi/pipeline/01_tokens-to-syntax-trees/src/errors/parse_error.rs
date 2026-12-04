@@ -34,7 +34,7 @@ impl ParseError {
         let diagnostic = match self.location {
             Some((path, position)) => diagnostics::Diagnostic::error(format!(
                 "{}:{}:{}: {}",
-                path.display(),
+                diagnostics::display_diagnostic_path(&path),
                 position.line,
                 position.column,
                 self.message

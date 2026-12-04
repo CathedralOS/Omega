@@ -748,10 +748,13 @@ impl TerminalBuildBindingAdapter {
                     },
                 ],
             ) => {
-                let code = u64::try_from(*code)
-                    .map_err(|_| refuse("behavior exclusion code is outside its vocabulary"))?;
+                let code = u64::try_from(*code).map_err(|_| {
+                    refuse("internal compiler error: unknown behavior exclusion code")
+                })?;
                 if code >= request.vocabulary.cases().len() as u64 {
-                    return Err(refuse("behavior exclusion code is outside its vocabulary"));
+                    return Err(refuse(
+                        "internal compiler error: unknown behavior exclusion code",
+                    ));
                 }
                 ExecutedBuildSelection::Exclusion(
                     source_compiler::representations::declaration_selection::ExecutedEnumExclusion {
@@ -807,7 +810,7 @@ fn owned_binding_value<'values>(
         || presentation.structural_type != expected
     {
         return Err(refuse(
-            "Build selection operand differs from its checked carrier",
+            "internal compiler error: Build selection operand does not match its checked type",
         ));
     }
     Ok(buffer.values())

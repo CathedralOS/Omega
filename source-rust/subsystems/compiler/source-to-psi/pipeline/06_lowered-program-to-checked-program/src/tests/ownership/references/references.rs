@@ -802,7 +802,7 @@ machine entry() {
     assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
     assert_eq!(
         refused.detail,
-        "invocation row and lowered call name different targets in machine `relay`"
+        "internal compiler error: call site and call instruction name different targets in machine `relay`"
     );
 
     let mut missing_lifetimes = prepare();

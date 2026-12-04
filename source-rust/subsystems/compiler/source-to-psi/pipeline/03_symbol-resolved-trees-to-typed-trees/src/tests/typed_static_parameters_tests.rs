@@ -25,7 +25,9 @@ fn declared_conformer_cannot_be_more_visible_than_its_requirement() {
         "{error:?}"
     );
     assert!(
-        error.message.contains("more visible than the requirement"),
+        error
+            .message
+            .contains("cannot declare `satisfies Secret` because `Secret` is private"),
         "{}",
         error.message
     );

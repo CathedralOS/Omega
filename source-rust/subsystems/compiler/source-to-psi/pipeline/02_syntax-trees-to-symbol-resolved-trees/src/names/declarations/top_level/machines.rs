@@ -80,7 +80,7 @@ pub(in crate::names) fn assign_machine_symbols(
                 if parameter.symbol.is_valid() && parameter.symbol != declaration {
                     diagnostics.push(
                         Diagnostic::error(
-                            "retained machine binder differs from its declaration child",
+                            "internal compiler error: recorded machine binder does not match its declaration",
                         )
                         .with_refusal_kind(
                             diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
@@ -330,7 +330,7 @@ pub(in crate::names) fn assign_machine_symbols(
                     if trait_slots.refinements.contains(&conformance.symbol) {
                         diagnostics.push(
                             Diagnostic::error(format!(
-                                "machine satisfaction target `{path}` names a transparent refinement — refinements bound existing conformance evidence, they are not satisfied directly"
+                                "cannot satisfy transparent refinement `{path}` directly; satisfy its base trait instead"
                             ))
                             .with_source_span(source_span)
                             .with_refusal_kind(
@@ -488,7 +488,7 @@ pub(in crate::names) fn assign_machine_symbols(
                 _ => {
                     diagnostics.push(
                         Diagnostic::error(
-                            "generic-data method has no unique authored template declaration",
+                            "internal compiler error: generic-data method does not map to a unique template declaration",
                         )
                         .with_source_span(origin.template_source.source_span())
                         .with_refusal_kind(

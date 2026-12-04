@@ -60,7 +60,7 @@ pub(in crate::names) fn assign_trait_symbols(
             if trait_slots.refinements.contains(&base.symbol) {
                 diagnostics.push(
                     Diagnostic::error(format!(
-                        "transparent refinement `{}` refines `{}`, which is itself a refinement; refine the nominal base directly",
+                        "transparent refinement `{}` cannot refine another refinement `{}`; refine the base trait directly",
                         trait_name.as_str(),
                         base.name.as_str(),
                     ))

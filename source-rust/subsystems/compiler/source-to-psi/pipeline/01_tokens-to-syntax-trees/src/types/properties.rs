@@ -42,7 +42,7 @@ pub(crate) fn parse_property_brackets<'tokens, 'source>(
             }
             "zero_init" => {
                 return Err(next.error_here(
-                    "type property `[zero_init]` is retired; whether zeroed storage establishes this type is derived from its default domain and zero-case payload",
+                    "`[zero_init]` was removed; zero-initialization validity is derived automatically from the type's default domain and zero case",
                 ));
             }
             // `wiki/spec/resources/suspension.md`: "Omega has no data property
@@ -51,7 +51,7 @@ pub(crate) fn parse_property_brackets<'tokens, 'source>(
             // nominal data, transparent aliases and binders".
             "carry" => {
                 return Err(input.error_here(
-                    "`carry(...)` is not a type property: Omega has no data property or generic bound for suspension, CPU affinity, host-thread affinity or address stability",
+                    "`carry(...)` is not a valid type property; Omega has no type property for suspension, thread affinity, or address stability",
                 ));
             }
             "send" => {

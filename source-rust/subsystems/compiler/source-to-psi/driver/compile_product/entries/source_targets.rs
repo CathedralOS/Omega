@@ -105,7 +105,7 @@ pub(crate) fn target_named<'a>(
         .iter()
         .find(|target| target.name == name)
         .ok_or_else(|| {
-            Diagnostic::error(format!("unknown canonical target profile `{name}`"))
+            Diagnostic::error(format!("unknown target profile `{name}`"))
                 .with_refusal_kind(DriverRefusalKind::UnknownTargetProfile)
         })
 }

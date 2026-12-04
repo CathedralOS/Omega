@@ -185,7 +185,7 @@ pub(super) fn finalize_expression_groups(
             );
             if let Some(group) = group_index.get(&key).map(|&index| &mut groups[index]) {
                 if group.top_level_static_argument_position != top_level_static_argument_position {
-                    return Err(Diagnostic::error("compiler-derived copies of a static operand disagree on its authored call position")
+                    return Err(Diagnostic::error("internal compiler error: duplicated static operands disagree on their call position")
                         .with_source_span(candidate.source_span)
                         .with_refusal_kind(
                             diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
@@ -249,7 +249,7 @@ pub(super) fn finalize_expression_groups(
                     != group.top_level_static_argument_position
                 {
                     return Err(Diagnostic::error(
-                        "an alias expansion changed the position of an authored static operand",
+                        "internal compiler error: alias expansion changed a static operand's position",
                     )
                     .with_source_span(group.source_span)
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
@@ -284,7 +284,7 @@ pub(super) fn finalize_expression_groups(
                 .retain_top_level_static_argument_position(occurrence, position)
                 .map_err(|error| {
                     Diagnostic::error(format!(
-                        "failed to retain static operand position: {error:?}"
+                        "internal compiler error: failed to record static operand position: {error:?}"
                     ))
                     .with_source_span(group.source_span)
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)

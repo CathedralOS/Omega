@@ -57,7 +57,7 @@ impl BuildFilesystemRuntime {
                         SymlinkTraversal => 40,
                         InvalidPath => 22,
                         InvalidRange | NotSymlink => {
-                            return Err(format!("unexpected snapshot open error {reason:?}"));
+                            return Err(format!("failed to open source snapshot: {reason:?}"));
                         }
                     };
                     return Ok(self.complete_attempt(ordinal, -1, errno) as i32);
@@ -125,7 +125,7 @@ impl BuildFilesystemRuntime {
         };
         let read = self.read_handle(descriptor, buffer, count);
         if self.close_handle(descriptor)?.is_err() {
-            return Err("could not close an admitted snapshot file".into());
+            return Err("could not close snapshot file".into());
         }
         match read? {
             Ok(length) => Ok(Ok(length)),
@@ -222,7 +222,7 @@ impl BuildFilesystemRuntime {
                 .scope
                 .sponsor
                 .as_ref()
-                .ok_or("Output sponsor is absent")?
+                .ok_or("missing output owner")?
                 .prepare_close(writer)
                 .and_then(|prepared| prepared.commit())
                 .map_err(|error| error.to_string())?;

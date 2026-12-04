@@ -449,7 +449,7 @@ impl Lowerer {
         }) {
             return Err(vec![
                 Diagnostic::error(
-                    "seeded symbol resolution source map does not retain the exact base frontier",
+                    "internal compiler error: incremental symbol resolution source map does not match the base state",
                 )
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
             ]);

@@ -72,9 +72,7 @@ impl TerminalEffectHandler for AffineTransformImport {
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid = super::super::refusal(
-            "affine construction differs from its admitted six-double contract",
-        );
+        let invalid = super::super::refusal("affine transform expects six f64 arguments");
         let call = super::super::call_operands(effect, invalid)?;
         if call.arguments.len() != 6
             || !call.structural_arguments.is_empty()

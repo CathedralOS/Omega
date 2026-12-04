@@ -19,7 +19,7 @@ impl<'a> Prover<'a> {
             ))
             .ok_or("the kernel refuses the expression identity")?;
         self.carrier_bound_from_image(term, relation, equality, direction)
-            .ok_or("the image bound is outside the comparison carrier")
+            .ok_or("image bound is outside the comparison type")
     }
 
     /// Bounds a bitwise AND term via the kernel's pointwise bitwise relation

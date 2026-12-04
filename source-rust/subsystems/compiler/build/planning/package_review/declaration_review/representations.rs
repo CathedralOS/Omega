@@ -68,7 +68,7 @@ impl PolicySource<'_> {
                 .type_reference_handles(conformance.arguments)
             else {
                 return Err(unavailable(
-                    "an opaque representation producer's exact opaque and carrier arguments",
+                    "an opaque representation producer's opaque and underlying type arguments",
                 ));
             };
             let TypeReferenceNode::Named {
@@ -77,7 +77,7 @@ impl PolicySource<'_> {
             } = typed.type_reference_table.type_reference(*opaque_type)
             else {
                 return Err(unavailable(
-                    "an opaque representation producer's nominal opaque subject",
+                    "an opaque representation producer's named opaque type",
                 ));
             };
             if typed
@@ -89,7 +89,7 @@ impl PolicySource<'_> {
                 ));
             }
             let carrier = typed.closed_data_definition(*carrier_type).ok_or_else(|| {
-                unavailable("an opaque representation producer's concrete data carrier")
+                unavailable("an opaque representation producer's concrete underlying type")
             })?;
             let shape = self.public_conformance_shape(conformance)?;
             rows.push(PackagePolicyRepresentationAvailability {

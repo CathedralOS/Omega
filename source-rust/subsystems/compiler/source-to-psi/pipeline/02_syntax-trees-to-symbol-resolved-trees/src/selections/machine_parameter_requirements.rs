@@ -44,7 +44,7 @@ pub(crate) fn normalize_nominal_machine_parameter_requirements(
             .map_err(|error| {
                 Diagnostic::error(match error {
                     SignatureFreeRequirementResolutionError::InvalidPath => format!(
-                        "nominal machine parameter `{}` requirement `{rendered}` must name an exact `Trait::requirement`",
+                        "named machine parameter `{}` requirement `{rendered}` must name an exact `Trait::requirement`",
                         parameter.name
                     ),
                     SignatureFreeRequirementResolutionError::TraitNotUnique => format!(

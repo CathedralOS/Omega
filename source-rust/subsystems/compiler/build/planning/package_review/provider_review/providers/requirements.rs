@@ -97,7 +97,7 @@ impl PolicySource<'_> {
             || !method.termination_premises.is_empty()
         {
             return Err(unavailable(
-                "the selected requirement's complete published contract",
+                "the selected requirement's complete exported contract",
             ));
         }
         let declared_signature = if let Some(application) = self
@@ -184,7 +184,7 @@ impl PolicySource<'_> {
         let invocation_authority = callable
             .declared_synchronous_invocations
             .clone()
-            .ok_or_else(|| unavailable("the selected requirement's synchronous entry ceiling"))?;
+            .ok_or_else(|| unavailable("the selected requirement's synchronous entry limit"))?;
         let arguments = |receiver: Option<&service_surface::ServiceReceiverApplication>| {
             receiver
                 .into_iter()
@@ -576,7 +576,7 @@ impl PolicySource<'_> {
         };
         if !declarations.has_authored_reach(signature.symbol) {
             return Err(unavailable(
-                "the boundary requirement's authored service ceiling",
+                "the boundary requirement's declared service limit",
             ));
         }
         let declared_reach =

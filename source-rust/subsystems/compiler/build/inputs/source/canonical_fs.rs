@@ -72,7 +72,7 @@ pub(crate) fn canonical_symlink_target(
     *aggregate_content_bytes = aggregate_content_bytes
         .checked_add(target_length)
         .filter(|total| *total <= ceiling)
-        .ok_or_else(|| format!("canonical Source content exceeds its {ceiling}-byte ceiling"))?;
+        .ok_or_else(|| format!("Source content exceeds the {ceiling}-byte limit"))?;
     Ok((target, target_length))
 }
 
@@ -97,7 +97,7 @@ pub(crate) fn check_metadata_row_ceiling(rows: usize, stack: usize) -> Result<()
         .is_none_or(|count| count > filesystem_authority::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT)
     {
         return Err(format!(
-            "canonical Source metadata exceeds its {}-row ceiling",
+            "Source metadata exceeds the {}-entry limit",
             filesystem_authority::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
         ));
     }
