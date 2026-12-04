@@ -268,7 +268,12 @@ impl<'a> super::super::Storage<'a> {
                         .get(&at)
                         .is_some_and(|names| names.contains(&DescriptorLocation::whole(place.root)))
                 }) && (touch == Touch::Read || payload.access.is_exclusive())
-                    && self.borrows_stored_view_through(payload, loan)
+                    && self.borrows_stored_view_through(
+                        payload,
+                        loan,
+                        formed,
+                        post_loans.by_obligation,
+                    )
             })
         {
             return Ok(None);
