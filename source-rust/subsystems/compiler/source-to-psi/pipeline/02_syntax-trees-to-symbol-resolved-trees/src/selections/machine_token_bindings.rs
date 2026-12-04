@@ -179,9 +179,7 @@ fn machine_token_binding<'program>(
 
 fn duplicate_diagnostic(binding: &TokenBinding, earlier: &TokenBinding) -> Diagnostic {
     Diagnostic::error(format!(
-        "`{}` binds the fixed operator token `{}` already bound by `{}` for the \
-     same owner and operand shape ({}); a second spelling needs a distinct \
-     operand shape or a separate owner",
+        "`{}` rebinds operator `{}` already bound by `{}` for shape ({}); use another operand shape or owner",
         binding.name,
         binding.spelling.symbol(),
         earlier.name,
@@ -293,10 +291,7 @@ impl TokenBinding<'_> {
         }
         Some(
             Diagnostic::error(format!(
-                "`{}` binds the fixed operator token `{}` over operands that name no declared \
-             type or domain ({}); that joins a primitive operator family, which only the \
-             core semantic-home owner may publish -- give the binding a data or domain \
-             home among its operands",
+                "`{}` binds operator `{}` on primitive operands ({}); only the core library can define primitive operators -- include a declared type or domain in its operands",
                 self.name,
                 self.spelling.symbol(),
                 self.operand_display,
@@ -404,9 +399,7 @@ impl TokenBinding<'_> {
         }?;
         Some(
             Diagnostic::error(format!(
-                "`{}` binds the fixed operator token `{}` into a closed family through the \
-             {participant} `{}`, which another package owns; only the semantic-home owner's \
-             package may publish a closed direct family's token bindings",
+                "`{}` cannot bind operator `{}` for foreign {participant} `{}` in a closed operator family",
                 self.name,
                 self.spelling.symbol(),
                 program.symbols.display_path(home, "::"),

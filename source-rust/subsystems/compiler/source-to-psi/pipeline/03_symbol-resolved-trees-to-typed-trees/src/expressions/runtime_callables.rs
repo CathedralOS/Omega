@@ -436,7 +436,7 @@ pub(crate) fn reject_runtime_boundary_slot_view(
     };
     if let Some(slot) = slot {
         return Err(Diagnostic::error(format!(
-            "cannot materialize boundary-slot view `{}` at run time; write an authored local proxy machine that calls the boundary operation instead",
+            "cannot use boundary-slot view `{}` as a runtime value; write a local proxy machine that calls it instead",
             program.symbols.name(slot),
         ))
         .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
@@ -725,7 +725,7 @@ pub(crate) fn prepare_named_value(
             }
             if program.finite_family_carrier(machine_ty) != Some(family_param.carrier) {
                 return Err(Diagnostic::error(
-                    "finite-family machine value parameter carrier disagrees with the callable contract",
+                    "machine value parameter type does not match the callable signature",
                 )
                 .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                 .with_source_span(program.expression_table.source_span(value)));
@@ -830,7 +830,7 @@ pub(crate) fn prepare_named_value(
             )
             .map_err(|reason| {
                 Diagnostic::error(format!(
-                    "named machine value cannot retain its static path selection: {reason:?}"
+                    "internal compiler error: failed to record static path selection for named machine value: {reason:?}"
                 ))
                 .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                 .with_source_span(program.expression_table.source_span(value))
@@ -1080,7 +1080,7 @@ impl CallScopes {
                 // coordinate as a semantic substitute for that application.
                 if self.owners[scope] != owner {
                     return Err(Diagnostic::error(
-                        "runtime callable scope changed its retained supplying application",
+                        "internal compiler error: runtime callable scope changed its recorded application",
                     )
                     .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
                 }

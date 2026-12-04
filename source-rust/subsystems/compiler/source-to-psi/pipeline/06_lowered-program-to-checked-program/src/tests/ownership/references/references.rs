@@ -802,7 +802,7 @@ machine entry() {
     assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
     assert_eq!(
         refused.detail,
-        "invocation row and lowered call name different targets in machine `relay`"
+        "internal compiler error: call site and call instruction name different targets in machine `relay`"
     );
 
     let mut missing_lifetimes = prepare();
@@ -1979,5 +1979,175 @@ machine build_entry() -> u8 {
         matches!(&negative, RouteVerdict::Rejected { conflicts, .. }
             if conflicts.iter().any(|row| row.conflict == LoanConflict::ChangeWhileBorrowed)),
         "writing to lent storage while the repacked copyable reader is live must reject: {negative:?}"
+    );
+}
+
+#[test]
+fn match_joined_exclusive_loan_ends_at_last_use() {
+    let valid = r#"
+machine compute(counter: @mutable u64) -> u64
+requires $counter == 0
+{
+    $counter = $counter + 1;
+    0
+}
+
+machine build_entry() -> bool {
+    let mutable chosen: [i64; 2] = [17, 5];
+    let mutable other: [i64; 2] = [0, 8];
+    let mutable visits: u64 = 0;
+    let selected: @mutable i64 = match chosen[compute(@mutable visits)] {
+        17 -> @mutable chosen[0],
+        _ -> @mutable other[0]
+    };
+    $selected = 41;
+    chosen[0] == 41 && chosen[1] == 5 && other[0] == 0 && visits == 1
+}
+"#;
+    let accepted = crate::tests::build_purpose::judge_build(valid).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "match-joined exclusive loan must release at its last use: {accepted:?}"
+    );
+
+    let conflicting = r#"
+machine compute(counter: @mutable u64) -> u64
+requires $counter == 0
+{
+    $counter = $counter + 1;
+    0
+}
+
+machine build_entry() -> bool {
+    let mutable chosen: [i64; 2] = [17, 5];
+    let mutable other: [i64; 2] = [0, 8];
+    let mutable visits: u64 = 0;
+    let selected: @mutable i64 = match chosen[compute(@mutable visits)] {
+        17 -> @mutable chosen[0],
+        _ -> @mutable other[0]
+    };
+    chosen[0] = 99;
+    $selected = 41;
+    chosen[0] == 41
+}
+"#;
+    let negative = crate::tests::build_purpose::judge_build(conflicting).unwrap();
+    assert!(
+        matches!(&negative, RouteVerdict::Rejected { conflicts, .. }
+            if conflicts.iter().any(|row| row.conflict == LoanConflict::ChangeWhileBorrowed)),
+        "writing to backing before the last use of a match-joined exclusive loan must reject: {negative:?}"
+    );
+}
+
+#[test]
+fn match_joined_child_reference_releases_before_parent_reference() {
+    let valid = r#"
+machine build_entry(flag: bool) -> bool {
+    let mutable left: [i64; 2] = [10, 20];
+    let mutable right: [i64; 2] = [30, 40];
+    let outer_left: @mutable [i64; 2] = @mutable left;
+    let outer_right: @mutable [i64; 2] = @mutable right;
+    let selected: @mutable i64 = match flag {
+        true -> @mutable outer_left[0],
+        false -> @mutable outer_right[0]
+    };
+    $selected = 99;
+    left[0] == 99 || right[0] == 99
+}
+"#;
+    let accepted = crate::tests::build_purpose::judge_build(valid).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "match-joined child reference must release before its parent references so backing can be read: {accepted:?}"
+    );
+
+    let conflicting = r#"
+machine build_entry(flag: bool) -> bool {
+    let mutable left: [i64; 2] = [10, 20];
+    let mutable right: [i64; 2] = [30, 40];
+    let outer_left: @mutable [i64; 2] = @mutable left;
+    let outer_right: @mutable [i64; 2] = @mutable right;
+    let selected: @mutable i64 = match flag {
+        true -> @mutable outer_left[0],
+        false -> @mutable outer_right[0]
+    };
+    left[0] = 1;
+    $selected = 99;
+    left[0] == 99 || right[0] == 99
+}
+"#;
+    let negative = crate::tests::build_purpose::judge_build(conflicting).unwrap();
+    assert!(
+        matches!(&negative, RouteVerdict::Rejected { conflicts, .. }
+            if conflicts.iter().any(|row| row.conflict == LoanConflict::ChangeWhileBorrowed)),
+        "mutating backing while a match-joined child reference is still live must reject: {negative:?}"
+    );
+}
+
+#[test]
+fn private_helper_infers_facts_through_borrowed_scalar_formal() {
+    let valid = r#"
+machine compute(counter: @mutable u64) -> u64
+requires $counter == 0
+{
+    $counter = $counter + 1;
+    0
+}
+
+machine apply(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64 {
+    let selected: @mutable i64 = match chosen[compute(visits)] {
+        17 -> @mutable chosen[0],
+        _ -> @mutable other[0]
+    };
+    $selected = 41;
+    $selected
+}
+
+machine forward(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64 {
+    apply(chosen, other, visits)
+}
+
+machine build_entry() -> bool {
+    let mutable chosen: [i64; 2] = [17, 5];
+    let mutable other: [i64; 2] = [0, 8];
+    let mutable visits: u64 = 0;
+    let written: i64 = forward(@mutable chosen, @mutable other, @mutable visits);
+    written == 41 && chosen[0] == 41 && visits == 1
+}
+"#;
+    let accepted = crate::tests::build_purpose::judge_build(valid).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "private helpers forwarding a borrowed scalar must infer its caller value: {accepted:?}"
+    );
+
+    let invalid = r#"
+machine compute(counter: @mutable u64) -> u64
+requires $counter == 0
+{
+    $counter = $counter + 1;
+    0
+}
+
+machine apply(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64 {
+    let selected: @mutable i64 = match chosen[compute(visits)] {
+        17 -> @mutable chosen[0],
+        _ -> @mutable other[0]
+    };
+    $selected = 41;
+    $selected
+}
+
+machine build_entry() -> i64 {
+    let mutable chosen: [i64; 2] = [17, 5];
+    let mutable other: [i64; 2] = [0, 8];
+    let mutable visits: u64 = 1;
+    apply(@mutable chosen, @mutable other, @mutable visits)
+}
+"#;
+    let negative = crate::tests::build_purpose::judge_build(invalid).unwrap();
+    assert!(
+        matches!(negative, RouteVerdict::Rejected { .. }),
+        "violated borrowed scalar precondition in private helper must reject: {negative:?}"
     );
 }

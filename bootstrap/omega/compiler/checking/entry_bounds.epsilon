@@ -493,14 +493,12 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine length(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition self.value_kinds[argument] {
-            OmegaCheckedValueKind::QuotedBytes -> known(index, bound, self.parser.expressions[argument].payload2)
-            OmegaCheckedValueKind::SharedSliceRange -> known(index, bound, self.slice_ranges[argument].length)
             OmegaCheckedValueKind::ForwardedReference -> forward(index, bound, self.value_payloads[argument])
-            _ -> unsupported()
+            _ -> known(index, bound, self.known_slice_length(source, argument))
         }
     }
     machine known(index: i32, bound: OmegaEntryBound, length: i32) {
-        transition (length >= bound.minimum) && ((bound.maximum < 0) || (length <= bound.maximum)) {
+        transition (length >= 0) && (length >= bound.minimum) && ((bound.maximum < 0) || (length <= bound.maximum)) {
             true -> requirement(index + 1)
             _ -> unsupported()
         }

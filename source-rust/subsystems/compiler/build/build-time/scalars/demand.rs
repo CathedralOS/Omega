@@ -103,7 +103,7 @@ pub(super) fn discover<'artifact>(
                         let module = observations.artifact().module();
                         let names = |boundaries: &[_]| boundary_names(module, boundaries);
                         return Err(format!(
-                            "scalar evaluation requires exact authored selection before evaluation; missing providers: [{}]; operations target `{}` cannot execute during constant evaluation: [{}]",
+                            "cannot evaluate constant scalar; missing providers: [{}]; operations unsupported on target `{}` during constant evaluation: [{}]",
                             names(&requirements.missing_providers),
                             observations.target().unwrap_or("<unscoped>"),
                             names(&unrealized),
@@ -204,7 +204,7 @@ pub(super) fn execution_order(jobs: &[Job]) -> Result<Vec<usize>, String> {
                 };
                 if let Some(reason) = reason {
                     return Err(format!(
-                        "A constant calculation cannot use its unfinished result to prove a call's precondition. The constant invocation cannot establish its own pending target condition: {reason}; scalar evaluation has a dependency cycle at application {}",
+                        "constant evaluation cannot prove its own precondition ({reason}): dependency cycle at {}",
                         dependency.get()
                     ));
                 }

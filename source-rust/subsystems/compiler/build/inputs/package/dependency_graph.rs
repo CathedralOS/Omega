@@ -59,7 +59,7 @@ impl PackageDependencyClosure {
             return Err("package dependency closure has no packages");
         }
         if packages.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return Err("package dependency closure packages are not in strict canonical order");
+            return Err("internal compiler error: package dependency list is not in sorted order");
         }
         let package_set = packages.iter().copied().collect::<BTreeSet<_>>();
         if !package_set.contains(&root) {
@@ -75,7 +75,9 @@ impl PackageDependencyClosure {
             }
             let coordinate = (dependency.requester, dependency.alias.as_str());
             if prior_coordinate.is_some_and(|prior| prior >= coordinate) {
-                return Err("package dependency closure edges are not in strict canonical order");
+                return Err(
+                    "internal compiler error: package dependency edges are not in sorted order",
+                );
             }
             prior_coordinate = Some(coordinate);
             if !is_snake_case(&dependency.alias) {

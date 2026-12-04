@@ -252,7 +252,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
         if input.at_contextual("boundary") {
             return Err(input.error_here(
-                "trailing `boundary host` and `boundary Name` contract clauses are retired; use a leading `boundary trait` or `boundary machine` declaration and bind native realizations with `Build::bind_native` in `build.omg`",
+                "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`",
             ));
         }
 
@@ -352,7 +352,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
         if has_satisfies && input.at_contextual("satisfies") {
             return Err(ParseError::with_kind(
                 diagnostics::ParseRefusalKind::RetiredSyntax,
-                "a machine declares at most one requirement; keep the machine plain and bind it to each requirement with a selection row or `(machine satisfies Trait::member)`",
+                "a machine can declare at most one requirement; bind multiple requirements with a selection row or `(machine satisfies Trait::member)`",
                 input.current_source_span(),
             ));
         }
@@ -485,11 +485,11 @@ fn reject_ambiguous_outcome_specific_ensures(input: Input<'_, '_>) -> Result<(),
         )
     }) {
         return Err(input.error_here(
-            "outcome-specific ensures rejects case-literal-shaped selectors; write only the exact nominal path `Result::Case -> { guarantees }`",
+            "outcome-specific `ensures` does not accept case literals; write the exact path `Result::Case -> { guarantees }`",
         ));
     }
     Err(input.error_here(
-        "outcome-specific ensures requires the exact nominal result-case path `Result::Case -> { guarantees }`",
+        "outcome-specific `ensures` requires the exact result-case path `Result::Case -> { guarantees }`",
     ))
 }
 

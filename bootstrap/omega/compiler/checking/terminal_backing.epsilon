@@ -18,9 +18,9 @@ machine OmegaScalarCompiler::terminal_argument_backing(
         self.note_terminal_loan_source(state, expression);
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Borrow -> next(offset + 1, 1)
-            OmegaCheckedValueKind::SharedSliceRange -> next(offset + 1, 1)
+            OmegaCheckedValueKind::SliceRange -> next(offset + 1, 1)
             OmegaCheckedValueKind::ForwardedReference -> next(offset + 1, retain)
-            OmegaCheckedValueKind::SharedSliceSubrange -> subrange(offset, retain, self.slice_subranges[expression].backing)
+            OmegaCheckedValueKind::SliceSubrange -> subrange(offset, retain, self.slice_subranges[expression].backing)
             OmegaCheckedValueKind::QuotedBytes -> next(offset + 1, retain)
             _ -> computed(offset, retain, expression)
         }

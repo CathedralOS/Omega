@@ -320,7 +320,7 @@ fn rejects_legacy_domain_body_predicates_with_migration_guidance() {
         "#;
 
     let error = crate::tests::parse_error(source);
-    crate::tests::expect_error(&error, "domain predicates must be written in `requires`");
+    crate::tests::expect_error(&error, "write domain predicates in `requires`");
     assert!(error.message.contains("access |layout|::IssuedBy<"));
 }
 
@@ -365,10 +365,7 @@ fn rejects_nested_domain_operators_with_top_level_home_guidance() {
         "#;
 
     let error = crate::tests::parse_error(source);
-    crate::tests::expect_error(
-        &error,
-        "domain operators must be ordinary top-level declarations",
-    );
+    crate::tests::expect_error(&error, "domain operators must be top-level declarations");
     assert!(
         error
             .message
@@ -1634,12 +1631,8 @@ fn retired_generated_proof_package_has_directed_migration() {
         machine consume() { let { proof: local } = produce(); }
     "#;
     let error = crate::tests::parse_error(source);
-    assert!(error.message.contains("proof-output packages are retired"));
-    assert!(
-        error
-            .message
-            .contains("let (value; public_output: local_term)")
-    );
+    assert!(error.message.contains("proof-output packages were removed"));
+    assert!(error.message.contains("let (value; out: local)"));
 }
 
 fn parse_domain_facts(source: &str) -> (syntax_trees::SyntaxTrees, Vec<ProofFact>) {
@@ -1924,7 +1917,7 @@ fn boundary_requirement_publishes_explicit_empty_reach_without_repeating_it_on_r
         parse_syntax_trees(&tokens).expect_err("a boundary requirement cannot infer its ceiling");
     crate::tests::expect_error(
         &error,
-        "Mark::read` must declare an explicit `reaches` ceiling",
+        "Mark::read` must declare an explicit `reaches` clause",
     );
 
     let nested = r#"
@@ -1937,7 +1930,7 @@ fn boundary_requirement_publishes_explicit_empty_reach_without_repeating_it_on_r
     let error = crate::tests::parse_error(nested);
     crate::tests::expect_error(
         &error,
-        "Mark::relay` must declare an explicit `reaches` ceiling",
+        "Mark::relay` must declare an explicit `reaches` clause",
     );
 }
 

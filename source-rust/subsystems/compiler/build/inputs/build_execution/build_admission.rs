@@ -78,9 +78,11 @@ pub fn admit_build_machine(
             .machine_callable_identity_text(machine)
             .ok_or_else(|| {
                 vec![
-                    Diagnostic::error("selected build machine has no canonical callable identity")
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
-                ]
+                Diagnostic::error(
+                    "internal compiler error: selected build machine has no resolved callable ID",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+            ]
             })?;
     let value_admission = BuildValueAdmission::admit(typed)?;
 

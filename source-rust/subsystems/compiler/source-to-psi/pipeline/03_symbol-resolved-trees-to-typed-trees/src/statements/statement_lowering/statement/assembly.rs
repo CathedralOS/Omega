@@ -68,7 +68,7 @@ pub(crate) fn lower(
         blocks.push(AssemblyBlock {
             label: crate::lowerer::name::lower_name(&block.label),
             start: u32::try_from(start).map_err(|_| {
-                Diagnostic::error("assembly statement window exceeds u32")
+                Diagnostic::error("assembly statement range exceeds u32 limit")
                     .with_refusal_kind(TypingRefusalKind::AssemblyLoweringInvalid)
             })?,
             count: u32::try_from(body.len() - start).map_err(|_| {
@@ -135,7 +135,7 @@ pub(crate) fn lower(
         }
     }
     let statement_count = u32::try_from(body.len()).map_err(|_| {
-        Diagnostic::error("assembly statement window exceeds u32")
+        Diagnostic::error("assembly statement range exceeds u32 limit")
             .with_refusal_kind(TypingRefusalKind::AssemblyLoweringInvalid)
     })?;
     let graph = table.insert_assembly(AssemblyControlFlow {

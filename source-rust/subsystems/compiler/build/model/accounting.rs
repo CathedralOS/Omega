@@ -138,7 +138,7 @@ impl BuildEvaluationSponsor {
             .validate()
             .map_err(|reason| format!("invalid cached evaluation usage: {reason:?}"))?;
         if usage.measurement != self.measurement() {
-            return Err("cached evaluation measurement differs from its current sponsor".into());
+            return Err("internal compiler error: cached evaluation measurement does not match its current budget".into());
         }
         if usage.filesystem_operation_attempts != 0 {
             return Err("filesystem-observing evaluation usage cannot be charged as Pure".into());
@@ -228,7 +228,7 @@ fn charged_total(
         .ok_or_else(|| format!("build-evaluation {resource} accounting overflowed"))?;
     if candidate > maximum {
         return Err(format!(
-            "build-evaluation {resource} sponsor exhausted at {maximum} {unit}"
+            "build-evaluation {resource} limit reached ({maximum} {unit})"
         ));
     }
     Ok(candidate)

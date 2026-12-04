@@ -44,16 +44,22 @@ pub(super) fn predicate_row(tables: &MachineTables, block: BlockId) -> Option<Kn
 /// A dominating block parameter is already bound when the join runs, and
 /// any use the join dominates must revisit the join after a new binding.
 /// The authored invariant roster keeps its scope in `arrivals::admit`.
+///
+/// `entry_reads` are results of reads at the top of the join, before any
+/// write of the block. Each is fixed when control arrives, like a parameter,
+/// so the predicate may name it although the read runs after the entry.
 pub(super) fn in_scope(
     lowered: &TerminalMachine,
     tables: &MachineTables,
     dominating_bindings: Option<&Graph>,
     block: BlockId,
+    entry_reads: &[ValueId],
     proposition: &Proposition,
 ) -> bool {
     let mut inside = true;
     let scalar_only = proposition.visit_value_ids(|value| {
-        inside &= available_value(lowered, tables, dominating_bindings, block, value);
+        inside &= entry_reads.contains(&value)
+            || available_value(lowered, tables, dominating_bindings, block, value);
     });
     if !inside || scalar_only {
         return inside;

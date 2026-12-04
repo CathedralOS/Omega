@@ -72,7 +72,7 @@ impl AuthoredCompletions {
 
 fn unavailable() -> Vec<Diagnostic> {
     vec![
-        Diagnostic::error("authored source completion retention owner is poisoned")
+        Diagnostic::error("internal compiler error: source completion cache lock is poisoned")
             .with_refusal_kind(DriverRefusalKind::RetainedSourceStateInvalid),
     ]
 }

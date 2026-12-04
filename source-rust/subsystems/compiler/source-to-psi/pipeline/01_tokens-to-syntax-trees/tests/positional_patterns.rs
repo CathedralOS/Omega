@@ -275,18 +275,22 @@ fn a_rest_that_is_not_final_is_refused_where_the_pattern_continues() {
 #[test]
 fn a_component_is_a_binding_name_or_a_waiver() {
     for (pattern, at, says) in [
-        ("(first, 0)", "0", "a positional pattern component is"),
-        ("(first, true)", "true", "a positional pattern component is"),
+        ("(first, 0)", "0", "positional patterns only allow bindings"),
+        (
+            "(first, true)",
+            "true",
+            "positional patterns only allow bindings",
+        ),
         (
             "(first, Pair { a })",
             "Pair",
-            "a positional pattern component is",
+            "positional patterns only allow bindings",
         ),
         ("(same, same)", "same", "introduced more than once"),
         (
             "(only)",
             "(",
-            "one name in parentheses is not a positional pattern",
+            "a single name in parentheses is not a positional pattern",
         ),
     ] {
         let source = format!("machine f(x: Pair) {{ let {pattern} = x; }}");

@@ -125,7 +125,7 @@ impl AcquiredWorkspaceBuild {
             return Err("named package selection requires an executed workspace".into());
         };
         if workspace.members.len() > super::git::workspace::MAX_WORKSPACE_MEMBERS {
-            return Err("workspace catalog exceeds its member resource ceiling".into());
+            return Err("workspace catalog exceeds its member resource limit".into());
         }
         let paths = workspace
             .members

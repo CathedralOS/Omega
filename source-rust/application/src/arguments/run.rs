@@ -95,7 +95,7 @@ pub(super) fn parse_arguments(
                     |_| "--entry-ram position must be an unsigned source parameter position",
                 )?;
                 if position.to_string() != position_text {
-                    return Err("--entry-ram position must be canonical unsigned decimal".into());
+                    return Err("--entry-ram position must be an unsigned decimal integer".into());
                 }
                 if encoded.is_empty() || encoded.len() % 2 != 0 || encoded.len() > 131072 {
                     return Err(
@@ -114,10 +114,9 @@ pub(super) fn parse_arguments(
                             _ => None,
                         };
                         Ok(
-                            digit(pair[0]).ok_or("--entry-ram hex must be canonical lowercase")?
-                                * 16
+                            digit(pair[0]).ok_or("--entry-ram hex value must be lowercase")? * 16
                                 + digit(pair[1])
-                                    .ok_or("--entry-ram hex must be canonical lowercase")?,
+                                    .ok_or("--entry-ram hex value must be lowercase")?,
                         )
                     })
                     .collect::<Result<Vec<_>, String>>()?;

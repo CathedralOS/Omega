@@ -90,7 +90,7 @@ impl RetainedBuildOutputs {
 
     pub fn publish(&mut self, build_directory: &Path) -> Result<(), String> {
         if self.published_directory.is_some() {
-            return Err("completed outputs have already been published".into());
+            return Err("internal compiler error: completed outputs were already recorded".into());
         }
         let name = crate::digest_encoder::hex(self.identity());
         let sets = build_directory.join("completed");

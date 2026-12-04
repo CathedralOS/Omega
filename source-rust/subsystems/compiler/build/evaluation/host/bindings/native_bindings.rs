@@ -119,7 +119,7 @@ impl TerminalBuildBindingAdapter {
                     })
             }
         }
-        .ok_or_else(|| refuse("native locator retained-byte count overflowed"))?;
+        .ok_or_else(|| refuse("internal compiler error: native locator byte count overflowed"))?;
         let storage = self
             .host
             .account
@@ -220,10 +220,9 @@ impl NativeLocatorValue for ValueRef<'_> {
         let TerminalStorageContents::Case(selected) = self.observation()? else {
             return Err("native locator has no observed selected case".into());
         };
-        let case = cases
-            .iter()
-            .find(|case| case.id == selected)
-            .ok_or("native locator selected a case outside its checked carrier")?;
+        let case = cases.iter().find(|case| case.id == selected).ok_or(
+            "internal compiler error: native locator selected a variant outside its checked type",
+        )?;
         Ok(NativeLocatorCase {
             name: &case.name,
             fields: case
@@ -247,7 +246,9 @@ impl NativeLocatorValue for ValueRef<'_> {
     }
     fn integer(&self) -> Result<i128, String> {
         let TerminalBuildValueShape::Scalar(expected) = self.shape else {
-            return Err("native locator expected its checked integer carrier".into());
+            return Err(
+                "internal compiler error: native locator expected its checked integer type".into(),
+            );
         };
         let TerminalStorageContents::Scalar {
             value: TerminalScalarValue::Integer { scalar_type, value },
@@ -269,13 +270,15 @@ impl NativeLocatorValue for ValueRef<'_> {
     }
     fn bytes(&self, width: u64, label: &str) -> Result<Vec<u8>, String> {
         let TerminalBuildValueShape::Array { length, element } = self.shape else {
-            return Err(format!("{label} has no owned fixed-byte array carrier"));
+            return Err(format!(
+                "internal compiler error: {label} does not have an owned fixed-byte array type"
+            ));
         };
         if *length != width
             || !matches!(element.as_ref(), TerminalBuildValueShape::Scalar(semantic_vocabulary::ScalarType::Integer(carrier)) if carrier.bits() == Some(8) && carrier.sign() == IntegerSign::Unsigned && !carrier.is_address())
         {
             return Err(format!(
-                "{label} width or element carrier differs from its checked native coordinate"
+                "internal compiler error: {label} width or element type differs from its checked native binding"
             ));
         }
         let count =

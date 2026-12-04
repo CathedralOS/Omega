@@ -15,7 +15,9 @@ pub(super) fn validate(
     match value {
         Expression::Constant(_) => Ok(()),
         Expression::Parameter { position } => parameter(*position, parameters),
-        Expression::Local { .. } => Err("published callable requirement contains a private local"),
+        Expression::Local { .. } => {
+            Err("internal compiler error: exported callable requirement references a private local")
+        }
         Expression::StructuralParameterField {
             parameter_position,
             path,
@@ -76,9 +78,9 @@ fn scalar(
     use PackageReviewScalarExpression as Expression;
     match value {
         Expression::Parameter { position, .. } => parameter(*position, parameters),
-        Expression::Local { .. } => {
-            Err("published callable requirement contains a private scalar local")
-        }
+        Expression::Local { .. } => Err(
+            "internal compiler error: exported callable requirement references a private scalar local",
+        ),
         Expression::StructuralParameterField {
             parameter_position,
             path,
@@ -254,7 +256,7 @@ fn structural_path(
                     PackageReviewRuntimeIndex::Local { .. }
                     | PackageReviewRuntimeIndex::AssignmentIndex { .. } => {
                         return Err(
-                            "published callable requirement contains a private runtime index",
+                            "internal compiler error: exported callable requirement references a private runtime index",
                         );
                     }
                 }
@@ -267,7 +269,7 @@ fn structural_path(
 
 fn bounded(depth: usize) -> Result<(), &'static str> {
     if depth >= 128 {
-        return Err("structural requirement exceeds the policy nesting ceiling");
+        return Err("structural requirement exceeds the policy nesting limit");
     }
     Ok(())
 }

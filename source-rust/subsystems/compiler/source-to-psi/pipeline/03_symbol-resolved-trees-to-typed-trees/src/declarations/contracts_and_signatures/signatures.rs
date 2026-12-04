@@ -442,7 +442,7 @@ pub(crate) mod type_parameters {
                     }
                     resolved::data::MachineParameterContract::AuthoredNominal { .. } => {
                         return Err(Diagnostic::error(
-                            "an unresolved nominal machine-parameter requirement reached typed lowering",
+                            "internal compiler error: unresolved named machine-parameter requirement reached type checking",
                         )
                         .with_refusal_kind(
                             diagnostics::TypingRefusalKind::InvalidMachineParameterContract,

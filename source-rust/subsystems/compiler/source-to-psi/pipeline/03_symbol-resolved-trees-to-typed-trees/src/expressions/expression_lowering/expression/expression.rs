@@ -311,7 +311,7 @@ fn static_machine_argument_selection(
     let last = last.source_span();
     if first.source_id != last.source_id || first.span.start >= last.span.end {
         return Err(
-            Diagnostic::error("static machine argument has no single authored occurrence")
+            Diagnostic::error("internal compiler error: static machine argument does not map to a single source occurrence")
                 .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid),
         );
     }

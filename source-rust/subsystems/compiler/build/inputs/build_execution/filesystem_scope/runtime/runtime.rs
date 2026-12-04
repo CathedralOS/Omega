@@ -82,10 +82,12 @@ impl BuildMachineFilesystemScope {
         account: EvaluationInvocationAccount,
     ) -> Result<BuildFilesystemRuntime, String> {
         if self.captured_source_input.is_none() && self.live_source.is_none() {
-            return Err("Terminal Build requires admitted Source backing".into());
+            return Err(
+                "internal compiler error: Build execution is missing its source backing".into(),
+            );
         }
         if !self.has_private_staging() {
-            return Err("Build Output is not owned by its private staging sponsor".into());
+            return Err("Build output is not owned by its private staging area".into());
         }
         let staging = super::bound_directory::BoundDirectory::bind(&self.build_dir)
             .map_err(|e| e.to_string())?;
@@ -130,7 +132,7 @@ impl BuildFilesystemRuntime {
             filesystem_authority::source_snapshot_path_is_canonical(relative, false)
         };
         if !canonical {
-            return Err("Build path is not a canonical relative path".into());
+            return Err("Build path must be a normalized relative path".into());
         }
         Ok(())
     }

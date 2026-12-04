@@ -41,9 +41,9 @@ impl BuildFilesystemRuntime {
             .effects
             .obligations
             .get(obligation)
-            .ok_or("unknown Build output obligation")?;
+            .ok_or("unknown Build output requirement")?;
         if row.state != BuildOutputObligationState::Pending {
-            return Err("Build output obligation is consumed".into());
+            return Err("Build output requirement was already consumed".into());
         }
         Ok(&row.relative_path)
     }
@@ -53,9 +53,9 @@ impl BuildFilesystemRuntime {
             .effects
             .obligations
             .get(obligation)
-            .ok_or("unknown Build output obligation")?;
+            .ok_or("unknown Build output requirement")?;
         if row.state != BuildOutputObligationState::Pending {
-            return Err("Build output obligation is consumed".into());
+            return Err("Build output requirement was already consumed".into());
         }
         Ok(self.sealed.iter().any(|(sealed, _)| sealed == path))
     }
@@ -111,9 +111,11 @@ impl BuildFilesystemRuntime {
             .effects
             .obligations
             .get_mut(obligation)
-            .ok_or("unknown Build output obligation")?;
+            .ok_or("unknown Build output requirement")?;
         if row.state != BuildOutputObligationState::Pending {
-            return Err("Build output obligation was already consumed".into());
+            return Err(
+                "internal compiler error: Build output requirement was already fulfilled".into(),
+            );
         }
         row.state = BuildOutputObligationState::Failed {
             failed_at: self.effects.attempts.len(),

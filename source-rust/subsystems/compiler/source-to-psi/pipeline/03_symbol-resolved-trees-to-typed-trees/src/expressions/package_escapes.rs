@@ -80,7 +80,7 @@ pub(crate) fn check_cohort(
                 };
                 if scope.mentions(state.return_type) {
                     return Err(Diagnostic::error(
-                        "the declared result exposes a witness outside its package opening",
+                        "return type exposes a hidden type outside its opened package",
                     )
                     .with_source_span(
                         program
@@ -100,7 +100,7 @@ pub(crate) fn check_cohort(
                 {
                     return Err(scope.refusal(
                         diagnostics::TypingRefusalKind::PackageWitnessEscape,
-                        "the returned value exposes a witness outside its package opening",
+                        "returned value exposes a hidden type outside its package opening",
                         *value,
                     ));
                 }
@@ -285,7 +285,7 @@ impl Scope<'_> {
                 if role == StatementRootRole::TransitionValue && self.carries(root)? {
                     return Err(self.refusal(
                         diagnostics::TypingRefusalKind::PackageWitnessEscape,
-                        "the returned value exposes a witness outside its package opening",
+                        "returned value exposes a hidden type outside its package opening",
                         root,
                     ));
                 }
@@ -297,7 +297,7 @@ impl Scope<'_> {
                     if !local.type_is_inferred && !self.mentions(local.type_reference) {
                         return Err(self.refusal(
                             diagnostics::TypingRefusalKind::PackageWitnessEscape,
-                            "the local type cannot erase the witness of its initializer",
+                            "local variable type cannot erase the hidden type of its initializer",
                             local.initial_value,
                         ));
                     }
@@ -311,14 +311,14 @@ impl Scope<'_> {
                     if source && !destination {
                         return Err(self.refusal(
                             diagnostics::TypingRefusalKind::PackageWitnessEscape,
-                            "the assignment would store an opened package witness outside its receiving type",
+                            "assignment stores an opened package's hidden type outside its scope",
                             assignment.value,
                         ));
                     }
                     if destination && projected.is_some() && !self.preserves(assignment.value)? {
                         return Err(self.refusal(
                             diagnostics::TypingRefusalKind::PackageDependentFieldMismatch,
-                            "a dependent field update must preserve the package's current witness",
+                            "updating a dependent field must preserve the package's hidden type",
                             assignment.value,
                         ));
                     }
@@ -391,7 +391,7 @@ impl Scope<'_> {
             {
                 return Err(self.refusal(
                     diagnostics::TypingRefusalKind::PackageWitnessEscape,
-                    "the block result exposes a witness of a local package opening",
+                    "block result exposes the hidden type of a locally opened package",
                     block.tail,
                 ));
             }

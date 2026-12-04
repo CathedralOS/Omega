@@ -271,21 +271,27 @@ impl<'a> Prover<'a> {
             | ScalarTerm::ExactIntegerRemainder { .. } => {
                 return self
                     .four_corner_definition(axiom, subject, integer, expression, direction)
-                    .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
+                    .or_else(|| {
+                        self.chain_step(Some(axiom), subject, integer, expression, direction)
+                    });
             }
             ScalarTerm::SaturatingIntegerAdd { left, right, .. } => {
                 return self
                     .saturating_binary_definition(
                         axiom, subject, integer, left, right, expression, direction, true,
                     )
-                    .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
+                    .or_else(|| {
+                        self.chain_step(Some(axiom), subject, integer, expression, direction)
+                    });
             }
             ScalarTerm::SaturatingIntegerSubtract { left, right, .. } => {
                 return self
                     .saturating_binary_definition(
                         axiom, subject, integer, left, right, expression, direction, false,
                     )
-                    .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
+                    .or_else(|| {
+                        self.chain_step(Some(axiom), subject, integer, expression, direction)
+                    });
             }
             ScalarTerm::ExactIntegerAdd { left, right, .. } => (left, right, direction, true),
             ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
@@ -297,10 +303,10 @@ impl<'a> Prover<'a> {
             ScalarTerm::ExactIntegerShiftLeft { .. }
             | ScalarTerm::ExactIntegerShiftRight { .. } => {
                 return self
-                    .chain_step(axiom, subject, integer, expression, direction)
+                    .chain_step(Some(axiom), subject, integer, expression, direction)
                     .or_else(|| self.shifted(axiom, subject, integer, expression, direction));
             }
-            _ => return self.chain_step(axiom, subject, integer, expression, direction),
+            _ => return self.chain_step(Some(axiom), subject, integer, expression, direction),
         };
         let left_proof = self.evidence(left, direction).ok()?;
         let right_proof = self.evidence(right, right_direction).ok()?;

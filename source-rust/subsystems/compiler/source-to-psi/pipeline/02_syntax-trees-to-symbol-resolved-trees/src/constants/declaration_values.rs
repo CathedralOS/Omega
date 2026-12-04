@@ -98,11 +98,11 @@ pub(super) fn prepare_initializer_destinations(
         };
         if !expected.is_valid() || !actual.is_valid() || expected != actual {
             return Err(Diagnostic::error(format!(
-            "constant constructor selects a different nominal carrier than its declared destination `{}`",
-            program.symbols.display_path(expected, "::"),
-        ))
-        .with_source_span(table.source_span(expression))
-        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCarrierMismatch));
+                "constant constructor produces a different named type than `{}`",
+                program.symbols.display_path(expected, "::"),
+            ))
+            .with_source_span(table.source_span(expression))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCarrierMismatch));
         }
         let Some(literal) = literal else {
             continue;
@@ -170,17 +170,13 @@ pub(crate) fn evaluated_declaration_value(
             carrier = *base_type;
         }
         let Some(name) = syntax.type_references.type_reference(carrier).as_named() else {
-            return Err(
-                "semantic NaN constant requires its exact declared floating carrier".into(),
-            );
+            return Err("NaN constant requires an exact declared floating-point type".into());
         };
         let actual = match name.as_str(syntax) {
             "f32" => FloatFormat::F32,
             "f64" => FloatFormat::F64,
             _ => {
-                return Err(
-                    "semantic NaN constant requires its exact declared floating carrier".into(),
-                );
+                return Err("NaN constant requires an exact declared floating-point type".into());
             }
         };
         if actual != *format {
@@ -244,7 +240,7 @@ fn validate_scalar_initializer(
                 Ok(())
             } else {
                 Err(format!(
-                    "initializer conflicts with declared floating carrier `{carrier}`",
+                    "initializer is incompatible with floating-point type `{carrier}`",
                     carrier = carrier.as_str(syntax)
                 ))
             }
@@ -489,9 +485,7 @@ fn invalid_literal_initializer(
     value: syntax_trees::expression::ExpressionHandle,
 ) -> Result<(), Diagnostic> {
     Err(Diagnostic::error(format!(
-        "const `{}::{}` initializer must be a literal (a scalar, a payloadless \
-         case, or a struct/array literal of literals) in const-v0; `{}` is not \
-         -- richer const expressions arrive with build-time evaluation",
+        "const `{}::{}` initializer must be a literal (scalar, payloadless case, or struct/array of literals); `{}` is not supported yet",
         definition.scope.as_str(syntax_trees),
         definition.name.as_str(syntax_trees),
         syntax_expressions(syntax_trees)

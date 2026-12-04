@@ -490,7 +490,7 @@ pub(crate) fn lower_machine_signature_contracts(
         Some(TypeReference::Generic(generic)) => &generic.base_name,
         _ => {
             return Err(Diagnostic::error(
-                "outcome-specific ensures requires a declared nominal sum result type",
+                "outcome-specific `ensures` requires a named sum result type",
             )
             .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidOutcomeEnsures));
         }
@@ -558,7 +558,7 @@ fn lower_signature_contracts_with_result_sum(
             CapabilityContractKind::EnsuresForResultCase { result_case } => {
                 let Some(result_sum) = result_sum else {
                     return Err(Diagnostic::error(
-                        "outcome-specific ensures is admitted only on a top-level machine result",
+                        "outcome-specific `ensures` is only allowed on a top-level machine result",
                     )
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidOutcomeEnsures));
                 };

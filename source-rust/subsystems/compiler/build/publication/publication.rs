@@ -86,7 +86,7 @@ fn publish_executable(
         && matches!(intent, Some(target::HostedApplicationIntent::Gui));
     let container_digest = publication.container_digest();
     if package && !components.is_empty() {
-        return Err("macOS application v1 publication admits only its exact executable/plist tree; component companion placement requires its separate package contract".into());
+        return Err("macOS app v1 output only allows its executable and plist; companion components require a separate package".into());
     }
     let mut component_receipts = Vec::new();
     let mut package_publication = None;

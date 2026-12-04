@@ -38,7 +38,7 @@ pub(crate) fn recover_recorded_git_source(
     };
     if request.lineage() != recorded.key.source_lineage() {
         return Err(refuse(
-            "recorded Git request lineage differs from its accepted package",
+            "recorded Git request origin does not match its accepted package",
         ));
     }
     let ImmutableSourceResolution::Git { commit, tree, .. } = recorded.resolution else {

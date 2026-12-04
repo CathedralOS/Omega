@@ -829,7 +829,7 @@ fn core_policy_selection_cannot_remove_an_additional_domain() {
     )
     .unwrap_err();
     assert!(
-        refused.contains("takes unqualified operands only") && refused.contains("Distance"),
+        refused.contains("requires unqualified operands") && refused.contains("Distance"),
         "{refused}"
     );
 }
@@ -844,8 +844,8 @@ fn core_policy_selection_cannot_combine_different_operand_policies() {
     )
     .unwrap_err();
     assert!(
-        refused.contains("takes unqualified operands only")
-            && refused.contains("no operator `>=` is declared for it"),
+        refused.contains("requires unqualified operands")
+            && refused.contains("with no declared `>=`"),
         "{refused}"
     );
 }

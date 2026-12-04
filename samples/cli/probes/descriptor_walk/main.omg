@@ -1,3 +1,4 @@
+use {omega}/language/core/nat.omg;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
@@ -42,7 +43,7 @@ machine walk_descriptors(main: @mutable Main) reaches |process_exit|::ProcessExi
 
     // The view is taken once per entry. Current arrival requirements and the
     // guarded back edge establish its footprint over the original buffer.
-    machine walk(main: @mutable Main, off: u32) requires off <= 32 reaches |process_exit|::ProcessExit crashes? Trap {
+    machine walk(main: @mutable Main, off: u32) requires off <= 32 terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
         let d: @Desc = @main.buf[off] as @Desc;
         let pages: u64 = d.pages;
         transition d.kind >= 4 {
@@ -50,20 +51,20 @@ machine walk_descriptors(main: @mutable Main) reaches |process_exit|::ProcessExi
             _ -> step(main, off)
         }
     }
-    machine tally(main: @mutable Main, off: u32, pages: u64) requires off <= 32 reaches |process_exit|::ProcessExit crashes? Trap {
+    machine tally(main: @mutable Main, off: u32, pages: u64) requires off <= 32 terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
         let counted: u32 in |numeric_policy|::Wrapping =
             |numeric_conversion|::narrow_u64_to_u32_wrapping(pages) as u32 + |numeric_policy|::Wrapping;
         main.total = main.total + counted;
         transition { _ -> step(main, off) }
     }
-    machine step(main: @mutable Main, off: u32) requires off <= 32 reaches |process_exit|::ProcessExit crashes? Trap {
+    machine step(main: @mutable Main, off: u32) requires off <= 32 terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
         let stride: u32 = main.descriptor_size;
         transition stride > 0 && stride <= 16 {
             true -> advance(main, off, stride),
             _ -> done(main)
         }
     }
-    machine advance(main: @mutable Main, off: u32, stride: u32) requires off <= 32 requires stride <= 16 reaches |process_exit|::ProcessExit crashes? Trap {
+    machine advance(main: @mutable Main, off: u32, stride: u32) requires off <= 32 requires stride > 0 && stride <= 16 terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
         let next: u32 = off + stride;
         transition next <= 32 {
             true -> walk(main, next),

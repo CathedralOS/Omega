@@ -146,10 +146,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,769,337 bytes with SHA-256
-`ea3c038e99c7e7ef14a4c040f63a492588168e5b3e3984aed6edf6c34490d86e`.
+The manifest materializes 1,777,858 bytes with SHA-256
+`02fa74e2335ed7148c5c52575f8b40b11943684e9a9b00c4d64cc5597d01dd1e`.
 The manifest itself is 10,563 bytes, SHA-256
-`901be5352913d53b15be8dcefb35ab95873dfed2b547861a7a89e229db2ad07a`;
+`f6cc1ac36fe18d6624fc6de0ff857f6c033ba25ce9011b968c0f97815c7c8189`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -812,10 +812,18 @@ copyable record and a proof that the index is within the live element count.
 The resulting record can outlive a later write to the source array.
 [Record slice tests](../../../tests/bootstrap/independent/record_slices.py)
 
-Mutable slices, effectful or inclusive range endpoints, other domains and
-structural equivalence of separately spelled array value types remain outside
-this profile. Dynamic ranges do not yet supply a derived length to a callee's
-entry contract; that unsupported proof cannot become an assumed fact.
+An exclusive parameter `view: @mutable [T]` can receive a writable array
+range or a reborrow of another exclusive descriptor. The caller holds the
+backing loan while it evaluates the other arguments. A callee can forward
+the descriptor to a shared reader or assign `view[i] = value` after proving
+`i < view.length`. Copyable records use their complete layout and packed
+bytes retain their neighbors. Two explicit constant endpoints give the
+narrowed descriptor a known length, including zero for an empty range.
+[Exclusive slice tests](../../../tests/bootstrap/independent/exclusive_slices.py)
+
+Exclusive locals and results still need backing-lifetime support. Effectful
+or inclusive endpoints and bounds relating arbitrary dynamic subrange
+lengths also remain outside this profile.
 
 `tests/bootstrap/independent/shared_subranges.py CONSTRUCTOR NEW_DIRECTORY`
 runs normal closed-set requests, then executes accepted tapes on Alpha. It
@@ -1119,7 +1127,9 @@ proof obligations.
 
 Domains, ordinary traits, free machines and nested states use the same ordered
 parameter list. A bare type binder such as `T` and a typed `const` binder
-have distinct kinds and share duplicate-name checking. For example, `posix_console_read_byte<const Raw:
+have distinct kinds and share duplicate-name checking. Each type binder retains
+its own optional `[copy]` or `[linear]` requirement, independently of the
+enclosing declaration and its other binders. For example, `posix_console_read_byte<const Raw:
 PosixConsoleRawOperations>()` in `source/library/system/console.omg` owns a
 parameter named `Raw` with that declared type. Nested states and sibling
 declarations own separate parameter ranges and may reuse a name. A duplicate

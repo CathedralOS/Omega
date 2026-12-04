@@ -101,6 +101,10 @@ Direct saturating addition and subtraction select the same operand endpoints
 as exact arithmetic. The kernel clamps the result to the declared carrier's
 minimum and maximum, including when either endpoint exceeds 128 bits.
 
+Direct wrapping addition and subtraction require both bounds of each operand.
+The kernel computes the smallest and largest results as mathematical integers.
+It uses either endpoint only if both fit the declared carrier.
+
 A direct exact shift witness names the shifted value as its root and the shift
 expression as its target. Its child proves one literal endpoint of the value
 and fixes the count or bounds it within `0 <= count < width`. The kernel
@@ -114,7 +118,8 @@ The checker also replays a same-carrier bitwise AND or OR step whose other opera
 - `x & m` with literal `m >= 0` has image `0..=m` for any `x`, so a `Truth` child suffices.
 - `x | c` with literal `c >= 0` keeps the lower endpoint and sets the upper endpoint to the smallest all-ones mask covering both the root's nonnegative upper endpoint and `c` (`-1` if that endpoint is negative); it requires a real root bound.
 
-Negative literal operands reject, and operands not fixed by a literal or cited landing reject even if an earlier axiom bounds them.
+The witness can cite a result definition or name the bitwise expression as its
+target. A direct expression uses an embedded literal. Negative literal operands reject, and operands not fixed by a literal or cited landing reject even if an earlier axiom bounds them.
 
 Unsigned wrapping remainder also admits the nonzero-divisor remainder step, intersecting the proved dividend upper bound with `divisor - 1`; the unconditional remainder image stays a valid conclusion. A direct exact remainder expression with a literal divisor uses the same endpoint rule without an invented definition. Zero divisors reject, and direct signed remainder also rejects `-1` because type validity alone does not exclude signed minimum.
 

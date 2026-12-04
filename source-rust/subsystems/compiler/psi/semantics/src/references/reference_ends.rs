@@ -82,6 +82,12 @@ fn candidates_with(
             .structural_parameters
             .iter()
             .map(|parameter| parameter.structural_type)
+            .chain(machine.blocks.iter().flat_map(|block| {
+                block
+                    .structural_parameters
+                    .iter()
+                    .map(|parameter| parameter.structural_type)
+            }))
             .chain(machine.operations().filter_map(|operation| {
                 operation
                     .result
@@ -808,6 +814,11 @@ fn build_dead_tail_cutoff(
     for param in &machine.structural_parameters {
         mark_escapes(&mut touches, param.place);
     }
+    for block in &machine.blocks {
+        for param in &block.structural_parameters {
+            mark_escapes(&mut touches, param.place);
+        }
+    }
     for (_, loc) in contents {
         mark_escapes(&mut touches, loc.root);
     }
@@ -1088,6 +1099,36 @@ fn machine_candidates(
         }
     }
     for block in &machine.blocks {
+        if flow.contains_key(&(block.id, 0)) {
+            for parameter in block
+                .structural_parameters
+                .iter()
+                .filter(|parameter| parameter.access == StructuralAccess::Owned)
+            {
+                let inventory = DescriptorSlotKind::BorrowedStorage
+                    .owned_inventory_indexed(type_index, parameter.place, parameter.structural_type)
+                    .ok_or_else(|| {
+                        Error::local(
+                            machine.id,
+                            None,
+                            "incoming reference disposition has no finite owned slot inventory",
+                        )
+                    })?;
+                // A branch-joined reference arrives via a block parameter even
+                // though no individual arm is must-authorized after the join.
+                for slot in inventory.slots {
+                    lifetimes.push(descriptor_entry_lifetime_with_contents_indexed(
+                        flow,
+                        &predecessors,
+                        Some(&cutoff),
+                        (block.id, 0),
+                        &slot,
+                        false,
+                        needs_contents,
+                    ));
+                }
+            }
+        }
         for (position, operation) in block.operations.iter().enumerate() {
             let birth = (
                 block.id,
@@ -1112,7 +1153,7 @@ fn machine_candidates(
                             predecessors: &predecessors,
                             cutoff: Some(&cutoff),
                             at: birth,
-                            include_surviving: false,
+                            include_surviving: true,
                         },
                     )
                     .map_err(|error| Error::from_graph(module, error))?;
@@ -1237,7 +1278,7 @@ fn machine_candidates(
                     .into_iter()
                     .chain(&native_lenders)
                 {
-                    add_dependencies(
+                    let parents = add_dependencies(
                         type_index,
                         prepared,
                         flow,
@@ -1250,14 +1291,20 @@ fn machine_candidates(
                         &mut live,
                     )
                     .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
+                    for parent in parents {
+                        retained_inputs
+                            .entry(birth)
+                            .or_default()
+                            .push((parent, lifetimes.len()));
+                    }
                 }
                 lifetimes.push(lifetime);
             }
         }
     }
-    // A call can finish using its argument descriptor before the returned
-    // permission ends. Track the *loan* that supplied that descriptor at the
-    // call, so its other surviving homes also outlive the result.
+    // A derived reference or call result can outlive its parent's direct uses,
+    // including across a branch join where the child only survives via a block
+    // parameter. Order the child before every surviving home of the parent loan.
     if !retained_inputs.is_empty() {
         for parent in &lifetimes {
             for (at, authorities) in &parent.authorized {
@@ -1269,6 +1316,7 @@ fn machine_candidates(
                         record_parent_homes(
                             &lifetimes[*child],
                             &parent.authorized,
+                            Some(&parent.surviving),
                             &mut dependencies,
                             &mut live,
                         );
@@ -1484,13 +1532,21 @@ fn add_dependencies(
     >,
     live: &mut BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
 ) -> Result<Vec<DescriptorLocation>, String> {
-    if lifetime.authorized.is_empty() && lifetime.demanded.is_empty() {
+    if lifetime.authorized.is_empty()
+        && lifetime.demanded.is_empty()
+        && lifetime.surviving.is_empty()
+    {
         return Ok(Vec::new());
     }
     let same_block_max = if acyclic {
         let mut max_ord = birth.1;
         let mut all_same_block = true;
-        for &(block, ord) in lifetime.authorized.keys().chain(lifetime.demanded.keys()) {
+        for &(block, ord) in lifetime
+            .authorized
+            .keys()
+            .chain(lifetime.demanded.keys())
+            .chain(lifetime.surviving.keys())
+        {
             if block != birth.0 {
                 all_same_block = false;
                 break;
@@ -1552,7 +1608,7 @@ fn add_dependencies(
             birth,
             parent,
         );
-        record_parent_homes(lifetime, &homes, dependencies, live);
+        record_parent_homes(lifetime, &homes, None, dependencies, live);
     }
     Ok(parents)
 }
@@ -1560,12 +1616,20 @@ fn add_dependencies(
 fn record_parent_homes(
     child: &crate::descriptor_lifetimes::DescriptorLifetime,
     homes: &BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+    surviving_homes: Option<&BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>>,
     dependencies: &mut BTreeMap<
         DescriptorPosition,
         BTreeSet<(DescriptorLocation, DescriptorLocation)>,
     >,
     live: &mut BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
 ) {
+    let parents_at = |at: &DescriptorPosition| {
+        homes.get(at).filter(|names| !names.is_empty()).or_else(|| {
+            surviving_homes
+                .and_then(|surviving| surviving.get(at))
+                .filter(|names| !names.is_empty())
+        })
+    };
     // An opaque or provider result can keep an input borrowed without granting
     // access to it. Keep that input alive while the result still needs it.
     for (at, demanded) in &child.demanded {
@@ -1574,27 +1638,34 @@ fn record_parent_homes(
                 .authorized
                 .get(at)
                 .is_none_or(|names| !demanded.is_subset(names))
-            && let Some(parents) = homes.get(at)
+            && let Some(parents) = parents_at(at)
         {
             live.entry(*at).or_default().extend(parents.iter().cloned());
         }
     }
-    for (at, children) in &child.authorized {
+    let mut record = |at: DescriptorPosition, children: &BTreeSet<DescriptorLocation>| {
         // A narrowed window carries its parent's authority. Its own moved
         // or copied homes can therefore occur in both continuations.
         // Another home of this child is never a parent to release after it.
-        for parent in homes
-            .get(at)
+        for parent in parents_at(&at)
             .into_iter()
             .flatten()
             .filter(|parent| !children.contains(parent))
         {
             for child in children {
                 dependencies
-                    .entry(*at)
+                    .entry(at)
                     .or_default()
                     .insert((child.clone(), parent.clone()));
             }
+        }
+    };
+    for (&at, children) in &child.authorized {
+        record(at, children);
+    }
+    for (&at, children) in &child.surviving {
+        if child.authorized.get(&at).is_none_or(BTreeSet::is_empty) {
+            record(at, children);
         }
     }
 }

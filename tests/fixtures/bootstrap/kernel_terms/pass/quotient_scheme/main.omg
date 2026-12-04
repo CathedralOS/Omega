@@ -1,0 +1,30 @@
+use {kernel}/quotient.omg;
+use {kernel}/term.omg;
+use {kernel}/levels.omg;
+machine main() -> u8 terminates? {
+    let mutable levels: |levels|::LevelArena;
+    let mutable terms: |term|::TermArena;
+    let mutable declarations: [|term|::Declaration; 64];
+    |levels|::level_arena_reset(@mutable levels);
+    |term|::term_arena_reset(@mutable terms);
+    let count: u32 = |quotient|::quotient_scheme(@mutable levels, @mutable terms, @mutable declarations);
+    let valid: bool = inspect(@declarations, 0, |quotient|::QUOTIENT_ALL_ASSUMPTIONS_MASK);
+    declarations[4] = declarations[9];
+    let corrupt: bool = inspect(@declarations, 0, |quotient|::QUOTIENT_ALL_ASSUMPTIONS_MASK);
+    match count == 20 && valid && !corrupt {true -> 42, _ -> 7}
+}
+machine inspect(rows: @[|term|::Declaration; 64], index:u32, mask:u64) -> bool terminates? {
+    transition index < 20 {
+        true -> row(rows, index, mask),
+        _ -> mask == 0u64
+    }
+    machine row(rows: @[|term|::Declaration; 64], index:u32, mask:u64) -> bool
+    requires index < 20 terminates? {
+        let d: |term|::Declaration = rows[index];
+        let assumed: bool = (mask & 1u64) != 0u64;
+        transition d.ty != 0 && d.kind == |term|::DECL_ORDINARY && (d.body == 0) == assumed {
+            true -> inspect(rows, index + 1, mask >> 1),
+            _ -> false
+        }
+    }
+}

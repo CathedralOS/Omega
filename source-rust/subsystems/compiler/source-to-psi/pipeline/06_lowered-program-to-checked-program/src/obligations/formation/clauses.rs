@@ -117,7 +117,7 @@ impl ClauseBindings for Scope<'_, '_> {
             root.ty,
             &path,
         )
-        .ok_or("contract field is not an admitted scalar projection")?;
+        .ok_or("contract field is not an allowed scalar projection")?;
         if found != ty {
             return Err("contract field scalar type differs from its declaration".into());
         }

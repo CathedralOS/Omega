@@ -327,7 +327,7 @@ fn read_build_inputs(reader: &mut Reader<'_>) -> Result<Option<BuildSourceCaptur
         let obligation = match reader.field("build-input")? {
             "required" => BuildSourceCaptureObligation::Required,
             "optional" => BuildSourceCaptureObligation::Optional,
-            _ => return Err("invalid package proposal build input obligation".into()),
+            _ => return Err("invalid build input requirement in package proposal".into()),
         };
         let path = reader.section("build-input-path", remaining_path_bytes)?;
         remaining_path_bytes -= path.len();
@@ -358,7 +358,7 @@ fn validate_targets(targets: &[TargetProfile], source_target: TargetProfile) -> 
         return Err("package proposal targets are repeated or not canonically ordered".into());
     }
     if targets[0] != source_target {
-        return Err("package proposal source target must be the canonical first target".into());
+        return Err("package proposal source target must be the first target".into());
     }
     Ok(())
 }

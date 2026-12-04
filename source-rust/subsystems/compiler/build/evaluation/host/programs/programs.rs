@@ -250,7 +250,7 @@ impl ProgramInstallation {
         let shape = self
             .runtime_cases
             .as_ref()
-            .ok_or("lost the admitted launcher result type")?;
+            .ok_or("internal compiler error: missing launcher result type")?;
         let Some(arguments) =
             read_borrowed_byte_views(storage, 1, 4096, 4 << 20, "launcher argument")?
         else {

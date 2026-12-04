@@ -279,18 +279,22 @@ impl Carry<'_> {
             .tables
             .machines
             .get(entry)
-            .ok_or_else(|| unsupported("the conformance witness has no machine"))?;
+            .ok_or_else(|| {
+                unsupported("internal compiler error: conformance proof has no machine")
+            })?;
         let verdicts = &selection
             .refinement
             .machines
             .get(entry)
-            .ok_or_else(|| unsupported("the conformance witness was not discharged"))?
+            .ok_or_else(|| {
+                unsupported("internal compiler error: conformance proof was not checked")
+            })?
             .verdicts;
         let lowered = crate::terminal_machine(&selection.witness.module.machines, entry, entry)?;
         let mut invocations = tables.invocations.iter();
         let (Some((invocation, row)), None) = (invocations.next(), invocations.next()) else {
             return Err(unsupported(
-                "the conformance witness is not one call of the implementation",
+                "internal compiler error: conformance proof is not a single call to the implementation",
             ));
         };
         let actuals = crate::scalar_actuals(&row.actuals);
@@ -301,7 +305,7 @@ impl Carry<'_> {
             && actuals.len() == lowered.parameters.len();
         if !forwards {
             return Err(unsupported(
-                "the conformance witness does not pass its formals on in order",
+                "internal compiler error: conformance proof does not forward parameters in order",
             ));
         }
         let result = match row.site {
@@ -337,7 +341,7 @@ impl Carry<'_> {
             return Err(self.refuse(
                 RefusalReason::Unsupported,
                 concerns,
-                "no single obligation to take a proof from",
+                "internal compiler error: expected a single proof check to reuse",
             ));
         };
         match verdicts.get(obligation) {
@@ -366,7 +370,7 @@ impl Carry<'_> {
             return Err(self.refuse(
                 RefusalReason::Unsupported,
                 concerns,
-                "identity obligation kind outside carry route",
+                "internal compiler error: unexpected identity proof check in proof reuse",
             ));
         };
         let target_kind = *kind;
@@ -380,7 +384,7 @@ impl Carry<'_> {
             return Err(self.refuse(
                 RefusalReason::Unsupported,
                 concerns,
-                "no single generic identity obligation to carry from",
+                "internal compiler error: expected a single generic identity proof check to reuse",
             ));
         };
         match self.found.get(generic_obligation) {
@@ -428,7 +432,7 @@ impl Carry<'_> {
                 return Err(self.refuse(
                     RefusalReason::Unsupported,
                     concerns,
-                    "obligation kind outside this route",
+                    "internal compiler error: unexpected proof requirement kind for this route",
                 ));
             }
         };

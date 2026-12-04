@@ -167,9 +167,9 @@ pub(crate) fn parse_item<'tokens, 'source>(
                 Item::Proposition(proposition) => proposition.is_public = true,
                 Item::Trait(trait_definition) => trait_definition.is_public = true,
                 _ => {
-                    return Err(rest.error_here(
-                        "`public` is not yet retained for this declaration kind; refusing to compile a silently private API",
-                    ));
+                    return Err(
+                        rest.error_here("`public` is not yet supported on this declaration kind")
+                    );
                 }
             },
             ParsedDeclaration::Mathematical(definition) => definition.is_public = true,
@@ -212,10 +212,7 @@ fn parse_boundary_item<'tokens, 'source>(
     }
     if input.at_contextual("requirement") {
         return Err(input.error_here(
-            "standalone `boundary requirement Owner::operation(...);` declarations are retired; \
-             declare the operation as a member of a boundary trait \
-             (`boundary trait Owner { machine operation(...) reaches ...; }`), \
-             using a one-member trait when it needs independent provider selection",
+            "standalone `boundary requirement` was removed; declare it in a `boundary trait Owner { machine operation(...) reaches ...; }`",
         ));
     }
     if input.at_keyword(KeywordKind::Data) {
@@ -282,7 +279,7 @@ fn parse_declared_item<'tokens, 'source>(
 
     if input.at_contextual("abi") {
         return Err(input.error_here(
-            "`abi \"...\"` is retired: declare the exported callable as `boundary machine ...`; its satisfied requirement selects the calling policy (see wiki/spec/build/calling_plans.md)",
+            "`abi \"...\"` was removed; declare an exported `boundary machine ...` and let its satisfied requirement select the calling convention",
         ));
     }
 
@@ -303,10 +300,7 @@ fn parse_declared_item<'tokens, 'source>(
         }
         if item.bodyless && !item.satisfies.is_empty() {
             return Err(rest.error_here(
-                "a machine without a body is the ACCEPTED boundary form -- spell it \
-                 `boundary machine ...;` (chapter 10: bodyless contracts are trust \
-                 rows, not ordinary machines); bind native realizations with \
-                 `Build::bind_native` in `build.omg`",
+                "a bodyless machine must be declared `boundary machine ...;` and bound with `Build::bind_native` in `build.omg`",
             ));
         }
         return Ok((Item::Machine(item), rest));
@@ -320,23 +314,19 @@ fn parse_declared_item<'tokens, 'source>(
 
     if input.at_keyword(KeywordKind::Target) {
         return Err(input.error_here(
-            "`target` declarations are retired: select one exact target through the compiler \
-             invocation; target host and boundary policy come from immutable compiler/package \
-             inputs",
+            "`target` declarations were removed; pass the target to the compiler invocation instead",
         ));
     }
 
     if input.at_contextual("invariant") {
         return Err(input.error_here(
-            "the `invariant` declaration is retired: put value-wide facts in a data \
-             default domain (`requires` or field constraints) and behavioral facts in \
-             explicit contracts",
+            "`invariant` declarations were removed; put value invariants in a default domain and behavioral facts in contracts",
         ));
     }
 
     if input.at_keyword(KeywordKind::Library) {
         return Err(input.error_here(
-            "the legacy `library \"...\" calling_convention ... { entry ... }` block is retired; declare an exact boundary-trait requirement and bind it with `Build::bind_native` returning `ForeignBinding::DllImport { ... }`",
+            "`library \"...\" { entry ... }` was removed; declare a `boundary trait` and bind it with `Build::bind_native` returning `ForeignBinding::DllImport { ... }`",
         ));
     }
 
@@ -355,27 +345,19 @@ fn parse_declared_item<'tokens, 'source>(
 
     if input.at_keyword(KeywordKind::Host) {
         return Err(input.error_here(
-            "authored `provides` declarations are retired (including `host ... provides`): \
-             implement a boundary-trait \
-             requirement with a checked `satisfies` adapter or bind a native realization with \
-             `Build::bind_native` in `build.omg`",
+            "`provides` declarations (including `host ... provides`) are removed; use a `satisfies` adapter or `Build::bind_native` in `build.omg`",
         ));
     }
 
     if input.at_identifier_then_contextual("provides") {
         return Err(input.error_here(
-            "authored `provides` declarations are retired: implement a boundary-trait \
-             requirement with a checked `satisfies` adapter or bind a native realization with \
-             `Build::bind_native` in `build.omg`",
+            "`provides` declarations are removed; use a `satisfies` adapter or `Build::bind_native` in `build.omg`",
         ));
     }
 
     if input.at_keyword(KeywordKind::Platform) {
         return Err(input.error_here(
-            "`platform` blocks are retired: declare the host surface as a \
-             `boundary trait` with per-method `reaches` rows (system's Console \
-             is the model) -- same signatures, same requires/ensures, and \
-             the purity checker sees the truth",
+            "`platform` blocks were removed; declare host operations in a `boundary trait` with per-method `reaches` clauses",
         ));
     }
 

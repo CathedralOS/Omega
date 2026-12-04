@@ -419,7 +419,7 @@ pub(crate) struct TransportInputs {
     indexed_equations: usize,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum DefinitionSubject {
     Value(ValueId),
     Application(ScalarApplicationId, ScalarType),
@@ -843,10 +843,21 @@ impl<'source> Known<'source> {
                         }
                     }
                 }
-                Proposition::Equal(subject @ ScalarTerm::Application { .. }, definition) => {
-                    subject != definition
-                }
                 _ => false,
+            })
+            .map(|(index, _)| index)
+            .collect();
+        // An application's equation is selected only after the value
+        // definitions are known, so it cannot close a cycle through them.
+        let application_equations: Vec<_> = facts
+            .iter()
+            .enumerate()
+            .filter(|(_, fact)| {
+                matches!(
+                    fact.proposition(),
+                    Proposition::Equal(subject @ ScalarTerm::Application { .. }, definition)
+                        if subject != definition
+                )
             })
             .map(|(index, _)| index)
             .collect();
@@ -942,6 +953,36 @@ impl<'source> Known<'source> {
                     *slot = Some(equation);
                 }
             }
+        }
+        // A supplied `v == application` is oriented `application == v` for
+        // substitution. When `v` already unfolds to that application, as a
+        // read the operation itself defines does, the pair would substitute
+        // into each other and no fact naming either could be transported.
+        let mut selected_applications: Vec<(DefinitionSubject, usize)> = Vec::new();
+        for index in application_equations {
+            let Proposition::Equal(subject, definition) = result.facts[index].proposition() else {
+                continue;
+            };
+            let Some(subject) = DefinitionSubject::of(subject) else {
+                continue;
+            };
+            if selected_applications
+                .iter()
+                .all(|(selected, _)| *selected != subject)
+            {
+                if application_would_create_cycle(
+                    &result.facts,
+                    &result.equations,
+                    &defined,
+                    &selected_applications,
+                    subject,
+                    definition,
+                ) {
+                    continue;
+                }
+                selected_applications.push((subject, index));
+            }
+            result.equations.push(index);
         }
         result.integer_equalities(0, &defined);
         if let Some(scope) = branch.as_deref_mut() {
@@ -1042,6 +1083,48 @@ fn would_create_cycle(
                 pending.push(next);
                 true
             });
+        }
+    }
+    false
+}
+
+/// Returns true when substituting `subject -> definition` would lead back to
+/// `subject` through the value definitions and the application equations
+/// already selected.
+fn application_would_create_cycle(
+    facts: &[Fact<'_>],
+    equations: &[usize],
+    defined: &ValueRows<Option<usize>>,
+    selected: &[(DefinitionSubject, usize)],
+    subject: DefinitionSubject,
+    definition: &ScalarTerm,
+) -> bool {
+    let mut pending = Vec::new();
+    let mut visited = Vec::new();
+    definition.visit_terms(|term| pending.extend(DefinitionSubject::of(term)));
+    while let Some(next) = pending.pop() {
+        if next == subject {
+            return true;
+        }
+        if visited.contains(&next) {
+            continue;
+        }
+        visited.push(next);
+        let fact = match next {
+            DefinitionSubject::Value(value) => defined
+                .get(value)
+                .copied()
+                .flatten()
+                .map(|equation| equations[equation]),
+            DefinitionSubject::Application(..) => selected
+                .iter()
+                .find(|(application, _)| *application == next)
+                .map(|(_, fact)| *fact),
+        };
+        if let Some(fact) = fact
+            && let Proposition::Equal(_, rhs) = facts[fact].proposition()
+        {
+            rhs.visit_terms(|term| pending.extend(DefinitionSubject::of(term)));
         }
     }
     false

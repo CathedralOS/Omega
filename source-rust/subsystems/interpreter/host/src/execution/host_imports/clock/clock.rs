@@ -246,7 +246,8 @@ fn selector(
     arguments: &[TerminalScalarValue],
     signature: &TerminalImportSignature,
 ) -> Result<u128, TerminalEffectRejection> {
-    let invalid = super::refusal("clock selector differs from its installed carrier");
+    let invalid =
+        super::refusal("internal compiler error: clock selector does not match its installed type");
     let [TerminalScalarValue::Integer { scalar_type, value }] = arguments else {
         return Err(invalid());
     };

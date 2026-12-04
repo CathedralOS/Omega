@@ -175,7 +175,7 @@ machine OmegaScalarCompiler::same_index_read(@mutable self, expression: i32, oth
         OmegaCheckedValueKind::IndexedRead -> plans(self.index_plans[expression], self.index_plans[other])
         _ -> return 0
     }
-    machine plans(a: OmegaFixedIndexPlan, b: OmegaFixedIndexPlan) {
+    machine plans(a: OmegaIndexPlan, b: OmegaIndexPlan) {
         transition (a.schema == 1) && (b.schema == 1) && (a.owner_state == b.owner_state) &&
             (a.array_type == b.array_type) && (a.element_type == b.element_type) &&
             (a.parent_root == b.parent_root) && (a.parent_offset == b.parent_offset) &&

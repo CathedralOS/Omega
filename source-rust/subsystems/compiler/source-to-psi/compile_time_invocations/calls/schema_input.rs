@@ -53,7 +53,7 @@ fn check(module: &TerminalModule, ty: StructuralTypeId, value: &Value) -> Result
     {
         let name = module.identities.text(decl.identity).unwrap_or("<unknown>");
         return Err(format!(
-            "reflected schema requires a plain data carrier at {name}"
+            "reflected schema requires a plain data type at {name}"
         ));
     }
     let (fields, supplied): (&[StructuralFieldDeclaration], &[(String, Value)]) =
@@ -84,7 +84,7 @@ fn check(module: &TerminalModule, ty: StructuralTypeId, value: &Value) -> Result
                     .ok_or("reflected schema names an absent case")?;
                 (&case.fields, payload)
             }
-            _ => return Err("reflected schema differs from its declared carrier".into()),
+            _ => return Err("reflected schema does not match its declared type".into()),
         };
     if fields.len() != supplied.len() {
         return Err("reflected schema differs from its complete field roster".into());

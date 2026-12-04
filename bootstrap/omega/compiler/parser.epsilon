@@ -11226,7 +11226,20 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.punctuation {
             OmegaPunctuationKind::Greater -> finish_type_parameter()
             OmegaPunctuationKind::Comma -> finish_type_parameter()
+            OmegaPunctuationKind::LeftBracket -> type_property_owner()
             _ -> unsupported_parameter_suffix()
+        }
+    }
+    machine type_property_owner() {
+        transition self.static_parameter_kind {
+            OmegaStaticParameterKind::Type -> type_property(self.static_parameter_count)
+            _ -> unsupported_parameter_suffix()
+        }
+    }
+    machine type_property(slot: i32) {
+        transition self.static_parameters[slot].property {
+            OmegaMultiplicitySyntax::Unspecified -> begin_property(OmegaPropertyOwner::TypeParameter(slot))
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDataPropertyEnd, self.scan.token_start, self.scan.token_end)
         }
     }
     machine unsupported_parameter_suffix() {
@@ -11304,6 +11317,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.static_parameters[self.static_parameter_count].name.start = self.scan.token_start;
         self.static_parameters[self.static_parameter_count].name.end = self.scan.token_end;
         self.static_parameters[self.static_parameter_count].kind = self.static_parameter_kind;
+        self.static_parameters[self.static_parameter_count].property = OmegaMultiplicitySyntax::Unspecified;
         self.cursor = self.scan.next_cursor;
         transition self.static_parameter_kind {
             OmegaStaticParameterKind::Lifetime -> scan_semantic(155)
@@ -12146,7 +12160,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_data_property() {
-        self.data_asserts_multiplicity = 1;
+        transition true { true -> begin_property(OmegaPropertyOwner::Data) }
+    }
+    machine begin_property(owner: OmegaPropertyOwner) {
+        self.property_owner = owner;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(6) }
     }
@@ -12159,27 +12176,32 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine data_property_name() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "copy") {
-            1 -> retain_copy_property()
+            1 -> property_value(OmegaDataMultiplicity::Unrestricted)
             _ -> linear_property()
         }
     }
     machine linear_property() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "linear") {
-            1 -> retain_linear_property()
+            1 -> property_value(OmegaDataMultiplicity::Linear)
             _ -> incomplete_root()
         }
     }
-    machine retain_linear_property() {
-        self.data_multiplicity = OmegaDataMultiplicity::Linear;
+    machine property_value(value: OmegaDataMultiplicity) {
         self.cursor = self.scan.next_cursor;
+        transition self.property_owner {
+            OmegaPropertyOwner::Data -> data_multiplicity(value)
+            OmegaPropertyOwner::TypeParameter{slot} -> parameter_multiplicity(slot, value)
+        }
+    }
+    machine data_multiplicity(value: OmegaDataMultiplicity) {
+        self.data_asserts_multiplicity = 1;
+        self.data_multiplicity = value;
         transition true { true -> scan_semantic(7) }
     }
-    machine retain_copy_property() {
-        self.data_multiplicity = OmegaDataMultiplicity::Unrestricted;
-        self.cursor = self.scan.next_cursor;
+    machine parameter_multiplicity(slot: i32, value: OmegaDataMultiplicity) {
+        self.static_parameters[slot].property = OmegaMultiplicitySyntax::Specified(value);
         transition true { true -> scan_semantic(7) }
     }
-
     machine data_property_end_token() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> data_property_end_punctuation()
@@ -12221,7 +12243,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine after_data_property() {
         self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(8) }
+        transition self.property_owner {
+            OmegaPropertyOwner::Data -> scan_semantic(8)
+            OmegaPropertyOwner::TypeParameter{slot} -> scan_semantic(155)
+        }
     }
 
     machine data_body_after_property_token() {

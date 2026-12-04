@@ -340,7 +340,7 @@ fn lower_machine_contents(
         .machine_trait_conformances(machine.satisfies);
     if conformances.len() > 1 {
         return Err(Diagnostic::error(format!(
-            "machine `{}` declares more than one requirement; keep the machine plain and bind it to each requirement with a selection row or `(machine satisfies Trait::requirement)`",
+            "machine `{}` declares multiple requirements; bind each one separately with `satisfies`",
             machine.name,
         ))
         .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
@@ -354,8 +354,7 @@ fn lower_machine_contents(
                 .is_some_and(|trait_definition| !trait_definition.is_public)
         {
             return Err(Diagnostic::error(format!(
-                "public machine `{}` cannot declare `satisfies {}` because `{}` is private; \
-                 a declared conformer cannot be more visible than the requirement it satisfies",
+                "public machine `{}` cannot declare `satisfies {}` because `{}` is private",
                 machine.name, conformance.name, conformance.name,
             ))
             .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
@@ -779,7 +778,7 @@ pub(crate) fn settle_satisfied_declarations_from(
                 )
                 .map_err(|error| {
                     Diagnostic::error(format!(
-                    "failed to retain authored machine `satisfies` requirement selection: {error:?}"
+                    "internal compiler error: failed to record machine `satisfies` requirement selection: {error:?}"
                 ))
                 .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
                 .with_source_span(source_span)

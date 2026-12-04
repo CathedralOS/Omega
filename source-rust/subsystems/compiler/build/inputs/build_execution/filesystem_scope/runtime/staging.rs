@@ -228,7 +228,7 @@ impl BuildFilesystemRuntime {
             .scope
             .sponsor
             .as_ref()
-            .ok_or("Output sponsor is absent")?;
+            .ok_or("missing output owner")?;
         let bound = message(sponsor.bind_path(&physical))?;
         Ok((sponsor, bound))
     }
@@ -310,7 +310,7 @@ impl BuildFilesystemRuntime {
             .scope
             .sponsor
             .as_ref()
-            .ok_or("Output sponsor is absent")?;
+            .ok_or("missing output owner")?;
         let prepared = message(sponsor.prepare_write(writer, *extent, bytes.len() as u64))?;
         let written = match file.write(bytes) {
             Ok(written) => written,

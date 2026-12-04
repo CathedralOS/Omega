@@ -90,7 +90,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                         || (!declaration.owns_linear_claim && !declaration.no_code_affine_cleanup)
                     {
                         return Err(
-                            "component return requires a checked claim, membership or cleanup transfer carrier",
+                            "internal compiler error: component return requires a checked claim, membership, or cleanup transfer type",
                         );
                     }
                     let claims = &execution.returned_claims;
@@ -121,7 +121,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                         })
                     {
                         return Err(
-                            "component return requires materialized structural storage transfer",
+                            "internal compiler error: component return requires concrete structural storage transfer",
                         );
                     }
                 }
@@ -129,7 +129,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                 TerminalExecutionResult::ScalarCase(_)
                 | TerminalExecutionResult::ScalarArray(_) => {
                     return Err(
-                        "component return requires a selected case or array storage transfer carrier",
+                        "internal compiler error: component return requires a case or array storage transfer type",
                     );
                 }
             }
