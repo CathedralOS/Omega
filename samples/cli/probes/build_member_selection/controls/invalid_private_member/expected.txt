@@ -1,2 +1,0 @@
-cannot call a private machine of another package
-main.omg:4:9

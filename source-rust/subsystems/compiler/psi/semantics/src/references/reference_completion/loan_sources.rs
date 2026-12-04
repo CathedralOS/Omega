@@ -425,7 +425,11 @@ pub(crate) fn provider_loan_access(
     }
     // A mutable reference can lend its provider's storage when every possible
     // result grants exclusive access. A writable input debt could be the
-    // original storage; that case still needs a captured write footprint.
+    // original storage, so the result reborrows it: the input stays frozen
+    // while the result lives, and the call already forgot what it knew about
+    // that input. Only a guarantee the boundary publishes about its state
+    // after the call could survive a later write through the result, so such
+    // a boundary still needs a captured write footprint.
     if access == StructuralAccess::MutableBorrow
         && !origins.iter().all(|origin| {
             use crate::descriptor_results::{DescriptorProviderOutput, DescriptorSourceOrigin};
@@ -450,11 +454,26 @@ pub(crate) fn provider_loan_access(
                         )
                 )
             });
-            (is_access_view
-                || provider
-                    .lifetime_dependencies
-                    .iter()
-                    .all(|debt| debt.access == StructuralAccess::SharedBorrow))
+            let shared_inputs = provider
+                .lifetime_dependencies
+                .iter()
+                .all(|debt| debt.access == StructuralAccess::SharedBorrow);
+            // Only a result that is itself the reference reborrows the input;
+            // a reference stored inside a returned record still needs its
+            // exact payload region.
+            let reborrows_writable_input = path.is_empty()
+                && provider.lifetime_dependencies.iter().all(|debt| {
+                    matches!(
+                        debt.access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    )
+                })
+                && boundary.scalar_ensures.is_empty()
+                && boundary.membership_ensures.is_empty()
+                && boundary.normal_qualifications.is_empty()
+                && boundary.content_guarantees.is_empty()
+                && boundary.reference_outputs.is_empty();
+            (is_access_view || shared_inputs || reborrows_writable_input)
                 && crate::runtime_structural_path_tip(
                     module.types.structural_types.iter(),
                     result.structural_type,

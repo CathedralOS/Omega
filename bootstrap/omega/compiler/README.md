@@ -165,6 +165,12 @@ empty activated core default. It checks the application role, the authored
 six supported targets. Local Build helpers receive the caller's mutable Build
 handle. Every helper body is checked. Only executed calls contribute a
 selection, and each target retains its own provider. The file's own imports resolve each designated Product operand.
+During Build lookup, Product machine headers retain their parameters, return
+types and source spans. Free machine bodies occupy one brace-delimited span.
+Provider implementations retain the bodies used to check their forwarding
+contracts. Product compilation checks the deferred bodies before publication.
+[Build designators](../../../wiki/spec/build/declarations.md)
+
 An incomplete activation stops before code publication. A completed pure
 application compiles from its resolved entry declaration. The selected
 terminal provider remains separate from the runtime's process-domain grant.
@@ -180,14 +186,15 @@ deployment and checks the full status alongside the Linux seed observation.
 [Standalone test](../../../tests/bootstrap/independent/process_domain.py)
 
 A standalone deployment can also supply the distinct package roots of a
-verified immutable Git snapshot. The covered application registers one Product
-dependency by importing `{omega}/build/dependency.omg` and calling
+verified immutable Git snapshot. The application registers direct Product dependencies by importing `{omega}/build/dependency.omg` and calling
 `Build::dependency(builder, |dependency|::from_source(Source::Path { location: "…" }))`.
-The canonical location is relative to the application's root. Its target must
-own the supplied dependency package, default alias and source bytes. The
-dependency's own Build selects a `BuildProduct::Package` and can select its provider. The
-remaining package supplies the trusted core default. Build-only dependencies,
-additional graph edges and overlapping package selections require further
+Each executed registration must match a distinct captured package by its
+canonical path relative to the application. The capture supplies the default
+alias and source bytes. Every registered package runs its own Build, selects
+a `BuildProduct::Package`, and may select providers for its targets. Conflicting
+selections for the same service and target refuse the deployment. A captured
+core package supplies its empty default Build. Registrations made by a
+dependency, bundled registrations and per-edge service grants need further
 coverage. To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
 with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
@@ -204,10 +211,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,831,114 bytes with SHA-256
-`3016243b53df8444b5e5caa151df08dfa50ce5dcee9ca788c6c4decec0e6dde0`.
-The manifest itself is 12,129 bytes, SHA-256
-`323c55943333f93e71558fe18e7829a4a330c259c5a1f7b7eb9a7c5c52058b6a`;
+The manifest materializes 1,868,782 bytes with SHA-256
+`f04e23c3a48f953aa9fe75b6457c8976125673b218d89d4a96ffd5f2bca2278c`.
+The manifest itself is 12,304 bytes, SHA-256
+`983fb7df8803024363e61b29695126ecda4809ad0769085262496f98c1921b5d`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -364,7 +371,7 @@ nonzero. The implementation remains under construction; Epsilon source
 acceptance alone does not establish compilation of the Omega compiler closure.
 
 The emitted subset retains a nullary `u8` program entry. Free and nested
-machines may use plain unsigned `u1` through `u32`, `i32`, `u64`, `bool`, `u32 in Trapping`,
+machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
@@ -642,8 +649,11 @@ The acyclic emission profile uses fixed addresses. The
 execute recursive aggregate locals, overlapping evaluation of by-value arguments
 and loans through calls and transitions on Alpha.
 No admitted source operation converts these private addresses to numeric values.
-An `i32` value retains its sign through local storage, parameters, and returns.
-Comparisons between `i32` and `i32`, `u8`, or `u32` use signed Alpha word order.
+Signed `i32` and `i64` values retain their sign through storage, parameters and returns.
+They compare in signed Alpha word order with either signed carrier or an unsigned
+carrier through 32 bits. Widening `i32` or an unsigned carrier through 32 bits
+to `i64` preserves its mathematical value. Signed indices require both a
+nonnegative lower bound and an upper bound within the array. [Signed word cases](../../../tests/fixtures/bootstrap/compiler_cases/signed_words)
 Comparisons between unsigned words bias both operands by the high bit first.
 The construction writer can widen any output byte with `as i32`. A narrowing
 from an unrestricted `u32` has no such proof. The core output helper
@@ -656,8 +666,8 @@ explicit supported integer suffix
 retains that carrier through storage,
 calls, domain casts, and returns. A mismatched destination rejects at the
 literal. Other valid integer carriers retain their spelling in the parser and
-remain outside executable coverage. Signed literals cover
-`-2147483648..2147483647`. The compiler accepts unsigned literals through
+remain outside executable coverage. Signed literals cover the full ranges of `i32` and `i64`. Exact arithmetic
+on an unbounded `i64` input remains outside this construction profile. The compiler accepts unsigned literals through
 18446744073709551615 for `u64` and emits both words in one Alpha immediate.
 Narrow integer predicates and index bounds require the complete magnitude to
 fit their proof representation. For plain `u32` addition, the compiler tracks which bits may be set
@@ -684,6 +694,11 @@ For `u64` slice offsets, `count <= bytes.length - start` and
 establish the bound for the slice it actually passes. Within that range,
 `index < count` proves both that `start + index` fits and that it selects
 an element. See the [remaining slice capacity cases](../../../tests/fixtures/bootstrap/compiler_cases/residual_slice_extent).
+A fixed window such as `start + 3 <= bytes.length` also covers `bytes[start + 2]`.
+An earlier failed transition guard can bound `start` for the next guard when
+its value is immutable. The lexer uses both facts to classify integer suffixes.
+[Production lexer check](../../../tests/bootstrap/independent/lexer_suffixes.py)
+
 A `u64` count can also equal the length of a specific slice. A call checks
 that equality in both directions. Inside the callee, `index < count` then
 suffices to read the slice. See the [slice length equality cases](../../../tests/fixtures/bootstrap/compiler_cases/slice_length_equality).
@@ -1228,7 +1243,7 @@ The parser rejects the retired subject binder and brace body. The compiler
 reports incomplete at the domain keyword until it checks the carrier and its
 proof obligations.
 
-Domains, ordinary traits, free machines and nested states use the same ordered
+Domains, ordinary traits, conformances, free machines and nested states use the same ordered
 parameter list. A bare type binder such as `T` and a typed `const` binder
 have distinct kinds and share duplicate-name checking. Each type binder retains
 its own optional `[copy]` or `[linear]` requirement, independently of the
@@ -1239,6 +1254,10 @@ declarations own separate parameter ranges and may reuse a name. A duplicate
 within a list and the retired `Policy satisfies CallingPolicy` binder are syntax
 errors. Executable construction reports incomplete at a machine's first
 static binder until it can check and instantiate its arguments.
+A conformance such as `CAbiPolicy<T> satisfies |layout|::FixedLayout<T>`
+owns its parameter range. A `public machine` inside its body belongs to that
+conformance. Selecting a service provider requires a concrete implementation.
+An unapplied family is refused even when its target service has no parameters.
 [Typed static parameters](../../../wiki/spec/language/generics.md#typed-static-parameters)
 
 Free and nested machines use the same parser for a ranking subject and its
@@ -1371,6 +1390,13 @@ retains optional `const`, leading `mutable`, and shared/mutable/write-only
 binding-reference forms. Omega writes these as `@T`, `@mutable T` and
 `@write T`. Borrow expressions use the same `@` marker. Binary `&`
 computes bitwise AND.
+Record fields, sum cases and the fields of each case payload have independent
+schema-number scopes. The parser retains each authored u64 identity, including
+`#0`, and checks duplicates and mixed numbering within its scope. The first
+declared case remains the zero representation regardless of its schema number.
+Retirement declarations still report incomplete bootstrap coverage.
+[Case identity](../../../wiki/spec/language/data_and_literals.md#construction-and-case-identity)
+
 Machine parameters retain `name: Type`. The parser rejects the retired `self` receiver. Parameter types, data
 fields, case-payload fields, and immediate machine return types share one engine
 for bare named/Self/Unit, outer references, unqualified domains, inclusive
@@ -1416,7 +1442,13 @@ through to the integer bitwise lane. Once formed, an unparenthesized membership
 may continue only into comparison, equality, or logical tiers; grouping is
 required before a tighter operator can apply to its Boolean result.
 Parentheses delimit reduction frames and preserve their exact transient source
-extent without manufacturing a group syntax node. Recursive logical `!`,
+extent without manufacturing a group syntax node. A call on a parenthesized
+value, such as `(input.at)(input.state, n)` in core's Cauchy library, retains
+the callee expression and its ordered argument range. Construction needs
+callable type checking and indirect dispatch before it can emit that call.
+[Machine values](../../../wiki/spec/language/machine_values.md)
+
+Recursive logical `!`,
 fixed-width integer complement `~`, and arithmetic negation `-` prefixes wrap
 a completed operand from the admitted primary, group, and cast slice before
 that value enters the binary frame; borrow/reference and other contextual
@@ -1718,7 +1750,7 @@ input and the 284-unit source graph at `0b29148fc65e`. The latter contains
 `94895e169fd2f36b6a2b0c93f5db3a3911432d5de63d6210bd8bd9a762387d38`.
 Both runs passed the `read_byte()` header and ordinary call syntax, then
 returned `Incomplete` at packed byte 2,571 / unit byte 2,441. On line 71,
-`read_input()` uses `true -> block rows(...)` to enter a nested machine.
+`read_input()` uses `true -> blocks? rows(...)` to enter a nested machine.
 That transfer needs its own checked envelope. Both observations ended at the
 refusal coordinate. The source graph has yet to reach checking of the
 `ByteRead` payload and the Console and ProcessExit services.

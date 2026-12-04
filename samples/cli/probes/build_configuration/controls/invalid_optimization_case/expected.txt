@@ -1,1 +1,0 @@
-data `Optimization` has no member `NoSuchOpt`

@@ -1,8 +1,0 @@
-use {omega}/build/dependency.omg;
-
-machine build(builder: @mutable BuildPlan) {
-    let mutable chosen_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "backing" });
-    |dependency|::with_alias(@mutable chosen_dependency, "chosen");
-    _ = Build::dependency(builder, chosen_dependency);
-    builder.product = BuildProduct::InterpretedBuild { entry: "stage.omg" };
-}

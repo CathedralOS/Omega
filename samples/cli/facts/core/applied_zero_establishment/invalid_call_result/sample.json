@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "zeroed storage of a gated type is used before its requires holds"
-  ]
-}

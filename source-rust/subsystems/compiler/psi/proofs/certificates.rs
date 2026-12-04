@@ -17,7 +17,7 @@ pub(crate) mod admission {
         }
 
         pub const fn get(self) -> u16 {
-            10
+            11
         }
     }
 
@@ -164,6 +164,10 @@ pub(crate) mod nodes {
         IntegerMathOrderTranslation {
             relation: Box<ProofNode>,
             addend: IntegerMathTerm,
+        },
+        IntegerMultiplyOrder {
+            nonnegative: Box<ProofNode>,
+            relation: Box<ProofNode>,
         },
         IntegerOrderAntisymmetry {
             forward: Box<ProofNode>,

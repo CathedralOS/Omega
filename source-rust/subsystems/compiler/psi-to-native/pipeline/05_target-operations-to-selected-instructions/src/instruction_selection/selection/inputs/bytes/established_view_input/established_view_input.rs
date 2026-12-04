@@ -67,7 +67,8 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                     elements.iter().any(|argument| argument.place == place),
                 LegalizedScalarInstructionKind::StructuralByteViewFieldStore { source, .. }
                 | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. } => *source == place,
-                LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. } => {
+                LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. }
+                | LegalizedScalarInstructionKind::PackedFloatUnary { source, .. } => {
                 source.place == place
             }
             LegalizedScalarInstructionKind::PackedIntegerBinary { left, right, .. }

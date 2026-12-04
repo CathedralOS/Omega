@@ -243,22 +243,22 @@ impl RequirementApplicationSource {
         &self,
         identities: &mut TerminalIdentityTableBuilder,
     ) -> Vec<terminal_psi::ClosedReachArgument> {
-        self.publish_arguments(identities, |_, _| None)
+        self.publish_arguments(identities, |_, _| Err(()))
             .unwrap_or_default()
     }
 
-    fn publish_arguments(
+    fn publish_arguments<E>(
         &self,
         identities: &mut TerminalIdentityTableBuilder,
         mut callable: impl FnMut(
             SymbolHandle,
             Option<&super::CallbackBounds>,
-        ) -> Option<(terminal_psi::TerminalIdentityIndex, [u8; 32])>,
-    ) -> Option<Vec<terminal_psi::ClosedReachArgument>> {
+        ) -> Result<(terminal_psi::TerminalIdentityIndex, [u8; 32]), E>,
+    ) -> Result<Vec<terminal_psi::ClosedReachArgument>, E> {
         self.arguments
             .iter()
             .map(|argument| {
-                Some(match argument {
+                Ok(match argument {
                     RequirementArgumentSource::Type(text) => {
                         terminal_psi::ClosedReachArgument::Type(identities.intern(text))
                     }
@@ -305,7 +305,7 @@ pub(super) fn complete_callbacks(
     module: &mut terminal_psi::TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
     caller_entries: &mut Vec<terminal_psi::TerminalPreparedActivationEntry>,
-) -> Result<(), &'static str> {
+) -> Result<(), super::HeaderError> {
     let selected_application = |id| {
         let applied = program
             .boundaries
@@ -353,36 +353,32 @@ pub(super) fn complete_callbacks(
                 )
         });
         let mut entry = None;
-        let arguments = application
-            .publish_arguments(identities, |symbol, bounds| {
-                let key = symbol_key(symbol);
-                let start = contracts.partition_point(|(id, _, _)| *id < key);
-                let (id, body, declaration) = *contracts.get(start)?;
-                if id != key
-                    || contracts
-                        .get(start + 1)
-                        .is_some_and(|(id, _, _)| *id == key)
-                {
-                    return None;
-                }
-                if let Some(bounds) = bounds {
-                    bounds
-                        .admits(
-                            &body.published_service_ceiling,
-                            declaration.published_may_suspend,
-                            declaration.published_may_block,
-                            terminal_semantics::static_reach::crash_flags(&body.crash_routes),
-                            body.contract.termination
-                                == semantic_vocabulary::Termination::Terminates,
-                        )
-                        .ok()?;
-                }
-                if is_prepare && entry.replace(body.id).is_some() {
-                    return None;
-                }
-                Some((declaration.semantic_declaration, declaration.contract))
-            })
-            .ok_or("a requirement callback lost its exact checked declaration and contract")?;
+        let arguments = application.publish_arguments(identities, |symbol, bounds| {
+            let key = symbol_key(symbol);
+            let start = contracts.partition_point(|(id, _, _)| *id < key);
+            let missing = "a requirement callback lost its exact checked declaration and contract";
+            let (id, body, declaration) = *contracts.get(start).ok_or(missing)?;
+            if id != key
+                || contracts
+                    .get(start + 1)
+                    .is_some_and(|(id, _, _)| *id == key)
+            {
+                return Err(missing.into());
+            }
+            if let Some(bounds) = bounds {
+                bounds.admits(
+                    &body.published_service_ceiling,
+                    declaration.published_may_suspend,
+                    declaration.published_may_block,
+                    terminal_semantics::static_reach::crash_flags(&body.crash_routes),
+                    body.contract.termination == semantic_vocabulary::Termination::Terminates,
+                )?;
+            }
+            if is_prepare && entry.replace(body.id).is_some() {
+                return Err(missing.into());
+            }
+            Ok::<_, super::HeaderError>((declaration.semantic_declaration, declaration.contract))
+        })?;
         if is_prepare {
             use terminal_psi::{ClosedReachArgument as Arg, TerminalActivationStorage};
             let [
@@ -392,7 +388,9 @@ pub(super) fn complete_callbacks(
                 Arg::Const(storage),
             ] = arguments.as_slice()
             else {
-                return Err("prepare must select its argument, reply, worker and storage plan");
+                return Err(
+                    "prepare must select its argument, reply, worker and storage plan".into(),
+                );
             };
             caller_entries.push(terminal_psi::TerminalPreparedActivationEntry {
                 preparation: boundary.id,

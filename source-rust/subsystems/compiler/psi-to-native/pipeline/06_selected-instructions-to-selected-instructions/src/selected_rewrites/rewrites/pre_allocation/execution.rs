@@ -433,6 +433,12 @@ pub(crate) fn is_fold_consumer(kind: SelectedInstructionKind) -> bool {
     match kind {
         selected_instructions::load_width_triple_pattern!(..)
         | SelectedInstructionKind::Load64 { .. }
+        | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+        | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+        | SelectedInstructionKind::PackedLoad128 { .. }
+        | SelectedInstructionKind::PackedStore32 { .. }
+        | SelectedInstructionKind::PackedStore64 { .. }
+        | SelectedInstructionKind::PackedStore128 { .. }
         | SelectedInstructionKind::AddressOffset { .. } => true,
         SelectedInstructionKind::Store { byte_size, .. } => {
             matches!(byte_size, 1 | 2 | 4 | 8)

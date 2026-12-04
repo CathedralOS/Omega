@@ -201,10 +201,23 @@ impl Program<'_> {
                 self.require_whole_replacement(id, slots, slot)?;
                 let value_type = slots[slot].value_type;
                 // The value's type first: a value that is not the place's
-                // type is wrong whoever may write the place.
+                // type is wrong whoever may write the place. For an owned
+                // mutable local with an elided view lifetime, give the RHS a
+                // fresh covariant variable so evaluating it cannot pin the
+                // local's intersection variable to one input lifetime.
+                let rhs_expected = if slots[slot].borrowed.is_none() {
+                    self.match_arm_expected(id, value_type, false)
+                } else {
+                    value_type
+                };
                 let mut value =
-                    self.initializer(id, slots, assignment.value, Some(value_type), true)?;
-                if !value.diverges() && !self.agrees(value.result, Some(value_type)) {
+                    self.initializer(id, slots, assignment.value, Some(rhs_expected), true)?;
+                let assigned_ok = if slots[slot].borrowed.is_none() {
+                    self.assigns_to_mutable_local(id, value.result, value_type)
+                } else {
+                    self.agrees(value.result, Some(value_type))
+                };
+                if !value.diverges() && !assigned_ok {
                     match self.transport_record_expression(id, value, value_type) {
                         Ok(transported) => value = transported,
                         Err(original) => return Err(assigned(self, &original, value_type)),
@@ -741,6 +754,11 @@ impl Program<'_> {
         } else {
             None
         };
+        let init_expected = if local.is_mutable {
+            declared.map(|expected| self.match_arm_expected(id, expected, false))
+        } else {
+            declared
+        };
         let mut value = if local.type_is_inferred {
             self.inferred_initializer(
                 id,
@@ -750,7 +768,13 @@ impl Program<'_> {
                 local.is_mutable,
             )?
         } else {
-            self.initializer(id, slots, local.initial_value, declared, local.is_mutable)?
+            self.initializer(
+                id,
+                slots,
+                local.initial_value,
+                init_expected,
+                local.is_mutable,
+            )?
         };
         if !local.is_operand_capture {
             crate::lower::operational::boundary(&mut value);
@@ -780,20 +804,25 @@ impl Program<'_> {
         // inserts a domain cast", and "An annotated `let` is no exception".
         // So `let x: u32 in Wrapping = 5;` binds a plain `u32` to a
         // Wrapping local, which only a cast does.
-        if let Some(declared) = declared
-            && !self.agrees(Some(value_type), Some(declared))
-        {
-            match self.transport_record_expression(id, value, declared) {
-                Ok(transported) => value = transported,
-                Err(original) => {
-                    return Err(self.mistyped(
-                        id,
-                        original.source,
-                        crate::read::rejections::Destination::Local,
-                        Some(declared),
-                        Some(value_type),
-                        "local initializer type",
-                    ));
+        if let Some(declared) = declared {
+            let agrees = if local.is_mutable {
+                self.assigns_to_mutable_local(id, Some(value_type), declared)
+            } else {
+                self.agrees(Some(value_type), Some(declared))
+            };
+            if !agrees {
+                match self.transport_record_expression(id, value, declared) {
+                    Ok(transported) => value = transported,
+                    Err(original) => {
+                        return Err(self.mistyped(
+                            id,
+                            original.source,
+                            crate::read::rejections::Destination::Local,
+                            Some(declared),
+                            Some(value_type),
+                            "local initializer type",
+                        ));
+                    }
                 }
             }
         }
@@ -826,9 +855,16 @@ impl Program<'_> {
         } else {
             value
         };
-        let value_type = declared
-            .filter(|declared| declared.erased() != value_type.erased())
-            .unwrap_or(value_type);
+        let value_type = if local.is_mutable {
+            match declared {
+                Some(declared) => declared,
+                None => self.open_mutable_local_type(id, value_type),
+            }
+        } else {
+            declared
+                .filter(|declared| declared.erased() != value_type.erased())
+                .unwrap_or(value_type)
+        };
         // Matching a non-copy field through a borrowed root observes the place.
         // Moving it into a value local would leave a hole in the lender.
         if local.role == language_core::LocalBindingRole::DispatchSubject

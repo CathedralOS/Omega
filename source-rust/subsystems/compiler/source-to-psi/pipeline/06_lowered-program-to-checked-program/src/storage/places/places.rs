@@ -463,6 +463,10 @@ impl std::ops::DerefMut for Storage<'_> {
 }
 
 impl<'a> Storage<'a> {
+    pub(crate) fn module(&self) -> &'a terminal_psi::TerminalModule {
+        self.module
+    }
+
     fn forming(&mut self) -> &mut StoragePlan {
         std::sync::Arc::get_mut(&mut self.plan)
             .expect("only the constructing storage view writes its plan")

@@ -202,7 +202,7 @@ pub use scalars::proof_bearing_scalar::{
 };
 pub use scalars::scalar_array::{
     PackedArrayRole, PackedFloatRole, packed_float_array_type, packed_float_binary_operand_type,
-    packed_float_ternary_operand_type, packed_integer_array_type, packed_integer_unary_array_type,
+    packed_float_ternary_operand_type, packed_float_unary_operand_type, packed_integer_array_type, packed_integer_unary_array_type,
     scalar_array_application_leaf, scalar_array_leaf_declaration, scalar_array_leaf_path,
     scalar_array_leaf_shape,
 };

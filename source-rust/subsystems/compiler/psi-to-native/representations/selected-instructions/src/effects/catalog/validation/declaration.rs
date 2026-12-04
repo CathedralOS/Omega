@@ -218,6 +218,7 @@ pub(super) fn validate_declaration_header(
             crate::MachineMemoryEffect::PackedUnary16To4BytesV1
         }
         MachineSemanticKind::PackedLoad128
+        | MachineSemanticKind::PackedLoad256
         | MachineSemanticKind::PackedLoad64ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
@@ -225,6 +226,7 @@ pub(super) fn validate_declaration_header(
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1
         }
         MachineSemanticKind::PackedStore128
+        | MachineSemanticKind::PackedStore256
         | MachineSemanticKind::PackedStore64
         | MachineSemanticKind::PackedStore32
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
@@ -357,6 +359,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedAbsI16x8
         | MachineSemanticKind::PackedLoad128
         | MachineSemanticKind::PackedStore128
+        | MachineSemanticKind::PackedLoad256
+        | MachineSemanticKind::PackedStore256
         | MachineSemanticKind::PackedLoad64ZeroExtend
         | MachineSemanticKind::PackedStore64
         | MachineSemanticKind::PackedLoad32ZeroExtend
@@ -467,7 +471,9 @@ pub(super) fn validate_size_knowledge(
             maximum_bytes: Some(_),
         } if matches!(
             semantic,
-            MachineSemanticKind::CopyI64 | MachineSemanticKind::PackedCopy128Reg
+            MachineSemanticKind::CopyI64
+                | MachineSemanticKind::PackedCopy128Reg
+                | MachineSemanticKind::PackedCopy256Reg
         ) => {}
         MachineSizeKnowledge::ExactBytes(0)
         | MachineSizeKnowledge::EncoderResolved {

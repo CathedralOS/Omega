@@ -83,6 +83,17 @@ pub(crate) fn coverage_goal<'a>(
     cause: CrashCause,
 ) -> Checked<Proposition> {
     let concerns = Construct::Obligation(obligation);
+    let coverage = crate::entry_goal(
+        &coverage(
+            tables.crash_routes(id, &lowered.contract.crash_routes),
+            cause,
+        ),
+        &mut storage.at_entry(references, tables),
+    )
+    .map_err(|unbound| unbound.refusal(id, concerns))?;
+    // An unconditional coverage holds whatever a call's route says, so the
+    // route need not be restated over the caller's storage.
+    let covered = coverage == Proposition::Truth;
     let guard = match site {
         CrashSite::Block(block) => block_site(
             module,
@@ -93,6 +104,7 @@ pub(crate) fn coverage_goal<'a>(
             concerns,
             block,
             cause,
+            covered,
         )?,
         CrashSite::Operation(operation) => operation_site(
             module,
@@ -104,16 +116,9 @@ pub(crate) fn coverage_goal<'a>(
             concerns,
             operation,
             cause,
+            covered,
         )?,
     };
-    let coverage = crate::entry_goal(
-        &coverage(
-            tables.crash_routes(id, &lowered.contract.crash_routes),
-            cause,
-        ),
-        &mut storage.at_entry(references, tables),
-    )
-    .map_err(|unbound| unbound.refusal(id, concerns))?;
     Ok(compose_goal(guard, coverage))
 }
 
@@ -179,6 +184,7 @@ fn operation_site<'a>(
     concerns: Construct,
     operation: OperationId,
     cause: CrashCause,
+    covered: bool,
 ) -> Checked<Guard> {
     let found = lowered
         .blocks
@@ -219,6 +225,7 @@ fn operation_site<'a>(
         concerns,
         InvocationSite::Operation(operation),
         cause,
+        covered,
     )
 }
 
@@ -236,6 +243,7 @@ fn call_site<'a>(
     concerns: Construct,
     site: InvocationSite,
     cause: CrashCause,
+    covered: bool,
 ) -> Checked<Guard> {
     let refuse = || {
         refusal(
@@ -269,7 +277,7 @@ fn call_site<'a>(
         }
         _ => published,
     };
-    if guard == Proposition::Falsehood {
+    if guard == Proposition::Falsehood || covered {
         return Ok(Guard::Route(guard));
     }
     crate::at_call_actuals(
@@ -295,6 +303,7 @@ fn block_site<'a>(
     concerns: Construct,
     site: BlockId,
     cause: CrashCause,
+    covered: bool,
 ) -> Checked<Guard> {
     let block = crate::arrivals::block(lowered, site).ok_or_else(|| {
         refusal(
@@ -324,6 +333,7 @@ fn block_site<'a>(
             concerns,
             InvocationSite::InvokeNoNormal(*edge),
             cause,
+            covered,
         ),
         Terminator::ExternalCompletion { edge, .. } => call_site(
             module,
@@ -334,6 +344,7 @@ fn block_site<'a>(
             concerns,
             InvocationSite::ExternalCompletion(*edge),
             cause,
+            covered,
         ),
         _ => Err(refusal(
             RefusalReason::ForeignIdentity,
@@ -726,8 +737,8 @@ fn narrow_machine<'module>(
                     let analysis = (machine.storage, &mut *machine.references);
                     let guard = match site {
                         CrashSite::Block(block) => block_site(
-                            module, lowered, analysis, scratch, id, concerns, block, cause,
-                        )?,
+                            module, lowered, analysis, scratch, id, concerns, block, cause, false,
+                        ),
                         CrashSite::Operation(operation) => operation_site(
                             module,
                             lowered,
@@ -738,7 +749,18 @@ fn narrow_machine<'module>(
                             concerns,
                             operation,
                             cause,
-                        )?,
+                            false,
+                        ),
+                    };
+                    // A site whose guard cannot be stated over this machine's
+                    // entry (a callee route naming storage no input supplies)
+                    // has no narrower summary; its cause keeps the written route.
+                    let guard = match guard {
+                        Ok(guard) => Some(guard),
+                        Err(refusal) if matches!(refusal.reason, RefusalReason::Unproved(_)) => {
+                            None
+                        }
+                        Err(refusal) => return Err(refusal),
                     };
                     sites.push((obligation, row.created_at, site, cause, guard));
                 }
@@ -757,6 +779,10 @@ fn narrow_machine<'module>(
                     if cause != bucket.cause {
                         continue;
                     }
+                    let Some(guard) = guard else {
+                        keep_truth = true;
+                        break;
+                    };
                     let impossible_goal = compose_goal(guard.clone(), Proposition::Falsehood);
                     if crate::decide(
                         machine.context,
@@ -836,6 +862,10 @@ fn narrow_machine<'module>(
                 return Ok(None);
             }
             for &(obligation, created_at, _, cause, ref guard) in &sites {
+                // An unstated guard's cause kept its unconditional route.
+                let Some(guard) = guard else {
+                    continue;
+                };
                 let Ok(cov) = crate::entry_goal(
                     &coverage(&candidate_routes, cause),
                     &mut machine.storage.at_entry(machine.references, scratch),

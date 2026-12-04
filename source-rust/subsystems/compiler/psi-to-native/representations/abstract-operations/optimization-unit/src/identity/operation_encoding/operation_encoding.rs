@@ -285,12 +285,22 @@ field!(
     }
 );
 field!(
+    semantic_vocabulary::PackedFloatUnaryOperation,
+    |bytes, value| match value {
+        semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8 => bytes.u8(0),
+        semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => bytes.u8(1),
+    }
+);
+field!(
     semantic_vocabulary::PackedFloatBinaryOperation,
     |bytes, value| match value {
         semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4 => bytes.u8(0),
         semantic_vocabulary::PackedFloatBinaryOperation::SubF32x4 => bytes.u8(1),
         semantic_vocabulary::PackedFloatBinaryOperation::MulF32x4 => bytes.u8(2),
         semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8 => bytes.u8(3),
+        semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8 => bytes.u8(4),
+        semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8 => bytes.u8(5),
+        semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => bytes.u8(6),
     }
 );
 field!(
@@ -299,6 +309,7 @@ field!(
         semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => bytes.u8(0),
         semantic_vocabulary::PackedFloatTernaryOperation::Dot1F32x64 => bytes.u8(1),
         semantic_vocabulary::PackedFloatTernaryOperation::Dot4F32x1024x2048 => bytes.u8(2),
+        semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => bytes.u8(3),
     }
 );
 field!(

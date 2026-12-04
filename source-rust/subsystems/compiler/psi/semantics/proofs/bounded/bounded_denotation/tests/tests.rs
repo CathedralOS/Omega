@@ -994,6 +994,155 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         ),
     );
 
+    // Multiply order: left-multiplied and mirrored forms, plus rejections for
+    // unproved nonnegativity, strict/reversed premises, mismatched factors, and unproved operands
+    let nonneg_a = mle(mlit_s(0), ma.clone());
+    let rel_bc = mle(mb.clone(), mc.clone());
+    let mul_left_goal = mle(
+        IntegerMathTerm::Multiply(Box::new(ma.clone()), Box::new(mb.clone())),
+        IntegerMathTerm::Multiply(Box::new(ma.clone()), Box::new(mc.clone())),
+    );
+    let mul_right_goal = mle(
+        IntegerMathTerm::Multiply(Box::new(mb.clone()), Box::new(ma.clone())),
+        IntegerMathTerm::Multiply(Box::new(mc.clone()), Box::new(ma.clone())),
+    );
+    let mul_left_p = node(
+        mul_left_goal.clone(),
+        ProofRule::IntegerMultiplyOrder {
+            nonnegative: Box::new(assume(0, nonneg_a.clone())),
+            relation: Box::new(assume(1, rel_bc.clone())),
+        },
+    );
+    let d_mul_left = verify_and_forge(
+        &ctx_t,
+        &mul_left_goal,
+        &[nonneg_a.clone(), rel_bc.clone()],
+        &[],
+        &mul_left_p,
+    );
+    assert_rechecks_and_rejects_forge(&d_mul_left);
+    let mul_right_p = node(
+        mul_right_goal.clone(),
+        ProofRule::IntegerMultiplyOrder {
+            nonnegative: Box::new(assume(0, nonneg_a.clone())),
+            relation: Box::new(assume(1, rel_bc.clone())),
+        },
+    );
+    let d_mul_right = verify_and_forge(
+        &ctx_t,
+        &mul_right_goal,
+        &[nonneg_a.clone(), rel_bc.clone()],
+        &[],
+        &mul_right_p,
+    );
+    assert_rechecks_and_rejects_forge(&d_mul_right);
+    // Reject unproved nonnegativity (assumption missing)
+    expect_err(
+        &ctx_t,
+        &mul_left_goal,
+        std::slice::from_ref(&rel_bc),
+        &[],
+        &node(
+            mul_left_goal.clone(),
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: Box::new(assume(0, nonneg_a.clone())),
+                relation: Box::new(assume(0, rel_bc.clone())),
+            },
+        ),
+    );
+    // Reject strict nonnegativity premise (`0 < a`)
+    let strict_a = mlt(mlit_s(0), ma.clone());
+    expect_err(
+        &ctx_t,
+        &mul_left_goal,
+        &[strict_a.clone(), rel_bc.clone()],
+        &[],
+        &node(
+            mul_left_goal.clone(),
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: Box::new(assume(0, strict_a)),
+                relation: Box::new(assume(1, rel_bc.clone())),
+            },
+        ),
+    );
+    // Reject strict relation premise (`b < c`)
+    let strict_bc = mlt(mb.clone(), mc.clone());
+    expect_err(
+        &ctx_t,
+        &mul_left_goal,
+        &[nonneg_a.clone(), strict_bc.clone()],
+        &[],
+        &node(
+            mul_left_goal.clone(),
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: Box::new(assume(0, nonneg_a.clone())),
+                relation: Box::new(assume(1, strict_bc)),
+            },
+        ),
+    );
+    // Reject reversed nonnegativity (`a <= 0`)
+    let rev_a = mle(ma.clone(), mlit_s(0));
+    expect_err(
+        &ctx_t,
+        &mul_left_goal,
+        &[rev_a.clone(), rel_bc.clone()],
+        &[],
+        &node(
+            mul_left_goal.clone(),
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: Box::new(assume(0, rev_a)),
+                relation: Box::new(assume(1, rel_bc.clone())),
+            },
+        ),
+    );
+    // Reject reversed relation (`c <= b`)
+    let rev_bc = mle(mc.clone(), mb.clone());
+    expect_err(
+        &ctx_t,
+        &mul_left_goal,
+        &[nonneg_a.clone(), rev_bc.clone()],
+        &[],
+        &node(
+            mul_left_goal.clone(),
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: Box::new(assume(0, nonneg_a.clone())),
+                relation: Box::new(assume(1, rev_bc)),
+            },
+        ),
+    );
+    // Reject mismatched factors (`a * b <= c * a` mixed orientation or wrong factor)
+    let mixed_goal = mle(
+        IntegerMathTerm::Multiply(Box::new(ma.clone()), Box::new(mb.clone())),
+        IntegerMathTerm::Multiply(Box::new(mc.clone()), Box::new(ma.clone())),
+    );
+    expect_err(
+        &ctx_t,
+        &mixed_goal,
+        &[nonneg_a.clone(), rel_bc.clone()],
+        &[],
+        &node(
+            mixed_goal.clone(),
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: Box::new(assume(0, nonneg_a.clone())),
+                relation: Box::new(assume(1, rel_bc.clone())),
+            },
+        ),
+    );
+    // Reject unproved relation operand
+    expect_err(
+        &ctx_t,
+        &mul_left_goal,
+        std::slice::from_ref(&nonneg_a),
+        &[],
+        &node(
+            mul_left_goal.clone(),
+            ProofRule::IntegerMultiplyOrder {
+                nonnegative: Box::new(assume(0, nonneg_a.clone())),
+                relation: Box::new(assume(1, rel_bc)),
+            },
+        ),
+    );
+
     // Order antisymmetry (signed + unsigned + literal + reversed + rejections)
     for ty in [u8, i32] {
         let c = ctx_int(&[0, 1], ty);

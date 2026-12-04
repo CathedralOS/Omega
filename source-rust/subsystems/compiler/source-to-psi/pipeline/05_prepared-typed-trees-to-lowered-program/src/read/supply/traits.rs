@@ -1065,12 +1065,6 @@ impl<'program> Program<'program> {
                             "implementation binder has no unique exact bound",
                         ));
                     };
-                    if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
-                        return Err(crate::read::unavailable(
-                            context,
-                            "applied implementation bound needs closed source preparation",
-                        ));
-                    }
                     bound.trait_symbol
                 }
                 crate::source_state::data::TypeParameterKind::Const { type_reference } => {
@@ -1079,14 +1073,6 @@ impl<'program> Program<'program> {
                     else {
                         continue;
                     };
-                    if !bound_schema.substitutions.is_empty()
-                        || !bound_schema.declaration.lifetime_parameters.is_empty()
-                    {
-                        return Err(crate::read::unavailable(
-                            context,
-                            "applied implementation bound needs closed source preparation",
-                        ));
-                    }
                     bound_schema.declaration.symbol
                 }
                 _ => continue,
@@ -1130,6 +1116,25 @@ impl<'program> Program<'program> {
             let conforms = AppliedTraitScope::from_conformance(typed, selected_impl)
                 .and_then(|scope| scope.declaring_scope(typed, bound_trait_symbol))
                 .is_some();
+            if conforms
+                && !is_generic
+                && !application.implementation_fits_bound(typed, parameter.symbol, selected_impl)
+            {
+                return Err(crate::reject(
+                    context,
+                    crate::SourceOrigin::of(
+                        typed
+                            .symbols
+                            .symbol_provenance_source_span(declaration.symbol)
+                            .unwrap_or_default(),
+                    ),
+                    format!(
+                        "`{}` implements `{}` at another application than its binder requires",
+                        typed.symbols.name(selected_impl.symbol),
+                        typed.symbols.name(bound_trait_symbol),
+                    ),
+                ));
+            }
             if !conforms {
                 let impl_name = typed.symbols.name(selected_impl.symbol);
                 let actual_trait = typed.symbols.name(selected_impl.trait_symbol);

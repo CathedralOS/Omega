@@ -71,7 +71,7 @@ for actual commands and route observations.
 
 `controls/invalid/` is a separate complete checking project. It deliberately
 holds two exclusive loans of one sensor in a record literal. Its required
-rejection fragment is `` `loans` holds `main.sensor` as mutable more than once ``;
+rejection fragment is `` a borrow uses one place as mutable more than once while local borrow `loans` is still active ``;
 package, parsing or unrelated proof rejection does not pass. The rule is in
 `wiki/spec/language/ownership.md`: exclusive loans must not alias. The control uses no foreign dependency or entry schema, so package acceptance
 cannot substitute for its intended borrow rejection. Its source is `invalid.omg`

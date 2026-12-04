@@ -465,6 +465,8 @@ pub(crate) struct Program<'t> {
     )>,
     /// Synthetic `StorageShape::ByteSequence` records without a valid declaration symbol.
     byte_sequence_records: Vec<(terminal_psi::ByteSequenceCarrier, StructuralTypeId)>,
+    /// One owned backing row per closed activation claim bound.
+    activation_backings: Vec<(u64, StructuralTypeId)>,
     /// Synthetic `StorageShape::ElementView` records.
     element_view_records: Vec<(
         StructuralTypeId,
@@ -763,6 +765,7 @@ impl<'t> Program<'t> {
             records_by_identity: Default::default(),
             primitive_scalar_records: Vec::new(),
             byte_sequence_records: Vec::new(),
+            activation_backings: Vec::new(),
             element_view_records: Vec::new(),
             fixed_array_records: Vec::new(),
             package_witnesses: Default::default(),

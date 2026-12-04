@@ -885,6 +885,54 @@ impl Program<'_> {
                             .clause_term(id, scope, read, ClauseUse::Value(None))?
                             .scalar(id)?;
                     }
+                    // A closed array value, such as the `[Base, Base + 4]`
+                    // a specialization substitutes for a const array
+                    // parameter, is no storage. A closed position selects
+                    // its element's own term, as a field of a constructed
+                    // record does (evaluation.md: a fixed array is a
+                    // canonical const atom).
+                    ExpressionNode::Indexed(indexed)
+                        if matches!(
+                            table.expression(indexed.collection),
+                            ExpressionNode::ArrayLiteral(_)
+                        ) =>
+                    {
+                        let ExpressionNode::ArrayLiteral(elements) =
+                            table.expression(indexed.collection)
+                        else {
+                            unreachable!("the guard matched an array literal")
+                        };
+                        let elements = table.expression_handles(*elements);
+                        let position = self
+                            .typed
+                            .closed_integer_expression_value_in(indexed.index, scope.owner)
+                            .ok_or_else(|| unavailable("array value index that is not closed"))?;
+                        let element = position
+                            .to_u64()
+                            .and_then(|position| usize::try_from(position).ok())
+                            .and_then(|position| elements.get(position).copied())
+                            .ok_or_else(|| {
+                                reject(
+                                    id,
+                                    SourceOrigin::of(table.source_span(indexed.index)),
+                                    format!(
+                                        "contract array index {position} is outside its fixed extent {}",
+                                        elements.len()
+                                    ),
+                                )
+                            })?;
+                        // The index is still the source's `[]`; complete it
+                        // as the builtin selection a storage read completes.
+                        let collection = table.constructed_value_type_reference(indexed.collection);
+                        let operands = [
+                            collection.is_valid().then_some(collection),
+                            self.collection_count_operand_type(id),
+                        ];
+                        self.complete_contract_operator(id, scope, read, operands)?;
+                        break 'read self
+                            .clause_term(id, scope, element, ClauseUse::Scalar(expected))?
+                            .scalar(id)?;
+                    }
                     ExpressionNode::Indexed(_) => {
                         return Err(unavailable("clause that projects a formal or result"));
                     }

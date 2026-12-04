@@ -442,6 +442,12 @@ impl Carry<'_> {
                 self.instantiation.moved_as(self.tables, value, scalar_type)
             },
             assumption: &|index, concluded| {
+                // Past the evidence's own hypotheses, an index names a
+                // premise the proof itself introduced (an implication or a
+                // case it opened), numbered after them in both places.
+                if let Some(local) = index.checked_sub(evidence.assumptions.len()) {
+                    return Ok(Cited::Index(target.assumptions.len() + local));
+                }
                 let row = cited(&evidence.assumptions, index)?;
                 let justification = self
                     .template
@@ -602,7 +608,7 @@ impl Carry<'_> {
         let public = self.matching_proof(
             self.found,
             called.requirements.iter().copied(),
-            goal,
+            (goal, target),
             concerns,
             |evidence| self.carried(evidence, target, concerns),
         );
@@ -619,7 +625,7 @@ impl Carry<'_> {
                 self.matching_proof(
                     witness.verdicts,
                     called.requirements.iter().copied(),
-                    goal,
+                    (goal, target),
                     concerns,
                     |evidence| {
                         self.moved_from_witness(&witness, evidence, invocation, target, concerns)
@@ -642,7 +648,7 @@ impl Carry<'_> {
             .iter()
             .zip(&target.assumptions)
             .position(|(row, proposition)| {
-                proposition == concluded
+                same_relation(proposition, concluded)
                     && matches!(
                         self.tables.knowledge.get(*row).map(|row| row.justification),
                         Some(Justification::CalleeGuarantee { invocation: actual, .. })
@@ -656,7 +662,7 @@ impl Carry<'_> {
         &self,
         verdicts: &IdTable<ObligationId, Checked<Discharged>>,
         obligations: impl Iterator<Item = ObligationId>,
-        goal: &Proposition,
+        (goal, target): (&Proposition, &Hypotheses),
         concerns: Construct,
         moved: impl Fn(&Evidence) -> Checked<ProofNode>,
     ) -> Checked<ProofNode> {
@@ -666,7 +672,24 @@ impl Carry<'_> {
             let Some(Ok(Discharged::Certificate(evidence))) = verdicts.get(obligation) else {
                 continue;
             };
-            match moved(evidence) {
+            // A goal stated over mathematical integers is met by a proof of
+            // the fixed-width relation it lifts from exactly; the kernel
+            // checks the restatement.
+            let moved = moved(evidence).map(|proof| {
+                if proof.conclusion != *goal
+                    && proof_admission::lift_fixed_integer_relation(&proof.conclusion).as_ref()
+                        == Some(goal)
+                {
+                    proof_admission::restate_integer_relation(
+                        goal.clone(),
+                        proof,
+                        target.assumptions.len(),
+                    )
+                } else {
+                    proof
+                }
+            });
+            match moved {
                 Ok(proof) if proof.conclusion == *goal => {
                     if matched.replace(proof).is_some() {
                         return Err(self.refuse(
@@ -709,7 +732,7 @@ impl Carry<'_> {
                 .filter_map(|(obligation, row)| {
                     matches!(row.kind, ObligationKind::NormalGuarantee { .. }).then_some(obligation)
                 }),
-            goal,
+            (goal, target),
             concerns,
             |evidence| self.moved_from_witness(&witness, evidence, invocation, target, concerns),
         )
@@ -740,6 +763,9 @@ impl Carry<'_> {
                     .then_some(Moved::Value(mine))
             },
             assumption: &|index, concluded| {
+                if let Some(local) = index.checked_sub(evidence.assumptions.len()) {
+                    return Ok(Cited::Index(target.assumptions.len() + local));
+                }
                 let row = evidence.assumptions.get(index).copied().ok_or_else(|| {
                     unsupported(
                         "the refinement proof cites a hypothesis its evidence does not list",
@@ -762,7 +788,7 @@ impl Carry<'_> {
                         self.matching_proof(
                             self.found,
                             called.requirements.iter().copied(),
-                            concluded,
+                            (concluded, target),
                             concerns,
                             |evidence| self.carried(evidence, target, concerns),
                         )
@@ -859,4 +885,13 @@ impl crate::Bindings for ScalarActuals<'_> {
             "clause form outside the scalar subset",
         ))
     }
+}
+
+/// Two spellings of one relation: equal, or one the exact lift of the other
+/// from a fixed-width carrier to mathematical integers. The kernel accepts a
+/// citation of either for the other.
+fn same_relation(left: &Proposition, right: &Proposition) -> bool {
+    left == right
+        || proof_admission::lift_fixed_integer_relation(left).as_ref() == Some(right)
+        || proof_admission::lift_fixed_integer_relation(right).as_ref() == Some(left)
 }

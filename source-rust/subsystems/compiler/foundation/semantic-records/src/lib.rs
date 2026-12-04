@@ -126,8 +126,8 @@ pub use scalars::address_model::ScalarAddressModel;
 pub use scalars::bounded_integer_type::BoundedIntegerType;
 pub use scalars::ieee_float_comparison_operation::IeeeFloatComparisonOperation;
 pub use scalars::packed_operations::{
-    PackedFloatBinaryOperation, PackedFloatTernaryOperation, PackedIntegerBinaryOperation,
-    PackedIntegerUnaryOperation,
+    PackedFloatBinaryOperation, PackedFloatTernaryOperation, PackedFloatUnaryOperation,
+    PackedIntegerBinaryOperation, PackedIntegerUnaryOperation,
 };
 pub use scalars::qualified_scalar_type::QualifiedScalarType;
 pub use scalars::scalar_refinement::{ScalarRefinement, ScalarRefinementError};

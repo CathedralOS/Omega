@@ -1,1 +1,0 @@
-required output `bin/app` of `build` was declared but never completed

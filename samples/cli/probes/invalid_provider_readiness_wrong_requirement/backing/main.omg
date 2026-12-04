@@ -1,3 +1,0 @@
-use {omega}/language/core/time_authority.omg;
-
-public Selected satisfies |time_authority|::ClockObservation {}

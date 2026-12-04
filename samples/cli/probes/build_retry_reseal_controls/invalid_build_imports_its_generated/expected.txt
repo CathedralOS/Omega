@@ -1,1 +1,0 @@
-no admitted logical file `generated.omg`

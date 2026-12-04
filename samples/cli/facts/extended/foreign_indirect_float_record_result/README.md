@@ -53,9 +53,13 @@ The row establishes the following requirements on the measured Mac host:
 - **Omega 07–09 and emission:** the emitted Mach-O resolves the external C
   symbol and must agree with actual Terminal execution at exit 0.
 
-Sample Builds declare all four hosted entry slots. The matching positive corpus
-pins select only `macos_arm64` and carry `expected_native_exit.macos_arm64.txt`;
-their source bodies match the samples. CoreGraphics availability and execution
+Sample Builds bind only `macos_arm64::ProgramEntry`, the one target whose Build
+supplies `AffineTransforms::make`. A Build row that binds an entry reaching a
+boundary requirement with no provider is refused
+([provider selection](../../../../../wiki/spec/build/provider_selection.md)), so
+the Linux and Windows rows these Builds used to declare made every positive
+fail to check. On other hosts the sample gate reports the positives as not
+host-runnable; their copy-only twins still reject on every target. CoreGraphics availability and execution
 on another host are not claimed. No substitute operation supplies portability.
 The parent's Linux ARM64, other-host indirect result, borrowed-descriptor and
 retained-backing requirements remain open.
@@ -69,9 +73,9 @@ execution there.
 The migrated Build binds `AffineTransforms::make` directly to the exact
 CoreGraphics locator, with inferred byte lengths. The selected-body place uses
 the private `AffineObservation` requirement and ordinary `NativeAffineObservation`
-implementation selected by explicit rows for all four declared targets. The
-CoreGraphics native supply remains macOS ARM64 only; selection does not invent
-that library or its behavioral admission on another host. Source contains no
+implementation selected by an explicit `macos_arm64` row. The CoreGraphics
+native supply is macOS ARM64 only; selection does not invent that library or
+its behavioral admission on another host. Source contains no
 target-prefixed body, native forwarding declaration or `via` clause.
 
 The match join retains its original six coefficients and both constructor calls,

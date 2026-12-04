@@ -28,6 +28,11 @@ impl CallableApplication {
         } else {
             return Ok(Vec::new());
         };
+        if selected.application.is_none()
+            && let Some(symbols) = program.forwarded_record_namespace_symbols(binder, &selected)?
+        {
+            return Ok(symbols);
+        }
         if !selected.names_implementation(&program.symbols) {
             return Err("applied requirement namespace needs an implementation operand");
         }
@@ -99,6 +104,50 @@ impl TypedTrees {
             return Err("applied requirement namespace needs its complete selected application");
         }
         self.implementation_namespace_symbols(binder, selected.symbol)
+    }
+
+    /// A generic machine may forward its own const record binder, such as
+    /// `const Model: RepresentationModel<Value, Frame>`, to a trait's
+    /// evidence binder. A call through a const record binder names the
+    /// trait's authored requirement, so each evidence child maps to its
+    /// requirement declaration and the receiver to the forwarded binder.
+    /// Binding the operand checks its declared schema; this only renames.
+    fn forwarded_record_namespace_symbols(
+        &self,
+        binder: SymbolHandle,
+        selected: &crate::source_state::expression::StaticMachineArgument,
+    ) -> Result<Option<Vec<(SymbolHandle, SymbolHandle)>>, &'static str> {
+        let program = self;
+        if !selected.symbol.is_valid()
+            || program.symbols.get(selected.symbol).kind != SymbolKind::TypeParameter
+            || !matches!(
+                program
+                    .data_type_parameter_by_symbol(selected.symbol)
+                    .map(|parameter| &parameter.kind),
+                Some(crate::source_state::data::TypeParameterKind::Const { .. })
+            )
+            || !matches!(
+                program.static_record_parameter_schema(
+                    program.symbols.get(selected.symbol).parent,
+                    selected.symbol,
+                ),
+                Ok(Some(_))
+            )
+        {
+            return Ok(None);
+        }
+        let mut symbols = vec![(binder, selected.symbol)];
+        for child in program.symbols.child_handles(binder).into_iter().flatten() {
+            if program.symbols.get(child).kind != SymbolKind::State {
+                continue;
+            }
+            let requirement = program
+                .evidence_requirement_declaration(child)
+                .map_err(|_| "forwarded record namespace lost its authored bound")?
+                .ok_or("forwarded record namespace lost its requirement")?;
+            symbols.push((child, requirement.symbol));
+        }
+        Ok(Some(symbols))
     }
 
     fn implementation_namespace_symbols(
