@@ -602,6 +602,7 @@ impl<'a> Prover<'a> {
             }
         }
         if (best.is_none() || integer.maximum_value().is_none())
+            && !self.order_neighbors_are_settled(value, &subject, direction)
             && let Some((endpoint, proof)) = self.order_endpoint(&subject, direction)
             && let Some(literal) = BoundLiteral::from_big(integer, endpoint)
         {
@@ -626,6 +627,49 @@ impl<'a> Prover<'a> {
             }
         }
         best
+    }
+
+    /// Every path from this value starts with a carrier bound or an adjacent
+    /// comparison. If those comparisons all lead to complete bounds of the
+    /// same type, chaining them below already covers every such path.
+    fn order_neighbors_are_settled(
+        &self,
+        value: ValueId,
+        subject: &ScalarTerm,
+        direction: Direction,
+    ) -> bool {
+        let mut cursor = BoundFactCursor::default();
+        let mut has_bound = false;
+        while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+            let (Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right)) =
+                self.facts[index].proposition()
+            else {
+                return false;
+            };
+            let (near, far) = match direction {
+                Direction::Upper => (left, right),
+                Direction::Lower => (right, left),
+            };
+            if near != subject {
+                if far == subject && matches!(near, ScalarTerm::Value { .. }) {
+                    continue;
+                }
+                return false;
+            }
+            let ScalarTerm::Value { id, scalar_type } = far else {
+                return false;
+            };
+            if *scalar_type != subject.scalar_type()
+                || !matches!(
+                    self.bounds.get(*id).map(|slots| &slots[direction.index()]),
+                    Some(Slot::Done(Some(_)))
+                )
+            {
+                return false;
+            }
+            has_bound = true;
+        }
+        has_bound
     }
 
     pub(in crate::proofs::prove) fn oriented(
