@@ -93,25 +93,28 @@ pub fn validate_resolved_layout_optimization(
     if &current.selections != selections {
         return Err(ResolvedLayoutOptimizationError::SelectionMismatch);
     }
-    if current.baseline != baseline.roots() {
+    let needs_intermediate =
+        current.threading.is_some() && (current.relaxation.is_some() || current.elision.is_some());
+    if current.baseline != baseline.roots()
+        || current.threaded_for_replay.is_some() != needs_intermediate
+    {
         return Err(ResolvedLayoutOptimizationError::CurrentProgramMismatch);
     }
     let controls = &current.program.control_alternatives;
     let mut previous = baseline;
     if let Some(usage) = current.threading {
-        let threaded = if current.relaxation.is_some() || current.elision.is_some() {
-            current
-                .threaded_for_replay
-                .as_deref()
-                .ok_or(ResolvedLayoutOptimizationError::CurrentProgramMismatch)?
-        } else {
-            current.layout()
-        };
+        let threaded = current
+            .threaded_for_replay
+            .as_deref()
+            .unwrap_or(current.layout());
         super::jump_threading::validate(previous, threaded, controls, current.budget, usage)
             .map_err(ResolvedLayoutOptimizationError::Relaxation)?;
         previous = threaded;
     }
-    if let Some(record) = current.relaxation.as_deref() {
+    if let Some(relaxation) = &current.relaxation {
+        let machine_code::layout::X86BranchRelaxationRun::Retained(record) = relaxation else {
+            return Err(ResolvedLayoutOptimizationError::CurrentProgramMismatch);
+        };
         validate_optimized_x86_branch_relaxation(physical, previous, record)
             .map_err(ResolvedLayoutOptimizationError::Relaxation)?;
         validate_layout_transition(previous, record.layout(), controls)

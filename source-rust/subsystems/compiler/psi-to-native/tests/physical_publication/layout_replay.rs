@@ -1,7 +1,10 @@
 //! A published body retains the input to each selected layout rewrite when audited.
 use super::*;
 use encoding_admission::layout::relaxation::validate_resolved_layout_optimization;
-use optimization_core::Optimization::{X86ElideFallthroughJumps, X86ThreadDirectBranches};
+use machine_code::layout::X86BranchRelaxationRun;
+use optimization_core::Optimization::{
+    X86ElideFallthroughJumps, X86RelaxConditionalBranchesToRel8, X86ThreadDirectBranches,
+};
 
 #[test]
 fn layout_replay_checks_the_original_rows_between_selected_rules() {
@@ -11,6 +14,7 @@ fn layout_replay_checks_the_original_rows_between_selected_rules() {
     let selections = optimization_core::PostTerminalOptimizationSelections::new(
         optimization_core::OptimizationSelections::new([
             X86ThreadDirectBranches,
+            X86RelaxConditionalBranchesToRel8,
             X86ElideFallthroughJumps,
         ])
         .unwrap(),
@@ -39,6 +43,14 @@ fn layout_replay_checks_the_original_rows_between_selected_rules() {
     let mut missing = layout.clone();
     missing.threaded_for_replay = None;
     assert!(validate(&missing).is_err());
+
+    let mut missing_relaxation = layout.clone();
+    let Some(X86BranchRelaxationRun::Retained(record)) = &layout.relaxation else {
+        panic!("audit requested the relaxed rows before fallthrough elision");
+    };
+    missing_relaxation.relaxation = Some(X86BranchRelaxationRun::ConsumedByElision(record.usage()));
+    missing_relaxation.validate_receipts().unwrap();
+    assert!(validate(&missing_relaxation).is_err());
 
     let mut wrong_usage = layout.clone();
     wrong_usage.threading.as_mut().unwrap().commits += 1;

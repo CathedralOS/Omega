@@ -1,8 +1,6 @@
 pub use machine_code::layout::relaxation_policy::ResolvedLayoutOptimizationError;
 use machine_code::layout::relaxation_policy::selected_layout_rules;
 #[cfg(test)]
-use machine_code::layout::relaxation_policy::x86_rel8_selected;
-#[cfg(test)]
 use machine_code::layout::relaxation_policy::{
     FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG, FunctionRelativeLayoutCatalogError,
 };
@@ -60,8 +58,15 @@ pub(super) fn settle<Contracts>(
             audit,
         )
         .map_err(ResolvedLayoutOptimizationError::Relaxation)?;
-        program.layout = record.shared_layout();
-        Some(Arc::new(record))
+        use machine_code::layout::X86BranchRelaxationRun;
+        if rules.elide_fallthrough_jumps && !audit {
+            let usage = record.usage();
+            program.layout = record.layout;
+            Some(X86BranchRelaxationRun::ConsumedByElision(usage))
+        } else {
+            program.layout = record.shared_layout();
+            Some(X86BranchRelaxationRun::Retained(Arc::new(record)))
+        }
     } else {
         None
     };
@@ -105,11 +110,12 @@ pub(super) fn settle<Contracts>(
 
 #[cfg(test)]
 mod tests {
+    use machine_code::layout::relaxation_policy::SelectedLayoutRules;
     use optimization_core::OptimizationSelections;
 
     use super::{
         Architecture, FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG, FunctionRelativeLayoutCatalogError,
-        Optimization, OptimizationExecutionPhase, x86_rel8_selected,
+        Optimization, OptimizationExecutionPhase, selected_layout_rules,
     };
 
     #[test]
@@ -134,20 +140,6 @@ mod tests {
         let mut by_tag = catalog;
         by_tag.sort();
         assert_eq!(declared, by_tag);
-        let selections = OptimizationSelections::new(
-            FUNCTION_RELATIVE_LAYOUT_RULE_CATALOG.map(|entry| entry.optimization()),
-        )
-        .unwrap();
-        let phase = selections.project_phase(OptimizationExecutionPhase::FunctionRelativeLayout);
-        assert_eq!(x86_rel8_selected(&phase, Architecture::X86_64), Ok(true));
-        assert_eq!(
-            x86_rel8_selected(&phase, Architecture::Aarch64),
-            Err(FunctionRelativeLayoutCatalogError::UnsupportedTarget {
-                optimization: Optimization::X86RelaxConditionalBranchesToRel8,
-                required: Architecture::X86_64,
-                actual: Architecture::Aarch64,
-            })
-        );
     }
 
     #[test]
@@ -155,13 +147,19 @@ mod tests {
         let empty = OptimizationSelections::new([])
             .unwrap()
             .project_phase(OptimizationExecutionPhase::FunctionRelativeLayout);
-        assert_eq!(x86_rel8_selected(&empty, Architecture::X86_64), Ok(false));
+        assert_eq!(
+            selected_layout_rules(&empty, Architecture::X86_64),
+            Ok(SelectedLayoutRules::default())
+        );
 
         let foreign =
             OptimizationSelections::new([Optimization::SelectedIncomingU12ExactAddImmediate])
                 .unwrap()
                 .project_phase(OptimizationExecutionPhase::FunctionRelativeLayout);
-        assert_eq!(x86_rel8_selected(&foreign, Architecture::X86_64), Ok(false));
+        assert_eq!(
+            selected_layout_rules(&foreign, Architecture::X86_64),
+            Ok(SelectedLayoutRules::default())
+        );
 
         let mixed = OptimizationSelections::new([
             Optimization::X86RelaxConditionalBranchesToRel8,
@@ -169,14 +167,20 @@ mod tests {
         ])
         .unwrap()
         .project_phase(OptimizationExecutionPhase::FunctionRelativeLayout);
-        assert_eq!(x86_rel8_selected(&mixed, Architecture::X86_64), Ok(true));
+        assert_eq!(
+            selected_layout_rules(&mixed, Architecture::X86_64),
+            Ok(SelectedLayoutRules {
+                relax_conditional_branches: true,
+                ..Default::default()
+            })
+        );
 
         let wrong_phase =
             OptimizationSelections::new([Optimization::X86RelaxConditionalBranchesToRel8])
                 .unwrap()
                 .project_phase(OptimizationExecutionPhase::SelectedLowering);
         assert_eq!(
-            x86_rel8_selected(&wrong_phase, Architecture::X86_64),
+            selected_layout_rules(&wrong_phase, Architecture::X86_64),
             Err(FunctionRelativeLayoutCatalogError::WrongPhase(
                 optimization_core::OptimizationPhaseMismatch {
                     expected: OptimizationExecutionPhase::FunctionRelativeLayout,

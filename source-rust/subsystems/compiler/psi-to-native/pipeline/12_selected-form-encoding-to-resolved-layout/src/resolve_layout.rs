@@ -43,9 +43,9 @@ use resolved_layout::ResolvedFunctionLayout;
 use std::sync::Arc;
 
 mod entry_layout;
+mod jump_threading;
 #[cfg(test)]
 mod order_suite;
-mod jump_threading;
 mod ordinary;
 mod program_entry_layout;
 mod settled;

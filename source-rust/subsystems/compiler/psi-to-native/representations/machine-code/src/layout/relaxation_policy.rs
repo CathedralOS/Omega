@@ -153,13 +153,6 @@ pub fn selected_layout_rules(
     })
 }
 
-pub fn x86_rel8_selected(
-    selections: &OptimizationPhaseSelections,
-    architecture: Architecture,
-) -> Result<bool, FunctionRelativeLayoutCatalogError> {
-    Ok(selected_layout_rules(selections, architecture)?.relax_conditional_branches)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
