@@ -31,7 +31,7 @@ pub use propositions::{PackageReviewEvidenceInterface, PackageReviewEvidenceRequ
 pub(crate) use propositions::{
     PackageReviewPropositionApplication, PackageReviewPropositionBinder,
     PackageReviewPropositionBinderArgumentKind, PackageReviewPropositionBinderKind,
-    PackageReviewPropositionBinderValue, PackageReviewPropositionEvidence,
+    PackageReviewPropositionBinderValue,
     PackageReviewPropositionParameterApplication, PackageReviewPropositionShape,
     PackageReviewPublicPropositionBody,
 };

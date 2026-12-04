@@ -6,10 +6,10 @@ use crate::encoding::PackageReviewEncodingError;
 use crate::record::{
     PackageReviewCallableContract, PackageReviewContractFact, PackageReviewContractKind,
     PackageReviewPropositionApplication, PackageReviewPropositionBinderArgumentKind,
-    PackageReviewPropositionBinderValue, PackageReviewPropositionEvidence,
+    PackageReviewPropositionBinderValue,
 };
 
-use super::declarations::{encode_evidence_interface, encode_proposition_binder};
+use super::declarations::encode_proposition_binder;
 use super::expressions::encode_contract_expression;
 use super::identity::encode_nominal;
 
@@ -39,14 +39,9 @@ pub(crate) fn encode_callable_contract(
             encoder.field("binding", |encoder| encoder.string(binding))
         })
     })?;
+    // Reserve the absent lane marker so existing fact-only reviews keep their bytes.
     encoder.field("evidence_lane_position", |encoder| {
-        encoder.option(
-            contract.evidence_lane_position.as_ref(),
-            |encoder, position| {
-                encoder.u32_field("position", *position)?;
-                Ok(())
-            },
-        )
+        encoder.option::<u32>(None, |_, _| unreachable!())
     })?;
     encoder.field_by("fact", &contract.fact, encode_contract_fact)
 }
@@ -123,28 +118,7 @@ pub(crate) fn encode_proposition_application(
                         encoder.tag("integer", 2);
                         encoder.field("value", |encoder| encoder.string(value))?;
                     }
-                    PackageReviewPropositionBinderValue::EvidenceProjection {
-                        source_kind,
-                        source_lane_position,
-                        declaring_trait,
-                        declaring_trait_arguments,
-                        requirement,
-                    } => {
-                        encoder.tag("evidence_projection", 3);
-                        encoder.field("source_kind", |encoder| {
-                            match source_kind {
-                                PackageReviewContractKind::Requires => encoder.tag("requires", 0),
-                                PackageReviewContractKind::Ensures => encoder.tag("ensures", 1),
-                            };
-                            Ok(())
-                        })?;
-                        encoder.u32_field("source_lane_position", *source_lane_position)?;
-                        encoder.field_by("declaring_trait", declaring_trait, encode_nominal)?;
-                        encoder.field("declaring_trait_arguments", |encoder| {
-                            encoder.sequence(declaring_trait_arguments, encode_type_identity)
-                        })?;
-                        encoder.field_by("requirement", requirement, encode_nominal)?;
-                    }
+
                 };
                 Ok(())
             })?;
@@ -155,13 +129,8 @@ pub(crate) fn encode_proposition_application(
         encoder.sequence(&application.arguments, encode_contract_expression)
     })?;
     encoder.field("evidence", |encoder| {
-        match &application.evidence {
-            PackageReviewPropositionEvidence::FactOnly => encoder.tag("fact_only", 0),
-            PackageReviewPropositionEvidence::Witness(interface) => {
-                encoder.tag("witness", 1);
-                encoder.field_by("interface", interface, encode_evidence_interface)?;
-            }
-        };
+        // Preserve the fact-only wire tag; witness-bearing applications are retired.
+        encoder.tag("fact_only", 0);
         Ok(())
     })?;
     Ok(())

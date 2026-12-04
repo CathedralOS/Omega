@@ -3,7 +3,6 @@ use crate::lowerer::Lowerer;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::tables::resolved_expressions;
-use crate::types::type_reference::lower_type_reference_into_table;
 use diagnostics::Diagnostic;
 
 use crate::expressions::proposition::{is_proposition_call_target, lower_proposition_application};

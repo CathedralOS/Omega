@@ -71,7 +71,7 @@ pub(crate) use contracts::{
     PackageReviewOperatorRealization, PackageReviewPropositionApplication,
     PackageReviewPropositionBinder, PackageReviewPropositionBinderArgumentKind,
     PackageReviewPropositionBinderKind, PackageReviewPropositionBinderValue,
-    PackageReviewPropositionEvidence, PackageReviewPropositionParameterApplication,
+    PackageReviewPropositionParameterApplication,
     PackageReviewPropositionShape, PackageReviewPublicPropositionBody,
 };
 #[cfg(any(test, feature = "full-policy-recovery"))]

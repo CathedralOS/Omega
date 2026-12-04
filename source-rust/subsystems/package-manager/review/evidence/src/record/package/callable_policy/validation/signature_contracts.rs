@@ -4,37 +4,16 @@ use super::{signature::*, signature_expressions::expression};
 use crate::record::{
     PackageReviewCallableContract, PackageReviewContractFact, PackageReviewContractKind,
     PackageReviewEvidenceInterface, PackageReviewPropositionApplication,
-    PackageReviewPropositionBinderKind, PackageReviewPropositionEvidence,
+    PackageReviewPropositionBinderKind,
 };
-
-use std::collections::BTreeMap;
-
-type RequiresWitnesses<'a> = BTreeMap<u32, &'a PackageReviewEvidenceInterface>;
 
 pub(in crate::record) fn roster(
     clauses: &[PackageReviewCallableContract],
     scope: &Scope<'_>,
     nesting: usize,
 ) -> Result {
-    let mut witnesses = RequiresWitnesses::new();
     for clause in clauses {
-        let Some(position) = clause.evidence_lane_position else {
-            continue;
-        };
-        if clause.kind == PackageReviewContractKind::Requires {
-            let PackageReviewContractFact::Proposition(application) = &clause.fact else {
-                return Err("`requires` evidence entry is missing a proposition proof");
-            };
-            let PackageReviewPropositionEvidence::Witness(interface) = &application.evidence else {
-                return Err("`requires` evidence entry is missing a proposition proof");
-            };
-            if witnesses.insert(position, interface).is_some() {
-                return Err("callable repeats a requires evidence lane position");
-            }
-        }
-    }
-    for clause in clauses {
-        contract(clause, scope, nesting, &witnesses)?;
+        contract(clause, scope, nesting)?;
     }
     Ok(())
 }
@@ -43,8 +22,10 @@ fn contract(
     value: &PackageReviewCallableContract,
     scope: &Scope<'_>,
     nesting: usize,
-    witnesses: &RequiresWitnesses,
 ) -> Result {
+    if value.kind == PackageReviewContractKind::Requires && value.binding.is_some() {
+        return Err("named proposition evidence is retired");
+    }
     if let Some(binding) = &value.binding {
         text(binding)?;
     }
@@ -58,7 +39,7 @@ fn contract(
         result: scope.result && value.kind == PackageReviewContractKind::Ensures,
         ..*scope
     };
-    scoped_fact(&value.fact, &clause, nesting, witnesses)
+    scoped_fact(&value.fact, &clause, nesting)
 }
 
 pub(in crate::record) fn fact(
@@ -66,14 +47,13 @@ pub(in crate::record) fn fact(
     scope: &Scope<'_>,
     nesting: usize,
 ) -> Result {
-    scoped_fact(value, scope, nesting, &RequiresWitnesses::new())
+    scoped_fact(value, scope, nesting)
 }
 
 fn scoped_fact(
     value: &PackageReviewContractFact,
     scope: &Scope<'_>,
     nesting: usize,
-    witnesses: &RequiresWitnesses,
 ) -> Result {
     match value {
         PackageReviewContractFact::Expression(value) => expression(value, scope, nesting)?,
@@ -100,7 +80,7 @@ fn scoped_fact(
             }
         }
         PackageReviewContractFact::Proposition(application) => {
-            proposition(application, scope, nesting, witnesses)?
+            proposition(application, scope, nesting)?
         }
     }
     Ok(())
@@ -110,7 +90,6 @@ fn proposition(
     value: &PackageReviewPropositionApplication,
     scope: &Scope<'_>,
     nesting: usize,
-    witnesses: &RequiresWitnesses,
 ) -> Result {
     value.declaration.validate_resolved()?;
     if value.binders.len() != value.binder_arguments.len()
@@ -153,36 +132,8 @@ fn proposition(
                     return Err("proposition generic argument escapes its exact binder kind");
                 }
             }
-            Value::EvidenceProjection {
-                declaring_trait,
-                declaring_trait_arguments,
-                requirement,
-                source_kind,
-                source_lane_position,
-            } if expected == Kind::Machine => {
-                if *source_kind != PackageReviewContractKind::Requires {
-                    return Err("machine projection must name a requires evidence lane");
-                }
-                let interface = witnesses
-                    .get(source_lane_position)
-                    .ok_or("machine projection names an unknown requires evidence lane")?;
-                let mut members = interface.requirements.iter().filter(|member| {
-                    member.declaring_trait == *declaring_trait && member.requirement == *requirement
-                });
-                let (Some(member), None) = (members.next(), members.next()) else {
-                    return Err("machine projection requires one exact hidden type member");
-                };
-                if member.declaring_trait_arguments != *declaring_trait_arguments {
-                    return Err(
-                        "machine projection changes the hidden type member's trait arguments",
-                    );
-                }
-            }
             _ => return Err("proposition value does not inhabit its binder category"),
         }
-    }
-    if let PackageReviewPropositionEvidence::Witness(interface) = &value.evidence {
-        evidence(interface, scope)?;
     }
     Ok(())
 }

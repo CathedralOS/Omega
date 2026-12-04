@@ -1,7 +1,6 @@
 use crate::source_state::data::DataProperties;
 use crate::source_state::expression::ExpressionHandle;
 use crate::source_state::name::Identifier;
-use crate::source_state::type_identity::TypeIdentityRequest;
 use crate::source_state::types::TypeReferenceHandle;
 use crate::source_symbols::JoinedPath;
 use arena::HandleSpan;
@@ -91,91 +90,6 @@ pub enum NormalizedPropositionFormula {
     Boolean {
         label: String,
     },
-}
-
-pub(crate) fn normalized_evidence_requirements(
-    program: &crate::source_state::TypedTrees,
-    root: SymbolHandle,
-    root_arguments: &[String],
-) -> Result<
-    Vec<NormalizedEvidenceRequirementIdentity>,
-    crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError,
-> {
-    fn collect(
-        program: &crate::source_state::TypedTrees,
-        trait_symbol: SymbolHandle,
-        trait_arguments: &[String],
-        visited: &mut Vec<(SymbolHandle, Vec<String>)>,
-        requirements: &mut Vec<NormalizedEvidenceRequirementIdentity>,
-    ) -> Result<(), crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError>
-    {
-        let visit = (trait_symbol, trait_arguments.to_vec());
-        if visited.contains(&visit) {
-            return Ok(());
-        }
-        visited.push(visit);
-        let definition = program.trait_definition_by_symbol(trait_symbol)
-            .ok_or(crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError::UnresolvedContractFact)?;
-        if program.trait_type_parameters(definition).len() != trait_arguments.len() {
-            return Err(crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError::UnresolvedContractFact);
-        }
-        for requirement in program.trait_machine_signatures(definition) {
-            if !requirements.iter().any(|candidate| {
-                candidate.declaring_trait == definition.symbol
-                    && candidate.declaring_trait_arguments == trait_arguments
-                    && candidate.requirement == requirement.symbol
-            }) {
-                requirements.push(NormalizedEvidenceRequirementIdentity {
-                    declaring_trait: definition.symbol,
-                    declaring_trait_arguments: trait_arguments.to_vec(),
-                    requirement: requirement.symbol,
-                });
-            }
-        }
-        let substitutions = program
-            .trait_type_parameters(definition)
-            .iter()
-            .zip(trait_arguments)
-            .map(|(parameter, argument)| (parameter.symbol, argument.clone()))
-            .collect::<Vec<_>>();
-        for parent in program.trait_requirements(definition) {
-            let parent_arguments = program
-                .type_reference_handles(parent.arguments)
-                .iter()
-                .map(|argument| {
-                    program.runtime_callable_type_identity(TypeIdentityRequest {
-                        binders: &substitutions,
-                        ..TypeIdentityRequest::ordinary(*argument)
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            collect(
-                program,
-                parent.symbol,
-                &parent_arguments,
-                visited,
-                requirements,
-            )?;
-        }
-        Ok(())
-    }
-
-    let mut requirements = Vec::new();
-    collect(
-        program,
-        root,
-        root_arguments,
-        &mut Vec::new(),
-        &mut requirements,
-    )?;
-    requirements.sort_by_key(|requirement| {
-        (
-            requirement.declaring_trait.arena_index(),
-            requirement.requirement.arena_index(),
-            requirement.declaring_trait_arguments.clone(),
-        )
-    });
-    Ok(requirements)
 }
 
 impl crate::source_state::TypedTrees {
@@ -313,13 +227,6 @@ fn binder_argument_identities_for_labels(
         .binder_arguments
         .is_empty()
         .then(|| vec![None; binder_labels.len()])
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NormalizedEvidenceRequirementIdentity {
-    pub declaring_trait: SymbolHandle,
-    pub declaring_trait_arguments: Vec<String>,
-    pub requirement: SymbolHandle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

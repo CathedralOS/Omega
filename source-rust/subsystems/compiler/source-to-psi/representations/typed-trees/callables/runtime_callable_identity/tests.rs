@@ -4,7 +4,6 @@ use crate::source_state::expression::{ExpressionHandle, NamePath};
 use crate::source_state::name::Identifier;
 use crate::source_state::proposition::PropositionDefinition;
 use crate::source_state::signature::StateParameter;
-use crate::source_state::trait_definition::{TraitDefinition, TraitRequirement};
 use crate::source_state::types::TypeReferenceNode;
 use crate::source_symbols::SymbolTableBuilder;
 use symbols::{SymbolKind, SymbolNameRef};
@@ -44,7 +43,6 @@ struct AliasFixture {
     subjects: [Vec<SymbolHandle>; 2],
     base: SymbolHandle,
     alias: SymbolHandle,
-    witness: arena::Handle<TraitDefinition>,
     missing_trait: SymbolHandle,
     type_binder: SymbolHandle,
 }
@@ -58,7 +56,6 @@ fn alias_fixture() -> AliasFixture {
             [
                 (SymbolKind::Proposition, SymbolNameRef::Static("Base")),
                 (SymbolKind::Proposition, SymbolNameRef::Static("Flip")),
-                (SymbolKind::Trait, SymbolNameRef::Static("Witness")),
                 (SymbolKind::Trait, SymbolNameRef::Static("Missing")),
                 (SymbolKind::CallableContract, SymbolNameRef::Static("first")),
                 (
@@ -80,16 +77,8 @@ fn alias_fixture() -> AliasFixture {
         ],
     );
     let type_binder = base_children.handle_at(0);
-    let witness_parameter = symbols
-        .insert_children(
-            declarations[2],
-            [(SymbolKind::TypeParameter, SymbolNameRef::Static("T"))],
-        )
-        .handles()
-        .next()
-        .unwrap();
     let mut parameters = vec![vec![base_children.handle_at(1), base_children.handle_at(2)]];
-    for owner in [declarations[1], declarations[4], declarations[5]] {
+    for owner in [declarations[1], declarations[3], declarations[4]] {
         parameters.push(
             symbols
                 .insert_children(
@@ -108,22 +97,6 @@ fn alias_fixture() -> AliasFixture {
         ..Default::default()
     };
     let unit = program.type_reference_table.insert(TypeReferenceNode::Unit);
-    let witness_parameters =
-        program
-            .data_type_parameters
-            .insert_many([crate::source_state::data::TypeParameter {
-                symbol: witness_parameter,
-                name: Identifier::generated("T"),
-                ..Default::default()
-            }]);
-    let witnesses = program.traits.insert_many([TraitDefinition {
-        symbol: declarations[2],
-        name: Identifier::generated("Witness"),
-        type_parameters: witness_parameters,
-        ..Default::default()
-    }]);
-    program.roots.traits = witnesses;
-    let witness = witnesses.handle_at(0);
     let mut spans = Vec::new();
     for subjects in &parameters {
         spans.push(
@@ -167,7 +140,7 @@ fn alias_fixture() -> AliasFixture {
             .runtime_callable_contracts
             .insert(RuntimeCallableContract {
                 signature: StateSignature {
-                    symbol: declarations[index + 4],
+                    symbol: declarations[index + 3],
                     parameters: spans[index + 2],
                     return_type: unit,
                     ..Default::default()
@@ -182,8 +155,7 @@ fn alias_fixture() -> AliasFixture {
         subjects: [parameters[2].clone(), parameters[3].clone()],
         base: declarations[0],
         alias: declarations[1],
-        witness,
-        missing_trait: declarations[3],
+        missing_trait: declarations[2],
         type_binder,
     }
 }
@@ -339,24 +311,6 @@ fn callable_alias_projection_preserves_reordered_operands_under_alpha_renaming()
     assert_eq!(own_identity, identity(&fixture.program));
 }
 
-#[test]
-fn evidence_requirements_refuse_unresolved_inherited_traits() {
-    let mut fixture = alias_fixture();
-    let requires = fixture
-        .program
-        .trait_requirements
-        .insert_many([TraitRequirement {
-            symbol: fixture.missing_trait,
-            name: Identifier::generated("Missing"),
-            ..Default::default()
-        }]);
-    fixture.program.traits.get_mut(fixture.witness).requires = requires;
-    assert!(crate::source_state::proposition::normalized_evidence_requirements(
-        &fixture.program,
-        fixture.program.traits.get(fixture.witness).symbol,
-        &["unit".to_owned()],
-    ).is_err());
-}
 #[test]
 fn callable_alias_projection_refuses_wrong_static_roles_and_cycles() {
     use crate::source_state::proposition::{
