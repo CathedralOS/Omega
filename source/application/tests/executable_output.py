@@ -35,6 +35,8 @@ def check_project(compiler, root, name):
         with (project / "main.omg").open("ab") as source:
             source.write(b"\n" * 245760)
 
+    occupied_sibling = project / ".omega-native-0000000000000000"
+    occupied_sibling.write_bytes(b"keep")
     for target, magic in TARGETS.items():
         output = project / target
         report = project / (target + ".json")
@@ -48,6 +50,7 @@ def check_project(compiler, root, name):
         assert mode(output) == 0o755, (target, name, oct(mode(output)))
         assert json.loads(report.read_bytes())["status"] == "ok"
         assert mode(report) & 0o111 == 0
+        assert occupied_sibling.read_bytes() == b"keep"
         if target == "linux_x86_64":
             run = subprocess.run([output], cwd=root, capture_output=True, timeout=10)
             assert run.returncode == 70 and run.stdout == b"mix stable: channel clamps, counter rolls\n", run
@@ -83,14 +86,20 @@ def main():
                 cwd=root, capture_output=True, timeout=60,
             )
             assert refused.returncode == 1 and occupied.is_dir(), refused
-            out = root / (name + ".partial")
-            result = subprocess.run(
-                [compiler, "build", "--target", "linux_x86_64", "-o", out.name, name + "/build.omg"],
-                cwd=root, capture_output=True, preexec_fn=limit_output, timeout=60,
-            )
-            assert result.returncode == 1, result
-            if out.exists():
-                assert out.stat().st_size <= 512 and mode(out) & 0o111 == 0
+            fresh = root / (name + ".partial")
+            existing = root / name / "linux_x86_64"
+            expected = existing.read_bytes()
+            for out in (fresh, existing):
+                before = set(out.parent.iterdir())
+                result = subprocess.run(
+                    [compiler, "build", "--target", "linux_x86_64", "-o",
+                     out.relative_to(root), name + "/build.omg"],
+                    cwd=root, capture_output=True, preexec_fn=limit_output, timeout=60,
+                )
+                assert result.returncode == 1, result
+                assert set(out.parent.iterdir()) == before
+            assert existing.read_bytes() == expected and mode(existing) == 0o755
+
 
 
 if __name__ == "__main__":

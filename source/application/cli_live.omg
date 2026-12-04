@@ -4249,12 +4249,12 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(out_path as + |fshost|::Path);
-            transition opened {
-                |fs|::OpenResult::Ok { file } -> {
-                    let ok1: bool = blocks? |executable_output|::write_bytes(file, part1);
-                    let ok2: bool = ok1 && blocks? |executable_output|::write_bytes(file, part2);
-                    let published: bool = blocks? |executable_output|::finish(file, ok2);
+            let mutable stage: |executable_output|::StagedImage;
+            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable stage) {
+                true -> {
+                    let ok1: bool = blocks? |executable_output|::write_bytes(stage.file, part1);
+                    let ok2: bool = ok1 && blocks? |executable_output|::write_bytes(stage.file, part2);
+                    let published: bool = blocks? |executable_output|::finish(@stage, out_path as + |fshost|::Path, ok2);
                     match published {
                         true -> 0,
                         _ -> { report_err_simple("build", out_path, "cannot write output file"); 1 }
@@ -4377,16 +4377,16 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(out_path as + |fshost|::Path);
-            transition opened {
-                |fs|::OpenResult::Ok { file } -> blocks? do_write_macho(out_path, file, lay, hdr_page, pref, code, sig_hdr),
+            let mutable stage: |executable_output|::StagedImage;
+            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable stage) {
+                true -> blocks? do_write_macho(out_path as + |fshost|::Path, @stage, lay, hdr_page, pref, code, sig_hdr),
                 _ -> { report_err_simple("build", out_path, "cannot create output file"); 1 }
             }
         }
 
         machine do_write_macho(
-            out_path: @[u8],
-            file: |fs|::File,
+            out_path: @[u8] in |fshost|::Path,
+            stage: @|executable_output|::StagedImage,
             lay: |macho64_arm64|::MachO64StreamLayout,
             hdr_page: @[u8; 4096],
             pref: @[u8; 16],
@@ -4397,7 +4397,9 @@ reaches |process_authority|::StandardOutput
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentWrite
               + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation terminates? {
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let file: |fs|::File = stage.file;
             let mutable zpage: [u8; 4096];
             // 0x0000..0x1000: header page, 0x1000..0x4000: 3 zero pages
             let ok1: bool = blocks? |executable_output|::write_bytes(file, @hdr_page[..]);
@@ -4412,10 +4414,10 @@ reaches |process_authority|::StandardOutput
             // __LINKEDIT: 120-byte SuperBlob+CodeDirectory header + n_code_pages * 32B SHA-256 digests
             let ok5: bool = ok4 && blocks? |executable_output|::write_bytes(file, @sig_hdr[..]);
             let ok6: bool = ok5 && blocks? stream_macho_hashes(file, lay.n_code_pages, hdr_page, pref, code, 0);
-            let published: bool = blocks? |executable_output|::finish(file, ok6);
+            let published: bool = blocks? |executable_output|::finish(stage, out_path, ok6);
             transition published {
                 true -> 0,
-                _ -> { report_err_simple("build", out_path, "cannot write output file"); 1 }
+                _ -> { report_err_simple("build", out_path as - |fshost|::Path, "cannot write output file"); 1 }
             }
         }
 
@@ -4613,16 +4615,16 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(out_path as + |fshost|::Path);
-            transition opened {
-                |fs|::OpenResult::Ok { file } -> blocks? write_chunks(out_path, file, hdr, prefix, code, pad_len, idata),
+            let mutable stage: |executable_output|::StagedImage;
+            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable stage) {
+                true -> blocks? write_chunks(out_path as + |fshost|::Path, @stage, hdr, prefix, code, pad_len, idata),
                 _ -> { report_err_simple("build", out_path, "cannot create output file"); 1 }
             }
         }
 
         machine write_chunks(
-            out_path: @[u8],
-            file: |fs|::File,
+            out_path: @[u8] in |fshost|::Path,
+            stage: @|executable_output|::StagedImage,
             hdr: @[u8],
             prefix: @[u8],
             code: @[u8],
@@ -4634,7 +4636,9 @@ reaches |process_authority|::StandardOutput
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentWrite
               + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation terminates? {
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let file: |fs|::File = stage.file;
             let mutable pad_buf: [u8; 512];
             let ok1: bool = blocks? |executable_output|::write_bytes(file, hdr);
             let ok2: bool = ok1 && blocks? |executable_output|::write_bytes(file, prefix);
@@ -4644,10 +4648,10 @@ reaches |process_authority|::StandardOutput
                 _ -> true
             };
             let ok5: bool = ok4 && blocks? |executable_output|::write_bytes(file, idata);
-            let published: bool = blocks? |executable_output|::finish(file, ok5);
+            let published: bool = blocks? |executable_output|::finish(stage, out_path, ok5);
             transition published {
                 true -> 0,
-                _ -> { report_err_simple("build", out_path, "cannot write output file"); 1 }
+                _ -> { report_err_simple("build", out_path as - |fshost|::Path, "cannot write output file"); 1 }
             }
         }
 
