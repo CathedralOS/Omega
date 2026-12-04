@@ -1498,6 +1498,50 @@ fn bitwise_and_mask_maps_every_root_endpoint_to_the_mask_image() {
 }
 
 #[test]
+fn wide_saturating_endpoints_clamp_at_the_declared_width() {
+    let ty = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let left = value(1, ty);
+    let right = value(2, ty);
+    let context = value_context(ScalarType::Integer(ty), 2);
+    let offset =
+        ScalarTerm::integer_literal(ty, bignum::BigInt::from_u64(1).shl_bits(128)).unwrap();
+    for (subtract, endpoint) in [
+        (false, ty.maximum_big().unwrap()),
+        (true, ty.minimum_big().unwrap()),
+    ] {
+        let operation = if subtract {
+            ScalarTerm::saturating_integer_subtract
+        } else {
+            ScalarTerm::saturating_integer_add
+        };
+        let target = operation(ty, left.clone(), right.clone()).unwrap();
+        let form = check_integer_affine_witness(
+            &context,
+            &[],
+            &affine_witness(left.clone(), target.clone(), Vec::new(), Vec::new()),
+        )
+        .unwrap();
+        let edge = ScalarTerm::integer_literal(ty, endpoint).unwrap();
+        let (left_bound, expected) = if subtract {
+            (
+                Proposition::LessOrEqual(edge.clone(), left.clone()),
+                Proposition::LessOrEqual(edge, target),
+            )
+        } else {
+            (
+                Proposition::LessOrEqual(left.clone(), edge.clone()),
+                Proposition::LessOrEqual(target, edge),
+            )
+        };
+        let evidence = Proposition::Conjunction(vec![
+            left_bound,
+            Proposition::LessOrEqual(right.clone(), offset.clone()),
+        ]);
+        assert_eq!(map_integer_affine_bound(&form, &evidence), Ok(expected));
+    }
+}
+
+#[test]
 fn saturating_endpoints_cover_every_byte_input_and_reject_plateau_strictness() {
     for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
         let integer_type = IntegerType::new(sign, 8).unwrap();
