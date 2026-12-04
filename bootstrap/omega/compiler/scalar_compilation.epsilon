@@ -6789,6 +6789,14 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         return 1;
     }
     machine authored(row: OmegaDataSyntax) {
+        // The scalar ownership checker cannot yet discharge an exactly-once
+        // obligation on every exit of an authored record or sum.
+        transition row.multiplicity {
+            OmegaDataMultiplicity::Linear -> unsupported()
+            _ -> owned_shape(row)
+        }
+    }
+    machine owned_shape(row: OmegaDataSyntax) {
         transition row.case_count > 0 {
             true -> sum_shape()
             _ -> record_shape(row)

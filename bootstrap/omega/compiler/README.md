@@ -138,10 +138,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,740,169 bytes with SHA-256
-`b3634e627b63ebc5c5b6aaad61ba7b97973f4f5209557645f7d2b5b1c731d988`.
+The manifest materializes 1,741,713 bytes with SHA-256
+`e089833a78be61f89451702a3d43d8c4fa4c55d18e93ee809712a68553ae7eb2`.
 The manifest itself is 10,563 bytes, SHA-256
-`09d60aca1942994fc955c12b871d08aac6c7f34d293890ef75f11a72410ee7aa`;
+`5f5bf2ad9c7ec1b74c6f4b6edd82647d09770de353616e7d2ea312c94c157c90`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1013,6 +1013,10 @@ Machine, state and trait signatures retain `suspends` and `suspends?` as
 distinct clauses. Scalar construction reports incomplete at an unsupported
 suspension clause. Opaque data such as `ReadyActivation` uses the ordinary
 ordered lifetime, type and const parameter list before its multiplicity.
+Records and sums retain `[linear]` on the declaration. The scalar constructor
+reports incomplete when a layout would require exactly-once ownership checks.
+The [multiplicity controls](../../../tests/bootstrap/independent/data_multiplicity.py)
+exercise a copyable record, both linear shapes and conflicting properties.
 
 In `Supply::<Role>::profile::<Handler>(storage)`, the receiver is the
 applied type `Supply<Role>`. The call selects `profile` and owns the single

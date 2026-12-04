@@ -861,6 +861,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             216 -> applied_member_operands()
             217 -> suspension_suffix()
             218 -> opaque_after_parameters()
+            219 -> data_property_after_comma()
             193 -> assembly_operand_tail()
             207 -> next_type_argument()
             208 -> value_argument_end()
@@ -898,6 +899,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             216 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
             217 -> incomplete_at_end()
             218 -> incomplete_at_end()
+            219 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDataPropertyEnd, source.len, source.len)
             208 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, source.len, source.len)
             207 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
             206 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
@@ -11900,13 +11902,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine data_property_name() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "copy") {
             1 -> retain_copy_property()
-            _ -> linear_opaque_property()
+            _ -> linear_property()
         }
     }
-    machine linear_opaque_property() {
-        transition (self.data_is_opaque == 1) && (self.scan.span_equals(source,
-            self.scan.token_start, self.scan.token_end, "linear") == 1) {
-            true -> retain_linear_property()
+    machine linear_property() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "linear") {
+            1 -> retain_linear_property()
             _ -> incomplete_root()
         }
     }
@@ -11931,6 +11932,31 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine data_property_end_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::RightBracket -> after_data_property()
+            OmegaPunctuationKind::Comma -> data_property_comma()
+            _ -> incomplete_root()
+        }
+    }
+    machine data_property_comma() {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(219) }
+    }
+    machine data_property_after_comma() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> data_property_close()
+            OmegaTokenKind::Identifier -> additional_data_property()
+            _ -> incomplete_root()
+        }
+    }
+    machine data_property_close() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::RightBracket -> after_data_property()
+            _ -> incomplete_root()
+        }
+    }
+    machine additional_data_property() {
+        transition (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "copy") == 1) ||
+            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "linear") == 1) {
+            true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDataPropertyEnd, self.scan.token_start, self.scan.token_end)
             _ -> incomplete_root()
         }
     }
