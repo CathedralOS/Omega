@@ -1479,6 +1479,7 @@ machine lower_contract_cmp(
         is_in_var -> do_in_variant(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, ir),
         is_in_dom && i < 4092 -> domain_membership(src, prog, ts, i, i + 3, pos0, base,
             ctok_abs_start(ts, i + 2, base), ctok_len(ts, i + 2), subst_did, subst_ca, res_vid, ir),
+        is_qual_pred && ir.active_domain_predicates != 0 -> err_expr(ir, pos0),
         is_qual_pred -> do_qual_pred(ts, i + 6, pos0, ir),
         _ -> do_arith_cmp(src, prog, ts, i, base, subst_did, subst_ca, res_vid, ir)
     }
@@ -1499,21 +1500,24 @@ machine lower_contract_cmp(
             true -> lookup_place(src, ir, pos, ctok_len(ts, i)),
             _ -> 0
         };
-        let carrier: u16 = match local > 0 && local < 128 {
-            true -> place_carrier(prog, ir, local),
-            _ -> {
-                let subject: ExprResult = lower_contract_leaf(src, prog, ts, i, base, |fir|::TY_NONE, subst_did, subst_ca, res_vid, ir);
-                let ty: u16 = |fir|::strip_domains(prog, subject.type_id);
-                match {
-                    subject.val_id == 0 -> |fir|::TY_NONE,
-                    |fir|::is_borrow_type(ty) && subject.val_id < 1024 -> borrowed_carrier(prog, ir, subject.val_id),
-                    _ -> ty
-                }
-            }
+        let subject: ExprResult = match local > 0 && local < 128 {
+            true -> ExprResult { val_id: 0, type_id: ir.places[local].type_id, next_tok: next_i },
+            _ -> lower_contract_leaf(src, prog, ts, i, base, |fir|::TY_NONE, subst_did, subst_ca, res_vid, ir)
+        };
+        let raw_ty: u16 = match subject.val_id > 0 && subject.val_id < 1024 {
+            true -> ir.vals[subject.val_id].type_id,
+            _ -> subject.type_id
+        };
+        let ty: u16 = |fir|::strip_domains(prog, raw_ty);
+        let carrier: u16 = match {
+            local > 0 && local < 128 -> place_carrier(prog, ir, local),
+            subject.val_id == 0 -> |fir|::TY_NONE,
+            |fir|::is_borrow_type(ty) && subject.val_id < 1024 -> borrowed_carrier(prog, ir, subject.val_id),
+            _ -> ty
         };
         let bit: u8 = |fir|::lookup_domain_bit(src, prog, carrier, name_start, name_len);
         transition bit > 0 && bit < 64 {
-            true -> check_carrier(prog, carrier, bit, next_i, pos, ir),
+            true -> check_carrier(src, prog, carrier, raw_ty, local, subject.val_id, bit, next_i, pos, ir),
             _ -> err_expr(ir, pos)
         }
         machine place_carrier(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u16
@@ -1558,22 +1562,46 @@ machine lower_contract_cmp(
                 _ -> |fir|::TY_NONE
             }
         }
-        machine check_carrier(prog: @|arena|::ProgramArena, carrier: u16, bit: u8, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+        machine check_carrier(src: @[u8], prog: @|arena|::ProgramArena, carrier: u16, raw_ty: u16, local: u64, subject: u64, bit: u8, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
         requires bit < 64 terminates? {
             // Name lookup can return a domain with another carrier for diagnostics.
             let matches: bool = match bit == |arena|::DOM_BIT_FINITE {
                 true -> |fir|::is_float_type(carrier),
                 _ -> |fir|::domain_carrier_matches(prog, prog.domains[bit as u64].carrier_ty, carrier)
             };
-            transition carrier != |fir|::TY_NONE && matches {
-                true -> {
-                    let vid: u64 = emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos, ir);
-                    ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: next_i }
-                },
+            let de: |arena|::DomainEntry = prog.domains[bit as u64];
+            let carried: u64 = |fir|::type_domain_mask(prog, raw_ty);
+            transition {
+                carrier != |fir|::TY_NONE && matches && is_int_type(|fir|::strip_domains(prog, raw_ty))
+                    && de.pred_len > 0 && de.parent_bit == 0 && de.is_alias == 0 && prog.access_policies.has_policy[bit as u64] == 0
+                    && (carried & de.ancestor_mask) != de.ancestor_mask
+                    && de.pred_start <= src.length && de.pred_len <= src.length - de.pred_start
+                    -> scalar_predicate(src, prog, de, local, subject, raw_ty, next_i, pos, ir),
+                carrier != |fir|::TY_NONE && matches -> true_result(next_i, pos, ir),
                 _ -> {
                     _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
                     ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
                 }
+            }
+        }
+        machine true_result(next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+            let vid: u64 = emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos, ir);
+            ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: next_i }
+        }
+        machine scalar_predicate(src: @[u8], prog: @|arena|::ProgramArena, de: |arena|::DomainEntry, local: u64, subject: u64, raw_ty: u16, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+            let active: u64 = ir.active_domain_predicates;
+            transition (active & de.ancestor_mask) == 0 && de.pred_start <= src.length && de.pred_len <= src.length - de.pred_start {
+                true -> {
+                    let self_vid: u64 = match local > 0 && local < 128 {
+                        true -> emit_val_inst_local(|fir|::OP_READ, raw_ty, local, 0, 0, pos, ir),
+                        _ -> subject
+                    };
+                    ir.active_domain_predicates = active | de.ancestor_mask;
+                    let value: ExprResult = lower_domain_predicate_value(src, prog, de.pred_start, de.pred_len, self_vid, pos, ir);
+                    ir.active_domain_predicates = active;
+                    ExprResult { val_id: value.val_id, type_id: value.type_id, next_tok: next_i }
+                },
+                _ -> err_expr(ir, pos)
             }
         }
     }
@@ -2032,6 +2060,22 @@ machine emit_one_contract(
     }
 }
 
+// Bind the declaration's self to the actual value. Both casts and membership
+// use the same proposition; its caller chooses whether to assume or prove it.
+machine lower_domain_predicate_value(src: @[u8], prog: @|arena|::ProgramArena, ps: u64, pl: u64, self_vid: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+requires ps <= src.length, pl <= src.length - ps terminates? {
+    let mutable cts: |lex|::SmallTokenStream;
+    let lex_ok: bool = |lex|::lex_slice_small(@src[ps .. ps + pl], @mutable cts);
+    let value: ExprResult = match lex_ok && self_vid > 0 {
+        true -> lower_contract_bool_expr(src, prog, @cts, 1, ps, 0, 0, self_vid, ir),
+        _ -> err_expr(ir, pos)
+    };
+    transition value.val_id > 0 && value.type_id == |fir|::TY_BOOL && cts.count < 4096 && value.next_tok == cts.count + 1 {
+        true -> value,
+        _ -> err_expr(ir, pos)
+    }
+}
+
 // Lower one domain `requires` predicate in erased mode and emit OP_DOMAIN_ASSERT or OP_ASSUME.
 machine emit_one_domain_pred(
     src: @[u8], prog: @|arena|::ProgramArena, bit: u64, emit_op: u8, self_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR
@@ -2050,15 +2094,10 @@ machine emit_one_domain_pred(
     }
     machine run_pred(src: @[u8], prog: @|arena|::ProgramArena, bit: u64, ps: u64, pl: u64, emit_op: u8, self_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR) -> bool
     requires ps <= src.length, pl <= src.length - ps terminates? {
-        let mutable cts: |lex|::SmallTokenStream;
-        let lex_ok: bool = |lex|::lex_slice_small(@src[ps .. ps + pl], @mutable cts);
         let old_em: u8 = ir.erased_mode;
         ir.erased_mode = |fir|::INST_ERASED;
-        let res: ExprResult = match lex_ok {
-            true -> lower_contract_bool_expr(src, prog, @cts, 1, ps, 0, 0, self_vid, ir),
-            _ -> err_expr(ir, err_pos)
-        };
-        let iid: u64 = match res.val_id > 0 && cts.count < 4096 && res.next_tok == cts.count + 1 {
+        let res: ExprResult = lower_domain_predicate_value(src, prog, ps, pl, self_vid, err_pos, ir);
+        let iid: u64 = match res.val_id > 0 {
             true -> |fir|::push_inst(ir, |fir|::Inst { op: emit_op, type_id: |fir|::TY_BOOL, dst: 0, arg0: res.val_id, arg1: 0, imm: bit, src_tok: err_pos }, err_pos),
             _ -> 0
         };
