@@ -438,8 +438,8 @@ impl BoundLiteral {
     }
 
     fn from_scalar(term: &ScalarTerm) -> Option<Self> {
-        if let Some((_, value)) = term.integer_value() {
-            return Some(Self::Compact(value));
+        if let ScalarTerm::Integer { value, .. } = term {
+            return Some(Self::Compact(*value));
         }
         let (integer, value) = term.integer_big()?;
         Self::from_big(integer, value)

@@ -683,6 +683,37 @@ machine main() {{ _ = bounded({input}i257, {lower}i257); }}",
 }
 
 #[test]
+fn a_computed_wide_bound_reaches_a_borrowed_member() {
+    let one = bignum::BigInt::from_u64(1);
+    let mask = one.shl_bits(129).sub(&one);
+    let program = |maximum| {
+        format!(
+            "data Packet [copy] {{ value: u257; }}
+machine bounded(p: @Packet, x: u257) -> u257
+requires x <= {mask}u257
+requires p.value <= (x | {mask}u257)
+ensures result <= {maximum}u257
+{{ p.value }}
+machine main() {{
+    let p: Packet = Packet {{ value: {mask}u257 }};
+    _ = bounded(@p, 0u257);
+}}"
+        )
+    };
+    Program::of(&program(mask.clone()))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(mask.sub(&one)))
+        .judged_floor_only()
+        .rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
 fn a_wide_or_mask_preserves_the_result_bound() {
     let one = bignum::BigInt::from_u64(1);
     let mask = one.shl_bits(129).sub(&one);
