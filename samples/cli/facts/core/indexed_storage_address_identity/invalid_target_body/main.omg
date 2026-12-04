@@ -64,7 +64,7 @@ ArmObserve satisfies SelectedObserve {
 }
 
 
-machine probe(input: u64) -> bool requires input < 2 { SelectedObserve::observe(input) }
+machine probe(input: u64) -> bool crashes? Trap requires input < 2 { SelectedObserve::observe(input) }
 machine main() crashes? Trap {
     let zero: bool = probe(0);
     let one: bool = probe(1);

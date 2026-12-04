@@ -1,2 +1,2 @@
-receives `items[index]` while local borrow `held` is still active
-its last use is at statement
+storage is observed outside its live exclusive reference
+a borrow uses one place as both mutable and read-only while local borrow `held` is still active

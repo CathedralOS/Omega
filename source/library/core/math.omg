@@ -414,11 +414,15 @@ ensures
 // large |x|).
 
 public machine sin(x: f64) -> f64 {
-    transition { _ -> reduce(x, 16777216.0) }
+    transition { _ -> reduce(x, 16777216.0, 256) }
 
     // Subtract 2*pi * k, halving k, until x falls in [-pi, pi]. Bind `hi`,
     // `lo`, and `step` in locals so the transition guards compare simple names.
-    machine reduce(x: f64, k: f64) -> f64 {
+    // `steps` bounds the ladder. Each of its 25 levels takes at most two
+    // steps for |x| up to 2*pi * 2^24, so 256 steps leave that range unchanged.
+    // An argument the ladder cannot reduce in 256 steps, such as an infinity,
+    // goes to the fold unreduced instead of looping forever.
+    machine reduce(x: f64, k: f64, steps: u64) -> f64 terminates by steps {
         let mutable hi: f64 = 3.14159265358979312;
         hi = hi * k;
         let mutable lo: f64 = 0.0;
@@ -426,10 +430,10 @@ public machine sin(x: f64) -> f64 {
         let mutable step: f64 = 6.28318530717958623;
         step = step * k;
         transition {
-            k < 1.0 -> fold(x),
-            x > hi -> reduce(x - step, k),
-            x < lo -> reduce(x + step, k),
-            _ -> reduce(x, k * 0.5)
+            k < 1.0 || steps == 0 -> fold(x),
+            x > hi -> reduce(x - step, k, steps - 1),
+            x < lo -> reduce(x + step, k, steps - 1),
+            _ -> reduce(x, k * 0.5, steps - 1)
         }
     }
 

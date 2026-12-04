@@ -4,6 +4,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
     Build::select_provider::<|app|::PointWidth, |app|::SelectedPointWidth>(builder, windows_x86_64);
@@ -11,4 +12,5 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::PointWidth, |app|::SelectedPointWidth>(builder, macos_arm64);
     Build::select_provider::<|app|::PointWidth, |app|::SelectedPointWidth>(builder, macos_x86_64);
     Build::select_provider::<|app|::PointWidth, |app|::SelectedPointWidth>(builder, linux_arm64);
+    Build::select_provider::<|app|::PointWidth, |app|::SelectedPointWidth>(builder, windows_arm64);
 }

@@ -12,6 +12,7 @@
 #
 # Encoding (opcode 1 byte; register operand 1 byte; immediate/address 8 bytes LE; address = absolute M
 # offset). Loader: M[0..L-1] = tape, pc = 0, R[i] = 0, sp = 0x10000000 (grows down).
+import struct
 import sys
 
 MEMSIZE = 0x2000000000            # AlphaBootstrapV5; sp still starts at 0x10000000
@@ -49,35 +50,33 @@ def observe(tape, stdin_bytes):
     # M is the flat zeroed MEMSIZE array, kept sparse so the reference runs on
     # hosts far smaller than the extent: untouched 64 KiB pages read back 0.
     PAGE = 0x10000
+    zero_page = bytes(PAGE)
     pages = {}
 
-    class SparseMemory:
-        def __getitem__(self, key):
-            if isinstance(key, slice):
-                start, stop = key.start, key.stop
-                out = bytearray()
-                while start < stop:
-                    pi, off = divmod(start, PAGE)
-                    n = min(stop - start, PAGE - off)
-                    page = pages.get(pi)
-                    out += page[off:off + n] if page is not None else bytes(n)
-                    start += n
-                return bytes(out)
-            page = pages.get(key // PAGE)
-            return 0 if page is None else page[key % PAGE]
+    def writable_page(index):
+        page = pages.get(index)
+        if page is None:
+            page = pages[index] = bytearray(PAGE)
+        return page
 
-        def __setitem__(self, key, value):
-            if isinstance(key, slice):
-                for i, b in zip(range(key.start, key.stop), value):
-                    self[i] = b
-                return
-            page = pages.get(key // PAGE)
-            if page is None:
-                page = pages[key // PAGE] = bytearray(PAGE)
-            page[key % PAGE] = value
+    class SparseMemory:
+        def __getitem__(self, address):
+            return pages.get(address // PAGE, zero_page)[address % PAGE]
+
+        def __setitem__(self, address, value):
+            writable_page(address // PAGE)[address % PAGE] = value
 
     M = SparseMemory()
-    M[0:len(tape)] = tape
+
+    def write_bytes(address, data):
+        cursor = 0
+        while cursor < len(data):
+            index, offset = divmod(address + cursor, PAGE)
+            count = min(len(data) - cursor, PAGE - offset)
+            writable_page(index)[offset:offset + count] = data[cursor:cursor + count]
+            cursor += count
+
+    write_bytes(0, tape)
     R = [0] * 256
     sp = 0x10000000
     pc = 0
@@ -86,10 +85,20 @@ def observe(tape, stdin_bytes):
 
     def rd8(a):                    # read a little-endian 64-bit word at M[a..a+8]
         check_range(a, 8)
-        return int.from_bytes(M[a:a + 8], 'little')
+        index, offset = divmod(a, PAGE)
+        page = pages.get(index, zero_page)
+        if offset <= PAGE - 8:
+            return struct.unpack_from('<Q', page, offset)[0]
+        first = PAGE - offset
+        return int.from_bytes(page[offset:] + pages.get(index + 1, zero_page)[:8 - first], 'little')
+
     def wr8(a, v):
         check_range(a, 8)
-        M[a:a + 8] = (v & MASK).to_bytes(8, 'little')
+        index, offset = divmod(a, PAGE)
+        if offset <= PAGE - 8:
+            struct.pack_into('<Q', writable_page(index), offset, v & MASK)
+        else:
+            write_bytes(a, (v & MASK).to_bytes(8, 'little'))
 
     while True:
         check_range(pc, 1)

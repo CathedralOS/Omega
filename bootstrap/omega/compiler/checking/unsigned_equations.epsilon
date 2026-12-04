@@ -49,7 +49,7 @@ machine OmegaScalarCompiler::decode_unsigned_equality(@mutable self, source: @[u
     machine parameter(result: i32, value: i32) {
         let slot: i32 = self.unsigned_formal(source, state, 0, result, 1);
         transition (slot >= 0) && (self.parameter_types[slot] == 32) && (self.bound_total < 16384) {
-            true -> retain(slot, self.capture_equation_term(source, state, value, 0))
+            true -> retain(slot, self.capture_equation_term(source, state, value, 32, 0))
             _ -> unsupported()
         }
     }
@@ -66,7 +66,7 @@ machine OmegaScalarCompiler::decode_unsigned_equality(@mutable self, source: @[u
     machine unsupported() { self.record_incomplete(4, row.operator_start); return 0; }
 }
 
-machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8], state: i32, expression: i32, depth: i32) -> i32 {
+machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8], state: i32, expression: i32, width: i32, depth: i32) -> i32 {
     // Bound the stack for capture, comparison and evaluation of the retained tree.
     transition depth < 128 { true -> capture(self.parser.expressions[expression]) _ -> return -1 }
     machine capture(row: OmegaExpressionSyntax) {
@@ -78,27 +78,32 @@ machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8],
         }
     }
     machine integer(row: OmegaExpressionSyntax) {
-        self.scan_integer(source, row, 32);
+        self.scan_integer(source, row, width);
         transition (self.literal_status == 1) && (self.literal_high == 0) && (self.literal_value >= 0) {
             true -> save(OmegaEquationTerm::Constant(self.literal_value))
             _ -> return -1
         }
     }
     machine formal(slot: i32) {
-        transition (slot >= 0) && (self.parameter_types[slot] == 32) {
+        transition (slot >= 0) && (self.parameter_types[slot] == width) {
             true -> save(OmegaEquationTerm::Parameter(slot))
             _ -> return -1
         }
     }
     machine operation(op: OmegaBinaryExpressionSyntax) {
         transition op.operator {
-            OmegaBinaryOperatorKind::Add -> left(op, self.capture_equation_term(source, state, op.left, depth + 1))
-            OmegaBinaryOperatorKind::Multiply -> left(op, self.capture_equation_term(source, state, op.left, depth + 1))
+            OmegaBinaryOperatorKind::Add -> left(op, self.capture_equation_term(source, state, op.left, width, depth + 1))
+            OmegaBinaryOperatorKind::Multiply -> product(op)
             _ -> return -1
         }
     }
+    machine product(op: OmegaBinaryExpressionSyntax) {
+        // A bound on a sum of naturals bounds each subexpression. A product
+        // by zero can hide an overflowing operand of a u64 slice extent.
+        transition width == 32 { true -> left(op, self.capture_equation_term(source, state, op.left, width, depth + 1)) _ -> return -1 }
+    }
     machine left(op: OmegaBinaryExpressionSyntax, a: i32) {
-        transition a >= 0 { true -> right(op, a, self.capture_equation_term(source, state, op.right, depth + 1)) _ -> return -1 }
+        transition a >= 0 { true -> right(op, a, self.capture_equation_term(source, state, op.right, width, depth + 1)) _ -> return -1 }
     }
     machine right(op: OmegaBinaryExpressionSyntax, a: i32, b: i32) {
         transition b >= 0 { true -> combine(op, a, b) _ -> return -1 }

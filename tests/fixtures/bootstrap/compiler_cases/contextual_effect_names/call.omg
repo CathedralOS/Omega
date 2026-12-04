@@ -1,0 +1,2 @@
+machine block()->u8 {42}
+machine main()->u8 {block()}

@@ -261,6 +261,7 @@ data OmegaSourceUnit {
     end: i32;
     path: OmegaRelativeSpan;
     is_root_file: i32;
+    is_core_assembly_model: i32;
 }
 
 data OmegaSourceSet {
@@ -293,6 +294,7 @@ data OmegaRootKind {
     case BoundaryMachine;
     case Trait;
     case Const;
+    case InstructionEffect;
 }
 
 data OmegaRootSyntax {
@@ -365,6 +367,7 @@ data OmegaTraitSyntax {
 data OmegaStaticParameterOwner {
     case Signature;
     case Trait;
+    case Implementation;
     case Machine;
     case Domain;
     case Data;
@@ -413,6 +416,8 @@ data OmegaMemberRealization {
 }
 
 data OmegaImplementationSyntax {
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     name: OmegaRelativeSpan;
     trait_type: i32;
     first_member: i32;
@@ -686,6 +691,9 @@ data OmegaMachineClauseSyntax {
     member_count: i32;
     first_view_member: i32;
     view_member_count: i32;
+    // Arguments index the same ordered expression-handle table as source calls.
+    first_view_argument: i32;
+    view_argument_count: i32;
     by_keyword: OmegaRelativeSpan;
     arrow: OmegaRelativeSpan;
     has_external_binding: i32;
@@ -1327,6 +1335,7 @@ data OmegaCallParseContext {
     case Statement;
     case Expression;
     case PromotedExpression;
+    case RankingView;
     case TransitionTarget;
     case ArrayLiteral;
 }
@@ -1442,6 +1451,7 @@ data OmegaParser {
     consts: [OmegaConstSyntax; 4096];
     const_count: i32;
     parsing_const: i32;
+    parsing_instruction_effect: i32;
     domains: [OmegaDomainSyntax; 4096];
     domain_count: i32;
     // Each trait is one root. Each requirement name consumes a path member.
@@ -1478,6 +1488,8 @@ data OmegaParser {
     implementation_count: i32;
     in_implementation: i32;
     pending_implementation_name: OmegaRelativeSpan;
+    implementation_first_parameter: i32;
+    implementation_is_public: i32;
     pending_boundary_keyword: OmegaRelativeSpan;
     members: [OmegaRelativeSpan; 16384];
     uses: [OmegaUseSyntax; 4096];

@@ -211,6 +211,7 @@ pub(crate) fn infer(
                     .with_max_len(1)
                     .map(|(ord, id)| {
                         let mut beyond = false;
+                        let mut witnesses = Vec::new();
                         let mut local_activity = activity.continuation();
                         let proposal = summarize(
                             scope_ref,
@@ -219,21 +220,23 @@ pub(crate) fn infer(
                             unreached_ref,
                             inhabitation,
                             &mut beyond,
+                            &mut witnesses,
                             &mut local_activity,
                         );
-                        (ord, id, beyond, proposal, local_activity)
+                        (ord, id, beyond, witnesses, proposal, local_activity)
                     })
                     .collect();
                 done.sort_unstable_by_key(|(ord, ..)| *ord);
                 done.into_iter()
-                    .map(|(_, id, beyond, proposal, local_activity)| {
-                        (id, beyond, proposal, local_activity)
+                    .map(|(_, id, beyond, witnesses, proposal, local_activity)| {
+                        (id, beyond, witnesses, proposal, local_activity)
                     })
                     .collect()
             } else {
                 wave.into_iter()
                     .map(|id| {
                         let mut beyond = false;
+                        let mut witnesses = Vec::new();
                         let mut local_activity = activity.continuation();
                         let proposal = summarize(
                             scope,
@@ -242,9 +245,10 @@ pub(crate) fn infer(
                             unreached,
                             inhabitation,
                             &mut beyond,
+                            &mut witnesses,
                             &mut local_activity,
                         );
-                        (id, beyond, proposal, local_activity)
+                        (id, beyond, witnesses, proposal, local_activity)
                     })
                     .collect()
             };
@@ -253,13 +257,14 @@ pub(crate) fn infer(
             }
             let mut publications = Vec::new();
             let mut evaluated = evaluated;
-            for (_, _, _, local_activity) in &mut evaluated {
+            for (_, _, _, _, local_activity) in &mut evaluated {
                 activity.record_continuation_work(local_activity);
             }
-            for (id, beyond, proposals, local_activity) in evaluated {
+            for (id, beyond, witnesses, proposals, local_activity) in evaluated {
                 activity.finish_continuation(local_activity);
                 let proposals = proposals?;
                 let unreached_changed = unreached.set_result(id, beyond);
+                unreached.set_witnesses(id, witnesses);
                 if !proposals.is_empty() || unreached_changed {
                     if only_changed {
                         for &caller in scope.callers_of(id) {
@@ -309,6 +314,7 @@ pub(crate) fn infer(
                 remaining.next();
                 visited.insert(id);
                 let mut beyond = false;
+                let mut witnesses = Vec::new();
                 // Proof searches share an exhaustion allowance. Advance it in the
                 // original postorder, including formation, before the next search.
                 let proposals = summarize(
@@ -318,9 +324,11 @@ pub(crate) fn infer(
                     unreached,
                     inhabitation,
                     &mut beyond,
+                    &mut witnesses,
                     activity,
                 )?;
                 let unreached_changed = unreached.set_result(id, beyond);
+                unreached.set_witnesses(id, witnesses);
                 if !proposals.is_empty() || unreached_changed {
                     if only_changed {
                         for &caller in scope.callers_of(id) {
@@ -1247,6 +1255,7 @@ impl ResultProposal {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn summarize<'module>(
     scope: &'module crate::ReplayScope<'_>,
     analyses: &crate::InferenceAnalyses<'module>,
@@ -1254,6 +1263,7 @@ fn summarize<'module>(
     unreached: &crate::Unreached,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     result_beyond: &mut bool,
+    result_witnesses: &mut Vec<prove::ResultWitness>,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<Vec<ResultProposal>> {
     artifacts::compile_timings::counters::record_result_summary_eval();
@@ -1357,6 +1367,17 @@ fn summarize<'module>(
                             returned,
                             true,
                         )?);
+                        for fact in machine.storage.view_return_extent_facts(
+                            machine.references,
+                            scratch,
+                            *edge,
+                            declared_place,
+                            declared_type,
+                        )? {
+                            if !facts.contains(&fact) {
+                                facts.push(fact);
+                            }
+                        }
                     }
                     for &(formal_place, formal_type) in &writable_borrowed_formals {
                         for fact in machine.storage.structural_return_facts(
@@ -1442,6 +1463,7 @@ fn summarize<'module>(
                 ProgramPoint::Edge(edge),
                 goal,
                 &beyond,
+                &[],
                 activity,
                 None,
             )
@@ -1571,6 +1593,31 @@ fn summarize<'module>(
                         highest = widest(highest, upper, integer, std::cmp::Ordering::Greater);
                     }
                 }
+                if lowered.structural_parameters.is_empty()
+                    && result_witnesses.len() < 8
+                    && let Ok(full) = knowledge.full(
+                        &prepared.graph,
+                        &scratch,
+                        id,
+                        Construct::Obligation(row_identity(0)?),
+                        point,
+                    )
+                {
+                    let parameters: Vec<ValueId> =
+                        lowered.parameters.iter().map(|p| p.id).collect();
+                    let prover = prove::Prover::new(
+                        &prepared.context,
+                        &full.assumptions,
+                        &full.axioms,
+                        &scratch.values,
+                        activity,
+                    );
+                    for witness in prover.collect_exit_witnesses(&parameters, value, &beyond) {
+                        if result_witnesses.len() < 8 && !result_witnesses.contains(&witness) {
+                            result_witnesses.push(witness);
+                        }
+                    }
+                }
             }
             if let Some(values) = &mut choices {
                 if let Some(value) = result_choice(&parts, result) {
@@ -1682,6 +1729,7 @@ fn summarize<'module>(
                 ProgramPoint::Edge(*edge),
                 goal,
                 &beyond,
+                &[],
                 activity,
                 None,
             )

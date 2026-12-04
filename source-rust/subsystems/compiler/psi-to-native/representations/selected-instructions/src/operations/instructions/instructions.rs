@@ -356,6 +356,20 @@ pub enum SelectedInstructionKind {
         count: u8,
     },
     PackedCopy128Reg,
+    VZeroUpper,
+    PackedLoad256 {
+        byte_offset: u32,
+    },
+    PackedStore256 {
+        byte_offset: u32,
+    },
+    PackedCopy256Reg,
+    PackedSplatF32x8Reg,
+    PackedAddF32x8Reg,
+    PackedSubF32x8Reg,
+    PackedMulF32x8Reg,
+    PackedFmaF32x8Reg,
+    PackedHsumF32x8ToF32Reg,
     PackedConcatU8x8Reg,
     PackedShuffleGeneralI16x8Reg {
         lanes: [u8; 8],
@@ -785,6 +799,16 @@ macro_rules! dedicated_selected_forms {
                 ..
             }
             | $crate::SelectedInstructionKind::PackedCopy128Reg
+            | $crate::SelectedInstructionKind::VZeroUpper
+            | $crate::SelectedInstructionKind::PackedLoad256 { .. }
+            | $crate::SelectedInstructionKind::PackedStore256 { .. }
+            | $crate::SelectedInstructionKind::PackedCopy256Reg
+            | $crate::SelectedInstructionKind::PackedSplatF32x8Reg
+            | $crate::SelectedInstructionKind::PackedAddF32x8Reg
+            | $crate::SelectedInstructionKind::PackedSubF32x8Reg
+            | $crate::SelectedInstructionKind::PackedMulF32x8Reg
+            | $crate::SelectedInstructionKind::PackedFmaF32x8Reg
+            | $crate::SelectedInstructionKind::PackedHsumF32x8ToF32Reg
             | $crate::SelectedInstructionKind::PackedConcatU8x8Reg
             | $crate::SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs

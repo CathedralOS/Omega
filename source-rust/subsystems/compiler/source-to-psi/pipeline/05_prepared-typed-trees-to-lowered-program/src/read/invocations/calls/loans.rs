@@ -626,8 +626,12 @@ impl<'t> Program<'t> {
 
 /// Arguments run left to right, but this lowering forms loans together at
 /// the call. An argument read or newly evaluated selector that touches
-/// storage this call lends is refused unless an owned copy finishes before
-/// the overlapping loan forms. Its independent home fixes the evaluation order.
+/// storage this call lends is refused unless an owned record argument
+/// finishes before the overlapping loan forms. Lowering copies or moves that
+/// argument into its own home before it evaluates the next one
+/// (`Lowering::record`), so its independent home fixes the evaluation order:
+/// a later loan of storage it moved reads a vacated place, which the checker
+/// reports as a use after transfer (expressions.md, "Evaluation schedule").
 ///
 /// Storage is judged by field path, not by root (AGENTS.md rule 3), with
 /// the checker's own relation (`place_paths::may_overlap`, which
@@ -658,7 +662,7 @@ pub(super) fn lent_storage_is_untouched<'a>(
         Expression,
     )],
     holds_view: impl Fn(&Expression) -> bool,
-    copied_value: impl Fn(&Expression) -> bool,
+    owned_record: impl Fn(&Expression) -> bool,
     shared_reference: impl Fn(usize) -> bool,
     field_identity: impl Fn(ValueType, usize) -> Option<StructuralFieldId>,
 ) -> Checked<()> {
@@ -684,10 +688,10 @@ pub(super) fn lent_storage_is_untouched<'a>(
         return Ok(());
     }
     for (position, argument) in arguments.iter().enumerate() {
-        // Lowering captures an owned copy in its own home before it
-        // evaluates the next argument. Only earlier loans can overlap that read.
+        // Lowering copies or moves an owned record into its own home before
+        // it evaluates the next argument. Only earlier loans can overlap that.
         let active =
-            if copied_value(argument) && !matches!(argument.kind, ExpressionKind::Borrow { .. }) {
+            if owned_record(argument) && !matches!(argument.kind, ExpressionKind::Borrow { .. }) {
                 &lent[..lent.partition_point(|loan| loan.position < position)]
             } else {
                 &lent
