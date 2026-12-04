@@ -297,6 +297,42 @@ pub(crate) fn discharge(
             flattened_assumptions.push((row, part));
         }
     }
+    // What a named call's body computes holds under the branch premises its
+    // arm was read under; those premises must be known here as stated.
+    let holds = |condition: &Proposition| {
+        let mut parts = Vec::new();
+        push_conjuncts(condition, &mut parts);
+        parts.iter().all(|part| {
+            flattened_assumptions.iter().any(|(_, known)| {
+                *known == *part
+                    || matches!((known, part), (Proposition::Equal(a, b), Proposition::Equal(c, d)) if a == d && b == c)
+            })
+        })
+    };
+    let mut admitted = Vec::new();
+    for &(row, premise) in &flattened_assumptions {
+        if !matches!(
+            tables.knowledge.get(row).map(|row| &row.justification),
+            Some(Justification::AdmittedComputation { .. })
+        ) {
+            continue;
+        }
+        let stated = match premise {
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } if holds(premise) => &**conclusion,
+            Proposition::Implication { .. } => continue,
+            stated => stated,
+        };
+        if let Proposition::DeclarationIdentity(actual) = stated {
+            admitted.push((row, actual));
+        }
+    }
+    for (row, actual) in admitted {
+        premises.push(declarations.identity(actual, &[]).map_err(unavailable)?);
+        citations.push(row);
+    }
     for &(row, premise) in &flattened_assumptions {
         let justification = tables.knowledge.get(row).map(|row| &row.justification);
         // A FloatMeaning Identity belongs to the float meaning prover.

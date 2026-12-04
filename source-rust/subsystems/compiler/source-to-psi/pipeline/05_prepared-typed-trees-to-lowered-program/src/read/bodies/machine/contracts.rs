@@ -32,6 +32,13 @@ impl<'t> Program<'t> {
         let outer_calls = self.reading_clause_calls.replace(Vec::new());
         let outer_phase = std::mem::replace(&mut self.clause_at_completion, false);
         let outer_premises = std::mem::take(&mut self.enclosing_requires);
+        // An implementation member's contract is its requirement's; only a
+        // machine outside implementations publishes the calls it names as
+        // their applications.
+        let denoting = self
+            .entered_machine(owner)
+            .is_some_and(|machine| typed.owned_conformance_realization(machine).is_none());
+        let outer_denoting = std::mem::replace(&mut self.denoting, denoting);
         let read = self.contract_parts(
             id,
             owner,
@@ -42,6 +49,7 @@ impl<'t> Program<'t> {
             binders,
             bound,
         );
+        self.denoting = outer_denoting;
         self.enclosing_requires = outer_premises;
         self.clause_at_completion = outer_phase;
         let calls = std::mem::replace(&mut self.reading_clause_calls, outer_calls)
@@ -266,6 +274,27 @@ impl<'t> Program<'t> {
                             {
                                 ensures.push(clause);
                                 ensures_text.push(text);
+                            }
+                            // A selected call's header also states the law as
+                            // written, over the calls it names, so the caller
+                            // relates them to its own calls of the same members
+                            // (contracts.md, "Repeated admitted pure calls to
+                            // the same operation with identical unchanged
+                            // arguments"). The member proves the law with each
+                            // call unfolded to its body; the two forms agree
+                            // because a total, pure call denotes its body
+                            // (domains.md, "Total, pure machines may appear as
+                            // denotational terms inside propositions").
+                            if self.selected_header {
+                                let outer = std::mem::replace(&mut self.denoting_application, true);
+                                let written = self.contract_clause(id, &exit, fact, false);
+                                self.denoting_application = outer;
+                                if let Ok(Some((clause, text))) = written
+                                    && !ensures.contains(&clause)
+                                {
+                                    ensures.push(clause);
+                                    ensures_text.push(text);
+                                }
                             }
                         }
                         Ok(())

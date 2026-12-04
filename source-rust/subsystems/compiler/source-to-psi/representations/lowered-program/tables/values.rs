@@ -159,6 +159,12 @@ pub enum Justification {
     /// operation and exact unchanged arguments have the same Boolean
     /// denotation."
     CallCongruence { invocation: InvocationId },
+    /// What a closed member's application this machine's own contract names
+    /// computes, by position among its admitted definitions: the member's
+    /// pure, total body applied to the application's arguments at entry.
+    /// `wiki/spec/language/domains.md`: "Total, pure machines may appear as
+    /// denotational terms inside propositions".
+    AdmittedComputation { definition: u32 },
     /// One clause of a sibling member's own written contract, by position,
     /// on the normal continuation of that invocation (`RealizedGuarantee`).
     RealizationGuarantee {

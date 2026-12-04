@@ -135,11 +135,10 @@ impl<'t> Program<'t> {
             &[],
             bound,
         )?;
-        signature.termination =
-            {
-                self.published_premises(id, machine, signature.termination_premises.len())?;
-                self.termination(machine)
-            };
+        signature.termination = {
+            self.published_premises(id, machine, signature.termination_premises.len())?;
+            self.termination(machine)
+        };
         signature.reaches = self.reach_ceiling(id, machine.symbol, machine.service_reach_row)?;
         signature.invokes = self.entry_ceiling(
             id,
@@ -360,8 +359,7 @@ impl<'t> Program<'t> {
             program.lifetime_owner = owner;
             program.elision = elision;
             let (mut signature, names) = read?;
-            signature.termination =
-                {
+            signature.termination = {
                 program.published_premises(id, machine, signature.termination_premises.len())?;
                 program.termination(machine)
             };

@@ -432,6 +432,9 @@ pub struct MachineTables {
     pub quotient_soundness: Vec<QuotientSoundness>,
     /// Callees named by operation in this machine's clauses, with return equations.
     pub applied_operations: Vec<AppliedOperation>,
+    /// What each closed member's application this machine's own contract
+    /// names computes, known at its entry (`Justification::AdmittedComputation`).
+    pub admitted_definitions: Vec<semantic_vocabulary::Proposition>,
     /// Sibling implementation members and their extra `ensures` (`RealizedGuarantee`).
     pub realized_guarantees: Vec<RealizedGuarantee>,
     /// Index equalities required by same-family record transport

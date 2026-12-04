@@ -746,7 +746,10 @@ impl Program<'_> {
         carrier: Option<ValueType>,
     ) -> Checked<Option<(ValueType, Vec<OperandArm>)>> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
-        if self.mathematical || carrier.is_some_and(|carrier| carrier.scalar().is_some()) {
+        if self.mathematical
+            || self.denoting_application
+            || carrier.is_some_and(|carrier| carrier.scalar().is_some())
+        {
             return Ok(None);
         }
         let table = &self.typed.expression_table;
@@ -836,7 +839,72 @@ impl Program<'_> {
             },
         )?;
         self.record_realized_definition(id, member)?;
+        if self.denoting && self.unfolding_calls.is_empty() {
+            self.admit_application_definition(id, scope, expression, &read)?;
+            return Ok(None);
+        }
         Ok(Some(read))
+    }
+
+    /// The contract of a machine that is no implementation member names a
+    /// closed member's call by its application, so a caller relates it to
+    /// the value its own call of the member returns (contracts.md, "Repeated
+    /// admitted pure calls to the same operation with identical unchanged
+    /// arguments"). The owner checks that contract knowing what the
+    /// application computes: under each arm's premises it is that arm's
+    /// value (domains.md, "Total, pure machines may appear as denotational
+    /// terms inside propositions").
+    fn admit_application_definition(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+        (expected, arms): &(ValueType, Vec<OperandArm>),
+    ) -> Checked<()> {
+        for (premises, values, root) in arms {
+            let mut values = values.clone();
+            self.denoting_application = true;
+            let application = self
+                .clause_term(
+                    id,
+                    scope,
+                    expression,
+                    ClauseUse::Operand(*expected, &mut values),
+                )
+                .and_then(|term| term.operand(id));
+            self.denoting_application = false;
+            let application = application?;
+            if !matches!(
+                values.get(application as usize).map(|value| &value.operand),
+                Some(semantic_vocabulary::ClauseOperand::Application { .. })
+            ) {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Contract("a denoted call is not its member's application"),
+                ));
+            }
+            let identity = Proposition::DeclarationIdentity(semantic_vocabulary::ClauseIdentity {
+                values,
+                left: application,
+                right: *root,
+            });
+            let stated = if premises.is_empty() {
+                identity
+            } else {
+                Proposition::Implication {
+                    premise: Box::new(canonical::conjunction(premises.clone(), id)?),
+                    conclusion: Box::new(identity),
+                }
+            };
+            if !self
+                .admitted_definitions
+                .iter()
+                .any(|(owner, known)| *owner == id && *known == stated)
+            {
+                self.admitted_definitions.push((id, stated));
+            }
+        }
+        Ok(())
     }
 
     /// The member an operand's call computes with: one its requirement

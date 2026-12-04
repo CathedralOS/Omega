@@ -145,7 +145,8 @@ impl<'t> Program<'t> {
             .type_reference_table
             .type_reference_handles(membership.domain_arguments);
         if definition.requires_access_retention() {
-            let mut refusal = unavailable("runtime contract membership governed by an access policy");
+            let mut refusal =
+                unavailable("runtime contract membership governed by an access policy");
             // A plan the build could not judge says why, so a policy that
             // breaks a route rule names the rule it broke.
             if let Some(crate::source_state::domain::AccessPlanJudgment::Unjudged(reason)) =

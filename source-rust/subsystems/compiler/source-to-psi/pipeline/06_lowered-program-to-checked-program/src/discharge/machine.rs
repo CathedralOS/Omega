@@ -326,6 +326,30 @@ fn check_prepared_machine(
             types,
             ranking_bindings,
         );
+        // A guarantee about a payload a return cannot hold, such as a field
+        // of `Ok` on a return of `Err`, has no term there. When the facts
+        // at that return are contradictory, no execution reaches it, and
+        // the certificate of `Falsehood` discharges the guarantee there.
+        if let (ObligationKind::NormalGuarantee { .. }, Err(refused)) = (&row.kind, &formed_goal)
+            && matches!(refused.reason, RefusalReason::Unproved(_))
+            && let Ok(unreachable) = decide_indexed(
+                context,
+                graph,
+                tables,
+                &mut knowledge,
+                id,
+                obligation,
+                row.created_at,
+                Proposition::Falsehood,
+                unreached,
+                call_witnesses,
+                activity,
+                None,
+            )
+        {
+            decided[index] = Some(Ok(Discharged::Certificate(unreachable)));
+            continue;
+        }
         // Check a call's `DataDomain` after the call (`AfterOperation`) so callee `ensures`
         // can prove restoration. Entry `CallRequirement` checks still run before the call.
         let discharge_point = match row.kind {
@@ -1287,6 +1311,21 @@ pub(super) fn fill_contract_facts<'a>(
             );
         }
     }
+    for (definition, proposition) in tables.admitted_definitions.clone().iter().enumerate() {
+        let premises =
+            entry_snapshot_conjuncts(proposition, &mut storage.at_entry(references, tables))
+                .map_err(|unbound| unbound.refusal(id, Construct::Machine))?;
+        for stated in premises {
+            push_knowledge(
+                tables,
+                stated,
+                ProgramPoint::BlockEntry(lowered.entry),
+                Justification::AdmittedComputation {
+                    definition: position(definition, id)?,
+                },
+            );
+        }
+    }
     let sites = call_contracts::MachineCalls::new(lowered, tables)?;
     for invocation in tables.invocations.keys().collect::<Vec<_>>() {
         let row = terminal_check_tables::row(
@@ -1373,6 +1412,24 @@ pub(super) fn fill_contract_facts<'a>(
         if ensures.peek().is_none() && applied.is_empty() && realized.is_empty() {
             continue;
         }
+        // Identities in hand at this call: a call's result congruent with
+        // one of their applications holds its construction.
+        let mut stated_identities = Vec::new();
+        if !applied.is_empty() {
+            for (row, known) in tables.knowledge.iter() {
+                if !storage.graph().dominates(
+                    known.available_from,
+                    ProgramPoint::AfterOperation(operation),
+                )? {
+                    continue;
+                }
+                if let Some(identity @ Proposition::DeclarationIdentity(_)) =
+                    super::substitution::knowledge_proposition(tables, row)
+                {
+                    stated_identities.push((row, identity));
+                }
+            }
+        }
         let mut returned = storage.after_call(
             references,
             tables,
@@ -1398,17 +1455,29 @@ pub(super) fn fill_contract_facts<'a>(
             }
         }
         // Skip statements whose arguments cannot be named here.
+        let mut congruent = Vec::new();
         let applied = applied
             .iter()
             .filter_map(|statement| {
-                substitute(
+                let bound = substitute(
                     statement,
                     &mut ErasedTerms {
                         terms: &erased,
                         runtime: &mut returned,
                     },
                 )
-                .ok()
+                .ok()?;
+                congruent.extend(congruent_construction_facts(
+                    module,
+                    &stated_identities,
+                    statement,
+                    &bound,
+                    &mut ErasedTerms {
+                        terms: &erased,
+                        runtime: &mut returned,
+                    },
+                ));
+                Some(bound)
             })
             .collect::<Vec<_>>();
         // Skip clauses whose arguments cannot be named here.
@@ -1438,6 +1507,17 @@ pub(super) fn fill_contract_facts<'a>(
                 },
             );
         }
+        for (premise, proposition) in congruent {
+            let proposition = tables.propositions.intern(proposition);
+            tables
+                .knowledge
+                .push(terminal_check_tables::values::KnowledgeRow {
+                    proposition,
+                    available_from: ProgramPoint::AfterOperation(operation),
+                    justification: Justification::CallCongruence { invocation },
+                    premises: vec![premise],
+                });
+        }
         for proposition in applied {
             push_knowledge(
                 tables,
@@ -1457,4 +1537,180 @@ pub(super) fn fill_contract_facts<'a>(
     }
 
     Ok(())
+}
+
+/// The case and fields a call's result holds when the call is congruent with
+/// an application that an identity already in hand states equal to a
+/// construction. contracts.md: "Repeated admitted pure calls to the same
+/// operation with identical unchanged arguments evaluate to the same Boolean",
+/// and domains.md: "Total, pure machines may appear as denotational terms
+/// inside propositions". Each fact cites that identity as its premise.
+/// `statement` is the call's congruence in the callee's names and `bound`
+/// the same statement at this call.
+fn congruent_construction_facts(
+    module: &TerminalModule,
+    stated: &[(terminal_check_tables::KnowledgeId, Proposition)],
+    statement: &Proposition,
+    bound: &Proposition,
+    returned: &mut dyn super::substitution::Bindings<Error = super::substitution::Unbound>,
+) -> Vec<(terminal_check_tables::KnowledgeId, Proposition)> {
+    let (Proposition::DeclarationIdentity(callee), Proposition::DeclarationIdentity(caller)) =
+        (statement, bound)
+    else {
+        return Vec::new();
+    };
+    if callee.values.len() != caller.values.len()
+        || (callee.left, callee.right) != (caller.left, caller.right)
+    {
+        return Vec::new();
+    }
+    let mut facts = Vec::new();
+    for (application, result) in [(caller.left, callee.right), (caller.right, callee.left)] {
+        let (Some(application_value), Some(result_value)) = (
+            caller.values.get(application as usize),
+            callee.values.get(result as usize),
+        ) else {
+            continue;
+        };
+        let (ClauseOperand::Application { .. }, ClauseOperand::Input(subject)) =
+            (&application_value.operand, &result_value.operand)
+        else {
+            continue;
+        };
+        for (row, known) in stated {
+            let Proposition::DeclarationIdentity(identity) = known else {
+                continue;
+            };
+            for (known_application, construction) in [
+                (identity.left, identity.right),
+                (identity.right, identity.left),
+            ] {
+                if !same_clause_value(identity, known_application, caller, application) {
+                    continue;
+                }
+                let mut parts = Vec::new();
+                let path = subject.path().to_vec();
+                if construction_parts(
+                    module,
+                    identity,
+                    construction,
+                    (subject.root(), path),
+                    returned,
+                    &mut parts,
+                )
+                .is_some()
+                    && !parts.is_empty()
+                {
+                    facts.extend(parts.into_iter().map(|part| (*row, part)));
+                }
+            }
+        }
+    }
+    facts
+}
+
+/// Whether two clause values name the same term: the same operand over the
+/// same arguments, compared through each identity's own value table.
+fn same_clause_value(left: &ClauseIdentity, at: u32, right: &ClauseIdentity, other: u32) -> bool {
+    let (Some(one), Some(two)) = (
+        left.values.get(at as usize),
+        right.values.get(other as usize),
+    ) else {
+        return false;
+    };
+    if one.carrier != two.carrier {
+        return false;
+    }
+    let arguments = |first: &[u32], second: &[u32]| {
+        first.len() == second.len()
+            && first
+                .iter()
+                .zip(second)
+                .all(|(&a, &b)| same_clause_value(left, a, right, b))
+    };
+    match (&one.operand, &two.operand) {
+        (
+            ClauseOperand::Application {
+                declaration: first,
+                arguments: first_arguments,
+            },
+            ClauseOperand::Application {
+                declaration: second,
+                arguments: second_arguments,
+            },
+        ) => first == second && arguments(first_arguments, second_arguments),
+        (
+            ClauseOperand::Construction {
+                case: first,
+                arguments: first_arguments,
+            },
+            ClauseOperand::Construction {
+                case: second,
+                arguments: second_arguments,
+            },
+        ) => first == second && arguments(first_arguments, second_arguments),
+        (ClauseOperand::Application { .. } | ClauseOperand::Construction { .. }, _)
+        | (_, ClauseOperand::Application { .. } | ClauseOperand::Construction { .. }) => false,
+        (first, second) => first == second,
+    }
+}
+
+/// The scalar facts a constructed value fixes at `path` of the result:
+/// each case it is built in and each scalar it is built from. None when
+/// part of it is not a construction of scalars, so no partial fact is kept.
+fn construction_parts(
+    module: &TerminalModule,
+    identity: &ClauseIdentity,
+    at: u32,
+    (root, path): (
+        PlaceId,
+        Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
+    ),
+    returned: &mut dyn super::substitution::Bindings<Error = super::substitution::Unbound>,
+    parts: &mut Vec<Proposition>,
+) -> Option<()> {
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Segment;
+    use terminal_psi::StructuralTypeShape;
+    let value = identity.values.get(at as usize)?;
+    match &value.operand {
+        ClauseOperand::Scalar(term) => {
+            let field = returned
+                .field(
+                    semantic_vocabulary::ContentPlaceVersion::Current,
+                    root,
+                    &path,
+                    term.scalar_type(),
+                )
+                .ok()?;
+            parts.push(Proposition::Equal(field, term.clone()));
+            Some(())
+        }
+        ClauseOperand::Construction { case, arguments } => {
+            let ClauseCarrier::Structural(record) = value.carrier else {
+                return None;
+            };
+            let declaration = module.structural_type(record)?;
+            let (fields, prefix) = match (case, &declaration.shape) {
+                (None, StructuralTypeShape::Record { fields, .. }) => (fields, path),
+                (Some(case), StructuralTypeShape::Sum { cases }) => {
+                    let declared = cases.iter().find(|known| known.id == *case)?;
+                    parts.push(returned.case(root, &path, *case).ok()?.proposition());
+                    let mut prefix = path;
+                    prefix.push(Segment::Case(*case));
+                    (&declared.fields, prefix)
+                }
+                _ => return None,
+            };
+            if fields.len() != arguments.len() {
+                return None;
+            }
+            for (field, &argument) in fields.iter().zip(arguments) {
+                let mut inner = prefix.clone();
+                inner.push(Segment::Field(field.id));
+                construction_parts(module, identity, argument, (root, inner), returned, parts)?;
+            }
+            Some(())
+        }
+        _ => None,
+    }
 }
