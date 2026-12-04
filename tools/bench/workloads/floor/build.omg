@@ -1,0 +1,14 @@
+// Frozen `suite/v1` floor workload: minimal 1-machine executable measuring
+// fixed startup + Build + `core` cost (reported in ms only).
+
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "bench_floor" };
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}

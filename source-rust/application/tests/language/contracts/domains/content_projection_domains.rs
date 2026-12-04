@@ -637,7 +637,7 @@ fn a_nested_state_conserves_the_content_its_body_returns() {
     }
 
     // A gap between the rebuilt pieces leaves the nested state without a
-    // law, so nothing transfers the content its casts rebuild.
+    // law, so its casts would introduce content nothing transfers.
     let gapped = source.replace(
         "Region { base: whole.base + cut, length: whole.length - cut } as +Owned;\n        |drop|",
         "Region { base: whole.base + cut + 1, length: whole.length - cut } as +Owned;\n        |drop|",
@@ -645,7 +645,24 @@ fn a_nested_state_conserves_the_content_its_body_returns() {
     assert_ne!(gapped, source);
     let (accepted, report) = check_authored_law(&gapped, "split_later");
     assert!(
-        !accepted && report.contains("needs a proved transfer of this exact content projection"),
+        !accepted && report.contains("fresh content needs an authorized introduction"),
+        "{report}"
+    );
+}
+
+/// A cast never introduces content, even for a domain that declares no
+/// access policy or backing: the root must come from an admitted provider.
+#[test]
+fn a_cast_cannot_mint_the_root_of_a_content_domain() {
+    let source = AUTHORED_INTERVAL_LAWS.replace(
+        "machine main() {}",
+        "machine main() {\n    let root: Region in Owned = Region { base: 10, length: 80 } as +Owned;\n    |drop|::drop(root);\n}",
+    );
+    let (output, report) = program::invoke(&source, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("fresh content needs an authorized introduction")
+            && !report.contains("internal compiler error"),
         "{report}"
     );
 }

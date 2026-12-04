@@ -164,6 +164,14 @@ fn a_member_call_owes_the_requirement_of_the_trait_member() {
     let unproved = rejected(&clock(""));
     assert!(unproved.contains("CallRequirement"), "{unproved}");
     accepted(&clock("requires n != 0"));
+
+    // `Clock::tick::<E>(n)` names the requirement and the implementation
+    // parameter that supplies it: the same call as `E::tick(n)`, owing the
+    // same clause.
+    let explicit = |requires: &str| clock(requires).replace("E::tick(n)", "Clock::tick::<E>(n)");
+    let unproved = rejected(&explicit(""));
+    assert!(unproved.contains("CallRequirement"), "{unproved}");
+    accepted(&explicit("requires n != 0"));
 }
 
 /// A machine's reach must cover every service its calls reach. `run` calls
@@ -667,4 +675,58 @@ fn lending_a_view_of_partitions_forgets_the_storage_their_views_borrow() {
         unproved(&twin) && twin.contains("CallRequirement"),
         "{twin}"
     );
+}
+
+/// A state of a looping machine may bound a runtime-selected cell in its
+/// own `requires`, as `store` bounds `boxes[s].count`. The body's read of
+/// that cell is the value the state's entry names, so the store is in
+/// bounds on every visit. The twin first writes `boxes[n].count`, which may
+/// be the same cell, and the store's index is no longer proved.
+#[test]
+fn a_looping_state_reads_the_cell_its_own_requirement_bounds() {
+    let program = |write: &str| {
+        format!(
+            "data Box {{ count: u64; }} \
+             machine fill(values: @mutable [i32], boxes: @mutable [Box], s: u64, n: u64) terminates? \
+             requires n < boxes.length {{ \
+               transition {{ _ -> next(values, boxes, s, n) }} \
+               machine next(values: @mutable [i32], boxes: @mutable [Box], s: u64, n: u64) terminates? \
+               requires n < boxes.length {{ \
+                 transition s < boxes.length {{ true -> cap(values, boxes, s, n), false -> done() }} }} \
+               machine cap(values: @mutable [i32], boxes: @mutable [Box], s: u64, n: u64) terminates? \
+               requires s < boxes.length && n < boxes.length {{ \
+                 transition boxes[s].count < values.length {{ \
+                   true -> store(values, boxes, s, n), false -> done() }} }} \
+               machine store(values: @mutable [i32], boxes: @mutable [Box], s: u64, n: u64) terminates? \
+               requires s < boxes.length && n < boxes.length && boxes[s].count < values.length {{ \
+                 {write} values[boxes[s].count] = 7i32; \
+                 transition {{ _ -> next(values, boxes, s, n) }} }} \
+               machine done() {{}} }}"
+        )
+    };
+    accepted(&program(""));
+    let twin = rejected(&program("boxes[n].count = 9;"));
+    assert!(unproved(&twin), "{twin}");
+}
+
+/// A local reborrow of the whole collection, `output = @mutable
+/// partitions[..]`, selects the same elements, so `output[selected].count`
+/// is the cell the entry clause bounds. The twin first writes
+/// `output[other].count`, which may be the same cell, and the store's index
+/// is no longer proved.
+#[test]
+fn a_whole_collection_reborrow_reads_the_cells_the_entry_clause_names() {
+    let program = |write: &str| {
+        format!(
+            "data Partition<'storage> {{ records: @'storage mutable [i32]; count: u64; }} \
+             machine store<'storage>(partitions: @mutable [Partition<'storage>], selected: u64, other: u64) \
+             requires selected < partitions.length && other < partitions.length \
+             requires partitions[selected].count < partitions[selected].records.length {{ \
+               let output: @mutable [Partition<'storage>] = @mutable partitions[..]; \
+               {write} output[selected].records[output[selected].count] = 5i32; }}"
+        )
+    };
+    accepted(&program(""));
+    let twin = rejected(&program("output[other].count = 9;"));
+    assert!(unproved(&twin), "{twin}");
 }

@@ -1,6 +1,6 @@
 {
   "role": "intended-invalid",
   "rejection_contains": [
-    "cannot prove default-domain field requirement for return from Factory::issue"
+    "this cast adds `Token::Issued` in a machine that is not one of the domain's establishment routes"
   ]
 }
