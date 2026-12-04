@@ -115,9 +115,9 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 81 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
   - 81 samples: "cannot prove requires contract for call ...". Families: `match_reference_referent` 13, `match_computed_root` 10, `machine_tuple_dispatch` 9, `nominal_loan_backing_cleanup` 9, `skipped_short_circuit_call` 9, `nested_array_element_projection` 8, and 13 more.
 
-- **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 78 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
+- **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 61 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
   - 29 samples: "not supported yet: cannot prove requires contract for call ...". Families: `signed_64bit_bitwise_and_mask_bound` 10, `unsigned_64bit_bitwise_or_bound` 10, `checked_asm_add_carry` 3, `signed_8bit_division_remainder_bound` 3, `checked_asm_flag_snapshot` 2, `runtime_count_index` 1.
-  - 26 samples: "unestablished storage: a dispatch selects no arm for a declared case". Families: `predicate_type_formation` 17, `contract_excluded_case` 9.
+  - 9 samples: "not supported yet: completion an empty scalar match". Families: `contract_excluded_case` 9. These are the intended-invalid twins: `extract_int<T>(v: Value<T>) -> T` lists only `Integer` with no `T == i32` in force, and typing owes "match does not cover its subject" for that generic body. They rejected (on a lowering refusal) until #8424 excluded the case from each closed application.
   - 23 samples: "hosted … exposes no arrival parameters, but … declares N visible parameters". Families: `installed_entry_storage` 19, `spectrometer_attribution` 2, `placed_entry_ram` 1, `zero_float_case_round` 1.
 
 - **SAMPLE-SECTOR-TERMINATION.** 72 failing samples. A session claimed this sector (asm and machine termination) on 2026-12-04.
@@ -144,9 +144,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-TYPE-EQUATION-ARMS.** 34 failing samples. A session claimed this sector (type-equation arm pruning) on 2026-12-04.
   - 26 samples: "this value has scalar carrier … but the match's common result type requires …: there is no implicit scalar conversion at a receiving type". Families: `case_type_equation_recovery` 17, `case_dependent_default_domain` 9.
   - 8 samples: "not supported yet: expression cast to a type that is not a scalar". Families: `case_dependent_default_domain` 8.
-
-- **SAMPLE-SECTOR-SUSPENSION.** 29 failing samples. A session claimed this sector (suspension) on 2026-12-04.
-  - 29 samples: "call may suspend but its caller's suspends ceiling is false". Families: `nested_machine_invocation` 20, `suspension_transported_loan` 9.
 
 - **SAMPLE-SECTOR-AARCH64-ASSEMBLY.** 25 failing samples. A session claimed this sector (aarch64 targeting) on 2026-12-04. These programs contain AArch64 checked assembly and were checked for `linux_x86_64`; run them on an ARM64 target before treating them as defects.
   - 25 samples: "the … Build row: reachable machine … contains checked assembly that requires aarch64; the selected target is …". Families: `checked_asm_compare_preserves` 9, `checked_asm_arm_load` 8, `checked_asm_fence_contracts` 8.
