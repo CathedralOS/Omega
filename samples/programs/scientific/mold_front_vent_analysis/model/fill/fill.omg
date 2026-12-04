@@ -21,25 +21,25 @@ public machine neighbours(mask: i32 in |numeric_policy|::Wrapping) -> i32 in |nu
 
 // At most fifteen edges join sixteen cells. Sixteen relaxation rounds reach
 // every connected cell regardless of the path shape, without a heap or queue.
-public machine air_closure(air: i32 in |numeric_policy|::Wrapping, seeds: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+public machine air_closure(air: i32 in |numeric_policy|::Wrapping, seeds: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
     transition { _ -> expand(air, seeds & air, 0 as + |numeric_policy|::Wrapping) }
     machine expand(air: i32 in |numeric_policy|::Wrapping, reached: i32 in |numeric_policy|::Wrapping,
-                 round: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+                 round: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
         transition round < 16 {
             true -> expand_step(air, reached, round),
             _ -> (reached)
         }
     }
     machine expand_step(air: i32 in |numeric_policy|::Wrapping, reached: i32 in |numeric_policy|::Wrapping,
-                        round: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+                        round: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
         let nb: i32 in |numeric_policy|::Wrapping = neighbours(reached);
         transition { _ -> expand(air, reached | (nb & air), round + 1) }
     }
 }
 
-public machine cell_count(mask: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+public machine cell_count(mask: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
     transition { _ -> bit(mask & 65535, 0 as + |numeric_policy|::Wrapping) }
-    machine bit(rest: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    machine bit(rest: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
         transition rest != 0 {
             true -> bit(rest >> 1, count + (rest & 1)),
             _ -> (count)
@@ -47,7 +47,7 @@ public machine cell_count(mask: i32 in |numeric_policy|::Wrapping) -> i32 in |nu
     }
 }
 
-public machine valid(cavity: @Cavity) -> bool {
+public machine valid(cavity: @Cavity) -> bool terminates? {
     let gate_count: i32 in |numeric_policy|::Wrapping = cell_count(cavity.gates);
     cavity.gates != 0 && (cavity.walls & (cavity.gates | cavity.vents)) == 0
         && (cavity.gates & cavity.vents) == 0 && cavity.budget >= gate_count
@@ -57,7 +57,7 @@ public machine valid(cavity: @Cavity) -> bool {
         && cavity.vents >= 0 && cavity.vents <= 65535
 }
 
-machine classify(cavity: @mutable Cavity) {
+machine classify(cavity: @mutable Cavity) terminates? {
     let air: i32 in |numeric_policy|::Wrapping = 65535 & ~(cavity.walls | cavity.filled | cavity.trapped);
     cavity.vented = air_closure(air, cavity.vents);
     cavity.trapped = cavity.trapped | (air & ~cavity.vented);
@@ -129,7 +129,7 @@ public machine cavity_simulate(cavity: @mutable Cavity) terminates? {
 
 // This check is a postcondition on reported physical partitions, rather than
 // an expected checksum of one fixture. Whole-map byte oracles are external.
-public machine balanced(cavity: @Cavity) -> bool {
+public machine balanced(cavity: @Cavity) -> bool terminates? {
     let partition: i32 in |numeric_policy|::Wrapping = cavity.walls | cavity.filled | cavity.trapped | cavity.vented;
     let walls_count: i32 in |numeric_policy|::Wrapping = cell_count(cavity.walls);
     let filled_count: i32 in |numeric_policy|::Wrapping = cell_count(cavity.filled);

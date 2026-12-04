@@ -96,7 +96,7 @@ public machine parse_input(text: @[u8], cavity: @mutable |fill|::Cavity) -> bool
         }
     }
     machine store(cavity: @mutable |fill|::Cavity, walls: i32 in |numeric_policy|::Wrapping, gates: i32 in |numeric_policy|::Wrapping,
-                vents: i32 in |numeric_policy|::Wrapping, budget: i32 in |numeric_policy|::Wrapping) -> bool {
+                vents: i32 in |numeric_policy|::Wrapping, budget: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         cavity.walls = walls;
         cavity.gates = gates;
         cavity.vents = vents;
