@@ -891,6 +891,45 @@ impl TerminalExecution<'_> {
                         ];
                         vec![(h[0] + h[1]) + (h[2] + h[3])]
                     }
+                    PackedFloatTernaryOperation::SincDot2F32x8 => {
+                        let buf = self.packed_input_f32_vec(a, 4096, |ty| {
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        let sinc = self.packed_input_f32_vec(b, 2056, |ty| {
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::SecondInput,
+                            )
+                        })?;
+                        let idx = self.packed_input_u64_vec(c, 1, |ty| {
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::ThirdInput,
+                            )
+                        })?;
+                        let raw_base = (idx[0] & 0xFFFF_FFFF) as usize;
+                        let base = raw_base.clamp(4, 4092);
+                        let pi = ((idx[0] >> 32) & 0xFF) as usize;
+                        let b8: [f32; 8] = std::array::from_fn(|k| buf[base + 3 - k]);
+                        let row_sum = |row_off: usize| -> f32 {
+                            let p: [f32; 8] = std::array::from_fn(|k| sinc[row_off + k] * b8[k]);
+                            let q0 = p[0] + p[4];
+                            let q1 = p[1] + p[5];
+                            let q2 = p[2] + p[6];
+                            let q3 = p[3] + p[7];
+                            (q0 + q1) + (q2 + q3)
+                        };
+                        vec![row_sum(pi * 8), row_sum(pi * 8 + 8)]
+                    }
                     PackedFloatTernaryOperation::Dot4F32x1024x2048 => {
                         let va = self.packed_input_f32_vec(a, 1024, |ty| {
                             terminal_semantics::packed_float_ternary_operand_type(

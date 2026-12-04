@@ -264,6 +264,7 @@ pub fn target_register_environment_identity(
         selected_keys.packed_dot1_f32x64,
         selected_keys.packed_dot4_f32x1024x2048,
         selected_keys.packed_stepup_f32x64,
+        selected_keys.packed_sincdot2_f32x8,
         selected_keys.packed_abs_diff_i16x8,
         selected_keys.packed_mul_i16x8,
         selected_keys.packed_tbl_u8x16,

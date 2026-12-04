@@ -215,6 +215,7 @@ impl<'t> Program<'t> {
             language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot1F32x64
                 | language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot4F32x1024x2048
                 | language_core::sealed_intrinsics::PackedIntegerPrimitive::StepUpF32x64
+                | language_core::sealed_intrinsics::PackedIntegerPrimitive::SincDot2F32x8
         );
         let same_inputs = inputs < 2
             || heterogeneous_inputs
@@ -383,6 +384,7 @@ impl<'t> Program<'t> {
                 language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot1F32x64
                     | language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot4F32x1024x2048
                     | language_core::sealed_intrinsics::PackedIntegerPrimitive::StepUpF32x64
+                    | language_core::sealed_intrinsics::PackedIntegerPrimitive::SincDot2F32x8
             );
             let same_inputs = inputs < 2
                 || heterogeneous_inputs

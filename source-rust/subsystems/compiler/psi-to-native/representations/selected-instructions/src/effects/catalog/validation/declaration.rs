@@ -183,7 +183,8 @@ pub(super) fn validate_declaration_header(
         }
         MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedDot1F32x64
-        | MachineSemanticKind::PackedDot4F32x1024x2048 => {
+        | MachineSemanticKind::PackedDot4F32x1024x2048
+        | MachineSemanticKind::PackedSincDot2F32x8 => {
             crate::MachineMemoryEffect::PackedTernary16BytesV1
         }
         MachineSemanticKind::PackedShiftRightArithmeticI16x8
@@ -328,6 +329,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedDot1F32x64
         | MachineSemanticKind::PackedDot4F32x1024x2048
         | MachineSemanticKind::PackedStepUpF32x64
+        | MachineSemanticKind::PackedSincDot2F32x8
         | MachineSemanticKind::PackedAbsDiffI16x8
         | MachineSemanticKind::PackedMulI16x8
         | MachineSemanticKind::PackedTblU8x16
