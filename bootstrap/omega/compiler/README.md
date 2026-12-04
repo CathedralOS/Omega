@@ -26,35 +26,35 @@ The stable artifact names and task IDs `D` and `C` in older records identify the
 bootstrap compiler and Omega compiler respectively. Implementation and remaining
 closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
-The [kernel regression](../../../tests/bootstrap/independent/kernel_arena_reset.py)
+The [kernel regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-terms)
 compiles the full product term and universe-level modules. Its [Omega
 driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/complete/main.omg) exercises sparse
 reset, hash collisions, constant storage exhaustion, structural equality on
 separately allocated trees, free-variable lookup and recursor arity.
-The [substitution regression](../../../tests/bootstrap/independent/kernel_substitution.py)
+The [substitution regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-substitution)
 adds the complete substitution module and executes capture-avoiding substitution
 under a lambda, including a free variable that must shift across the binder.
-The [weak-head normalization regression](../../../tests/bootstrap/independent/kernel_normalization.py)
+The [weak-head normalization regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-normalization)
 compiles the complete normalizer with those three modules. It applies an
 identity function, stops under a lambda and checks the exact budget error.
-The [typechecker regression](../../../tests/bootstrap/independent/kernel_typing.py)
+The [typechecker regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-typing)
 adds the complete typing module. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/typing/main.omg)
 checks a constructor against its type and requires the unbound-variable error
 when inferring a variable in an empty context.
-The [inductive regression](../../../tests/bootstrap/independent/kernel_inductive.py)
+The [inductive regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-inductive)
 adds the complete inductive checker. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/inductive/main.omg)
 checks the two-constructor Nat family and requires the empty block to fail.
-The [signature regression](../../../tests/bootstrap/independent/kernel_signature.py)
+The [signature regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-signature)
 adds prefix signature checking. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/signature/main.omg)
 checks the transitive assumption mask and rejects a declaration whose type
 refers to an unavailable declaration.
-The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
+The [quotient regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-quotient)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
 
 Boundary traits and their operations retain separate static parameter ranges.
 Each applied reach operand keeps its own type arguments. The native bootstrap
-services accept monomorphic identities. [Service specialization controls](../../../tests/bootstrap/independent/applied_service_reach.py)
+services accept monomorphic identities. [Service specialization controls](../../../tests/fixtures/bootstrap/compiler_cases/applied_service_reach)
 
 ## Compiler stages
 
@@ -239,7 +239,7 @@ chain of imports. Constructors and signatures use the resulting declaration
 identity. Cycles and public signatures that expose private names reject.
 Applied targets, stored lifetimes and explicit multiplicity assertions still
 require additional checking.
-[Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/bootstrap/independent/type_aliases.py)
+[Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/fixtures/bootstrap/compiler_cases/type_aliases)
 
 A bodiless `boundary data` declaration supplies an opaque nominal type.
 Its shared and exclusive borrows can pass through checked calls without a
@@ -276,7 +276,7 @@ Shared byte-slice parameters carry a borrowed range and its live length across
 a file boundary. Sum predicates and machine entry requirements resolve in the
 declaring file. The checked case bounds, parameter bounds and crash ceilings
 remain available after that file's syntax is released. [Fixed-array value
-parameters](../../../tests/bootstrap/independent/array_parameters.py) retain their
+parameters](../../../tests/fixtures/bootstrap/compiler_cases/array_parameters) retain their
 element identity and extent. Passing a copyable array captures its value before
 the next argument runs. Nested array fields, array results, other references and clauses naming
 services still use the pooled checker. The single-unit public resource limits
@@ -317,7 +317,7 @@ A named record binding on a copyable value evaluates its initializer into one
 local. Each bound field reads that snapshot at its checked layout offset.
 The checker requires full field coverage or an explicit rest. Linear moves still
 require ownership checking before the bootstrap compiler can emit them.
-[Record binding controls](../../../tests/bootstrap/independent/record_bindings.py)
+[Record binding controls](../../../tests/fixtures/bootstrap/compiler_cases/record_bindings)
 It supports
 resolved ordinary free calls, nested argument calls, scalar comparisons,
 short-circuit Boolean operations, and parameterized same-owner tail transfers.
@@ -564,7 +564,7 @@ For unranked cycles containing an ordinary call or a cross-owner transfer the
 existing bootstrap rule requires every member to declare `terminates?`.
 Unranked same-owner terminal cycles retain their previous treatment.
 [Natural ranking](checking/natural_ranking.epsilon) ·
-[Ranked cycles](../../../tests/bootstrap/independent/natural_rank_cycles.py) ·
+[Ranked cycles](../../../tests/fixtures/bootstrap/compiler_cases/natural_rank_cycles) ·
 [Invocation tests](../../../tests/fixtures/bootstrap/compiler_cases/invocation_cycles)
 
 The acyclic emission profile uses fixed addresses. The
@@ -869,7 +869,7 @@ profile supports `true`, conjunction, and unsigned formal or projected-field
 bounds against a literal using `<`, `<=`, `>` and `>=`. An exact unsigned addition by a literal translates both endpoints. For
 example, a checked `i + 3` is at least three, and `i < 100` also bounds the
 result by 102. The caller must first establish that the addition fits its carrier.
-[Record-field order contracts](../../../tests/bootstrap/independent/record_order.py)
+[Record-field order contracts](../../../tests/fixtures/bootstrap/compiler_cases/record_order)
 can compare an unsigned parameter with a field of a shared record parameter.
 A caller must prove the inequality for the actual record and field it supplies.
 A comparison can use an immutable copy of a shared parameter’s field. The
@@ -1849,7 +1849,7 @@ its declaring file. `Size::VALUE` and `Cost::VALUE` have distinct declaration
 identities. `|sizes|::Size::VALUE` checks the visibility of both the carrier
 and the constant. A sum case and a constant cannot share a member name on
 the same carrier. Aggregate-valued initializers still report `Incomplete`.
-[Scoped constant coverage](../../../tests/bootstrap/independent/attached_constants.py)
+[Scoped constant coverage](../../../tests/fixtures/bootstrap/compiler_cases/attached_constants)
 
 For standalone process entry lowering (`source/application/construction/main.omg::entry_start`),
 `resolution/services.epsilon`, `resolution/providers.epsilon`, `construction/build.epsilon`,

@@ -1,0 +1,6 @@
+
+public data Other [copy] { high: u8; low: u8; }
+public machine low() -> u8 {
+    let Other { low as bit, high as _ } = Other { high: 16, low: 2 };
+    bit
+}

@@ -1,0 +1,1 @@
+use {packets}/read.omg; machine main()->u8{let mutable words:[u32;2]=[41,42];|read|::read(words)}

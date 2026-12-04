@@ -1,0 +1,1 @@
+use {packets}/read.omg; machine main()->u8{let cells:[|read|::Cell;2]=[|read|::Cell{x:41},|read|::Cell{x:42}];|read|::read(cells)}
