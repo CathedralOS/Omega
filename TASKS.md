@@ -178,8 +178,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-ATOMIC-BOUNDS.** 38 failing samples. A session claimed this sector (atomic bounds in data requires) on 2026-12-04.
   - 38 samples: "not supported yet: expression anonymous integer literal without an expected type". Families: `atomic_bounded_fetch` 19, `atomic_bounded_resident` 19.
 
-- **SAMPLE-SECTOR-STATIC-MACHINE-ARGUMENTS.** 37 failing samples. A session claimed this sector (static machine arguments) on 2026-12-04.
-  - 37 samples: "not supported yet: call static machine arguments". Families: `bounded_activation` 19, `structural_issuer_forwarding` 18.
+- **SAMPLE-SECTOR-STATIC-MACHINE-ARGUMENTS.** 19 failing samples. A session claimed this sector (static machine arguments) on 2026-12-04.
+  - 19 samples: "not supported yet: call static machine arguments". Families: `bounded_activation` 19.
 
 - **SAMPLE-SECTOR-TYPE-EQUATION-ARMS.** 34 failing samples. A session claimed this sector (type-equation arm pruning) on 2026-12-04.
   - 26 samples: "this value has scalar carrier … but the match's common result type requires …: there is no implicit scalar conversion at a receiving type". Families: `case_type_equation_recovery` 17, `case_dependent_default_domain` 9.
