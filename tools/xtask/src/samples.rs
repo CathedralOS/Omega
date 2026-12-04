@@ -49,16 +49,23 @@ impl IncompleteExpectation {
                 diagnostics.trim()
             ));
         }
-        let provision = format!("[Incomplete code {} ({}):", self.code, self.resource);
+        let provision = format!(
+            " [Incomplete code {} ({}): obligation ",
+            self.code, self.resource
+        );
         let mut matched = false;
         for error in diagnostics
             .lines()
             .filter_map(|line| line.trim_start().strip_prefix("error: "))
         {
-            if !error.contains(&provision) {
-                return Err(format!("expected {provision} in diagnostic: {error}"));
-            }
-            matched |= error.contains(&self.obligation_contains);
+            let Some((obligation, _)) = error
+                .strip_suffix(']')
+                .and_then(|body| body.rsplit_once(provision.as_str()))
+                .filter(|(_, coordinate)| coordinate.parse::<u64>().is_ok())
+            else {
+                return Err(format!("expected {provision}<row>] at end of diagnostic: {error}"));
+            };
+            matched |= obligation.contains(&self.obligation_contains);
         }
         if !matched {
             return Err(format!(
@@ -2115,6 +2122,8 @@ mod tests {
                 "36 (coverage_proof_goal_forms)",
             ),
             error.replace("checked_sum", "other_sum"),
+            error.replace("obligation 3]", "obligation unknown]"),
+            format!("{error} [Incomplete code 36 (coverage_proof_goal_forms): obligation 3]"),
             format!("{error}\n  error: internal compiler error: checked_sum"),
             error.replace("error: not supported yet: ", "note: "),
         ] {
