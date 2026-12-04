@@ -253,7 +253,18 @@ impl<'t> Program<'t> {
             }
         };
         let callee = if let Some((receiver, position, _)) = record.as_ref() {
-            self.record_requirement(*receiver, *position, requirement, &value_arguments)?
+            // A body may spell the member through its closed application,
+            // which `record_requirement_signature` has matched to the same
+            // member at the same trait arguments. Read the member's prepared
+            // signature so this call and a caller forwarding the binder name
+            // one requirement instance; otherwise the reach summary would
+            // carry a requirement the forwarded argument never binds.
+            let member = self
+                .record_parameter(*receiver)
+                .and_then(|binding| binding.signatures.get(*position))
+                .cloned()
+                .ok_or_else(|| unserved("const record call lost its prepared member signature"))?;
+            self.record_requirement(*receiver, *position, &member, &value_arguments)?
         } else if let Some((supplier, required)) = evidence {
             // The law's type parameters and its sibling comparison belong to
             // this application of this evidence binder.
