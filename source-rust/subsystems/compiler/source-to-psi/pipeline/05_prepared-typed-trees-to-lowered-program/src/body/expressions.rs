@@ -495,6 +495,11 @@ pub enum ExpressionKind {
         access: language_core::ReferenceAccess,
         place: Box<Expression>,
         home: Option<String>,
+        /// `@items[start..end] as @T`: the literal element window of the
+        /// fixed-array `place` that a same-backing recast presents
+        /// (recasts.md, "Slices and fixed-array references"). The loan
+        /// captures `place`; the formed reference starts at `start`.
+        window: Option<(u64, u64)>,
     },
     /// Borrows RAM or a resident extent into an `AccessView` without copying
     /// (`view`, `view_mut`, `view_resident_mut`).

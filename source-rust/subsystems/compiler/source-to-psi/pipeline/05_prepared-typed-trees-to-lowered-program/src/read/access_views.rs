@@ -1217,6 +1217,7 @@ impl Program<'_> {
                 },
                 place: Box::new(place),
                 home: None,
+                window: None,
             },
             source,
         };

@@ -272,6 +272,7 @@ fn witness_call(
                                 access: borrowed.access,
                                 place: Box::new(place),
                                 home: borrowed.home.clone(),
+                                window: None,
                             },
                             result: Some(*value_type),
                             source,

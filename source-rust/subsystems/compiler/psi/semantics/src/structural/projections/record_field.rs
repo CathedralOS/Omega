@@ -179,6 +179,28 @@ pub fn resolved_structural_path<'types>(
     path: &[StructuralPathSegment],
 ) -> Result<Vec<terminal_psi::ResolvedStructuralPathSegment>, &'static str> {
     use terminal_psi::ResolvedStructuralPathSegment as Segment;
+    // A literal window recast lends its whole fixed array: the captured place
+    // is the array, and the window only places the view inside it. Places
+    // reached through the window's presentation stay within that array.
+    let window = path
+        .iter()
+        .position(|segment| matches!(segment, StructuralPathSegment::FixedRange { .. }));
+    let path = match window.map(|at| (&path[at], &path[..at])) {
+        Some((StructuralPathSegment::FixedRange { start, end }, array))
+            if start <= end
+                && crate::runtime_structural_path_tip(types.clone(), root, array).is_some_and(
+                    |tip| {
+                        matches!(tip.shape, StructuralTypeShape::FixedArray {
+                            length: terminal_psi::ArrayExtent::Literal(length),
+                            ..
+                        } if *end <= length)
+                    },
+                ) =>
+        {
+            array
+        }
+        _ => path,
+    };
     let mut segments = Vec::with_capacity(path.len());
     for (position, segment) in path.iter().enumerate() {
         segments.push(match segment {

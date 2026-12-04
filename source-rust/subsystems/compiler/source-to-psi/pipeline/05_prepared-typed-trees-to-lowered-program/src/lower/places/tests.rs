@@ -339,6 +339,7 @@ fn scalar_homes_keep_their_identity_beside_qualified_array_elements() {
                                 source,
                             }),
                             home: Some("plain-u32".into()),
+                            window: None,
                         },
                         result: Some(plain),
                         source,
