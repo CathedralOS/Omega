@@ -2136,22 +2136,22 @@ machine build_prop_from_val(ir: @mutable |fir|::FlatIR, vid: u64, depth: u64) ->
 
 // Lower one ContractSpan into erased instructions + emit `emit_op` (OP_ASSUME / OP_ASSERT_REQ / OP_ASSERT_ENS / OP_PROOF_ASSERT / OP_PROOF_ASSUME).
 machine emit_one_contract(
-    src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8,
+    src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8, mode: u8,
     subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR
 ) -> bool terminates? {
     transition c.start <= src.length && c.len <= src.length - c.start && c.len > 0 {
-        true -> run(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ir),
+        true -> run(src, prog, c, emit_op, mode, subst_did, subst_ca, res_vid, err_pos, ir),
         _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
     }
     machine run(
-        src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8,
+        src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8, mode: u8,
         subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
     requires c.start <= src.length, c.len <= src.length - c.start terminates? {
         let mutable cts: |lex|::SmallTokenStream;
         let lex_ok: bool = |lex|::lex_slice_small(@src[c.start .. c.start + c.len], @mutable cts);
         let old_em: u8 = ir.erased_mode;
-        ir.erased_mode = |fir|::INST_ERASED;
+        ir.erased_mode = mode;
         let res: ExprResult = match lex_ok {
             true -> lower_contract_bool_expr(src, prog, @cts, 1, c.start, subst_did, subst_ca, res_vid, ir),
             _ -> err_expr_d(ir, 118, err_pos)
@@ -2678,33 +2678,37 @@ machine emit_decl_contracts(
             true -> |fir|::OP_PROOF_ASSERT,
             _ -> emit_op
         };
+        let mode: u8 = match d.kind == |arena|::DECL_MACHINE {
+            true -> |fir|::INST_ERASED | |fir|::INST_CONTRACT_OBSERVATION,
+            _ -> |fir|::INST_ERASED
+        };
         transition d.contract_count > 0 && d.first_contract < 512 && d.contract_count <= 32 {
-            true -> walk(src, prog, d.first_contract, d.contract_count, 0, want_kind, eff_op, subst_did, subst_ca, res_vid, err_pos, ir),
+            true -> walk(src, prog, d.first_contract, d.contract_count, 0, want_kind, eff_op, mode, subst_did, subst_ca, res_vid, err_pos, ir),
             _ -> true
         }
     }
     machine walk(
-        src: @[u8], prog: @|arena|::ProgramArena, fc: u64, cc: u64, k: u64, want_kind: u8, emit_op: u8,
+        src: @[u8], prog: @|arena|::ProgramArena, fc: u64, cc: u64, k: u64, want_kind: u8, emit_op: u8, mode: u8,
         subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
     requires fc < 512, cc <= 32 terminates? {
         transition k < cc && fc + k < 512 {
-            true -> step(src, prog, fc, cc, k, fc + k, want_kind, emit_op, subst_did, subst_ca, res_vid, err_pos, ir),
+            true -> step(src, prog, fc, cc, k, fc + k, want_kind, emit_op, mode, subst_did, subst_ca, res_vid, err_pos, ir),
             _ -> true
         }
     }
     machine step(
-        src: @[u8], prog: @|arena|::ProgramArena, fc: u64, cc: u64, k: u64, slot: u64, want_kind: u8, emit_op: u8,
+        src: @[u8], prog: @|arena|::ProgramArena, fc: u64, cc: u64, k: u64, slot: u64, want_kind: u8, emit_op: u8, mode: u8,
         subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
     requires fc < 512, cc <= 32, k < 32, slot < 512 terminates? {
         let c: |arena|::ContractSpan = prog.contracts[slot];
         let ok: bool = match c.kind == want_kind {
-            true -> emit_one_contract(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ir),
+            true -> emit_one_contract(src, prog, c, emit_op, mode, subst_did, subst_ca, res_vid, err_pos, ir),
             _ -> true
         };
         transition ok {
-            true -> walk(src, prog, fc, cc, k + 1, want_kind, emit_op, subst_did, subst_ca, res_vid, err_pos, ir),
+            true -> walk(src, prog, fc, cc, k + 1, want_kind, emit_op, mode, subst_did, subst_ca, res_vid, err_pos, ir),
             _ -> false
         }
     }

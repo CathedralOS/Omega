@@ -59,15 +59,15 @@ def programs():
         ), accepted
 
 
-def check(compilers, directory, entry, name, accepted):
+def check(compilers, directory, entry, name, accepted,
+          diagnostics=("cannot prove", "precondition not proved", "postcondition not proved")):
     for compiler in compilers:
         result = subprocess.run(
             [compiler, "--check", "--target", "windows_x86_64", entry],
             cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
         )
         if result.returncode != int(not accepted) or (
-            not accepted and not any(message in result.stderr for message in
-                                     ("cannot prove", "precondition not proved", "postcondition not proved"))
+            not accepted and not any(message in result.stderr for message in diagnostics)
         ):
             raise AssertionError(f"{name}, {compiler}: exit {result.returncode}\n{result.stdout}{result.stderr}")
 
@@ -86,6 +86,14 @@ def main():
     aliases = repository / "samples" / "cli" / "facts" / "core" / "alias_fact_transfer"
     for name, accepted in (("local", True), ("invalid_local", False)):
         check(compilers, aliases / name, "main.omg", name, accepted)
+
+    # The self-host currently refuses standing data invariants through @write at
+    # the field read. A declared machine contract can observe its own parameters.
+    standing = aliases.parent / "data_where_standing" / "write_only" / "controls"
+    for name in ("invalid_store", "relational_debt"):
+        for compiler, diagnostic in zip(compilers, ("cannot prove that this write preserves invariant",
+                                                    "read through write-only borrow")):
+            check([compiler], standing / name, "main.omg", name, False, (diagnostic,))
 
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)

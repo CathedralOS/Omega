@@ -102,6 +102,7 @@ public const INST_ACK_SUSPEND: u8 = 2;      // Call site written with `suspends`
 public const INST_ACK_BLOCK: u8 = 4;        // Call site written with `blocks` / `blocks?`.
 public const INST_ACK_SUSPEND_MUST: u8 = 8; // Call site written with bare `suspends` (Must).
 public const INST_ACK_BLOCK_MUST: u8 = 16;  // Call site written with bare `blocks` (Must).
+public const INST_CONTRACT_OBSERVATION: u8 = 64; // Logical observation in a declared machine precondition or postcondition.
 public const INST_ARR_FIELD_INIT: u8 = 32;  // Intermediate element write of an array field inside a record literal.
 
 public machine is_data_type(ty: u16) -> bool terminates? {
@@ -1325,7 +1326,7 @@ public data FlatIR {
     inst_contract: [u64; 1024]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
     inst_invoke_bit: [u8; 1024]; // Parallel 1-based callback invoke bit (1..63, 0 = none).
     inst_count: u64;      // Always <= 1023.
-    erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
+    erased_mode: u8;      // Flags inherited by each instruction emitted in the current proof context.
     has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
     has_m16_ops: u8;      // 1 if any M16 op (110..=120) was pushed (0 new arrays in FlatIR).
     // M17 six single-byte fast-path flags (Layers 1..9 pay 0 cycles):

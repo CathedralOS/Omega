@@ -9081,11 +9081,11 @@ machine check_deref_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::Fl
     machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, f_idx: u64, cs: @mutable CheckState) -> bool
     requires dst < 1024, pid < 128, f_idx < 256 terminates? {
         let pty: u16 = ir.places[pid].type_id;
-        let erased: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let observation: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_CONTRACT_OBSERVATION) != 0;
         let lid: u64 = cs.place_loan_id[pid] as u64;
         let mask: u64 = field_bit(f_idx);
         transition {
-            !erased && pty == |fir|::TY_BORROW_WRITE -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            !observation && pty == |fir|::TY_BORROW_WRITE -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !|fir|::is_borrow_type(pty) -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
             (cs.place_rest_mask[pid] & mask) != 0 -> reject(cs, CHK_RESTORE_MISSING, idx, ins.src_tok),
             lid > 0 && lid < 32 -> check_l(prog, ir, ins, idx, dst, pid, f_idx, lid, cs),
@@ -9096,12 +9096,13 @@ machine check_deref_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::Fl
     requires dst < 1024, pid < 128, f_idx < 256, lid < 32 terminates? {
         let act: u8 = cs.loan_active[lid];
         let erased: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let observation: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_CONTRACT_OBSERVATION) != 0;
         let fmask: u64 = field_bit(f_idx);
         let susp_ok: bool = act == LOAN_SUSPENDED
             && (cs.loan_field_mask[lid] & fmask) == fmask
             && !has_reborrow_conflict(cs, lid, cs.loan_root[lid] as u64, fmask, false);
         transition {
-            !erased && cs.loan_kind[lid] == (|fir|::ACCESS_WRITE as u8) -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            !observation && cs.loan_kind[lid] == (|fir|::ACCESS_WRITE as u8) -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !erased && act != LOAN_ACTIVE && act != LOAN_FROZEN && !susp_ok -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             true -> read_dfr_bounds(prog, ir, idx, dst, pid, f_idx, ins.imm, ins.type_id, |fir|::strip_domains(prog, ins.type_id), cs)
         }
