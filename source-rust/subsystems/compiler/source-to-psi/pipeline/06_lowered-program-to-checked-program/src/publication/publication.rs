@@ -41,13 +41,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
     let mut accepted = accept_compilation(judge_compilation_with_policy(program, policy))?;
     let mut original_for_diagnostics = None;
     if let Some(candidate) = candidate {
-        let input = terminal_codec::terminal_psi_identity(&accepted.closure.elaboration.module)
-            .map_err(|error| {
-                vec![
-                    Diagnostic::error(error.to_string())
-                        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
-                ]
-            })?;
+        let input = accepted_optimization_identity(&accepted.closure.elaboration.module)?;
         // Seals for the original closure are not published and advisories only
         // read deferred branch-warning inputs, so drop all proved certificates
         // before running optimization and the second checker pass.
@@ -58,21 +52,10 @@ pub fn judge_publication<Input: CompilationForPublication>(
         let optimized = optimization::apply(candidate, &selections)?;
         accepted = accept_compilation(judge_compilation_with_policy(optimized, policy))
             .map_err(optimization_recheck_errors)?;
-        let output = terminal_codec::terminal_psi_identity(&accepted.closure.elaboration.module)
-            .map_err(|error| {
-                vec![
-                    Diagnostic::error(error.to_string())
-                        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
-                ]
-            })?;
+        let output = accepted_optimization_identity(&accepted.closure.elaboration.module)?;
         accepted.closure.optimization = Some(
             terminal_codec::PsiOptimizationExecutionRecord::new(selections, input, output)
-                .map_err(|error| {
-                    vec![
-                        Diagnostic::error(error.to_string())
-                            .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
-                    ]
-                })?,
+                .map_err(optimization_publication_failure)?,
         );
     }
     let AcceptedCompilation {
@@ -317,6 +300,21 @@ fn goal_form_provision(
     }
 }
 
+fn accepted_optimization_identity(
+    module: &terminal_psi::TerminalModule,
+) -> Result<terminal_codec::TerminalPsiIdentity, Vec<Diagnostic>> {
+    terminal_codec::terminal_psi_identity(module).map_err(optimization_publication_failure)
+}
+
+fn optimization_publication_failure(error: impl std::fmt::Display) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(format!(
+            "compiler defect: could not publish accepted Psi optimization: {error}"
+        ))
+        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
+    ]
+}
+
 /// The original program already passed. A failed check of the rewrite belongs
 /// to the compiler. An unfinished proof still reports its own search limit.
 fn optimization_recheck_errors(mut findings: Vec<Diagnostic>) -> Vec<Diagnostic> {
@@ -550,6 +548,26 @@ mod tests {
             terminal_codec::TerminalPublication::Portable,
         )))
         .unwrap()
+    }
+
+    #[test]
+    fn duplicate_machine_in_accepted_psi_is_an_optimization_publication_defect() {
+        let mut accepted = accept_compilation(vec![Ok(accepted())]).unwrap().closure;
+        let module = &mut accepted.elaboration.module;
+        accepted_optimization_identity(module).unwrap();
+        module.machines.push(module.machines[0].clone());
+        let findings = accepted_optimization_identity(module).unwrap_err();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            findings[0].refusal_kind,
+            Some(CheckingRefusalKind::OptimizationPublicationFailed.into())
+        );
+        assert!(findings[0].message.starts_with("compiler defect:"));
+        assert!(
+            findings[0].message.contains("machines by MachineId"),
+            "{}",
+            findings[0].message
+        );
     }
 
     #[test]
