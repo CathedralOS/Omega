@@ -11,7 +11,7 @@ source census, introducer surfaces, migration routing, and removal
 order. Delete this inventory once the `operator` introducer,
 `Item::Operator`, and `MachineSupplyMode::Boundary` are gone.
 
-## Source census: 129 `operator`-introduced declarations
+## Source census: 126 `operator`-introduced declarations
 
 All declarations spelled with the `operator` introducer (`git ls-files
 '*.omg'`; `public`-prefixed forms included):
@@ -19,7 +19,7 @@ All declarations spelled with the `operator` introducer (`git ls-files
 | Bucket | Count | Where |
 |---|---|---|
 | `boundary operator` — library | 126 | `core/float_operations.omg` |
-| plain `operator` — samples | 3 | `samples/cli/probes/domain_operator_roster/main.omg` 2; `samples/cli/probes/module_domain_path/units.omg` 1 |
+| plain `operator` — samples | 0 | none remain |
 | plain `operator` — library | 0 | none remain |
 
 Recount on each landing.
