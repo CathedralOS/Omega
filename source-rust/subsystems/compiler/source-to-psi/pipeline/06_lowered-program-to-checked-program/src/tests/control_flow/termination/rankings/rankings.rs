@@ -263,7 +263,7 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         "/../../../../../../source/library/core/nat.omg"
     ));
     let prefix = nat
-        .split_once("// The core algebraic")
+        .split_once("// `Nat` implements `|algebra|::CommutativeSemiring<Nat>`")
         .expect("ranking declaration prefix")
         .0;
     let mut sources = crate::source_inputs::SourceMap::default();
