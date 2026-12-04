@@ -995,9 +995,10 @@ fn promote_function(
         })
     });
     let has_packed_op = function.blocks.iter().any(|b| {
-        b.instructions
-            .iter()
-            .any(|inst| packed_op_spec(&inst.kind).is_some())
+        b.instructions.iter().any(|inst| {
+            packed_op_spec(&inst.kind).is_some()
+                || vec256_promotion::is_vec256_instruction(&inst.kind)
+        })
     });
     if has_foreign_call && !has_packed_op {
         if insert_late_vzeroupper(function, environment, keys) {
@@ -1502,17 +1503,36 @@ fn promote_function(
         &mut folded_ext_load_groups,
     );
 
+    let (vec256_non_escaping, vec256_edge_reads) = vec256_promotion::promote_vec256(
+        function,
+        environment,
+        keys,
+        &slot_sizes,
+        &multi_def_vregs,
+        &mut next_inst_id,
+        &mut next_vreg_id,
+        &mut next_value_id,
+        &mut mem_delete,
+    )?;
+
+    let mut all_non_escaping = slot_analysis.non_escaping_slots.clone();
+    all_non_escaping.extend(vec256_non_escaping);
+    let mut all_edge_reads = slot_analysis.structural_edge_read_slots.clone();
+    for (b_idx, slots) in vec256_edge_reads {
+        all_edge_reads.entry(b_idx).or_default().extend(slots);
+    }
+
     let folded_ext_load_ids: HashSet<SelectedInstructionId> = folded_ext_load_groups
         .iter()
         .flat_map(|g| g.old_ids.into_iter().flatten())
         .collect();
 
-    // Fixpoint CopyI64 alias propagation, pure DCE, and cross-block dead local-store elision.
+    // Fixpoint CopyI64/PackedCopy256Reg alias propagation, pure DCE, and cross-block dead local-store elision.
     dce_and_copy_prop(
         function,
         &slot_sizes,
-        &slot_analysis.non_escaping_slots,
-        &slot_analysis.structural_edge_read_slots,
+        &all_non_escaping,
+        &all_edge_reads,
         &multi_def_vregs,
         &folded_ext_load_ids,
     );
@@ -1526,8 +1546,8 @@ fn promote_function(
         dce_and_copy_prop(
             function,
             &slot_sizes,
-            &slot_analysis.non_escaping_slots,
-            &slot_analysis.structural_edge_read_slots,
+            &all_non_escaping,
+            &all_edge_reads,
             &multi_def_vregs,
             &folded_ext_load_ids,
         );
@@ -1674,6 +1694,7 @@ mod external_coalescing;
 mod licm;
 mod scalar_float_promotion;
 mod slot_analysis;
+mod vec256_promotion;
 
 use block_promotion::is_call_like_inst;
 use block_state::{BlockCtx, SavedBlockCtxState};
