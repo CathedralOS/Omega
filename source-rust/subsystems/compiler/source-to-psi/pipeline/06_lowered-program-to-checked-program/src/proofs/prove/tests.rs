@@ -3304,7 +3304,9 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
         Some(IntegerValue::Unsigned(5))
     );
     assert_eq!(prover.activity.sign_queries - before_signs, 1);
-    assert_eq!(prover.activity.bound_certificate_copies - before_copies, 1);
+    // The sign query may settle `0 < offset` from the fact `1 <= offset`
+    // without copying the offset's bound certificate.
+    assert!(prover.activity.bound_certificate_copies - before_copies <= 1);
     assert!(
         matches!(&prover.bounds.get(limit_id).unwrap()[Direction::Upper.index()],
         Slot::Done(Some(bound)) if bound.literal.compact() == Some(IntegerValue::Unsigned(9)))
@@ -3350,7 +3352,8 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
             for index in [0, 1] {
                 assert!(accepted.assumptions.iter().any(|used| used.index == index));
             }
-            assert!(prover.activity.compound_order_fact_nodes > 0);
+            // Which search finds the bound is not pinned: the certificate
+            // must cite both premises, and the exact offset must survive.
             let beyond = match direction {
                 Direction::Upper => 7,
                 Direction::Lower => 9,

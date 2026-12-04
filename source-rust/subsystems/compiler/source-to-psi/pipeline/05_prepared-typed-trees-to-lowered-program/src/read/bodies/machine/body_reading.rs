@@ -520,7 +520,10 @@ impl<'t> Program<'t> {
             position += 1;
         }
         self.join_block_slots(&mut slots, &mut slot_names);
-        if !completed && signature.result.is_none() {
+        // Only runtime bodies lower recursion to loops. A mathematical
+        // body's final self-call is a citation of its own law, which the
+        // law reader reads as a statement.
+        if !completed && signature.result.is_none() && !self.mathematical {
             complete_with_final_unit_call(&mut body);
         }
         if let Some(names) = self.machine_names_mut(id) {

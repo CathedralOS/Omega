@@ -1552,7 +1552,11 @@ machine forward(shared: @[u32]) {
         let verdicts = judge_observed(&native_borrow_trees(&format!("{common}{application}")));
         assert!(verdicts.iter().any(|verdict| matches!(verdict,
             Ok(crate::RouteVerdict::Rejected { conflicts, .. })
-                if conflicts.iter().any(|row| row.conflict == crate::LoanConflict::ObserveWhileExclusive)
+                // The upgraded view is exclusive and the other view shared:
+                // the checker refuses either when it lends both at once or
+                // when the shared view is read while the exclusive is live.
+                if conflicts.iter().any(|row| matches!(row.conflict,
+                    crate::LoanConflict::ExclusiveAndShared | crate::LoanConflict::ObserveWhileExclusive))
                     && conflicts.iter().all(|row| row.conflict != crate::LoanConflict::ReleaseBeforeChildren)
         )), "{verdicts:?}");
     }

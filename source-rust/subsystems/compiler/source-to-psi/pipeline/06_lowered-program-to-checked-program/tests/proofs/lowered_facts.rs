@@ -399,7 +399,7 @@ machine start() -> u8 { let value: Gate<2> = make(); value.code }
 
 const SUSPEND: &str = "machine step(n: u8) -> u8 suspends { n }
 machine other(n: u8) -> u8 suspends { n }
-machine use_it(n: u8, keep: u8, dead: u8) -> u8 suspends { let answer: u8 = suspend step(n); answer +% keep }
+machine use_it(n: u8, keep: u8, dead: u8) -> u8 suspends { let answer: u8 = suspends step(n); answer +% keep }
 ";
 
 #[test]
