@@ -1,0 +1,9 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "cannot prove ensures contract for `four_term_expansion`",
+    "product expansion requires 4 summands, exceeding `index_expansion_terms` limit 3",
+    "the checker ran out of proof budget"
+  ]
+}

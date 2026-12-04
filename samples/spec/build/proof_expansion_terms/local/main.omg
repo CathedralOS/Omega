@@ -1,0 +1,15 @@
+use {omega}/language/core/nat.omg;
+use {omega}/language/core/foundation.omg as proof;
+
+public machine four_term_expansion(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat, d: |nat|::Nat)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::mul(|nat|::add(a, b), |nat|::add(c, d)),
+    |nat|::add(
+        |nat|::add(|nat|::mul(a, c), |nat|::mul(a, d)),
+        |nat|::add(|nat|::mul(b, c), |nat|::mul(b, d))
+    )
+)
+{
+}
+
+public machine main() {}
