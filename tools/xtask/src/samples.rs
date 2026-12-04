@@ -1287,6 +1287,11 @@ fn verify_sample_in_mode(
         }
         let mut cmd = cli.command();
         cmd.args(["--check", "--target", target]);
+        if project.expects_incomplete() {
+            // The provision follows the authored obligation, which may be longer
+            // than the CLI's default display limit.
+            cmd.arg("--verbose");
+        }
         with_cli_args(&mut cmd, &project.cli_args, CliCommand::Check);
         with_source_inputs(&mut cmd, &project.source_inputs);
         cmd.arg(entry).stdin(Stdio::null());
