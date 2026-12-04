@@ -73,11 +73,18 @@ fn accepted(text: &str) -> Box<crate::AcceptedClosure> {
 
 fn violation(text: &str, expected: &str) {
     match judge(invocation(text)).unwrap() {
-        RouteVerdict::Rejected { violations, .. } => assert!(
+        RouteVerdict::Rejected {
+            violations,
+            exceeded,
+            ..
+        } => assert!(
             violations
                 .iter()
-                .any(|violation| violation.message().contains(expected)),
-            "{violations:?}"
+                .any(|violation| violation.message().contains(expected))
+                || exceeded
+                    .iter()
+                    .any(|excess| excess.message().contains(expected)),
+            "{violations:?} {exceeded:?}"
         ),
         other => panic!("expected {expected}: {other:?}"),
     }
@@ -1105,8 +1112,9 @@ fn a_selected_call_keeps_its_public_blocking_envelope() {
     ] {
         let verdicts = selected_verdicts(&source);
         assert!(
-            matches!(&verdicts[0], Ok(RouteVerdict::Rejected { violations, .. })
-            if violations.iter().any(|violation| violation.message().contains(expected))),
+            matches!(&verdicts[0], Ok(RouteVerdict::Rejected { violations, exceeded, .. })
+            if violations.iter().any(|violation| violation.message().contains(expected))
+                || exceeded.iter().any(|excess| excess.message().contains(expected))),
             "{verdicts:?}"
         );
     }

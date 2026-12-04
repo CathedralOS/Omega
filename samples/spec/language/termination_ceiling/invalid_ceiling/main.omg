@@ -1,9 +1,8 @@
-// Expected rejection: caller omits terminates? but calls a terminates? helper.
 machine may_diverge(x: u32) -> u32 requires x <= 42 terminates? {
-    transition x < 42 { true -> may_diverge(x + 1), false -> x }
+    x + 1
 }
 machine caller(x: u32) -> u32 requires x <= 42 { may_diverge(x) }
-machine main() crashes? Trap {
+machine main() crashes? Trap terminates? {
     let v: u32 = caller(41);
     transition v == 42 { true -> done(), false -> bad() }
     machine done() {}

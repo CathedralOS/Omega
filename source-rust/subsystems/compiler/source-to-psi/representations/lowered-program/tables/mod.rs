@@ -193,6 +193,8 @@ pub enum RefusalReason {
     /// never as unsupported. Use `Unsupported` if the checker merely cannot
     /// check a valid form.
     Violation,
+    /// A call exceeds the named axis of its caller’s published contract.
+    ExceededCeiling(contracts::CeilingAxis),
 }
 
 /// Why proof evidence did not verify.

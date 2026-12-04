@@ -15,6 +15,25 @@ use terminal_psi::{
 
 use crate::values::RigidType;
 
+/// The part of a machine’s published contract exceeded by a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CeilingAxis {
+    Reach,
+    Entries,
+    Suspension,
+    Blocking,
+    Termination,
+}
+impl CeilingAxis {
+    pub const ALL: [Self; 5] = [
+        Self::Reach,
+        Self::Entries,
+        Self::Suspension,
+        Self::Blocking,
+        Self::Termination,
+    ];
+}
+
 /// What a header says on one ceiling axis: service reach (`reaches`) or
 /// synchronous entry (`invokes`). Both are a set of service identities that
 /// bounds what the machine's calls contribute, published to callers, so one
