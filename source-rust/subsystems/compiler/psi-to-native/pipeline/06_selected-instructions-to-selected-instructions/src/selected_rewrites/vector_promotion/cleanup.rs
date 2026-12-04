@@ -1352,7 +1352,9 @@ pub(super) fn dce_and_copy_prop(
         // (argument setup, stack restore, and scalar/structural result normalization
         // CopyI64) so Stage 09 foreign-call return_transport::resolve always sees the
         // intact contiguous normalization instruction even when the result is unused.
-        let protected_foreign_ops: HashSet<semantic_vocabulary::OperationId> = function
+        // A function holds few foreign calls, so a sorted slice answers
+        // membership without a map keyed by dense operation IDs.
+        let mut protected_foreign_ops: Vec<semantic_vocabulary::OperationId> = function
             .blocks
             .iter()
             .flat_map(|b| b.instructions.iter())
@@ -1364,6 +1366,8 @@ pub(super) fn dce_and_copy_prop(
             })
             .flat_map(|inst| inst.provenance.operations.iter().copied())
             .collect();
+        protected_foreign_ops.sort_unstable();
+        protected_foreign_ops.dedup();
 
         // Propagate CopyI64 and CSE identical Load64/PackedLoad128 from immutable FrameAddress
         // slots within each single block.
@@ -1384,7 +1388,7 @@ pub(super) fn dce_and_copy_prop(
                         .provenance
                         .operations
                         .iter()
-                        .any(|op| protected_foreign_ops.contains(op))
+                        .any(|op| protected_foreign_ops.binary_search(op).is_ok())
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -1549,7 +1553,7 @@ pub(super) fn dce_and_copy_prop(
                         .provenance
                         .operations
                         .iter()
-                        .any(|op| protected_foreign_ops.contains(op))
+                        .any(|op| protected_foreign_ops.binary_search(op).is_ok())
                 {
                     return true;
                 }

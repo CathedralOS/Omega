@@ -804,11 +804,9 @@ impl TerminalExecution<'_> {
                             }
                             k += 1;
                         }
-                        let mut out = Vec::with_capacity(4);
-                        for j in 0..4 {
-                            out.push((h[j][0] + h[j][1]) + (h[j][2] + h[j][3]));
-                        }
-                        out
+                        h.iter()
+                            .map(|lag| (lag[0] + lag[1]) + (lag[2] + lag[3]))
+                            .collect()
                     }
                 }
             }
