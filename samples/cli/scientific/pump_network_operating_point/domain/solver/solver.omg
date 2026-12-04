@@ -69,7 +69,7 @@ invokes |console|::Console
         }
     }
     machine tangent_report(solver: @mutable Solver, vertex: i64 in |numeric_policy|::Wrapping) {
-        transition |network|::residual(@solver.network, vertex) == 0 {
+        transition (|network|::residual(@solver.network, vertex) as - |numeric_policy|::Wrapping) == 0 {
             true -> tangent_exact(solver, vertex),
             false -> tangent_interval(solver, vertex)
         }
@@ -83,14 +83,14 @@ invokes |console|::Console
         transition { _ -> done(solver) }
     }
     machine initial(solver: @mutable Solver) {
-        transition |network|::residual(@solver.network, 0) == 0 {
+        transition (|network|::residual(@solver.network, 0i64 as + |numeric_policy|::Wrapping) as - |numeric_policy|::Wrapping) == 0 {
             true -> zero(solver),
-            false -> scan(solver, 0)
+            false -> scan(solver, 0i64 as + |numeric_policy|::Wrapping)
         }
     }
     machine zero(solver: @mutable Solver) {
-        report(solver, 0, 0);
-        transition { _ -> scan(solver, 0) }
+        report(solver, 0i64 as + |numeric_policy|::Wrapping, 0i64 as + |numeric_policy|::Wrapping);
+        transition { _ -> scan(solver, 0i64 as + |numeric_policy|::Wrapping) }
     }
     machine scan(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) {
         transition lower < solver.network.maximum * 1024 {

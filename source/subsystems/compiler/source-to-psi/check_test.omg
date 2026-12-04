@@ -8,6 +8,7 @@ use index.omg as index;
 use mono.omg as mono;
 use lower.omg as lower;
 use check.omg as chk;
+use case_copies_test.omg as case_copies;
 
 machine lower_plain(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);
@@ -384,7 +385,29 @@ machine test_check_sums_and_exhaustiveness(ts: @mutable |lex|::TokenStream, prog
         && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |chk|::CHK_NON_EXHAUSTIVE;
 
-    ok_p && ok_n
+    let alone: [u8; 127] = "data Tag [copy] { case First; case Second; } machine duplicate(value: Tag) { let first: Tag = value; let second: Tag = value; }";
+    let ok_alone: bool = |index|::scan_file(@alone[..], ts, prog)
+        && lower_plain(@alone[..], prog, mono, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+    let with_record: [u8; 154] = "data Other { field: u64; } data Tag [copy] { case First; case Second; } machine duplicate(value: Tag) { let first: Tag = value; let second: Tag = value; }";
+    let ok_with_record: bool = |index|::scan_file(@with_record[..], ts, prog)
+        && lower_plain(@with_record[..], prog, mono, 3, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    let calls: [u8; 646] = "data Tag [copy] { case Clear; case Set; } machine take(value: Tag) -> u64 requires value in Tag::Set { 1 } machine good(input: Tag) -> u64 { let saved: Tag = input; transition saved in Tag::Set { true -> take(input), false -> 0 } } machine bad(value: Tag, input: Tag) -> u64 { transition value in Tag::Set { true -> take(input), false -> 0 } } machine observe(value: @Tag) -> u64 requires value in Tag::Set { 1 } machine borrowed(value: Tag) -> u64 { transition value in Tag::Set { true -> observe(@value), false -> 0 } } machine wrong_borrow(value: Tag, other: Tag) -> u64 { transition value in Tag::Set { true -> observe(@other), false -> 0 } }";
+    let ok_calls: bool = |index|::scan_file(@calls[..], ts, prog)
+        && lower_plain(@calls[..], prog, mono, 3, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && lower_plain(@calls[..], prog, mono, 4, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_CALL_PRECOND
+        && lower_plain(@calls[..], prog, mono, 6, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && lower_plain(@calls[..], prog, mono, 7, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_CALL_PRECOND;
+
+    ok_calls && ok_p && ok_n && ok_alone && ok_with_record && |case_copies|::copied_case_guards(prog, ir, cs)
 }
 
 machine test_check_range_and_record_patterns(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {

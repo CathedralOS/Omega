@@ -36,7 +36,8 @@ machine probe(outer: @Outer) -> u64 {
         _ -> finish(outer)
     }
     machine finish(forwarded: @Outer) -> u64 {
-        (inspect(@forwarded.inner) + (forwarded.extra as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+        let inspected: u64 in |numeric_policy|::Wrapping = inspect(@forwarded.inner);
+        (inspected + (forwarded.extra as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
     }
 }
 

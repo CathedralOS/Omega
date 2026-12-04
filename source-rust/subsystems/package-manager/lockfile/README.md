@@ -20,7 +20,7 @@ section target; Build targets equal its required execution profile. All
 occurrences in a section share one execution profile. The derived source roster
 must match these records one to one; one acceptance cannot cover two purposes.
 
-Each occurrence also needs an `AcceptedPackageCompilation`: a nonzero SHA-256
+Each occurrence also needs an `AcceptedPackageCompilation`: a nonzero BLAKE3
 compiler input identity and the exact list of accepted semantic bindings. A
 binding records its role, owning package, declaration path, normalized
 service-schema digest, optional selected-provider-plan digest and explicit
@@ -103,7 +103,7 @@ Acceptance children use:
 acceptance_schema 11
 rows <count>
 row <callable|terminal_permission|external_supply|dangerous_capability|restricted_build_request|service_audit|native_binding|component_assumption>
-key <SHA-256 of canonical row coordinate bytes>
+key <BLAKE3 of canonical row coordinate bytes>
 meaning <byte length>
 <complete canonical readable risk-row text>
 end_acceptance
@@ -156,7 +156,7 @@ A Product occurrence with evaluated native bindings includes the optional
 supplier, target locator and Build evaluation receipt for each binding. Locks
 written before this row was introduced supply zero native bindings. A receiver
 can select a reviewed application lock through `OMEGA_HOST_PACKAGE_LOCK` (an
-absolute path) and `OMEGA_HOST_PACKAGE_LOCK_SHA256` (the host-approved digest
+absolute path) and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3` (the host-approved digest
 of that file). The receiver takes semantic permissions from the root Product
 occurrence and requires separate producer trust for the saved Psi program.
 

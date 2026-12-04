@@ -4,7 +4,6 @@
 
 use build_declarations::DependencyPurpose;
 use semantic_vocabulary::PackageKeyIdentity;
-use sha2::{Digest, Sha256};
 use source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 use std::sync::Arc;
 
@@ -92,7 +91,7 @@ impl AnonymousSourceCapture {
         checked again under its real owner once Build returns.
     */
     pub fn provisional_check_owner(&self) -> Result<PackageKeyIdentity, String> {
-        let mut digest = Sha256::new();
+        let mut digest = blake3::Hasher::new();
         field(&mut digest, b"OMEGA-CHECK-ONLY-PROVISIONAL-OWNER-V1\0");
         snapshot(&mut digest, &self.capture)?;
         PackageKeyIdentity::from_digest(digest.finalize().into())
@@ -193,8 +192,8 @@ impl source_compiler::compile_time_invocations::InvocationSourceConsent for Anon
     }
 }
 
-fn field(digest: &mut Sha256, bytes: &[u8]) {
-    digest.update((bytes.len() as u64).to_le_bytes());
+fn field(digest: &mut blake3::Hasher, bytes: &[u8]) {
+    digest.update(&(bytes.len() as u64).to_le_bytes());
     digest.update(bytes);
 }
 
@@ -214,7 +213,7 @@ fn derive<'a>(
     core: impl IntoIterator<Item = [u8; 32]>,
     dependencies: impl IntoIterator<Item = ResolvedEdge<'a>>,
 ) -> Result<PackageKeyIdentity, String> {
-    let mut digest = Sha256::new();
+    let mut digest = blake3::Hasher::new();
     field(&mut digest, b"OMEGA-ANONYMOUS-CONTENT-OWNER-V1\0");
     field(&mut digest, b"OMEGA-LANGUAGE-DEFAULT-BUILD-SEMANTICS-V1\0");
     snapshot(&mut digest, capture)?;
@@ -226,9 +225,9 @@ fn derive<'a>(
     {
         return Err("anonymous Build has two resolutions for one dependency registration".into());
     }
-    digest.update((edges.len() as u64).to_le_bytes());
+    digest.update(&(edges.len() as u64).to_le_bytes());
     for edge in edges {
-        digest.update([edge.purpose.canonical_tag()]);
+        digest.update(&[edge.purpose.canonical_tag()]);
         field(&mut digest, edge.alias.as_bytes());
         field(&mut digest, &edge.owner.digest());
         field(&mut digest, &edge.resolution);
@@ -236,7 +235,7 @@ fn derive<'a>(
     let mut core = core.into_iter().collect::<Vec<_>>();
     core.sort();
     core.dedup();
-    digest.update((core.len() as u64).to_le_bytes());
+    digest.update(&(core.len() as u64).to_le_bytes());
     for identity in core {
         field(&mut digest, &identity);
     }
@@ -245,13 +244,13 @@ fn derive<'a>(
 }
 
 pub(crate) fn core_snapshot_identity(capture: &CapturedSourceTree) -> Result<[u8; 32], String> {
-    let mut digest = Sha256::new();
+    let mut digest = blake3::Hasher::new();
     field(&mut digest, b"OMEGA-ANONYMOUS-CORE-SNAPSHOT-V1\0");
     snapshot(&mut digest, capture)?;
     Ok(digest.finalize().into())
 }
 
-fn snapshot(digest: &mut Sha256, capture: &CapturedSourceTree) -> Result<(), String> {
+fn snapshot(digest: &mut blake3::Hasher, capture: &CapturedSourceTree) -> Result<(), String> {
     let mut entries = capture
         .entries()
         .map(|(path, entry)| {
@@ -260,17 +259,19 @@ fn snapshot(digest: &mut Sha256, capture: &CapturedSourceTree) -> Result<(), Str
         })
         .collect::<Result<Vec<_>, _>>()?;
     entries.sort_by(|left, right| left.0.cmp(&right.0));
-    digest.update((entries.len() as u64).to_le_bytes());
+    digest.update(&(entries.len() as u64).to_le_bytes());
     for (path, entry) in entries {
         field(digest, &path);
         match entry {
-            CapturedSourceNode::Directory => digest.update([0]),
+            CapturedSourceNode::Directory => {
+                digest.update(&[0]);
+            }
             CapturedSourceNode::File { bytes, executable } => {
-                digest.update([1, u8::from(*executable)]);
+                digest.update(&[1, u8::from(*executable)]);
                 field(digest, bytes);
             }
             CapturedSourceNode::Symlink { target } => {
-                digest.update([2]);
+                digest.update(&[2]);
                 field(
                     digest,
                     &crate::source::canonical_fs::os_str_bytes(target.as_os_str())?,

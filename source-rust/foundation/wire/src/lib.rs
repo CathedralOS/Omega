@@ -13,7 +13,7 @@ element validation to the decoder.
 Two variable-width fields can have the same concatenated bytes with different
 boundaries. We prefix each with its byte length when hashing those fields, so
 the digest input records where each field ends. Fixed-width fields already
-have boundaries. The tests below pin both the SHA-256 byte stream and cursor
+have boundaries. The tests below pin both the BLAKE3 byte stream and cursor
 behavior on a short read.
 */
 
@@ -53,12 +53,12 @@ mod tests {
     };
 
     #[test]
-    fn digest_preserves_the_standard_sha256_byte_protocol() {
+    fn digest_preserves_the_standard_blake3_byte_protocol() {
         let mut digest = DomainDigestEncoder::new(b"");
         digest.raw(b"abc");
         assert_eq!(
             hex(&digest.finish()),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
         );
     }
 
