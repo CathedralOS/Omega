@@ -111,7 +111,13 @@ machine OmegaScalarCompiler::authored_reach(@mutable self, state_index: i32) -> 
 // Every declaration is checked, even when the selected entry never calls it.
 machine OmegaScalarCompiler::check_service_calls(@mutable self) -> i32 {
     self.service_parents.begin_queries(self.parser.boundary_trait_count);
-    transition true { true -> service(0) }
+    transition self.dependency_reach.active {
+        1 -> prepare_edges()
+        _ -> service(0)
+    }
+    machine prepare_edges() {
+        transition self.prepare_dependency_reach() { 1 -> service(0) _ -> return 0 }
+    }
     machine service(index: i32) {
         transition index < self.parser.boundary_trait_count { true -> select(index) _ -> return 1 }
     }
@@ -165,6 +171,18 @@ machine OmegaScalarCompiler::check_service_calls(@mutable self) -> i32 {
         transition edge >= 0 { true -> caller(index, head, count, self.state_invocations[edge]) _ -> visit(index, head + 1, count) }
     }
     machine caller(index: i32, head: i32, count: i32, edge: OmegaStateInvocation) {
+        transition self.dependency_reach.active {
+            1 -> edge_ceiling(index, head, count, edge)
+            _ -> caller_bound(index, head, count, edge)
+        }
+    }
+    machine edge_ceiling(index: i32, head: i32, count: i32, edge: OmegaStateInvocation) {
+        transition self.dependency_admits_service(edge) {
+            1 -> caller_bound(index, head, count, edge)
+            _ -> rejected(edge.coordinate)
+        }
+    }
+    machine caller_bound(index: i32, head: i32, count: i32, edge: OmegaStateInvocation) {
         transition self.published_reach[edge.caller] {
             0 -> rejected(edge.coordinate)
             1 -> edges(index, head, count, edge.next)

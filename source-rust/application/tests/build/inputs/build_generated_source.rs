@@ -238,7 +238,7 @@ fn a_consumer_runs_its_nested_dependency_from_the_returned_directory() {
     }
     let project = TemporaryDirectory::create("returned-nested-dependency", false).unwrap();
     let sample =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/cli/probes/build_retry_reseal");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/spec/build/build_retry_reseal");
     let root = project.path();
     fs::create_dir(root.join("dependency")).unwrap();
     for name in [

@@ -675,6 +675,7 @@ data OmegaApplicationOwner {
 // after the type and its position on an equality have both been established.
 machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: OmegaGrammarGoal) {
     transition goal {
+        OmegaGrammarGoal::StaticValue -> scan_semantic(19)
         OmegaGrammarGoal::SourceUnit -> scan_semantic(0)
         OmegaGrammarGoal::AppliedOperand -> initialize_type(13)
     }
@@ -4821,6 +4822,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine framed_expression_tail() {
+        transition goal {
+            OmegaGrammarGoal::StaticValue -> framed_expression_tail_static()
+            _ -> framed_expression_tail_ordinary()
+        }
+    }
+    machine framed_expression_tail_static() {
+        transition self.static_value_delimiter() { 1 -> finish_framed_expression() _ -> framed_expression_tail_ordinary() }
+    }
+    machine framed_expression_tail_ordinary() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> framed_expression_tail_punctuation()
             OmegaTokenKind::Identifier -> framed_expression_tail_identifier()
@@ -5728,8 +5738,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.expression_end = self.expression_frame_value_ends[0];
         transition self.expression_consumer {
             OmegaExpressionConsumer::TransitionResult -> publish_transition_result()
-            OmegaExpressionConsumer::Requirement ->
-                retain_requirement()
+            OmegaExpressionConsumer::Requirement -> publish_requirement_or_value()
             OmegaExpressionConsumer::TransitionHead -> publish_transition_head()
             OmegaExpressionConsumer::AssignmentValue ->
                 publish_assignment_value_expression()
@@ -8772,6 +8781,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine path_expression_tail_token() {
+        transition goal {
+            OmegaGrammarGoal::StaticValue -> path_expression_tail_token_static()
+            _ -> path_expression_tail_token_ordinary()
+        }
+    }
+    machine path_expression_tail_token_static() {
+        transition self.static_value_delimiter() { 1 -> retain_path_expression() _ -> path_expression_tail_token_ordinary() }
+    }
+    machine path_expression_tail_token_ordinary() {
         transition self.pending_callee == self.members[self.argument_first_path_member].start {
             true -> acknowledged_path_tail(1)
             _ -> path_expression_tail_token_unmarked()
@@ -10343,6 +10361,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine primary_expression_end_token() {
+        transition goal {
+            OmegaGrammarGoal::StaticValue -> primary_expression_end_token_static()
+            _ -> primary_expression_end_token_ordinary()
+        }
+    }
+    machine primary_expression_end_token_static() {
+        transition self.static_value_delimiter() { 1 -> finish_framed_primary() _ -> primary_expression_end_token_ordinary() }
+    }
+    machine primary_expression_end_token_ordinary() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> primary_expression_end_punctuation()
             OmegaTokenKind::Identifier -> primary_expression_end_identifier()
@@ -12281,6 +12308,17 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
+    machine publish_requirement_or_value() {
+        transition goal { OmegaGrammarGoal::StaticValue -> complete_static_value() _ -> retain_requirement() }
+    }
+    machine complete_static_value() {
+        transition self.static_value_delimiter() {
+            1 -> static_value_ready()
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, self.scan.token_start, self.scan.token_end)
+        }
+    }
+    machine static_value_ready() { self.static_value_ready = 1; }
+
     machine retain_requirement() {
         // Every requirement owns at least one expression. The common expression
         // provision therefore also bounds this ordered clause ledger.
@@ -12510,6 +12548,32 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine next_type_argument() {
+        let look: OmegaLexScan = self.scan;
+        transition look.starts_static_value(source, self.scan.token_start) {
+            1 -> read_static_value()
+            _ -> ordinary_type_argument()
+        }
+    }
+    machine read_static_value() {
+        let trial: OmegaParser = self;
+        trial.begin_static_value(self.scan.token_start);
+        trial.read_unit_grammar(source, OmegaGrammarGoal::StaticValue);
+        transition trial.status {
+            OmegaParserStatus::Parsing -> read_static_value_result(trial)
+            _ -> type_application_failure(trial)
+        }
+    }
+    machine read_static_value_result(trial: OmegaParser) {
+        transition trial.static_value_ready { 1 -> keep_static_value(trial) _ -> incomplete_root() }
+    }
+    machine keep_static_value(trial: OmegaParser) {
+        self.commit_type_operand_syntax(trial);
+        self.type_root = trial.expression_result;
+        self.scan = trial.scan;
+        self.cursor = trial.cursor;
+        transition true { true -> value_argument_delimiter() }
+    }
+    machine ordinary_type_argument() {
         transition self.scan.token_kind {
             OmegaTokenKind::Integer -> check_numeric_literal(OmegaLiteralDestination::TypeArgument)
             OmegaTokenKind::Float -> check_numeric_literal(OmegaLiteralDestination::TypeArgument)

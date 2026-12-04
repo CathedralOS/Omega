@@ -474,6 +474,9 @@ impl Program<'_> {
         }
         // The receiver needs the original carrier and operands when it checks
         // the proof that connects this identity to a builtin comparison.
+        if !self.mathematical {
+            return self.field_identities(id, values, left, right);
+        }
         Ok(Proposition::DeclarationIdentity(
             semantic_vocabulary::ClauseIdentity {
                 values,
@@ -481,6 +484,174 @@ impl Program<'_> {
                 right,
             },
         ))
+    }
+
+    /// An Identity with a literal of data with storage on one side, as
+    /// `Identity::<Pair>(value, Pair { first: value.first, last: value.last })`.
+    /// A record whose identity is its fields is identical to a literal
+    /// exactly when each field is identical to the literal's operand for it
+    /// (contracts.md, "Record identity from field identities"); a value is
+    /// identical to a case literal exactly when it is in that case and each
+    /// payload field is identical to its operand. The Identity is stated as
+    /// those parts whenever the other side is an input whose fields can be
+    /// named, so a module publishes no construction. Any other pair stays
+    /// one Identity for the lowered-form checker to judge.
+    fn field_identities(
+        &self,
+        id: MachineId,
+        mut values: Vec<semantic_vocabulary::ClauseValue>,
+        left: u32,
+        right: u32,
+    ) -> Checked<Proposition> {
+        use semantic_vocabulary::{
+            CanonicalStructuralPathSegment as Segment, ClauseCarrier, ClauseOperand, ClauseValue,
+            ContentPlaceVersion, ScalarTerm, ScalarType, StructuralCaseSubject,
+        };
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let mut pending = vec![(left, right)];
+        let mut parts = Vec::new();
+        let mut pairs = Vec::new();
+        while let Some((left, right)) = pending.pop() {
+            let operand = |position: u32| &values[position as usize].operand;
+            let (built, other) = match (operand(left), operand(right)) {
+                (ClauseOperand::Construction { .. }, _) => (left, right),
+                (_, ClauseOperand::Construction { .. }) => (right, left),
+                _ => {
+                    pairs.push((left, right));
+                    continue;
+                }
+            };
+            let ClauseOperand::Construction { case, arguments } = operand(built).clone() else {
+                unreachable!("the match found a construction");
+            };
+            match operand(other).clone() {
+                ClauseOperand::Construction {
+                    case: other_case,
+                    arguments: other_arguments,
+                } => {
+                    if other_case != case {
+                        parts.push(Proposition::Falsehood);
+                    } else {
+                        pending.extend(arguments.into_iter().zip(other_arguments));
+                    }
+                }
+                ClauseOperand::Input(subject) => {
+                    let ClauseCarrier::Structural(record) = values[built as usize].carrier else {
+                        pairs.push((left, right));
+                        continue;
+                    };
+                    let data = self.data_type(id, record)?;
+                    let fields: Vec<_> = match case {
+                        None => data.fields().iter().map(|field| field.id).collect(),
+                        Some(case) => data
+                            .cases()
+                            .iter()
+                            .find(|known| known.id == case)
+                            .map(|known| known.fields.iter().map(|field| field.id).collect())
+                            .ok_or_else(|| unserved("Identity case literal lost its case"))?,
+                    };
+                    if fields.len() != arguments.len() {
+                        return Err(unserved("Identity literal lost a field"));
+                    }
+                    let mut prefix = subject.path().to_vec();
+                    if let Some(case) = case {
+                        parts.push(Proposition::StructuralCaseMembership {
+                            subject: subject.clone(),
+                            case,
+                        });
+                        prefix.push(Segment::Case(case));
+                    }
+                    let mut named = Vec::with_capacity(fields.len());
+                    for (field, &argument) in fields.into_iter().zip(&arguments) {
+                        let mut path = prefix.clone();
+                        path.push(Segment::Field(field));
+                        let carrier = values[argument as usize].carrier;
+                        let root = subject.root();
+                        let operand = match carrier {
+                            ClauseCarrier::Structural(_) => {
+                                ClauseOperand::Input(StructuralCaseSubject::new(root, path))
+                            }
+                            ClauseCarrier::Scalar(ScalarType::Integer(scalar_type)) => {
+                                ClauseOperand::Scalar(ScalarTerm::IntegerField {
+                                    version: ContentPlaceVersion::Current,
+                                    root,
+                                    path,
+                                    scalar_type,
+                                })
+                            }
+                            ClauseCarrier::Scalar(ScalarType::Boolean) => {
+                                ClauseOperand::Scalar(ScalarTerm::BooleanField {
+                                    version: ContentPlaceVersion::Current,
+                                    root,
+                                    path,
+                                })
+                            }
+                            _ => break,
+                        };
+                        named.push((operand, carrier, argument));
+                    }
+                    if named.len() != arguments.len() {
+                        pairs.push((left, right));
+                        continue;
+                    }
+                    for (operand, carrier, argument) in named {
+                        let position = u32::try_from(values.len())
+                            .map_err(|_| unserved("clause term table overflow"))?;
+                        values.push(ClauseValue { carrier, operand });
+                        pending.push((position, argument));
+                    }
+                }
+                _ => pairs.push((left, right)),
+            }
+        }
+        // Each part keeps only the values its two sides reach, renumbered in
+        // their original order.
+        for (left, right) in pairs.into_iter().rev() {
+            let mut reached = vec![false; values.len()];
+            let mut walk = vec![left, right];
+            while let Some(position) = walk.pop() {
+                if std::mem::replace(&mut reached[position as usize], true) {
+                    continue;
+                }
+                if let ClauseOperand::Application { arguments, .. }
+                | ClauseOperand::MathematicalApplication { arguments, .. }
+                | ClauseOperand::Construction { arguments, .. } =
+                    &values[position as usize].operand
+                {
+                    walk.extend(arguments);
+                }
+            }
+            let mut renumbered = vec![0u32; values.len()];
+            let mut kept = Vec::new();
+            for (position, value) in values.iter().enumerate() {
+                if !reached[position] {
+                    continue;
+                }
+                renumbered[position] = u32::try_from(kept.len())
+                    .map_err(|_| unserved("clause term table overflow"))?;
+                let mut value = value.clone();
+                if let ClauseOperand::Application { arguments, .. }
+                | ClauseOperand::MathematicalApplication { arguments, .. }
+                | ClauseOperand::Construction { arguments, .. } = &mut value.operand
+                {
+                    for argument in arguments {
+                        *argument = renumbered[*argument as usize];
+                    }
+                }
+                kept.push(value);
+            }
+            parts.push(Proposition::DeclarationIdentity(
+                semantic_vocabulary::ClauseIdentity {
+                    values: kept,
+                    left: renumbered[left as usize],
+                    right: renumbered[right as usize],
+                },
+            ));
+        }
+        Ok(match parts.len() {
+            1 => parts.pop().expect("one part"),
+            _ => Proposition::Conjunction(parts),
+        })
     }
 
     /// Records what proves an Identity of two classes of an executable

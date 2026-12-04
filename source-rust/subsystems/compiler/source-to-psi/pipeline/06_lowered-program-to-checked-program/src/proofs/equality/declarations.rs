@@ -1092,6 +1092,36 @@ impl<'a> Declarations<'a> {
                 ClauseOperand::MathematicalApplication { .. } => {
                     return Err("mathematical machine outside its signature");
                 }
+                // A record built from its fields is the tuple of their terms,
+                // so each field reads back as its component.
+                ClauseOperand::Construction {
+                    case: None,
+                    arguments,
+                } => {
+                    let fields = self
+                        .product(FieldCarrier::Clause(value.carrier))?
+                        .ok_or("a construction of data that is not a record of fields")?
+                        .fields
+                        .clone();
+                    if fields.len() != arguments.len()
+                        || fields.iter().zip(arguments).any(|(field, &argument)| {
+                            field.carrier
+                                != FieldCarrier::Clause(clause.values[argument as usize].carrier)
+                        })
+                    {
+                        return Err("a construction whose fields differ from its record's");
+                    }
+                    let components = arguments
+                        .iter()
+                        .map(|&argument| terms[argument as usize])
+                        .collect::<Vec<_>>();
+                    self.arena
+                        .tuple(&components)
+                        .ok_or("a construction of a record without fields")?
+                }
+                ClauseOperand::Construction { case: Some(_), .. } => {
+                    return Err("a case of data with storage has no kernel constructor");
+                }
                 ClauseOperand::Application {
                     declaration,
                     arguments,

@@ -64,6 +64,12 @@ The [quotient regression](../../../tests/fixtures/bootstrap/compiler_cases/math_
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
 
+Calls and arrays in static type arguments retain their ordinary expression
+nodes. For example, a domain's access plan can name an array of reflected
+operations. The type application records the expression handle, so later
+checking can inspect the selected operations and their source sites.
+[Static arguments](parser/type_operands.epsilon)
+
 Transparent trait refinements retain their base type, inherited operation selectors,
 postconditions and authored operational bounds. An omitted bound inherits the
 base contract. The construction compiler reports incomplete coverage when it
@@ -216,10 +222,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,889,955 bytes with SHA-256
-`6a29703d471b67e2fcc7606bab99802b6ea75754aac4cbca10069bcd2ee12afa`.
-The manifest itself is 12,305 bytes, SHA-256
-`a4240d25b2de441214c8baba24c2c36ba27722568d7f8061e4ee7d5bbd827bab`;
+The manifest materializes 1,913,570 bytes with SHA-256
+`4020a7cf6b31d80f797efe75c9abb9f4dbdcb575b9a64013b7a3aa1ba42cec7b`.
+The manifest itself is 12,486 bytes, SHA-256
+`dad96c2b027d16cb79630ce96866b9590c084828c664bcd05799e0e5a6f47020`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -364,6 +370,14 @@ private records. Every supplied declaration is checked, including unused
 units and bodies. Run `python3 tests/bootstrap/independent/directory_names.py CONSTRUCTOR`
 to check file selection, visibility, path validation and rejection of retired
 imports. Successful cases execute the emitted Alpha tape.
+
+The constructor checks each direct Product dependency's reach ceiling at the
+calls reachable from the selected entry. The Build reflects boundary services
+with `Build::service` and supplies a shared view of those identities to
+`|dependency|::add`. Omitting the view admits an empty set. Reflection
+currently accepts monomorphic services. The Product checker expands their
+boundary ancestors and checks each package crossing independently.
+[Dependency reach](construction/dependency_reach.epsilon)
 
 The ground Build evaluator resolves immutable locals within the declaring machine.
 A source value can pass through a dependency description before registration.

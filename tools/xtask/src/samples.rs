@@ -1150,10 +1150,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         i += 1;
     }
 
-    let search_root = if facts_core_only {
-        repo.join("samples/cli/facts/core")
-    } else if facts_only {
-        repo.join("samples/cli/facts")
+    let search_root = if facts_core_only || facts_only {
+        repo.join("samples/spec")
+    } else if programs_only {
+        repo.join("samples/programs")
     } else {
         repo.join("samples")
     };

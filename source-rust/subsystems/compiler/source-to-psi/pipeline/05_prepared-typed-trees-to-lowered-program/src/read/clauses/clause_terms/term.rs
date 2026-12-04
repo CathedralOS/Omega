@@ -2654,6 +2654,102 @@ impl Program<'_> {
                         arguments: vec![value],
                     }
                 }
+                // A record or case literal of data with storage is that data
+                // built from its fields' operands in declared order. Every
+                // field is written (no `..`) and none is erased, so the
+                // operands determine the whole value.
+                (ExpressionNode::StructLiteral(literal), Some(written)) if !self.mathematical => {
+                    let constructed = [
+                        literal.application_type,
+                        table.constructed_value_type_reference(expression),
+                    ]
+                    .into_iter()
+                    .find(|reference| reference.is_valid())
+                    .map(|reference| self.value_type(id, reference))
+                    .transpose()?
+                    .unwrap_or(written);
+                    if constructed != written {
+                        return Err(unavailable(
+                            "Identity operand differs from the written carrier",
+                        ));
+                    }
+                    let ValueType::Record(record, ..) = written else {
+                        return Err(unavailable("clause constructor of a scalar type"));
+                    };
+                    if literal.zero_omitted_fields || literal.package.is_some() {
+                        return Err(unavailable(
+                            "clause constructor with omitted or package-hidden fields",
+                        ));
+                    }
+                    let data = self.data_type(id, record)?;
+                    if !self.source(id, record)?.erased.is_empty() {
+                        return Err(unavailable("clause constructor of data with erased fields"));
+                    }
+                    let opened = crate::read::authority::Opened::constructing(record);
+                    let (case, declared): (Option<usize>, Vec<ValueType>) =
+                        match literal.case_symbol.filter(|symbol| symbol.is_valid()) {
+                            Some(symbol) => {
+                                let case = self.case_position(id, opened, symbol)?;
+                                let fields = data
+                                    .cases()
+                                    .get(case)
+                                    .ok_or_else(|| unavailable("clause constructor lost its case"))?
+                                    .fields
+                                    .iter()
+                                    .map(|field| field.value_type)
+                                    .collect();
+                                (Some(case), fields)
+                            }
+                            None => (
+                                None,
+                                data.fields().iter().map(|field| field.value_type).collect(),
+                            ),
+                        };
+                    let case_id = match case {
+                        Some(case) => Some(
+                            self.data_type(id, record)?
+                                .cases()
+                                .get(case)
+                                .ok_or_else(|| unavailable("clause constructor lost its case"))?
+                                .id,
+                        ),
+                        None => None,
+                    };
+                    let mut fields = vec![None; declared.len()];
+                    for authored in typed.expression_table.struct_fields(literal.fields) {
+                        let position =
+                            match (self.member_of(id, opened, authored.field_symbol)?, case) {
+                                (crate::read::places::Member::Field(field), None) => field,
+                                (
+                                    crate::read::places::Member::Payload { case: owner, field },
+                                    Some(case),
+                                ) if owner == case => field,
+                                _ => {
+                                    return Err(unavailable(
+                                        "clause constructor names a field of another case",
+                                    ));
+                                }
+                            };
+                        let term = self
+                            .clause_term(
+                                id,
+                                scope,
+                                authored.value,
+                                ClauseUse::Operand(declared[position], values),
+                            )?
+                            .operand(id)?;
+                        if fields[position].replace(term).is_some() {
+                            return Err(unavailable("clause constructor names a field twice"));
+                        }
+                    }
+                    ClauseOperand::Construction {
+                        case: case_id,
+                        arguments: fields
+                            .into_iter()
+                            .collect::<Option<_>>()
+                            .ok_or_else(|| unavailable("clause constructor misses a field"))?,
+                    }
+                }
                 _ => {
                     return Err(unavailable(
                         "Identity operand has no term at its written carrier",

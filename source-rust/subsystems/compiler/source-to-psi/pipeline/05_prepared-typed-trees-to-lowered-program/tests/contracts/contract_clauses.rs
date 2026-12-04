@@ -613,7 +613,7 @@ machine call_bounded() -> u32 {{ bounded(5u32) }}"
 
     // The proposition_surface probe itself checks cleanly.
     const PROPOSITION_SURFACE: &str =
-        include_str!("../../../../../../../../samples/cli/probes/proposition_surface/main.omg");
+        include_str!("../../../../../../../../samples/spec/verification/proposition_surface/main.omg");
     run(PROPOSITION_SURFACE).judged(|_| {}).accepted();
 
     // Negative twin 1: wrong const argument fails ensures.

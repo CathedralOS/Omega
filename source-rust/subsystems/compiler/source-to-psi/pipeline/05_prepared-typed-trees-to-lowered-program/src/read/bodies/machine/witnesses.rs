@@ -582,11 +582,20 @@ impl<'t> Program<'t> {
             }
             // Register the underlying requirement declaration for checks and selections.
             program.admitted_declarations.include(declared.symbol);
+            // Enclosing `const` binders the header reads as inputs
+            // (`callable_signature`) follow its formals as static inputs.
+            let formal_count = program
+                .typed
+                .state_parameters
+                .span_or_empty(declared.parameters)
+                .len();
+            let value_parameters =
+                parameters.max(signature.parameters.len().saturating_sub(formal_count));
             Ok(MachineRow {
                 signature,
                 context: MachineContext {
                     names,
-                    value_parameters: parameters,
+                    value_parameters,
                     value_arguments: arguments.to_vec(),
                     scope: program.scope.clone(),
                     source_scope: program.source_scope.clone(),

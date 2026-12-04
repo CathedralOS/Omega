@@ -555,7 +555,7 @@ fn exact_arithmetic_keeps_the_selected_layout_as_a_target_prerequisite() {
 #[test]
 fn record_geometry_carries_layout_values_through_copies_calls_and_arrivals() {
     let source =
-        include_str!("../../../../../../../../samples/cli/probes/record_geometry/main.omg");
+        include_str!("../../../../../../../../samples/spec/layouts/record_geometry/main.omg");
     let typed = super::boundary_calls::typed(source);
     let typed = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
     let result = super::entryless::judged_typed_result(typed.trees(), false).unwrap();
@@ -569,7 +569,7 @@ fn record_geometry_carries_layout_values_through_copies_calls_and_arrivals() {
 #[test]
 fn a_guard_over_a_layout_read_bounds_it_at_the_call_the_guard_selects() {
     let sample =
-        include_str!("../../../../../../../../samples/cli/probes/record_geometry/main.omg");
+        include_str!("../../../../../../../../samples/spec/layouts/record_geometry/main.omg");
     let start = sample.find("    transition extent == 24").unwrap();
     let end = start + sample[start..].find(" {\n        true -> finish").unwrap();
     let source = format!(

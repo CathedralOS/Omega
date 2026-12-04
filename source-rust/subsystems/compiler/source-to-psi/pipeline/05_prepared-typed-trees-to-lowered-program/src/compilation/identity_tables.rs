@@ -260,6 +260,9 @@ fn add_identity(table: &mut IdentityTable, identity: &ClauseIdentity) {
             | ClauseOperand::Formal(_)
             | ClauseOperand::MathematicalApplication { .. }
             | ClauseOperand::FloatMeaning(_) => {}
+            // A construction's carrier is the value's own, already added; its
+            // fields are earlier values with their own carriers.
+            ClauseOperand::Construction { .. } => {}
         }
     }
 }

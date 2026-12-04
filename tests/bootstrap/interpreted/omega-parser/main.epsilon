@@ -12,6 +12,7 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.check_unit_ownership();
+    self.check_static_value_list("public domain X::Y access Policy<2, [|functions|::id(A::first), |functions|::id(B::second)]>;");
     self.parser.parse_view("trait Bad = Base {machine op reaches <= Clock;}");
     self.check_syntax_refused(37, 39);
     self.parser.parse_view("trait Bad = Base {machine op blocks? blocks;}");
@@ -3349,5 +3350,45 @@ machine Main::check_refinement(@mutable self, source: @[u8]) {
             OmegaRefinementModality::May -> return
             _ -> self.console.exit_process(1)
         }
+    }
+}
+
+machine Main::check_static_value_list(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.domain_count == 1;
+    assert self.parser.call_expression_count == 2;
+    let outer: OmegaTypeReferenceSyntax = self.parser.type_references[self.parser.domains[0].access_policy];
+    let inner: OmegaTypeReferenceSyntax = self.parser.type_references[outer.payload0];
+    self.check_type_name(source, inner.payload0, "Policy");
+    self.check_integer_pattern_span(source, inner.payload1, "2");
+    transition outer.kind {
+        OmegaTypeReferenceKind::AppliedValue -> array(self.parser.expressions[outer.payload1])
+        _ -> self.console.exit_process(1)
+    }
+    machine array(row: OmegaExpressionSyntax) {
+        assert row.payload1 == 2;
+        transition row.kind {
+            OmegaExpressionKind::ArrayLiteral -> calls(row.payload0)
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine calls(first: i32) {
+        self.check_static_call(source, self.parser.call_arguments[first], "first");
+        self.check_static_call(source, self.parser.call_arguments[first + 1], "second");
+    }
+}
+machine Main::check_static_call(@mutable self, source: @[u8], index: i32, terminal: @[u8]) {
+    let row: OmegaExpressionSyntax = self.parser.expressions[index];
+    transition row.kind {
+        OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0])
+        _ -> self.console.exit_process(1)
+    }
+    machine call(row: OmegaCallExpressionSyntax) {
+        assert row.argument_count == 1;
+        self.check_span(source, row.target, "|functions|::id");
+        let argument: OmegaExpressionSyntax = self.parser.expressions[self.parser.call_arguments[row.first_argument]];
+        assert argument.payload1 == 2;
+        self.check_span(source, self.parser.members[argument.payload0 + 1], terminal);
     }
 }

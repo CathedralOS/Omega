@@ -116,6 +116,7 @@ enum Operand {
     Formal(u32),
     Application(ClauseDeclaration, Span),
     MathematicalApplication(MachineId, Span),
+    Construction(Option<semantic_vocabulary::StructuralCaseId>, Span),
     Projection(TermId, FloatProjectionContractIdentity),
     Meaning(FloatSemanticContractIdentity, IeeeFloatFormat, Span),
 }
@@ -165,6 +166,9 @@ impl Identities {
                     } => Operand::Application(*declaration, self.arguments.intern(arguments)),
                     ClauseOperand::MathematicalApplication { machine, arguments } => {
                         Operand::MathematicalApplication(*machine, self.arguments.intern(arguments))
+                    }
+                    ClauseOperand::Construction { case, arguments } => {
+                        Operand::Construction(*case, self.arguments.intern(arguments))
                     }
                     ClauseOperand::FloatMeaning(FloatMeaningClauseValue::Projection {
                         source,
@@ -225,6 +229,10 @@ impl Identities {
                             arguments: self.arguments.get(span).to_vec(),
                         }
                     }
+                    Operand::Construction(case, span) => ClauseOperand::Construction {
+                        case,
+                        arguments: self.arguments.get(span).to_vec(),
+                    },
                     Operand::Projection(id, contract) => {
                         ClauseOperand::FloatMeaning(FloatMeaningClauseValue::Projection {
                             source: terms.term(id),

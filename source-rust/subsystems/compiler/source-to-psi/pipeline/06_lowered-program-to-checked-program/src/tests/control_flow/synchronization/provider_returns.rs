@@ -136,7 +136,7 @@ fn an_owned_provider_result_leaves_a_fresh_private_signal_under_the_callers_cont
 
 #[test]
 fn acyclic_atomic_helper_with_provider_read_does_not_fail_progress_check() {
-    // Regression for `samples/cli/facts/extended/atomic_bounded_fetch/target_body`:
+    // Regression for `samples/spec/language/atomic_bounded_fetch/target_body`:
     // an acyclic CFG with non-topological block IDs (from short-circuit `&&` and
     // `transition`) after an atomic RMW helper and selected provider read must
     // not be misclassified as an unproved spin loop.

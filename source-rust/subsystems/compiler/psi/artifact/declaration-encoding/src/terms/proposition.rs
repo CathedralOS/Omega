@@ -220,6 +220,24 @@ fn write_identity(
                     "source mathematical application",
                 ));
             }
+            // Only the checking identity of a lowered program carries a
+            // construction; the reader never admits one.
+            ClauseOperand::Construction { case, arguments } => {
+                if !writer.is_checking_identity() {
+                    return Err(CodecError::NonCanonicalTermTable(
+                        "source construction of data with storage",
+                    ));
+                }
+                writer.u8(7);
+                writer.boolean(case.is_some());
+                if let Some(case) = case {
+                    writer.id(*case);
+                }
+                writer.len("clause arguments", arguments.len())?;
+                for &argument in arguments {
+                    writer.u32(argument);
+                }
+            }
         }
     }
     writer.u32(clause.left);
