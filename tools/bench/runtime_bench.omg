@@ -1516,9 +1516,10 @@ terminates? {
     requires pos <= base.length
     reaches |proc_auth|::StandardOutput
     terminates? {
+        let success: bool = all_ok && saw_row;
         transition pos < base.length {
             true -> step(base, cand, pos, all_ok, saw_row, buf),
-            false -> all_ok && saw_row
+            false -> success
         }
     }
 
