@@ -207,6 +207,33 @@ impl<'a> Storage<'a> {
                 }
             };
             if !compatible {
+                // A window recast names its bytes explicitly, so a window that
+                // does not fit the target is the author's error (recasts.md).
+                // One borrowed element grants no access to its siblings: a
+                // wider target names the window it covers instead.
+                match source.path.last() {
+                    Some(terminal_psi::StructuralPathSegment::FixedRange { .. })
+                        if storage.is_some() =>
+                    {
+                        return Err(crate::refusal(
+                            RefusalReason::Violation,
+                            self.machine,
+                            concerns,
+                            "the recast window does not match its target's size or proved alignment",
+                        ));
+                    }
+                    Some(terminal_psi::StructuralPathSegment::FixedIndex(_))
+                        if storage.is_some() =>
+                    {
+                        return Err(crate::refusal(
+                            RefusalReason::Violation,
+                            self.machine,
+                            concerns,
+                            "a recast of one array element views only that element; name the window the target covers, such as `@items[i..j] as @T`",
+                        ));
+                    }
+                    _ => {}
+                }
                 return Err(self.foreign(
                     concerns,
                     "reference formation changes its captured referent type",

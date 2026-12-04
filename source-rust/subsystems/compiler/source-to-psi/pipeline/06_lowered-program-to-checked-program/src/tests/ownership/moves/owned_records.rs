@@ -73,6 +73,7 @@ fn a_no_normal_borrow_keeps_the_callers_affine_owner_suspended() {
             access: ReferenceAccess::Mutable,
             place: Box::new(place(0, point())),
             home: None,
+            window: None,
         },
         point(),
     );

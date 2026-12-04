@@ -141,6 +141,7 @@ pub(in crate::tests) fn lend(access: ReferenceAccess, place: Expression, home: b
             access,
             place: Box::new(place),
             home: home.then(|| String::from("u32")),
+            window: None,
         },
         result,
     )

@@ -431,6 +431,7 @@ mod tests {
                 access: language_core::ReferenceAccess::Shared,
                 place: Box::new(formal(0, view(1))),
                 home: None,
+                window: None,
             },
             result: Some(view(1)),
             source,
