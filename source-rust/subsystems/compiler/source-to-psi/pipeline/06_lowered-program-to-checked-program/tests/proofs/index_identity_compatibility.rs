@@ -602,7 +602,7 @@ machine main() -> i64 {{
                     matches!(
                         failure.kind,
                         terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
-                    ) && failure.cause == terminal_check_tables::UnprovedCause::BudgetExhausted
+                    ) && matches!(failure.cause, terminal_check_tables::UnprovedCause::IndexExpansionTermsExhausted { limit: 64, requested: 65 })
                         && failure.detail.contains("index_expansion_terms")
                         && failure.detail.contains("65")
                         && failure.detail.contains("64")

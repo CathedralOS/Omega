@@ -575,7 +575,17 @@ pub(crate) fn discharge(
         SearchError::Budget(limit) => crate::unproved(
             machine.id,
             obligation,
-            UnprovedCause::BudgetExhausted,
+            match limit {
+                BudgetLimit::IndexExpansionTerms { limit, summands } => {
+                    UnprovedCause::IndexExpansionTermsExhausted {
+                        limit: limit as u64,
+                        requested: summands.map_or(u64::MAX, |count| count as u64),
+                    }
+                }
+                BudgetLimit::SearchSteps | BudgetLimit::KernelSteps => {
+                    UnprovedCause::BudgetExhausted
+                }
+            },
             limit.describe(),
         ),
         SearchError::NoProof => crate::unproved(
