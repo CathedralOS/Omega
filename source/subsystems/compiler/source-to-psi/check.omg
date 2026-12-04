@@ -2391,7 +2391,8 @@ requires dst < 128 terminates? {
     }
     machine choose(dst: u64, source: u64, count: u64, k: u64, cs: @mutable CheckState) -> bool
     requires dst < 128, k < count, count <= 16 terminates? {
-        let field: u64 = match source > 0 && source < dst { true -> count - k - 1, false -> k };
+        let remaining: u64 = count - k;
+        let field: u64 = match source > 0 && source < dst && remaining > 0 { true -> remaining - 1, false -> k };
         transition field < 16 && dst + field < 128 {
             true -> copy_field(dst, source, count, k, field, dst + field, cs), false -> false
         }
