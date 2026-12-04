@@ -129,7 +129,7 @@ pub(super) fn visit_machine_with_sidecars(
             |specialization: &crate::source_state::MachineSpecialization| {
                 retained.specialization_origin(specialization.template);
                 visit_type_parameters(program, retained, specialization.template_parameters);
-                visit_static_machine_bindings(
+                visit_specialization_bindings(
                     program,
                     retained,
                     specialization.binding_application,

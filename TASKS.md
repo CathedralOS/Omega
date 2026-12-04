@@ -210,7 +210,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 8 samples: "not supported yet: contract clause application has no record in scope". Families: `provider_contract_endpoint` 8.
   - 8 samples: "not supported yet: contract termination under a progress premise". Families: `progress_selector` 8.
   - 8 samples: "not supported yet: machine a named default has no complete storage predicate theory". Families: `foreign_retained_shared_borrow` 8.
-  - 8 samples: "source declaration-selection admission: selected local binding is outside its actual lexical context; lexical owner (\"read_at$specialized$runtime_nam…". Families: `runtime_count_index` 8.
   - 7 samples: "native syscall binding for … requires a calling policy with target SupervisorCall entry control". Families: `nominal_loan_backing_cleanup` 6, `probes/progress_provider` 1.
   - 7 samples: "not supported yet: expression storage view differs from its retained reference type". Families: `non_owning_reference_erasure` 7.
   - 6 samples: "internal compiler error: checker could not verify this program (component cleanup exceeds its supplied action bound". Families: `match_effectful_subject_custody` 6.
