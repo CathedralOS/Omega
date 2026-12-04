@@ -164,6 +164,14 @@ fn a_member_call_owes_the_requirement_of_the_trait_member() {
     let unproved = rejected(&clock(""));
     assert!(unproved.contains("CallRequirement"), "{unproved}");
     accepted(&clock("requires n != 0"));
+
+    // `Clock::tick::<E>(n)` names the requirement and the implementation
+    // parameter that supplies it: the same call as `E::tick(n)`, owing the
+    // same clause.
+    let explicit = |requires: &str| clock(requires).replace("E::tick(n)", "Clock::tick::<E>(n)");
+    let unproved = rejected(&explicit(""));
+    assert!(unproved.contains("CallRequirement"), "{unproved}");
+    accepted(&explicit("requires n != 0"));
 }
 
 /// A machine's reach must cover every service its calls reach. `run` calls
