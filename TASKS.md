@@ -47,7 +47,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Swap and compare-exchange through `@Atomic<T>` parameters, and `Atomic<bool in D>`, have no sample yet.
 
 - **ELIDED-LOCAL-VIEW-REBINDING.** Implement the ratified [carried-loan transport](wiki/spec/language/lifetimes.md#carried-loan-transport) rule allowing a `mutable` local with an elided view lifetime to take the common intersection of all input lifetimes assigned to it.
-  - Update Stage 05 `read/storage/regions/regions.rs` so an elided-lifetime `mutable` local accepts views from different input lifetimes for reads, calls, and reborrows inside the body, while still rejecting returns or stores under any lifetime `'a` not carried by every reaching assignment (and keeping explicitly annotated `mutable cursor: @'a [u8]` pinned to `'a`).
   - Verify positive and negative twins in `shared_byte_view_rebinding` (migrated onto a `mutable` local under `MUTABLE-LOCAL-SYNTAX-AND-PARAM-RETIREMENT`).
 
 - **MUTABLE-LOCAL-SYNTAX-AND-PARAM-RETIREMENT.** Implement the ratified [owned local mutability](wiki/spec/language/ownership.md#owned-local-mutability) and [contract inputs](wiki/spec/language/state_contracts.md#contract-inputs-and-working-values) changes replacing `let mutable name: T` with `mutable name: T` and retiring `mutable` on parameter declarations.
