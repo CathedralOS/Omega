@@ -205,10 +205,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,856,903 bytes with SHA-256
-`3ec35c9cffe3aff4693d0ff79906aec10bfbfad61b0ad124ca22329ec00ec282`.
+The manifest materializes 1,858,055 bytes with SHA-256
+`b9644dea42ddfd4e5dd6dd6dfd1a671c52bcbcff7293fb1a65998986ade1bacc`.
 The manifest itself is 12,130 bytes, SHA-256
-`6898192d1768bbe9652bad0a208a8db3ee02474c3927a8d92269fded68bac36e`;
+`a0b40583660b76a54a1a634abe96a0ed6a47e92be77f7514177af938e880dc30`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1429,7 +1429,13 @@ through to the integer bitwise lane. Once formed, an unparenthesized membership
 may continue only into comparison, equality, or logical tiers; grouping is
 required before a tighter operator can apply to its Boolean result.
 Parentheses delimit reduction frames and preserve their exact transient source
-extent without manufacturing a group syntax node. Recursive logical `!`,
+extent without manufacturing a group syntax node. A call on a parenthesized
+value, such as `(input.at)(input.state, n)` in core's Cauchy library, retains
+the callee expression and its ordered argument range. Construction needs
+callable type checking and indirect dispatch before it can emit that call.
+[Machine values](../../../wiki/spec/language/machine_values.md)
+
+Recursive logical `!`,
 fixed-width integer complement `~`, and arithmetic negation `-` prefixes wrap
 a completed operand from the admitted primary, group, and cast slice before
 that value enters the binary frame; borrow/reference and other contextual
