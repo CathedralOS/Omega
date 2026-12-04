@@ -283,6 +283,7 @@ data OmegaScalarCompiler {
     value_guard: OmegaBranchFact;
     operand_facts: [OmegaBranchFact; 128];
     operand_fact_count: i32;
+    first_operand_fact: i32;
     // Compound identities are canonical within this single-source adapter:
     // nominal records/sums 100000+declaration, arrays 200000+type-row, qualified arrays
     // 300000+type-row, shared/mutable record refs 400000/500000+declaration.
@@ -1622,7 +1623,7 @@ machine OmegaScalarCompiler::expression_type(
         }
     }
     machine place() {
-        transition self.check_place(source, state_index, before, expression) {
+        transition self.check_place(source, state_index, before, expression, 0) {
             1 -> return self.place_types[expression]
             _ -> return -1
         }
@@ -3117,8 +3118,19 @@ machine OmegaScalarCompiler::check_exact_word(
     }
     machine unsupported() {
         transition row.operator {
-            OmegaBinaryOperatorKind::Multiply -> return self.check_exact_width(source, state_index, before, expression, row, 32)
-            _ -> incomplete()
+            OmegaBinaryOperatorKind::Multiply -> scaled()
+            _ -> sum_bounds()
+        }
+    }
+    machine scaled() {
+        transition self.scaled_word_fits(source, state_index, before, row, -1, self.value_guard.condition, self.value_guard.truth) {
+            1 -> retain(-1)
+            _ -> return self.check_exact_width(source, state_index, before, expression, row, 32)
+        }
+    }
+    machine sum_bounds() {
+        transition self.word_sum_fits(source, state_index, before, row.left, row.right, self.value_guard.condition, self.value_guard.truth) {
+            1 -> retain(-1) _ -> incomplete()
         }
     }
     machine incomplete() { self.record_incomplete(4, row.operator_start); return 0; }
@@ -4204,6 +4216,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.transition_anchor = 0;
     self.value_guard.condition = -1;
     self.operand_fact_count = 0;
+    self.first_operand_fact = 0;
     self.pattern_scope = 0;
     self.selected_machine = -1;
     self.outcome_tag = 0;
@@ -7159,13 +7172,14 @@ machine OmegaScalarCompiler::require_cell(
 // binding; each projection retains its declared field and offset. This never
 // manufactures an address from source integers or erases a field qualification.
 machine OmegaScalarCompiler::check_place(
-    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, access: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
         OmegaExpressionKind::Path -> path(row)
-        OmegaExpressionKind::Indexed -> return self.check_index(source, state_index, before, expression, 1)
+        OmegaExpressionKind::Indexed -> return self.check_index(source, state_index, before, expression, access)
+        OmegaExpressionKind::Projection -> return self.check_indexed_field_place(source, state_index, before, expression, row, access)
         _ -> unsupported()
     }
     machine unary(row: OmegaUnaryExpressionSyntax) {
@@ -7404,7 +7418,7 @@ machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, of
 machine OmegaScalarCompiler::check_place_value(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
 ) -> i32 {
-    transition self.check_place(source, state_index, before, expression) {
+    transition self.check_place(source, state_index, before, expression, 0) {
         1 -> type()
         _ -> return 0
     }
@@ -7450,7 +7464,7 @@ machine OmegaScalarCompiler::check_borrow(
         _ -> unsupported(row)
     }
     machine place(row: OmegaExpressionSyntax) {
-        transition self.check_place(source, state_index, before, row.payload0) {
+        transition self.check_place(source, state_index, before, row.payload0, row.payload1) {
             1 -> type(row)
             _ -> return 0
         }
@@ -7484,7 +7498,7 @@ machine OmegaScalarCompiler::check_borrow(
         self.loan_context[self.loan_count] = 0;
         self.loan_roots[self.loan_count] = self.place_roots[row.payload0];
         self.loan_offsets[self.loan_count] = self.place_offsets[row.payload0];
-        self.loan_sizes[self.loan_count] = self.type_size(source, self.place_types[row.payload0]);
+        self.loan_sizes[self.loan_count] = self.place_extent[row.payload0];
         self.loan_count = self.loan_count + 1;
         self.value_kinds[expression] = OmegaCheckedValueKind::Borrow;
         self.value_payloads[expression] = row.payload0;
@@ -7823,7 +7837,7 @@ machine OmegaScalarCompiler::emit_place_address(@mutable self, expression: i32) 
     }
 }
 
-// A loan covers the parent array. Reads and writes use the selected element width.
+// Computed selectors retain their backing. A known index can loan one element.
 machine OmegaScalarCompiler::place_value_size(@mutable self, target: i32) -> i32 {
     transition self.parser.expressions[target].kind {
         OmegaExpressionKind::Indexed -> return self.index_plans[target].stride
@@ -7928,6 +7942,7 @@ machine OmegaScalarCompiler::index_result_type(
         let value: OmegaExpressionSyntax = self.parser.expressions[base];
         transition value.kind {
             OmegaExpressionKind::Path -> place(base, 0)
+            OmegaExpressionKind::Projection -> place(base, 0)
             OmegaExpressionKind::Borrow -> place(value.payload0, 0)
             OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[value.payload0])
             _ -> return -1
@@ -7954,11 +7969,12 @@ machine OmegaScalarCompiler::index_result_type(
     machine place(base: i32, removed: i32) {
         transition self.parser.expressions[base].kind {
             OmegaExpressionKind::Path -> resolve(base, removed)
+            OmegaExpressionKind::Projection -> resolve(base, removed)
             _ -> return -1
         }
     }
     machine resolve(base: i32, removed: i32) {
-        transition self.check_index_base(source, state_index, before, base) {
+        transition self.check_index_base(source, state_index, before, base, 0) {
             1 -> array(self.place_types[base], removed)
             _ -> return -1
         }
@@ -7995,10 +8011,62 @@ machine OmegaScalarCompiler::copy_index_element(@mutable self, source: @[u8], ki
     }
 }
 
+// A fixed array selector supplies a checked offset for the projected field.
+machine OmegaScalarCompiler::check_indexed_field_place(
+    @mutable self, source: @[u8], state: i32, before: i32, expression: i32,
+    row: OmegaExpressionSyntax, access: i32
+) -> i32 {
+    transition self.check_place(source, state, before, row.payload0, access) {
+        1 -> backing(self.parser.expressions[row.payload0])
+        _ -> return 0
+    }
+    machine backing(parent: OmegaExpressionSyntax) {
+        transition parent.kind {
+            OmegaExpressionKind::Indexed -> indexed(self.index_plans[row.payload0])
+            OmegaExpressionKind::Projection -> field(self.place_offsets[row.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine indexed(plan: OmegaIndexPlan) {
+        transition plan.bound_kind {
+            OmegaIndexBoundKind::Literal -> field(self.place_offsets[row.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine field(offset: i32) {
+        let kind: i32 = self.place_types[row.payload0];
+        transition (kind >= 100000) && (kind < 104096) {
+            true -> layout(offset, kind - 100000)
+            _ -> unsupported()
+        }
+    }
+    machine layout(offset: i32, declaration: i32) {
+        transition self.has_known_layout(declaration) {
+            1 -> resolved(offset, self.resolve_field(source, declaration, row.payload1, row.payload2))
+            _ -> unsupported()
+        }
+    }
+    machine resolved(offset: i32, field: i32) {
+        transition field >= 0 { true -> retain(offset, field) _ -> missing() }
+    }
+    machine retain(offset: i32, field: i32) {
+        self.place_roots[expression] = self.place_roots[row.payload0];
+        self.place_indirect[expression] = self.place_indirect[row.payload0];
+        self.place_writable[expression] = self.place_writable[row.payload0];
+        self.place_offsets[expression] = offset + self.field_offsets[field];
+        self.place_fields[expression] = field;
+        self.place_types[expression] = self.field_types[field];
+        self.place_extent[expression] = self.type_size(source, self.field_types[field]);
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, row.payload1); return 0; }
+    machine missing() { self.record_reject(-1, 4, row.payload1); return 0; }
+}
+
 // Indexing a reference parameter addresses its pointee. A bare reference in
 // an ordinary value position still uses the call's existing loan carrier.
 machine OmegaScalarCompiler::check_index_base(@mutable self, source: @[u8], state_index: i32,
-    before: i32, base: i32) -> i32 {
+    before: i32, base: i32, access: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[base];
     transition row.kind {
         OmegaExpressionKind::Path -> path(row)
@@ -8038,7 +8106,7 @@ machine OmegaScalarCompiler::check_index_base(@mutable self, source: @[u8], stat
         self.place_extent[base] = self.type_size(source, target);
         return 1;
     }
-    machine ordinary() { return self.check_place(source, state_index, before, base); }
+    machine ordinary() { return self.check_place(source, state_index, before, base, access); }
 }
 
 machine OmegaScalarCompiler::check_index(
@@ -8068,6 +8136,7 @@ machine OmegaScalarCompiler::check_index(
         let value: OmegaExpressionSyntax = self.parser.expressions[base];
         transition value.kind {
             OmegaExpressionKind::Path -> place(base, 0)
+            OmegaExpressionKind::Projection -> place(base, 0)
             OmegaExpressionKind::Borrow -> borrowed(value, 0)
             OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[value.payload0])
             _ -> unsupported()
@@ -8108,11 +8177,12 @@ machine OmegaScalarCompiler::check_index(
     machine place(base: i32, removed: i32) {
         transition self.parser.expressions[base].kind {
             OmegaExpressionKind::Path -> resolve(base, removed)
+            OmegaExpressionKind::Projection -> resolve(base, removed)
             _ -> unsupported()
         }
     }
     machine resolve(base: i32, removed: i32) {
-        transition self.check_index_base(source, state_index, before, base) {
+        transition self.check_index_base(source, state_index, before, base, access) {
             1 -> collection_type(base, removed, self.place_types[base])
             _ -> return 0
         }
@@ -8147,14 +8217,8 @@ machine OmegaScalarCompiler::check_index(
     }
     machine authority(base: i32, removed: i32, kind: i32, count: i32) {
         transition (access == 0) || (self.place_writable[base] == 1) {
-            true -> available(base, removed, kind, count)
+            true -> capture(base, removed, kind, count)
             _ -> rejected()
-        }
-    }
-    machine available(base: i32, removed: i32, kind: i32, count: i32) {
-        transition self.place_available(source, base, access) {
-            1 -> capture(base, removed, kind, count)
-            _ -> return 0
         }
     }
     machine capture(base: i32, removed: i32, kind: i32, count: i32) {
@@ -8165,7 +8229,19 @@ machine OmegaScalarCompiler::check_index(
         self.index_plans[expression].parent_root = self.place_roots[base];
         self.index_plans[expression].parent_offset = self.place_offsets[base];
         self.index_plans[expression].parent_extent = self.place_extent[base];
-        transition true { true -> selector_loan(self.loan_count) }
+        // A literal selector has no effects between capturing the collection
+        // and checking the selected element. A computed selector first needs
+        // the ordinary loan of its complete backing.
+        transition self.parser.expressions[self.index_plans[expression].selector].kind {
+            OmegaExpressionKind::Integer -> selector(self.loan_count)
+            _ -> collection_loan(base)
+        }
+    }
+    machine collection_loan(base: i32) {
+        transition self.place_available(source, base, access) {
+            1 -> selector_loan(self.loan_count)
+            _ -> return 0
+        }
     }
     machine selector_loan(first_loan: i32) {
         transition self.retain_index_loan(expression, access) {
@@ -8187,14 +8263,24 @@ machine OmegaScalarCompiler::check_index(
     }
     machine retain(first_loan: i32) {
         self.loan_count = first_loan;
-        self.index_plans[expression].schema = access + 1;
+        let plan: OmegaIndexPlan = self.index_plans[expression];
+        transition plan.bound_kind {
+            OmegaIndexBoundKind::Literal -> retained(plan.parent_offset + plan.bound_limit * plan.stride, plan.stride)
+            _ -> retained(plan.parent_offset, plan.parent_extent)
+        }
+    }
+    machine retained(offset: i32, extent: i32) {
         self.place_roots[expression] = self.index_plans[expression].parent_root;
-        self.place_offsets[expression] = self.index_plans[expression].parent_offset;
-        self.place_extent[expression] = self.index_plans[expression].parent_extent;
+        self.place_offsets[expression] = offset;
+        self.place_extent[expression] = extent;
         self.place_types[expression] = self.index_plans[expression].element_type;
         self.place_indirect[expression] = self.place_indirect[self.index_plans[expression].collection];
         self.place_writable[expression] = access;
         self.place_fields[expression] = -1;
+        transition self.place_available(source, expression, access) { 1 -> publish() _ -> return 0 }
+    }
+    machine publish() {
+        self.index_plans[expression].schema = access + 1;
         return 1;
     }
     machine failed(first_loan: i32) { self.loan_count = first_loan; return 0; }
@@ -8271,11 +8357,17 @@ machine OmegaScalarCompiler::retain_index_loan(@mutable self, expression: i32, a
     }
     machine retain() {
         let plan: OmegaIndexPlan = self.index_plans[expression];
+        transition plan.schema > 0 {
+            true -> region(plan.parent_root, self.place_offsets[expression], self.place_extent[expression])
+            _ -> region(plan.parent_root, plan.parent_offset, plan.parent_extent)
+        }
+    }
+    machine region(root: i32, offset: i32, extent: i32) {
         self.loan_access[self.loan_count] = access;
         self.loan_context[self.loan_count] = 1;
-        self.loan_roots[self.loan_count] = plan.parent_root;
-        self.loan_offsets[self.loan_count] = plan.parent_offset;
-        self.loan_sizes[self.loan_count] = plan.parent_extent;
+        self.loan_roots[self.loan_count] = root;
+        self.loan_offsets[self.loan_count] = offset;
+        self.loan_sizes[self.loan_count] = extent;
         self.loan_count = self.loan_count + 1;
         return 1;
     }
@@ -8482,6 +8574,8 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine value() {
         transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::MatchExpr -> return self.match_meets_bound(source, state_index, before,
+                self.parser.expressions[expression], OmegaMatchBound::Interval(minimum, maximum))
             OmegaCheckedValueKind::Literal -> literal(self.value_payloads[expression])
             OmegaCheckedValueKind::NegativeI32Literal -> negative(self.value_payloads[expression])
             OmegaCheckedValueKind::RepresentationCast -> return self.prove_bound(source, state_index, before, self.value_payloads[expression], minimum, maximum, guard, truth)

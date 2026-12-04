@@ -34,9 +34,9 @@ pub use spellings::{
 };
 pub use trait_operators::{
     BoundTraitOperatorMeaning, SelectedTraitOperatorMeaning, bound_trait_operator_meanings,
-    selected_trait_operator_meaning_exists, selected_trait_operator_meanings,
-    trait_operator_matches_application, trait_operator_operand_bindings,
-    trait_scope_operator_meaning_exists,
+    boundary_trait_operator_requirements, selected_trait_operator_meaning_exists,
+    selected_trait_operator_meanings, trait_operator_matches_application,
+    trait_operator_operand_bindings, trait_scope_operator_meaning_exists,
 };
 
 use application_identity::const_value::CanonicalConstIdentity;

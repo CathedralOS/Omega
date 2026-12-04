@@ -1,0 +1,1 @@
+public data Pair<'left,'right> { x: @'left u8; y: @'right u8; }

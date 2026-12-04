@@ -1,0 +1,1 @@
+public boundary data Handle; machine pair(a:@mutable Handle,b:@mutable Handle)->u8{42} machine forward(a:@mutable Handle,b:@mutable Handle)->u8{pair(a,b)} machine main()->u8{42}

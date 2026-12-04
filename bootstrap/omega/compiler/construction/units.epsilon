@@ -5,6 +5,7 @@ data OmegaConstructionUnit {
     state_count: i32;
     parameter_count: i32;
     root_parameters: i32;
+    nested_parameters: i32;
     data_count: i32;
     field_count: i32;
     case_count: i32;
@@ -56,10 +57,12 @@ data OmegaRetainedFile {
     case Parsed(syntax: OmegaParser);
 }
 
-// Small source sets keep their first-pass file syntax until global ordinals exist.
-// Larger sets fill the same bounded cache on demand when a unit first loads.
+// The largest source units occupy the fixed set of syntax slots. Unit IDs
+// remain independent of slot order. A zero slot marker means parse on demand.
 data OmegaUnitSyntaxCache {
     entries: [OmegaRetainedFile; 8];
+    units: [i32; 8];
+    slots: [i32; 512];
     count: i32;
 }
 
@@ -88,7 +91,7 @@ data OmegaConstructionDirectory {
     data_empty: [i32; 4096];
     services: [OmegaConstructionDeclaration; 4096];
     service_has_parents: [i32; 4096];
-    service_kinds: [i32; 4096];
+    service_requirement_counts: [i32; 4096];
     service_starts: [i32; 4096];
     consts: [OmegaConstructionConst; 4096];
     aliases: [OmegaConstructionDeclaration; 4096];
@@ -156,6 +159,7 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
     self.construction.prefix_member_count = 0;
     self.construction.total.machine_count = 0;
     self.construction.total.state_count = 0;
+    self.construction.total.nested_parameters = 0;
     self.construction.total.parameter_count = 0;
     self.construction.total.root_parameters = 0;
     self.construction.max_nested_parameters = 0;
@@ -170,7 +174,58 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
     self.construction.ineligible_coordinate = -1;
 }
 
+// Source extents are known before parsing. Keep the files that would cost
+// the most source bytes to replay. An equal-size candidate does not displace a retained file.
+machine OmegaScalarCompiler::select_syntax_units(@mutable self) {
+    transition true { true -> consider(0) }
+    machine consider(unit: i32) {
+        transition unit < self.parser.sources.unit_count { true -> slot(unit) _ -> return }
+    }
+    machine slot(unit: i32) {
+        transition self.construction.syntax.count < 8 {
+            true -> append(unit, self.construction.syntax.count)
+            _ -> smallest(unit, 1, 0)
+        }
+    }
+    machine append(unit: i32, slot: i32) {
+        self.construction.syntax.count = slot + 1;
+        transition true { true -> select(unit, slot) }
+    }
+    machine smallest(unit: i32, slot: i32, least: i32) {
+        transition slot < 8 {
+            true -> compare(unit, slot, least)
+            _ -> candidate(unit, least, self.construction.syntax.units[least])
+        }
+    }
+    machine compare(unit: i32, slot: i32, least: i32) {
+        transition self.unit_source_size(self.construction.syntax.units[slot]) < self.unit_source_size(self.construction.syntax.units[least]) {
+            true -> smallest(unit, slot + 1, slot)
+            _ -> smallest(unit, slot + 1, least)
+        }
+    }
+    machine candidate(unit: i32, slot: i32, previous: i32) {
+        transition self.unit_source_size(unit) > self.unit_source_size(previous) {
+            true -> replace(unit, slot, previous)
+            _ -> consider(unit + 1)
+        }
+    }
+    machine replace(unit: i32, slot: i32, previous: i32) {
+        self.construction.syntax.slots[previous] = 0;
+        transition true { true -> select(unit, slot) }
+    }
+    machine select(unit: i32, slot: i32) {
+        self.construction.syntax.units[slot] = unit;
+        self.construction.syntax.slots[unit] = slot + 1;
+        transition true { true -> consider(unit + 1) }
+    }
+}
+
+machine OmegaScalarCompiler::unit_source_size(@mutable self, unit: i32) -> i32 {
+    return self.parser.sources.units[unit].end - self.parser.sources.units[unit].start;
+}
+
 machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u8], entry: @[u8]) {
+    self.select_syntax_units();
     transition true { true -> units(0, 1) }
     machine units(unit: i32, eligible: i32) {
         self.construction.units[unit] = self.construction.total;
@@ -246,28 +301,15 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
     }
     machine service_shape(unit: i32, index: i32, row: OmegaBoundaryTraitSyntax) {
         transition row.static_parameter_count {
-            0 -> service_requirements(unit, index, row)
+            0 -> retain_service(unit, index, self.construction.total.service_count + index, row)
             _ -> mark_ineligible(unit, self.parser.static_parameters[row.first_static_parameter].name.start)
         }
     }
-    machine service_requirements(unit: i32, index: i32, row: OmegaBoundaryTraitSyntax) {
-        transition row.requirement_count {
-            0 -> retain_service(unit, index, self.construction.total.service_count + index, row, 0)
-            1 -> retain_service(unit, index, self.construction.total.service_count + index, row, 1)
-            _ -> console_service_shape(unit, index, row)
-        }
-    }
-    machine console_service_shape(unit: i32, index: i32, row: OmegaBoundaryTraitSyntax) {
-        transition (row.is_public == 1) && (self.span_equals(source, row.name.start, row.name.end, "Console") == 1) {
-            true -> retain_service(unit, index, self.construction.total.service_count + index, row, 2)
-            _ -> mark_ineligible(unit, row.boundary_keyword.start)
-        }
-    }
-    machine retain_service(unit: i32, index: i32, global: i32, row: OmegaBoundaryTraitSyntax, kind: i32) {
+    machine retain_service(unit: i32, index: i32, global: i32, row: OmegaBoundaryTraitSyntax) {
         self.construction.services[global].name = row.name;
         self.construction.services[global].unit = unit;
         self.construction.services[global].is_public = row.is_public;
-        self.construction.service_kinds[global] = kind;
+        self.construction.service_requirement_counts[global] = row.requirement_count;
         self.construction.service_has_parents[global] = row.parent_count > 0;
         self.construction.service_starts[global] = row.boundary_keyword.start;
         transition true { true -> service_item(unit, index + 1) }
@@ -427,8 +469,12 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         self.construction.states[global].name_start = row.name.start;
         transition row.lexical_parent < 0 {
             true -> root_parameters(unit, index, row.parameter_count)
-            _ -> state_item(unit, index + 1)
+            _ -> nested_parameters(unit, index, row.parameter_count)
         }
+    }
+    machine nested_parameters(unit: i32, index: i32, count: i32) {
+        self.construction.total.nested_parameters = self.construction.total.nested_parameters + count;
+        transition true { true -> state_item(unit, index + 1) }
     }
     machine root_parameters(unit: i32, index: i32, count: i32) {
         self.construction.unit_root_parameters = self.construction.unit_root_parameters + count;
@@ -473,14 +519,13 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         transition true { true -> machine_item(unit, local + 1) }
     }
     machine next(unit: i32) {
-        transition (unit == self.construction.syntax.count) && (self.parser.sources.unit_count <= 8) {
+        transition self.construction.syntax.slots[unit] > 0 {
             true -> retain_syntax(unit)
             _ -> advance(unit)
         }
     }
     machine retain_syntax(unit: i32) {
-        self.construction.syntax.entries[unit] = OmegaRetainedFile::Indexed(self.parser);
-        self.construction.syntax.count = unit + 1;
+        self.construction.syntax.entries[self.construction.syntax.slots[unit] - 1] = OmegaRetainedFile::Indexed(self.parser);
         transition true { true -> advance(unit) }
     }
     machine advance(unit: i32) {
@@ -495,7 +540,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         self.construction.total.const_count = self.construction.total.const_count + self.parser.const_count;
         self.construction.total.parameter_count = self.construction.total.parameter_count + self.parser.machine_parameter_count;
         self.construction.total.root_parameters = self.construction.total.root_parameters + self.construction.unit_root_parameters;
-        let nested: i32 = self.parser.machine_parameter_count - self.construction.unit_root_parameters;
+        let nested: i32 = self.construction.total.nested_parameters - self.construction.units[unit].nested_parameters;
         transition nested > self.construction.max_nested_parameters {
             true -> largest_unit(unit, nested)
             _ -> units(unit + 1, 1)
@@ -566,12 +611,12 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
 // another file may use those rows' names, typed signatures or assigned labels.
 // All expression, type, statement and path rows belong to the current file.
 machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8], unit: i32) {
-    transition unit < self.construction.syntax.count {
+    transition self.construction.syntax.slots[unit] > 0 {
         true -> retained()
         _ -> parse()
     }
     machine retained() {
-        transition self.construction.syntax.entries[unit] {
+        transition self.construction.syntax.entries[self.construction.syntax.slots[unit] - 1] {
             OmegaRetainedFile::Indexed{syntax} -> link(syntax)
             OmegaRetainedFile::Parsed{syntax} -> restore(syntax)
             OmegaRetainedFile::Vacant -> parse()
@@ -588,22 +633,10 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
         }
     }
     machine replace_indexed() {
-        self.construction.syntax.entries[unit] = OmegaRetainedFile::Parsed(self.parser);
+        self.construction.syntax.entries[self.construction.syntax.slots[unit] - 1] = OmegaRetainedFile::Parsed(self.parser);
     }
     machine parse() {
         self.parse_construction_unit(source, unit);
-        // Compacted parameter homes are rebound as each file loads.
-        transition (self.construction.compact_parameters == 0) && (unit == self.construction.syntax.count) && (unit < 8) {
-            true -> retain_complete()
-            _ -> return
-        }
-    }
-    machine retain_complete() {
-        transition self.parser.status { OmegaParserStatus::Complete -> retain() _ -> return }
-    }
-    machine retain() {
-        self.construction.syntax.entries[unit] = OmegaRetainedFile::Parsed(self.parser);
-        self.construction.syntax.count = unit + 1;
     }
     machine restore(syntax: OmegaParser) {
         // These arrays hold declarations at their program-wide ordinals.
@@ -622,10 +655,11 @@ machine OmegaScalarCompiler::release_unit_syntax(@mutable self) {
     machine release(count: i32) {
         transition count > 0 { true -> clear(count - 1) _ -> return }
     }
-    machine clear(unit: i32) {
-        self.construction.syntax.entries[unit] = OmegaRetainedFile::Vacant;
-        self.construction.syntax.count = unit;
-        transition true { true -> release(unit) }
+    machine clear(slot: i32) {
+        self.construction.syntax.slots[self.construction.syntax.units[slot]] = 0;
+        self.construction.syntax.entries[slot] = OmegaRetainedFile::Vacant;
+        self.construction.syntax.count = slot;
+        transition true { true -> release(slot) }
     }
 }
 
@@ -935,8 +969,8 @@ machine OmegaScalarCompiler::parameter_syntax_row(@mutable self, slot: i32) -> i
 machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[u8], unit: i32) -> i32 {
     transition self.construction.compact_parameters {
         1 -> slots(self.construction.total.root_parameters,
-            self.construction.total.root_parameters + self.parser.machine_parameter_count -
-            (self.construction.units[unit + 1].root_parameters - self.construction.units[unit].root_parameters))
+            self.construction.total.root_parameters + self.construction.units[unit + 1].nested_parameters -
+            self.construction.units[unit].nested_parameters)
         _ -> return 1
     }
     machine slots(slot: i32, limit: i32) {

@@ -15,7 +15,32 @@ ownership are tracked independently.
 
 ## Atomic operations
 
-Atomics are dedicated core types, not ordinary integers made implicitly atomic.
+Atomics are dedicated core storage cells, not ordinary integers made implicitly
+atomic. `Atomic<T>` parameterizes an atomic cell by its resident value type `T`,
+which must have an admitted hardware atomic scalar carrier (`bool`, `i8`, `i16`,
+`i32`, `i64`, `u8`, `u16`, `u32`, or `u64`), optionally qualified by a domain
+(`T in D`, such as `Atomic<u32 in AtMost<100>>`). `AtomicBool`,
+`AtomicI8`–`AtomicI64`, and `AtomicU8`–`AtomicU64` are unqualified shorthands
+for `Atomic<bool>`, `Atomic<i8>`–`Atomic<i64>`, and `Atomic<u8>`–`Atomic<u64>`.
+Non-hardware integer widths (such as `u23` or `u69`), aggregates, and other
+non-atomic types reject: arithmetic capability never creates hardware support,
+and Omega never widens a carrier or inserts hidden software locks.
+
+Standing invariants over an atomic cell's resident value belong on `T`'s domain,
+never on an enclosing `data` declaration's `requires` clause:
+
+- Zero-initialization and construction must prove the initial value satisfies
+  `T`'s domain.
+- `load` returns `T` (preserving its domain); `store`, `swap`, and
+  `compare_exchange` take `T` and return displaced or prior values in `T`.
+- Read-modify-write `fetch_*` operations are permitted on `Atomic<T>` only when
+  the operation proves the resulting value stays in `T`'s domain for every
+  possible prior value in `T` (for example, `fetch_and(mask)` preserves
+  `AtMost<100>`, while an unbounded `fetch_add` on `AtMost<100>` rejects in
+  favor of a checked `compare_exchange` loop).
+- Borrowing an atomic field yields `@Atomic<T>`, preserving `T`'s domain so no
+  callee can bypass the standing bound through an unconstrained `@AtomicU32`.
+
 Generic code uses one sealed core requirement per primitive operation, shared by
 ordinary atomics and admitted accessors:
 

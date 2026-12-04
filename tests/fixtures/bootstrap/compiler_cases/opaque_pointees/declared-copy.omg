@@ -1,0 +1,1 @@
+boundary data Handle [copy]; machine main()->u8{42}

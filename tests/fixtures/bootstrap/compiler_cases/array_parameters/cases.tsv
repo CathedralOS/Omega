@@ -1,0 +1,11 @@
+array-value	exit	42
+literal	exit	42
+field	exit	42
+nominal-elements	exit	42
+snapshot-before-mutation	exit	42
+wrong-length	refuse	1
+wrong-width	refuse	1
+different-nominal-type	refuse	1
+affine-element	refuse	2
+duplicate-signature	refuse	1
+duplicate-nested-signature	refuse	1

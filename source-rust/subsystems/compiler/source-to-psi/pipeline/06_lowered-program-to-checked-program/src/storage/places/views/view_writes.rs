@@ -257,7 +257,14 @@ impl<'a> Storage<'a> {
                     });
                 }
             }
-            for descriptor in write.inventory.descriptors {
+            // A view whose elements hold views of their own, such as
+            // `partitions` holding each partition's `records`, lends the
+            // callee those inner views too: each joins this list once its
+            // element's inline backing is known.
+            let mut descriptors = write.inventory.descriptors;
+            let mut followed = 0;
+            while let Some(descriptor) = descriptors.get(followed).cloned() {
+                followed += 1;
                 let carries_referents = write.carried_view_referents
                     && self.element_view_carries_writable_referents(
                         &descriptor,
@@ -307,8 +314,18 @@ impl<'a> Storage<'a> {
                                         });
                                     }
                                 }
-                                if !carried.element_views.is_empty() {
-                                    fallback_aliases = true;
+                                for view in carried.element_views {
+                                    let mut full = base.path.clone();
+                                    full.extend(view);
+                                    let Some(path) = descriptor_path(self.types, root_type, &full)
+                                    else {
+                                        fallback_aliases = true;
+                                        continue;
+                                    };
+                                    let inner = self.stored_at(base.root, &path, concerns)?;
+                                    if !descriptors.contains(&inner) {
+                                        descriptors.push(inner);
+                                    }
                                 }
                             } else {
                                 fallback_aliases = true;

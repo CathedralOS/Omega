@@ -1,0 +1,1 @@
+public data Size [copy]{n:u8;} public const Size::VALUE:u8=42;

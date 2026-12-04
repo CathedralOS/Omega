@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "outcome-specific evidence `selected` is not definitely assigned on the matching ordinary exit"
+    "cannot prove ensures contract for exit from pick: above(6, gate.threshold)"
   ]
 }

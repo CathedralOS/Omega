@@ -1,0 +1,3 @@
+machine empty(a:@[u16])->bool {a.length==0}
+        machine main()->u8 {let mutable values:[u16;3];
+            match empty(@values[3..]) {true->42,_->7}}

@@ -1,0 +1,13 @@
+machine combine(src:@[u8], start:u32, len:u32) -> u32 {
+    let low:u64 = start as u64;
+    let count:u64 = len as u64;
+    match count > 0 && low <= src.length && count <= src.length - low && low + count <= 4294967295 {
+        true -> (low + count) as u32, _ -> 0
+    }
+}
+machine main() -> u8 {
+    let bytes:[u8; 5] = [0,1,2,3,4];
+    match combine(@bytes[..], 2, 3) == 5 && combine(@bytes[..], 2, 4) == 0 {
+        true -> 42, _ -> 1
+    }
+}

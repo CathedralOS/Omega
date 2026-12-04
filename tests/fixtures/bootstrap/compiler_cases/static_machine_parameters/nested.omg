@@ -1,0 +1,1 @@
+machine outer()->u8 {42 machine nested<const Limit:u64>() {}}machine main()->u8 {42}

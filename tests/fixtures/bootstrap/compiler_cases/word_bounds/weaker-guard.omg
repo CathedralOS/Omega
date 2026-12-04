@@ -1,0 +1,4 @@
+machine run(v:u32)->u32 {
+        transition v<=4294967295 {true->bump(v),_->0}
+        machine bump(v:u32)->u32 requires v<4294967295 {v+1}}
+        machine main()->u8 {42}

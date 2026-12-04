@@ -209,7 +209,13 @@ impl<'t> Program<'t> {
                 .parameters
                 .iter()
                 .all(|param| matches!(param, ValueType::Record(..)));
+        let heterogeneous_inputs = matches!(
+            primitive,
+            language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot1F32x64
+                | language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot4F32x1024x2048
+        );
         let same_inputs = inputs < 2
+            || heterogeneous_inputs
             || signature
                 .parameters
                 .windows(2)
@@ -369,7 +375,13 @@ impl<'t> Program<'t> {
                 && signature.parameters[..inputs]
                     .iter()
                     .all(|param| matches!(param, ValueType::Record(..)));
+            let heterogeneous_inputs = matches!(
+                primitive,
+                language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot1F32x64
+                    | language_core::sealed_intrinsics::PackedIntegerPrimitive::Dot4F32x1024x2048
+            );
             let same_inputs = inputs < 2
+                || heterogeneous_inputs
                 || signature
                     .parameters
                     .windows(2)

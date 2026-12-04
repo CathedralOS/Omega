@@ -1,0 +1,1 @@
+machine f(a:u8,b:u8)->u32 {a | b} machine main()->u8 {42}

@@ -151,12 +151,41 @@ pub(crate) fn unproved(
                             )
                         })
                         .and_then(|_| names?.callee(site.span()?));
-                    match boundary {
-                        Some(callee) => format!(
+                    // The caller also kept the requirement's clauses, so the
+                    // refusal states the obligation over the call's actuals.
+                    let stated = boundary.and_then(|_| {
+                        let span = site.span()?;
+                        let names = names?;
+                        let (formals, requires) = names.callee_requires(span)?;
+                        let text = requires.get(usize::try_from(clause).ok()?)?;
+                        let arguments = names.arguments(span);
+                        let over_actuals = text.render(&|position| {
+                            arguments
+                                .and_then(|arguments| arguments.get(position))
+                                .or_else(|| formals.get(position))
+                                .cloned()
+                                .unwrap_or_else(|| String::from("?"))
+                        });
+                        let authored = text.render(&|position| {
+                            formals
+                                .get(position)
+                                .cloned()
+                                .unwrap_or_else(|| String::from("?"))
+                        });
+                        Some((over_actuals, authored))
+                    });
+                    match (boundary, stated) {
+                        (Some(callee), Some((text, fact))) => format!(
+                            "cannot prove requires clause {} of the called machine `{callee}`: \
+                             {text} (needs fact `{fact}` here; establish it before the call via \
+                             a prior contract guarantee, domain membership, or guard)",
+                            u64::from(clause) + 1
+                        ),
+                        (Some(callee), None) => format!(
                             "cannot prove requires clause {} of the called machine `{callee}`",
                             u64::from(clause) + 1
                         ),
-                        None => format!(
+                        (None, _) => format!(
                             "cannot prove requires clause {} of the called machine",
                             u64::from(clause) + 1
                         ),

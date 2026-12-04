@@ -1,0 +1,14 @@
+data Res [copy] {handle:u32;}
+    data State {seen:u32;}
+    machine record(state:@mutable State, n:u32)->u32 {state.seen=n;n}
+    machine shift(state:@mutable State,idx:u32,amount:u32)->Res {
+        transition idx <= 4294967295 - amount {
+            true -> Res{handle:record(state,idx+amount)},
+            _ -> Res{handle:0}
+        }
+    }
+    machine main()->u8 {
+        let mutable state:State;
+        let value:Res=shift(@mutable state,39,3);
+        match value.handle==42 && state.seen==42 {true->42,_->7}
+    }

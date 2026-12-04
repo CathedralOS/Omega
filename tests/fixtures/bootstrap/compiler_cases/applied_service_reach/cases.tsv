@@ -1,0 +1,8 @@
+two-markers	exit	42
+explicit-none	exit	42
+no-erased-owner	refuse	2
+no-erased-reach	refuse	2
+second-operand	refuse	2
+generic-host-name	refuse	2
+linked-application	refuse	2
+duplicate-binder	refuse	1

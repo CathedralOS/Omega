@@ -301,7 +301,11 @@ Above, `self.lo` and `self.hi` are legal because the preceding conjunct
 establishes the Range case. Inactive payloads cannot be projected, and a
 predicate cannot assume the default domain it is proving to justify its own
 terms. A field's qualification constrains that field, not the enclosing sum's
-case.
+case. A `data requires` clause cannot write a scalar predicate directly against
+an atomic cell field (such as `value <= 100` for `value: AtomicU32`), because an
+atomic cell is a concurrently mutable storage cell rather than a scalar; put
+standing bounds on the atomic's domain-qualified value type (`Atomic<u32 in D>`)
+instead ([atomic operations](concurrency.md#atomic-operations)).
 
 This adds no case-local generics or hidden existential binders. A conformance
 obligation never selects an implementation or creates evidence; ordinary

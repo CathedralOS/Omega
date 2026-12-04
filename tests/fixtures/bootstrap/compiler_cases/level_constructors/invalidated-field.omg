@@ -1,0 +1,4 @@
+data Cell {value:u32;}
+        machine change(c:@mutable Cell) {c.value=4294967295;}
+        machine add(c:@mutable Cell)->u32 requires c.value<8 {change(c); c.value+1}
+        machine main()->u8 {42}

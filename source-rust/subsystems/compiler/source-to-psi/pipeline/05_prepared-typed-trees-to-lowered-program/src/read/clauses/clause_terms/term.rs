@@ -500,10 +500,48 @@ impl Program<'_> {
                         {
                             return Err(unavailable("extent without a structural subject"));
                         }
-                        let Some((root, path, receiver)) =
-                            self.projected(id, scope, member.receiver)?
+                        let Some((root, read_path, receiver)) =
+                            self.read_projection(id, scope, member.receiver, None)?
                         else {
                             return Err(unavailable("extent without an exact formal descriptor"));
+                        };
+                        // A descriptor beneath a runtime index, such as
+                        // `partitions[selected].records.length`, has no
+                        // static path. Its length is the same indexed
+                        // observation a scalar element read makes, ending
+                        // at the descriptor's extent.
+                        let Some(path) = static_read_path(&read_path) else {
+                            let Some(record) = self
+                                .opened(id, Some(receiver), Access::Read)?
+                                .map(crate::read::authority::Opened::record)
+                            else {
+                                return Err(unavailable("extent of non-collection storage"));
+                            };
+                            let shape = &self.data_type(id, record)?.shape;
+                            if shape.fixed_array_extent().is_some()
+                                || shape.length_operation().is_none()
+                            {
+                                return Err(unavailable(
+                                    "indexed extent of storage without a stored length",
+                                ));
+                            }
+                            let scalar_type = ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .expect("u64 is valid"),
+                            );
+                            let mut path = read_path;
+                            path.push(semantic_vocabulary::ScalarReadProjection::Extent);
+                            break 'read (
+                                ScalarTerm::StructuralRead {
+                                    root,
+                                    path,
+                                    scalar_type,
+                                },
+                                ValueType::plain(scalar_type),
+                            );
                         };
                         let Some(record) = self
                             .opened(id, Some(receiver), Access::Read)?

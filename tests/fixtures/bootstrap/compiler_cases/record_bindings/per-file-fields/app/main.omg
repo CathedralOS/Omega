@@ -1,0 +1,7 @@
+
+use {lib}/item.omg;
+data Pair [copy] { left: u8; right: u8; }
+machine main() -> u8 {
+    let Pair { right as high, left as low } = Pair { left: 1, right: 40 };
+    high | low | |item|::low()
+}

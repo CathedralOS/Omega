@@ -1,0 +1,3 @@
+machine at(a:@[bool])->bool requires a.length>0 {a[0]}
+        machine main()->u8 {let mutable values:[bool;2];values[1]=true;
+            match at(@values[1..]) {true->42,_->7}}

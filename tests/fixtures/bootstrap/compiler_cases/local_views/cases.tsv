@@ -1,0 +1,7 @@
+return-alias	exit	42
+image-alias	exit	42
+terminal-alias	exit	42
+local-buffer	refuse	2
+rebound-descriptor	refuse	1
+mutable-descriptor	refuse	2
+uninitialized-descriptor	refuse	2

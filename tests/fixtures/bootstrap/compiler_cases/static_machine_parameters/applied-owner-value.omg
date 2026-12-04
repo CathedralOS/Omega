@@ -1,0 +1,1 @@
+machine read()->u8{42} machine main()->u8{Missing::<u8>::read()}

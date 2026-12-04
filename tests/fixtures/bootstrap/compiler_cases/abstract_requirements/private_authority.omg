@@ -1,0 +1,6 @@
+boundary trait PrivatePort {}
+public boundary trait Device {
+    machine send(value: u8) reaches PrivatePort;
+}
+
+machine main() -> u8 { 42 }

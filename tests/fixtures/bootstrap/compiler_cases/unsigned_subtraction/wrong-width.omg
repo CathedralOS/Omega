@@ -1,0 +1,1 @@
+machine diff(x:u16,y:u8)->u16 {x-y} machine main()->u8 {42}

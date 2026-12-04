@@ -1,0 +1,11 @@
+use {kernel}/whnf.omg as unwind; use {kernel}/term.omg;
+        machine main()->u8 terminates? {
+            let mutable terms:|term|::TermArena;
+            terms.tag[1]=|term|::T_APPLY;terms.c0[1]=7;terms.c1[1]=11;
+            terms.tag[2]=|term|::T_APPLY;terms.c0[2]=1;terms.c1[2]=22;
+            let mutable args:[u32;32];
+            let empty:|unwind|::UnwindRes=|unwind|::unwind_app(@terms,7,@mutable args);
+            let two:|unwind|::UnwindRes=|unwind|::unwind_app(@terms,2,@mutable args);
+            match empty.head==7 && empty.argc==0 && two.head==7 && two.argc==2 &&
+                args[0]==11 && args[1]==22 {true->42,_->7}
+        }

@@ -1348,6 +1348,23 @@ pub(super) fn dce_and_copy_prop(
             }
         }
 
+        // Protect every instruction belonging to a NormalizedForeignCall operation
+        // (argument setup, stack restore, and scalar/structural result normalization
+        // CopyI64) so Stage 09 foreign-call return_transport::resolve always sees the
+        // intact contiguous normalization instruction even when the result is unused.
+        let protected_foreign_ops: HashSet<semantic_vocabulary::OperationId> = function
+            .blocks
+            .iter()
+            .flat_map(|b| b.instructions.iter())
+            .filter(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                )
+            })
+            .flat_map(|inst| inst.provenance.operations.iter().copied())
+            .collect();
+
         // Propagate CopyI64 and CSE identical Load64/PackedLoad128 from immutable FrameAddress
         // slots within each single block.
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
@@ -1363,6 +1380,11 @@ pub(super) fn dce_and_copy_prop(
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
                     && is_pure_scalar_provenance(&inst.provenance)
+                    && !inst
+                        .provenance
+                        .operations
+                        .iter()
+                        .any(|op| protected_foreign_ops.contains(op))
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -1522,7 +1544,13 @@ pub(super) fn dce_and_copy_prop(
         for block in &mut function.blocks {
             let orig_len = block.instructions.len();
             block.instructions.retain(|inst| {
-                if protected_origin_insts.contains(&inst.id) {
+                if protected_origin_insts.contains(&inst.id)
+                    || inst
+                        .provenance
+                        .operations
+                        .iter()
+                        .any(|op| protected_foreign_ops.contains(op))
+                {
                     return true;
                 }
                 let removable = match register_op_purity(&inst.kind) {

@@ -1,0 +1,1 @@
+public boundary data Handle; boundary data Other; machine observer(token:@Handle)->u8{42} machine wrong(t:@Other)->u8{observer(t)} machine main()->u8{42}
