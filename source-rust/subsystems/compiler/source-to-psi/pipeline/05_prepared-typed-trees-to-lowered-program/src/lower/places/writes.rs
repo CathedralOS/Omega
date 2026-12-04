@@ -54,6 +54,32 @@ impl<'a> Lowering<'a> {
         Ok((root, exact))
     }
 
+    /// The home of `let mutable x: T;` for a linear `T`. Zero is not a
+    /// linear value: a linear value exists only once something establishes
+    /// it, and uninitialized storage has no inferred zero or initialization
+    /// (state_contracts.md). The home starts vacant, as a moved-from home
+    /// does, so the first whole assignment fills it rather than replacing a
+    /// value that would then have to be discarded, and a read before that
+    /// assignment is refused as a use of unavailable storage.
+    fn establish_vacant(
+        &mut self,
+        value_type: ValueType,
+        source: SourceOrigin,
+    ) -> Checked<PlaceId> {
+        let reserve = self.operation_identity(source);
+        let (home, exact) = self.produce(
+            reserve,
+            value_type,
+            OperationKind::EstablishStructuralLocal {},
+        )?;
+        self.write(
+            exact,
+            ProgramPoint::AfterOperation(reserve),
+            Content::Vacated,
+        )?;
+        Ok(home)
+    }
+
     pub(in crate::lower) fn declare_local(
         &mut self,
         slot: usize,
@@ -63,6 +89,12 @@ impl<'a> Lowering<'a> {
         let bound = match self.slot_type(slot)? {
             ValueType::Rigid(_) => {
                 return Err(self.internal("a local of a rigid type is declared"));
+            }
+            value_type @ ValueType::Record(record, _, _)
+                if self.record_type(record)?.multiplicity
+                    == terminal_psi::StructuralMultiplicity::Linear =>
+            {
+                Bound::Record(self.establish_vacant(value_type, source)?)
             }
             value_type @ ValueType::Record(..) => {
                 Bound::Record(self.establish_zeroed(value_type, source)?.0)
