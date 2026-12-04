@@ -32,8 +32,8 @@ requires level in Ten
 
 machine read(slot: @Slot) -> i32 in |numeric_policy|::Wrapping {
     transition slot.operation {
-        Slot::Operation::Ready { level } -> value(scale(level) as i32 + |numeric_policy|::Wrapping),
-        Slot::Operation::Idle -> value(0)
+        Slot::Operation::Ready { level } -> value(scale(level as -Ten) as i32 + |numeric_policy|::Wrapping),
+        Slot::Operation::Idle -> value(0i32 as + |numeric_policy|::Wrapping)
     }
     machine value(code: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping { code }
 }
@@ -45,10 +45,10 @@ data Main {
 
 machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
-    main.slot = Slot { stamp: 9, operation: Slot::Operation::Ready { level: 5 } };
-    let fresh: Slot = Slot { operation: Slot::Operation::Ready { level: 3 }, .. };
+    main.slot = Slot { stamp: 9, operation: Slot::Operation::Ready { level: 5 as +Ten } };
+    let fresh: Slot = Slot { operation: Slot::Operation::Ready { level: 3 as +Ten }, .. };
     main.slot = fresh;
-    transition main.slot.stamp == 0 && read(@main.slot) == 3 {
+    transition main.slot.stamp == 0 && (read(@main.slot) as - |numeric_policy|::Wrapping) == 3 {
         true -> pass(main),
         _ -> fail(main)
     }
