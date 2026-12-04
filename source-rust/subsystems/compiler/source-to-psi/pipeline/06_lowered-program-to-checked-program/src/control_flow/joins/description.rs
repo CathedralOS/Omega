@@ -236,10 +236,26 @@ pub(super) fn describe(
                     Proposition::Equal(_, ScalarTerm::StructuralRead { .. })
                 ))
     };
+    // A callee's guarantee `result == expression` defines the call's result
+    // just as an operation's equation defines its own. `a >= 0 && a < 200`
+    // over a domain's comparison machines lowers to calls in different
+    // blocks, and the join can only restate their results through these
+    // equations. A result the join can still name stays under its own name,
+    // so later proofs keep citing the facts already stated about it. Every
+    // arrival still proves the predicate built from them.
+    let call_result_equation = |justification: &Justification, proposition: &Proposition| {
+        matches!(justification, Justification::CalleeGuarantee { .. })
+            && matches!(proposition, Proposition::Equal(ScalarTerm::Value { id, .. }, _)
+                if matches!(
+                    tables.values.get(*id).map(|row| row.origin),
+                    Some(ValueOrigin::Operation(_))
+                ) && !available_value(lowered, tables, dominating_bindings, join.id, *id))
+    };
     let mut equations: Vec<&Proposition> = available
         .iter()
         .filter(|(justification, proposition, _)| {
-            matches!(justification, Justification::OperationSemantics(_))
+            (matches!(justification, Justification::OperationSemantics(_))
+                || call_result_equation(justification, proposition))
                 && matches!(
                     proposition,
                     Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition)
