@@ -33,6 +33,22 @@ machine OmegaScalarCompiler::emit_frame_address(@mutable self, reg: i32, address
 machine OmegaScalarCompiler::emit_arguments(
     @mutable self, first_argument: i32, count: i32, target: i32, label: i32, kind: OmegaInvocationKind
 ) -> i32 {
+    transition count > 0 {
+        true -> layout(self.parameter_types[self.state_first_parameter(target) + count - 1])
+        _ -> return self.emit_staged_invocation(first_argument, count, target, label, kind, 0)
+    }
+    machine layout(last_type: i32) {
+        transition omega_value_is_indirect(last_type) {
+            1 -> return self.emit_staged_invocation(first_argument, count, target, label, kind, count)
+            _ -> return self.emit_staged_invocation(first_argument, count, target, label, kind, count - 1)
+        }
+    }
+}
+
+// Arguments before the final scalar need a snapshot. A final aggregate also
+// needs a snapshot because its source can overlap a parameter destination.
+machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argument: i32, count: i32,
+    target: i32, label: i32, kind: OmegaInvocationKind, staged: i32) -> i32 {
     transition true { true -> evaluate(0) }
     machine evaluate(offset: i32) {
         transition offset < count { true -> argument(offset) _ -> destination() }
@@ -40,13 +56,13 @@ machine OmegaScalarCompiler::emit_arguments(
     machine argument(offset: i32) {
         let slot: i32 = first_argument + offset;
         transition (self.emit_value(self.parser.call_arguments[slot]) == 1) &&
-            (self.emit_value_store(32768 + slot) == 1) {
+            ((offset == staged) || (self.emit_value_store(32768 + slot) == 1)) {
             true -> evaluate(offset + 1)
             _ -> return 0
         }
     }
     machine destination() {
-        transition self.dynamic_frames { 1 -> frame() _ -> transfer(0, 199) }
+        transition self.dynamic_frames { 1 -> frame() _ -> install_last(199) }
     }
     machine frame() {
         transition kind { OmegaInvocationKind::Transfer -> terminal() _ -> next_frame() }
@@ -54,20 +70,26 @@ machine OmegaScalarCompiler::emit_arguments(
     machine terminal() {
         transition (count > 0) && (self.state_owners[target] != self.state_owners[self.emit_current_state]) {
             true -> next_frame()
-            _ -> transfer(0, 199)
+            _ -> install_last(199)
         }
     }
     machine next_frame() {
-        transition self.emit_frame_address(198, self.frame_sizes[self.state_owners[self.emit_current_state]], 199) { 1 -> transfer(0, 198) _ -> return 0 }
+        transition self.emit_frame_address(198, self.frame_sizes[self.state_owners[self.emit_current_state]], 199) { 1 -> install_last(198) _ -> return 0 }
+    }
+    // Frame selection writes r198; the last scalar survives in r0. Store it
+    // before loading the earlier snapshots into that same result register.
+    machine install_last(base: i32) {
+        transition (staged == count) || (self.emit_parameter_store(target, staged, base) == 1) {
+            true -> transfer(0, base)
+            _ -> return 0
+        }
     }
     machine transfer(offset: i32, base: i32) {
-        transition offset < count { true -> parameter(offset, base) _ -> invoke(base) }
+        transition offset < staged { true -> parameter(offset, base) _ -> invoke(base) }
     }
     machine parameter(offset: i32, base: i32) {
-        let cell: i32 = self.state_first_parameter(target) + offset;
         transition (self.emit_value_load(32768 + first_argument + offset) == 1) &&
-            (self.emit_frame_address(1, self.cell_address(cell), base) == 1) &&
-            (self.emit_store_at(self.cell_types[cell], self.cell_sizes[cell]) == 1) {
+            (self.emit_parameter_store(target, offset, base) == 1) {
             true -> transfer(offset + 1, base)
             _ -> return 0
         }
@@ -106,4 +128,10 @@ machine OmegaScalarCompiler::emit_arguments(
             (self.emit_copy_words(self.frame_offsets[last] + self.cell_sizes[last]) == 1) &&
             (self.tape.emit_jump_label(12, label) == 1);
     }
+}
+
+machine OmegaScalarCompiler::emit_parameter_store(@mutable self, target: i32, offset: i32, base: i32) -> i32 {
+    let cell: i32 = self.state_first_parameter(target) + offset;
+    return (self.emit_frame_address(1, self.cell_address(cell), base) == 1) &&
+        (self.emit_store_at(self.cell_types[cell], self.cell_sizes[cell]) == 1);
 }
