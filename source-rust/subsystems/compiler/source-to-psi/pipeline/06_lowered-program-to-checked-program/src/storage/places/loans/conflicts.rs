@@ -725,6 +725,15 @@ impl<'a> super::super::Storage<'a> {
                     "reference authorization has no exact descriptor path",
                 )
             })?;
+            let resolved = descriptor
+                .path
+                .contains(&DescriptorPathSegment::Referent)
+                .then(|| references.location(self.machine, at, &descriptor))
+                .flatten()
+                .filter(|resolved| resolved != &descriptor);
+            let matches_descriptor = |names: &std::collections::BTreeSet<DescriptorLocation>| {
+                names.contains(&descriptor) || resolved.as_ref().is_some_and(|r| names.contains(r))
+            };
             for &candidate_idx in holding {
                 let candidate = &formed[candidate_idx];
                 if exclusive_descendant && !candidate.access.is_exclusive() {
@@ -734,10 +743,7 @@ impl<'a> super::super::Storage<'a> {
                     life.surviving
                         .get(&at)
                         .is_some_and(|names| !names.is_empty())
-                        && life
-                            .authorized
-                            .get(&at)
-                            .is_some_and(|names| names.contains(&descriptor))
+                        && life.authorized.get(&at).is_some_and(&matches_descriptor)
                 }) && (candidate.obligation == loan.obligation
                     || self.descends(candidate, loan, formed, post_loans.by_obligation)?)
                 {
@@ -750,20 +756,20 @@ impl<'a> super::super::Storage<'a> {
             });
             // Most accesses have one loan authorized on every incoming edge.
             // Ask which borrow the value carries only when those edges differ.
-            if !candidates.clone().any(|(_, life)| {
-                life.surviving
-                    .get(&at)
-                    .is_some_and(|names| names.contains(&descriptor))
-            }) {
+            if !candidates
+                .clone()
+                .any(|(_, life)| life.surviving.get(&at).is_some_and(&matches_descriptor))
+            {
                 continue;
             }
+            let query_descriptor = resolved.as_ref().unwrap_or(&descriptor);
             let Ok(terminal_semantics::BorrowedLoanSources::Selected(choice)) =
                 terminal_semantics::borrowed_loan_sources(
                     self.module,
                     self.lowered,
                     references,
                     at,
-                    &descriptor,
+                    query_descriptor,
                     candidates,
                 )
             else {
