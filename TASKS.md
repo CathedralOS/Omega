@@ -71,10 +71,9 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **LOWERED-CHECKER-SECTOR-UNREACHED-REFUSALS.** The reader, the checker and shared semantics hold 2,433 "not supported" refusal sites in non-test code: 2,008 in stage 05 (1,854 in `read/`, mostly `Unserved::<Family>("…")`), 300 in stage 06 (213 in `storage/`) and 120 in `psi/semantics`. No sample reaches 2,316 of them. For each module, either write a valid sample that reaches the construct and make the checker judge it, or delete the site because the construct can no longer arrive there. Start with stage 06 `storage/` (208 unreached) and stage 05 `read/typing/` and `read/invocations/`.
 
-- **LOWERED-CHECKER-SECTOR-APP-PROGRAMS.** Four application projects outside `facts/`, `probes/` and `scientific/` still need work.
+- **LOWERED-CHECKER-SECTOR-APP-PROGRAMS.** Three application projects outside `facts/`, `probes/` and `scientific/` still need work.
   - [print_number](samples/cli/basics/print_number): "cannot prove the value of this cast is in the domain it adds" for a `[u8; N]` cast into `Utf8` (and `Ascii`).
   - [cellular_automaton](samples/cli/simulation/cellular_automaton): "this call has no visible declaration in its source scope" for the record application of `Main` (35 sites), then "contract recursive clause call without decreasing concrete operands" in `cell_is_bit`.
-  - [borrowed_partition_support](samples/cli/support/fact_dependencies/borrowed_partition_support): "transferring conserved content cannot also introduce it" (**SAMPLE-SECTOR-CONTENT-CUSTODY**).
   - [Hollow](samples/gui/dungeon_crawler): the gate's report cut its diagnostic off after the unreachable-branch warnings; rerun it with `mbx xtask sample-gate --source-only --filter samples/gui/dungeon_crawler` and read the error.
 
 - **LOWERED-CHECKER-SECTOR-WRONG-OBLIGATION.** The original audit lists 213 twins in families with failing positives. Of the 71 twins it flagged in families with passing positives, 17 still need review against their pinned obligation (see **NEGATIVE-TWIN-REASONS**): `rule_violation` 11 (`generic_requirement_statement_call` 9 and two other programs), `unproved_call_requirement` 6 (six single bound-check programs).
@@ -133,7 +132,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 4 samples: "cannot read stored contents through write-only access". Families: `write_only_reference_store` 4.
   - 4 samples: "not supported yet: content ancestry cannot relate the returned qualification to an input". Families: `address_count_partition` 2, `content_interval_adjacency` 2.
   - 3 samples: "this value…s result declares …: a type gains or loses a domain only through a cast that names the domain (…, …), never by where the value is supplied". Families: `content_reunion` 2, `borrowed_content_partition` 1.
-  - 2 samples: "constant … evaluation: this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through ". Families: `finite_family_owned_field` 2.
+  - `finite_family_owned_field/const_name` and its twin: constant evaluation of `read_constant` reaches `dispatch`, and stage 05 `read/supply/provider_methods.rs` finds two specialization receipts of `ReadField::read::<16>` for the same closed requirement application ("the selected member has two bodies for the same public arguments"), even with one constant and one width. The runtime places pass.
+  - The `target_body` place of four families still fails on its selected provider bodies: `address_count_partition` ("partition disposal names a missing block" in `X86Split::split`), `borrowed_content_partition` ("unestablished storage"), `content_interval_adjacency` ("content call needs a stable argument revision") and `content_reunion` (above).
   - 2 samples: "not supported yet: preparing logical claim transport: arrivals disagree on their exact logical claim frontier". Families: `borrowed_content_partition` 2.
   - 1 samples: "constant … evaluation: Terminal result field …: Terminal result contents: Execution(StructuralArgumentPreparation { stage: \…, detail: \…source-rust/s". Families: `fixed_layout_bit_observation` 1.
 
