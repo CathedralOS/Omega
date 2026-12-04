@@ -1,12 +1,25 @@
 use super::*;
 
+type StorageRegion = (PlaceId, Vec<StructuralPathSegment>);
+
 pub(crate) fn storage_regions(
     function: &AbstractFunction,
     types: &StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     source: PlaceId,
     path: &[StructuralPathSegment],
-) -> Result<Vec<(PlaceId, Vec<StructuralPathSegment>)>, LoweringError> {
+) -> Result<Vec<StorageRegion>, LoweringError> {
+    local_storage_regions(function, types, live, source, path)?
+        .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))
+}
+
+fn local_storage_regions(
+    function: &AbstractFunction,
+    types: &StructuralTypeLookup<'_>,
+    live: &LiveDefinitions,
+    source: PlaceId,
+    path: &[StructuralPathSegment],
+) -> Result<Option<Vec<StorageRegion>>, LoweringError> {
     let mut cursors = if let Some(sources) = live.borrowed_reference_sources.get(&source) {
         let sources = sources
             .as_ref()
@@ -59,6 +72,13 @@ pub(crate) fn storage_regions(
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 }
                 for origin in leaf.root.origins() {
+                    if matches!(
+                        origin.base,
+                        target_operations::TargetReferenceOriginBase::IncomingContents { .. }
+                            | target_operations::TargetReferenceOriginBase::NativeAddress { .. }
+                    ) {
+                        return Ok(None);
+                    }
                     let cursor = storage_cursor(function, types, live, origin, leaf.referent)?;
                     if !next.contains(&cursor) {
                         if next.len() >= budget {
@@ -75,7 +95,7 @@ pub(crate) fn storage_regions(
     for (_, prefix) in &mut cursors {
         prefix.extend_from_slice(&path[segment_start..]);
     }
-    Ok(cursors)
+    Ok(Some(cursors))
 }
 
 pub(crate) fn storage_cursor(
@@ -150,24 +170,9 @@ pub(crate) fn copied_leaves(
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    // Incoming references and native addresses need not point into a local home.
-    // A copy through either must obtain the inner reference's backing from the
-    // checked observation of that exact cell at this operation.
-    if path.contains(&StructuralPathSegment::Referent)
-        && window_descriptors(function, types, live, source, &path).is_ok_and(|descriptors| {
-            descriptors.iter().all(|descriptor| {
-                let origins = descriptor.root.origins();
-                !origins.is_empty()
-                    && origins.iter().all(|origin| {
-                        matches!(
-                            origin.base,
-                            target_operations::TargetReferenceOriginBase::IncomingContents { .. }
-                                | target_operations::TargetReferenceOriginBase::NativeAddress { .. }
-                        )
-                    })
-            })
-        })
-    {
+    let Some(cursors) = local_storage_regions(function, types, live, source, &path)? else {
+        // The pointee is outside the callee's local homes. Recover each copied
+        // descriptor from the checked observation of its cell at this operation.
         let invalid = || LoweringError::unsupported_control_flow(function.machine);
         for relative in leaf_paths(types, result.structural_type, 4096).ok_or_else(invalid)? {
             let mut selected = path.to_vec();
@@ -188,8 +193,7 @@ pub(crate) fn copied_leaves(
             copied.insert((result.place, relative), resident);
         }
         return Ok(copied);
-    }
-    let cursors = storage_regions(function, types, live, source, &path)?;
+    };
     let mut candidates: BTreeMap<Vec<StructuralPathSegment>, Vec<ReferenceStorage>> =
         BTreeMap::new();
     for (carrier, prefix) in cursors {
