@@ -62,12 +62,92 @@ fn bind(
     }
     let machine = arguments.map(|args| args.machine.id);
     validate_roster(machine, rows)?;
-    rows.iter()
-        .map(|row| {
-            let (_, _, binding) = formal_binding(module, values, places, row, arguments)?;
-            binding.membership(module, machine, row)
-        })
-        .collect()
+    let mut facts = Vec::with_capacity(rows.len());
+    for row in rows {
+        // A reference a runtime selector picks from a fixed array, such as
+        // `values[index]`, may be any element: the call requires the
+        // membership of every element the selector can choose.
+        if let Some(args) = arguments
+            && let Some(alternatives) = selected_alternatives(module, places, row, args)
+        {
+            for actuals in &alternatives {
+                let arguments = Some(Arguments {
+                    places: actuals,
+                    ..args
+                });
+                let (_, _, binding) = formal_binding(module, values, places, row, arguments)?;
+                facts.push(binding.membership(module, machine, row)?);
+            }
+            continue;
+        }
+        let (_, _, binding) = formal_binding(module, values, places, row, arguments)?;
+        facts.push(binding.membership(module, machine, row)?);
+    }
+    Ok(facts)
+}
+
+/// Each actual argument list a runtime selector in the argument of `row`'s
+/// formal can produce, one per element of the fixed array it indexes.
+/// `None` when that argument has no runtime selector.
+fn selected_alternatives(
+    module: &TerminalModule,
+    formals: &[StructuralParameterDeclaration],
+    row: &RuntimeDomainMembership,
+    arguments: Arguments<'_>,
+) -> Option<Vec<Vec<StructuralArgument>>> {
+    // A selected element adds one alternative per array element; large
+    // arrays stay refused rather than multiplying every requirement.
+    const MAX_SELECTED_ALTERNATIVES: u64 = 64;
+    let RuntimeDomainMembership::Structural { root, .. } = row else {
+        return None;
+    };
+    let index = formals.iter().position(|formal| formal.place == *root)?;
+    let argument = arguments.places.get(index)?;
+    let split = argument
+        .path
+        .iter()
+        .position(|step| matches!(step, terminal_psi::StructuralPathSegment::RuntimeIndex { .. }))?;
+    let carrier = arguments.machine.structural_place_type(argument.place)?;
+    let array = crate::qualification_path_carrier(
+        module.types.structural_types.iter(),
+        carrier,
+        &argument.path[..split],
+    )?;
+    let terminal_psi::StructuralTypeShape::FixedArray {
+        length: terminal_psi::ArrayExtent::Literal(length),
+        ..
+    } = terminal_psi::find_structural_type(&module.types.structural_types, array)?.shape
+    else {
+        return None;
+    };
+    if length == 0 || length > MAX_SELECTED_ALTERNATIVES {
+        return None;
+    }
+    Some(
+        (0..length)
+            .map(|position| {
+                let mut actuals = arguments.places.to_vec();
+                actuals[index].path[split] = terminal_psi::StructuralPathSegment::FixedIndex(position);
+                actuals
+            })
+            .collect(),
+    )
+}
+
+/// The progress premises a call's callee publishes, bound to its actual
+/// arguments. A caller that promises termination must cover each one.
+pub(super) fn premises_of_contract(
+    module: &TerminalModule,
+    declaration: &MachineContract,
+    arguments: Option<Arguments<'_>>,
+) -> Judged<Vec<Fact>> {
+    bind(
+        module,
+        &declaration.parameters,
+        &declaration.structural_parameters,
+        &declaration.termination_premises,
+        arguments,
+    )
 }
 
 pub(super) fn formal_binding(

@@ -238,9 +238,10 @@ impl CallableNamespace {
                     .as_ref()
                     .map(|envelope| {
                         // Each machine resolves its own applied reach rows.
-                        services
-                            .envelope(machine, envelope)
-                            .map(|envelope| TerminalMachineEnvelope { machine, envelope })
+                        let mut envelope = services.envelope(machine, envelope)?;
+                        conditional_termination(module, machine, &mut envelope)
+                            .map_err(refuse)?;
+                        Ok(TerminalMachineEnvelope { machine, envelope })
                     })
                     .transpose()
             })
@@ -311,4 +312,70 @@ impl CallableNamespace {
         }
         Ok(())
     }
+}
+
+/// A named machine whose termination depends on progress premises publishes
+/// them on its callable envelope, taken from its lowered contract, so a
+/// callable value of it carries the same condition (termination.md,
+/// "Opaque progress profiles").
+fn conditional_termination(
+    module: &TerminalModule,
+    machine: MachineId,
+    envelope: &mut terminal_psi::TerminalCallableEnvelope,
+) -> Result<(), &'static str> {
+    let Some(contract) = module.machine(machine).map(|body| &body.contract) else {
+        return Ok(());
+    };
+    if contract.termination_premises.is_empty() {
+        return Ok(());
+    }
+    let terminal_psi::TerminalCallableTermination::Terminates { premises } =
+        &mut envelope.termination
+    else {
+        return Ok(());
+    };
+    premises.clear();
+    for row in &contract.termination_premises {
+        let terminal_psi::RuntimeDomainMembership::Structural {
+            root, path, domain, ..
+        } = row
+        else {
+            return Err("callable progress premise on a scalar subject");
+        };
+        let structural = contract
+            .structural_parameters
+            .iter()
+            .position(|formal| formal.place == *root)
+            .ok_or("callable progress premise names no structural formal")?;
+        let parameter = contract
+            .parameter_order
+            .iter()
+            .enumerate()
+            .filter(|(_, kind)| **kind == terminal_psi::BoundaryParameterKind::Structural)
+            .nth(structural)
+            .map(|(position, _)| position)
+            .and_then(|position| u32::try_from(position).ok())
+            .ok_or("callable progress premise lost its formal position")?;
+        let path = path
+            .iter()
+            .map(|step| match step {
+                semantic_vocabulary::CanonicalStructuralPathSegment::Referent => {
+                    Ok(terminal_psi::StructuralPathSegment::Referent)
+                }
+                semantic_vocabulary::CanonicalStructuralPathSegment::FixedIndex(index) => {
+                    Ok(terminal_psi::StructuralPathSegment::FixedIndex(*index))
+                }
+                _ => Err("callable progress premise on a projected field"),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let premise = terminal_psi::TerminalCallableTerminationPremise {
+            parameter,
+            path,
+            domain: *domain,
+        };
+        if !premises.contains(&premise) {
+            premises.push(premise);
+        }
+    }
+    Ok(())
 }

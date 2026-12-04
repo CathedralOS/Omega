@@ -272,6 +272,14 @@ impl Program<'_> {
                     .span(state.parameters)
                     .ok_or_else(|| unavailable(id, "named callable has a stale parameter span"))?;
                 let termination = match &machine.termination_plan.interface {
+                    // A named machine's progress premises are its lowered
+                    // contract's `termination_premises`; the callable catalog
+                    // copies them into this envelope when it is published.
+                    TerminationInterface::Published(TerminationGuarantee::Terminates {
+                        premises,
+                    }) if !premises.is_empty() => TerminalCallableTermination::Terminates {
+                        premises: Vec::new(),
+                    },
                     TerminationInterface::Published(guarantee) => termination(id, guarantee)?,
                     TerminationInterface::InternalDerived => {
                         TerminalCallableTermination::NotGuaranteed
@@ -776,9 +784,16 @@ impl Program<'_> {
                 let uses = calls
                     .get(id)
                     .ok_or_else(|| unavailable(id, "progress subject has no invocation row"))?;
+                // Only an authored promise has its callees' progress premises
+                // covered at each call; a derived one cannot assume them.
+                let authored = matches!(
+                    policies.get(id).map(|policy| &policy.termination),
+                    Some(TerminalCallableTermination::Terminates { .. })
+                );
                 if local_termination.get(id) != Some(&true)
                     || !uses.sites.iter().all(|invocation| {
-                        call_terminates(self, invocation, &local_termination)
+                        (call_terminates(self, invocation, &local_termination)
+                            && (authored || !self.has_progress_premises(invocation)))
                             || is_binder_termination_premise(id, invocation)
                     })
                 {
@@ -1080,5 +1095,17 @@ mod tests {
         assert_eq!(reaches.get(m5), Some(&false));
         assert_eq!(reaches.get(m6), Some(&false));
         assert_eq!(reaches.get(m7), Some(&false));
+    }
+}
+
+impl Program<'_> {
+    /// Whether a call's callee publishes progress premises its termination
+    /// depends on (termination.md, "Opaque progress profiles").
+    fn has_progress_premises(&self, invocation: &Use<'_>) -> bool {
+        invocation.required_contract.is_none()
+            && matches!(invocation.target, CallTarget::Machine(callee)
+                if self.signatures.get(*callee).is_some_and(|signature| {
+                    !signature.termination_premises.is_empty()
+                }))
     }
 }

@@ -84,6 +84,10 @@ pub struct Signature {
     pub membership_requires: Vec<RuntimeMembership>,
     /// Domain facts promised about the normal result, separate from its declared type.
     pub membership_ensures: Vec<RuntimeMembership>,
+    /// Progress-profile subjects authored as `requires x in Profile`. They
+    /// condition the termination promise and are not entry preconditions
+    /// (termination.md, "Opaque progress profiles").
+    pub termination_premises: Vec<RuntimeMembership>,
     /// Normal-return equations whose source domains still need module projection IDs.
     pub content_ensures: Vec<ContentEquation>,
     /// Entry `requires` clauses in Terminal Psi canonical order (matching `CallRequirement`).
@@ -291,6 +295,7 @@ impl Signature {
             result: None,
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             requires: Vec::new(),
             ensures: Vec::new(),
