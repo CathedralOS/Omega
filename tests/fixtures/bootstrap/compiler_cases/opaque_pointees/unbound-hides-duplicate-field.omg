@@ -1,0 +1,1 @@
+public boundary data Handle; data Bad{a:Handle;a:u8;} machine main()->u8{42}

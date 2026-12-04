@@ -98,6 +98,8 @@ list across cases. For example, the [math-kernel tests](../../fixtures/bootstrap
 read the current kernel modules on every run. Pass `--case kernel-typing` to run
 just the typechecker test.
 
+Some suites also test declarations taken from the current compiler or system library. For example, the [typed slice runner](typed_slices.py) runs the [authored slice cases](../../fixtures/bootstrap/compiler_cases/typed_slices/) and checks that changing the index in the kernel’s own lookup produces a refusal. Run the suite-specific command to exercise both.
+
 For example, run the floating-literal controls with the native constructor
 built above and a new output directory:
 
