@@ -102,11 +102,10 @@ impl<'a> Analysis<'a> {
             }
             Op::StoreStructuralField {
                 destination, path, ..
-            } if self.claim_flow.is_some()
-                && path.contains(&StructuralPathSegment::Referent) =>
-            {
+            } if self.claim_flow.is_some() && path.contains(&StructuralPathSegment::Referent) => {
                 if self.references.is_some() {
-                    self.backings(state, *destination, path, site, None)?.exact()
+                    self.backings(state, *destination, path, site, None)?
+                        .exact()
                 } else {
                     Some((*destination, path.clone()))
                 }
@@ -127,7 +126,13 @@ impl<'a> Analysis<'a> {
             return Ok(());
         }
         for argument in terminal_psi::call_structural_arguments(&operation.kind) {
-            self.restore_reference_leaves(state, argument.place, &argument.path, site)?;
+            self.restore_reference_leaves(
+                state,
+                argument.place,
+                &argument.path,
+                site,
+                ReferenceExit::Handed,
+            )?;
         }
         // A direct constructor-to-place store moves the partial initialization
         // into that destination. Every other transfer consumes an established value.
@@ -380,7 +385,7 @@ impl<'a> Analysis<'a> {
                         "reference release crosses an intact nominal wrapper",
                     ));
                 }
-                self.restore_reference_leaves(state, *source, path, site)?;
+                self.restore_reference_leaves(state, *source, path, site, ReferenceExit::Ended)?;
                 self.vacate(state, *source, &region)?;
             }
             kind if kind.constructor_arguments().next().is_some() => {
