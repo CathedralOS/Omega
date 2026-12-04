@@ -136,6 +136,20 @@ pub struct ClauseIdentity {
 }
 
 impl ClauseIdentity {
+    /// Whether a value applies an operation no implementation selected,
+    /// such as a trait law's sibling requirement read in the trait itself.
+    pub fn has_abstract_operation(&self) -> bool {
+        self.values.iter().any(|value| {
+            matches!(
+                value.operand,
+                ClauseOperand::Application {
+                    declaration: ClauseDeclaration::Source { supplier: None, .. },
+                    ..
+                }
+            )
+        })
+    }
+
     /// Whether a Psi module may publish this Identity: a whole input, or a
     /// field of one, at its data type, a scalar term at its scalar type, and a
     /// float meaning.

@@ -292,7 +292,25 @@ fn law(
     identity: &ClauseIdentity,
 ) -> Option<IdentityLaw> {
     let structural = contract.structural_parameters.len();
-    let count = structural + contract.parameters.len();
+    // A law instance read inside a generic form also takes that form's
+    // const parameters after its own formals. A scalar formal the law never
+    // names quantifies over an inhabited carrier, so the law holds without
+    // it; the law keeps only the scalar formals its equality names, in
+    // declaration order (`Declarations::cite` in stage 06 does the same).
+    let scalars: Vec<_> = contract
+        .parameters
+        .iter()
+        .filter(|formal| {
+            identity.values.iter().any(|value| {
+                matches!(
+                    &value.operand,
+                    ClauseOperand::Scalar(ScalarTerm::Value { id, .. }) if *id == formal.id
+                )
+            })
+        })
+        .map(|formal| formal.id)
+        .collect();
+    let count = structural + scalars.len();
     let mut formals: Vec<Option<ClauseCarrier>> = vec![None; count];
     let mut statement = identity.clone();
     for value in &mut statement.values {
@@ -308,11 +326,7 @@ fn law(
                 position
             }
             ClauseOperand::Scalar(ScalarTerm::Value { id, .. }) => {
-                structural
-                    + contract
-                        .parameters
-                        .iter()
-                        .position(|formal| formal.id == *id)?
+                structural + scalars.iter().position(|formal| formal == id)?
             }
             ClauseOperand::Scalar(term) if mentions_value(term) => return None,
             ClauseOperand::Formal(_) | ClauseOperand::ProjectedInput(_) => return None,

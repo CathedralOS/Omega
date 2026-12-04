@@ -24,6 +24,14 @@ impl<'t> Program<'t> {
         for parameter in &parameters {
             self.prepare_record_parameter(id, machine.symbol, parameter)?;
         }
+        // A const record parameter, such as `const Algebra: IndexSemiring`,
+        // is no scalar input, but its operations name it in index
+        // expressions like `A * (B + C)`, so it is in scope like a const.
+        let record_binders = parameters
+            .iter()
+            .filter(|parameter| self.record_parameter(parameter.symbol).is_some())
+            .map(|parameter| parameter.symbol)
+            .collect::<Vec<_>>();
         let binders = parameters
             .iter()
             .filter_map(|parameter| match parameter.kind {
@@ -67,9 +75,12 @@ impl<'t> Program<'t> {
         // Record these const binders in `source_scope` so record headers keep
         // symbolic array extents without fixing a concrete layout size.
         let mut source = (*self.source_scope).clone();
-        source
-            .rigid_parameters
-            .extend(self.const_scope.iter().map(|binding| binding.symbol));
+        source.rigid_parameters.extend(
+            self.const_scope
+                .iter()
+                .map(|binding| binding.symbol)
+                .chain(record_binders),
+        );
         self.source_scope = std::sync::Arc::new(source);
         Ok(prepared)
     }

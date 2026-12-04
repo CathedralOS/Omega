@@ -1147,11 +1147,27 @@ impl<'a> Declarations<'a> {
         let call_contracts::ScalarParameters::Values(scalars) = contract.scalar_parameters else {
             return Err("law has no declaration identities for its scalar inputs");
         };
+        // A law read inside a generic form also takes the form's const
+        // parameters after its own formals. The law quantifies only over the
+        // scalar formals its equality names, as its Identity table entry
+        // does (`identity_tables::law` in stage 05).
         let binders: Vec<_> = contract
             .structural_parameters
             .iter()
             .map(|formal| LawInput::Structural(formal.place))
-            .chain(scalars.iter().map(|formal| LawInput::Scalar(formal.id)))
+            .chain(
+                scalars
+                    .iter()
+                    .filter(|formal| {
+                        original.values.iter().any(|value| {
+                            matches!(
+                                &value.operand,
+                                ClauseOperand::Scalar(ScalarTerm::Value { id, .. }) if *id == formal.id
+                            )
+                        })
+                    })
+                    .map(|formal| LawInput::Scalar(formal.id)),
+            )
             .collect();
         let mut actuals = vec![None; binders.len()];
         for (formal, supplied) in original.values.iter().zip(&actual.values) {

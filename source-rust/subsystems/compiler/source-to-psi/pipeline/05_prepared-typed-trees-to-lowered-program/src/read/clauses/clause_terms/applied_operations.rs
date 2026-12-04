@@ -376,10 +376,31 @@ impl Program<'_> {
             let member = typed
                 .machine_by_symbol(row.realization_machine)
                 .ok_or("clause application lost its selected member")?;
+            // A member that omits `reaches` has its reach inferred from its
+            // body, and the checker refuses the member when that reach
+            // exceeds its requirement's written ceiling. So when the member
+            // writes none, the requirement's row (if written) bounds it; the
+            // caller reads that row as written through the requirement
+            // (`ClauseReader::static_envelope`).
+            let member_writes_reach = typed
+                .authored_service_reach_rows_for(member.symbol)
+                .next()
+                .is_some();
+            let (service_reach_row, service_reach_is_installation_bound) = if member_writes_reach {
+                (
+                    member.service_reach_row,
+                    member.service_reach_is_installation_bound,
+                )
+            } else {
+                (
+                    header.service_reach_row,
+                    header.service_reach_is_installation_bound,
+                )
+            };
             Ok(crate::source_state::signature::StateSignature {
                 invokes: member.invokes,
-                service_reach_row: member.service_reach_row,
-                service_reach_is_installation_bound: member.service_reach_is_installation_bound,
+                service_reach_row,
+                service_reach_is_installation_bound,
                 suspends: member.suspends,
                 blocks: member.blocks,
                 contracts: member.contracts,
@@ -390,10 +411,7 @@ impl Program<'_> {
                     _ => source_declarations::TerminationGuarantee::NoGuarantee,
                 },
                 contract_axes: language_core::CallableContractAxes::from_clauses(
-                    typed
-                        .authored_service_reach_rows_for(member.symbol)
-                        .next()
-                        .is_some(),
+                    member_writes_reach || !header.contract_axes.reaches.is_open(),
                     member.declares_no_crash_route,
                     typed
                         .machine_contracts(member)
@@ -401,7 +419,6 @@ impl Program<'_> {
                         .any(|contract| contract.is_crashes()),
                 )
                 .unwrap_or(language_core::CallableContractAxes::OPEN),
-                // The written ceiling belongs to the member.
                 symbol: member.symbol,
                 ..header.clone()
             })
