@@ -15,9 +15,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
-- **INTEGER-MULTIPLY-ORDER.** Implement the ratified provisional certificate rule `IntegerMultiplyOrder` ([elementary certificate rules](wiki/spec/terminal-psi/integer_certificates.md#elementary-certificate-rules), [classicality](wiki/spec/proofs/classicality.md#certificate-rules)) over mathematical integers: from `0 <= a` and `b <= c`, conclude `a * b <= a * c` (and the mirrored form `b * a <= c * a`).
-  - Add `IntegerMultiplyOrder` to the proof certificate model, Psi wire codec and [encoding.md](source-rust/subsystems/compiler/psi/artifact/wire/encoding.md), kernel rule checker, and bounded-certificate denotation, with positive and negative twin tests proving unproved nonnegativity, strict or reversed premises, mismatched factors, and unproved operands reject.
-  - Teach Stage 06 proof discharge to emit `IntegerMultiplyOrder` certificates for bounded product-order goals and verify `samples/cli/probes/invariant_recursion`.
+- **INTEGER-MULTIPLY-ORDER.** `IntegerMultiplyOrder` is implemented across the proof certificate model, Psi wire codec, [encoding.md](source-rust/subsystems/compiler/psi/artifact/wire/encoding.md), kernel rule checker, bounded-certificate denotation, and Stage 06 bounded product-order discharge.
+  - Remaining for `samples/cli/probes/invariant_recursion`: discharging `acc + n <= 5050` from `2 * (acc + n) <= 10100` (derived via `2 * n <= n * (n + 1)` and `2 * acc + n * (n + 1) <= 10100`) still requires positive-factor cancellation (`0 < k` and `k * a <= k * b` implying `a <= b`), which no ratified certificate rule provides yet.
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
