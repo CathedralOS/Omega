@@ -43,14 +43,27 @@ machine OmegaScalarCompiler::emit_transition_body(@mutable self, first: i32, end
 
 machine OmegaScalarCompiler::emit_declared_local(@mutable self, local: i32, before: i32) -> i32 {
     self.local_befores[local] = before;
-    transition self.parser.local_data_statements[local].has_initial_value {
-        0 -> return self.emit_zero_cell(16384 + local)
-        _ -> initial()
+    transition self.parser.local_data_statements[local].role {
+        OmegaLocalBindingRole::Field{subject, pattern_field} -> return self.emit_pattern_local(local, subject, pattern_field)
+        _ -> declared()
+    }
+    machine declared() {
+        transition self.parser.local_data_statements[local].has_initial_value {
+            0 -> return self.emit_zero_cell(16384 + local)
+            _ -> initial()
+        }
     }
     machine initial() {
         return (self.emit_value(self.parser.local_data_statements[local].initial_value) == 1) &&
             (self.emit_value_store(16384 + local) == 1);
     }
+}
+
+machine OmegaScalarCompiler::emit_pattern_local(@mutable self, local: i32, subject: i32, pattern_field: i32) -> i32 {
+    let field: i32 = self.pattern_field_definitions[pattern_field];
+    return (self.emit_cell_address(0, self.cell_address(16384 + subject) + self.field_offsets[field]) == 1) &&
+        (self.emit_address_value(self.field_types[field], self.field_extents[field]) == 1) &&
+        (self.emit_value_store(16384 + local) == 1);
 }
 
 machine OmegaScalarCompiler::emit_checked_store(@mutable self, target: i32, value: i32) -> i32 {

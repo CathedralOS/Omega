@@ -246,6 +246,7 @@ data OmegaScalarCompiler {
     value_states: [i32; 16384];
     value_befores: [i32; 16384];
     local_befores: [i32; 16384];
+    pattern_field_definitions: [i32; 16384];
     effect_count: i32;
     effect_states: [i32; 16384];
     effect_befores: [i32; 16384];
@@ -4815,8 +4816,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
                 check_assignment(index, state_index, statement_offset,
                     self.parser.assignment_statements[self.parser.statements[statement].item_index])
             OmegaStatementKind::LocalData ->
-                check_local(index, state_index, statement_offset,
-                    self.parser.local_data_statements[self.parser.statements[statement].item_index])
+                check_local(index, state_index, statement_offset, self.parser.statements[statement].item_index)
             _ -> internal()
         }
     }
@@ -4918,8 +4918,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine check_local(index: i32, state_index: i32, statement_offset: i32,
-        local: OmegaLocalDataStatementSyntax) {
-        transition self.check_declared_local(source, index, state_index, statement_offset, local) {
+        slot: i32) {
+        transition self.check_declared_local(source, index, state_index, statement_offset, slot) {
             1 -> next_statement(index, state_index, statement_offset + 1)
             _ -> return
         }
@@ -7261,7 +7261,10 @@ machine OmegaScalarCompiler::check_place(
     }
     machine local(row: OmegaExpressionSyntax, local: OmegaLocalDataStatementSyntax) {
         self.place_writable[expression] = local.is_mutable;
-        transition true { true -> type(row, self.scalar_type(source, local.type_reference)) }
+        transition local.role {
+            OmegaLocalBindingRole::Declared -> type(row, self.scalar_type(source, local.type_reference))
+            _ -> type(row, self.cell_types[self.place_roots[expression]])
+        }
     }
     machine type(row: OmegaExpressionSyntax, kind: i32) {
         transition (kind >= 400000) && (kind < 404096) {

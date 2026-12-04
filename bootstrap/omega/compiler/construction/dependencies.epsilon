@@ -78,8 +78,13 @@ machine OmegaScalarCompiler::build_dependency_call(@mutable self, source: @[u8],
 // is a separate operation and cannot produce this Product edge.
 machine OmegaScalarCompiler::check_path_registration(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
     row: OmegaLocalDataStatementSyntax) -> i32 {
-    let declared: OmegaTypeReferenceSyntax = self.parser.type_references[row.type_reference];
-    transition declared.kind { OmegaTypeReferenceKind::Named -> annotation(declared) _ -> return 0 }
+    transition row.role {
+        OmegaLocalBindingRole::Declared -> typed(self.parser.type_references[row.type_reference])
+        _ -> return 0
+    }
+    machine typed(declared: OmegaTypeReferenceSyntax) {
+        transition declared.kind { OmegaTypeReferenceKind::Named -> annotation(declared) _ -> return 0 }
+    }
     machine annotation(declared: OmegaTypeReferenceSyntax) {
         transition self.span_equals(source, declared.payload0, declared.payload1, "DependencyRegistration") {
             1 -> dependency(self.build_dependency_call(source, row.initial_value))

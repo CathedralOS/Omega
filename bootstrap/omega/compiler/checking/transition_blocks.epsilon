@@ -48,7 +48,7 @@ machine OmegaScalarCompiler::check_transition_body(@mutable self, source: @[u8],
         }
     }
     machine local(index: i32, base: i32, item: i32) {
-        transition self.check_declared_local(source, owner, state, index - base, self.parser.local_data_statements[item]) {
+        transition self.check_declared_local(source, owner, state, index - base, item) {
             1 -> statement(index + 1, base)
             _ -> return 0
         }

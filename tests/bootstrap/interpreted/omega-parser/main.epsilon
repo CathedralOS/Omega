@@ -395,6 +395,7 @@ machine Main::main(@mutable self) {
     assert self.parser.call_expressions[1].first_machine_argument == 0;
     assert self.parser.call_expressions[1].machine_argument_count == 1;
     self.check_static_path(self.parser.static_machine_arguments[2], 1);
+    self.check_record_binding_rows("machine split() { let Pair { left as low, right as _, .. } = move whole; }");
     self.check_nominal_multiplicity("data Receipt [linear,] requires self.value > 0 { value: u32; } data Maybe [linear] {case None;case Some(value:u8);} data Again [copy,] {}");
     self.check_opaque_parameters("public boundary data Ready<'storage, A, const Entry: |task|::Worker<A>> [linear]; public boundary data Raw<T>; data Next {}");
     self.check_suspension_contracts("public boundary machine park<T>(x:T)->T reaches none suspends?; trait Wait { machine wait() suspends blocks?; } machine outer() { 42 machine nested() requires true suspends? {} }");
@@ -2869,5 +2870,38 @@ machine Main::check_nominal_multiplicity(@mutable self, source: @[u8]) {
             OmegaDataMultiplicity::Unrestricted -> return
             _ -> self.console.exit_process(1)
         }
+    }
+}
+
+machine Main::check_record_binding_rows(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.statement_count == 2;
+    assert self.parser.local_data_statement_count == 2;
+    assert self.parser.unary_expression_count == 1;
+    transition self.parser.local_data_statements[0].role {
+        OmegaLocalBindingRole::Subject{pattern} -> subject(pattern)
+        _ -> self.console.exit_process(1)
+    }
+    machine subject(pattern: OmegaPatternSyntax) {
+        assert pattern.path_member_count == 1;
+        assert pattern.pattern_field_count == 2;
+        assert pattern.has_rest == 1;
+        assert self.parser.local_data_statements[0].has_initial_value == 1;
+        transition self.parser.unary_expressions[0].operator {
+            OmegaUnaryOperatorKind::Move -> field(pattern.first_pattern_field)
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine field(first: i32) {
+        assert self.parser.local_data_statements[1].has_initial_value == 0;
+        transition self.parser.local_data_statements[1].role {
+            OmegaLocalBindingRole::Field{subject, pattern_field} -> handles(first, subject, pattern_field)
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine handles(first: i32, root: i32, index: i32) {
+        assert root == 0;
+        assert index == first;
     }
 }
