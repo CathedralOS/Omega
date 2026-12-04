@@ -7,7 +7,7 @@ use syntax_trees::expression::{
     ExpressionHandle, ExpressionNode, TableIndexedExpression, TableMemberExpression,
 };
 use syntax_trees::statement::{StatementHandle, StatementNode, TableLocalData};
-use tokens::PunctuationKind;
+use tokens::{KeywordKind, PunctuationKind};
 
 pub(crate) fn parse_discard_statement_handle<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
@@ -102,8 +102,17 @@ fn copy_stable_compound_assignment_index(
 pub(crate) fn parse_local_data<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, TableLocalData> {
+) -> Result<Option<(TableLocalData, Input<'tokens, 'source>)>, crate::ParseError> {
+    let declared_with_let = input.at_keyword(KeywordKind::Let);
+    let input = if declared_with_let {
+        input.take_keyword(KeywordKind::Let, "let")?
+    } else {
+        input
+    };
     let (is_mutable, input) = input.take_binding_mutability()?;
+    if !declared_with_let && !is_mutable {
+        return Ok(None);
+    }
     let (name, input) = input.take_identifier()?;
     let (relevance, input) =
         crate::parameters::relevance::parse_binding_relevance_brackets(input, "local")?;
@@ -124,7 +133,7 @@ pub(crate) fn parse_local_data<'tokens, 'source>(
     };
     let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
 
-    Ok((
+    Ok(Some((
         TableLocalData {
             role: language_core::LocalBindingRole::Value,
             name,
@@ -135,5 +144,5 @@ pub(crate) fn parse_local_data<'tokens, 'source>(
             pattern_fields: Default::default(),
         },
         input,
-    ))
+    )))
 }
