@@ -32,11 +32,11 @@ public boundary trait Reader {
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 data Envelope [linear] dropped by drop_envelope { prefix: u64; payload: Buffer in Buffer::Owned; }
-machine drop_envelope(envelope: Envelope) { let Envelope { prefix as _, payload as _, Buffer as _ } = move envelope; }
+machine drop_envelope(envelope: Envelope) { let Envelope { prefix as _, payload as _ } = move envelope; }
 data Main {}
 machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     let capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;
-    let envelope: Envelope = Envelope { prefix: 91, payload: Buffer { value: 37 } };
+    let envelope: Envelope = Envelope { prefix: 91, payload: Buffer { value: 37 } as +Buffer::Owned };
     let pending: Pending = Reader::register(capacity, @envelope.payload);
     let mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Reader::complete(pending as +Pending::Retained, @mutable observed) as +Capacity::Available;

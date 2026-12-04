@@ -38,7 +38,7 @@ machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
     let original: u64 = buffer.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
-    let envelope: Envelope = Envelope { pending: pending };
+    let envelope: Envelope = Envelope { pending: pending as +Pending::Retained };
     let routed: Pending in Pending::Retained = envelope.pending;
     let forbidden: u64 = buffer.value;
     let mutable observed: u64 = 0;
