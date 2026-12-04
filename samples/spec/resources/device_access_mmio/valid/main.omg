@@ -1,0 +1,35 @@
+// Expected exit: 0
+// Fact: FieldAccess::External enforces read-only and write-only register access policies.
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+public data DeviceRegs { status: u32; command: u8; }
+public domain DeviceRegs::Mmio access DevicePolicy;
+public data DeviceStorage = |layout|::LayoutStorage<DeviceRegs, DeviceLayout>;
+public DeviceLayout satisfies |layout|::FixedLayout<DeviceRegs> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 8, size_is_dynamic: false, align: 4 }
+    }
+}
+public DevicePolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(DeviceRegs::status),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(DeviceRegs::command),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::None, write: true, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+machine main() crashes? Trap {
+    let mutable regs: DeviceRegs = DeviceRegs { status: 41u32, command: 0u8 };
+    let view: @mutable DeviceStorage in DeviceRegs::Mmio = |access|::view_mut::<DeviceRegs, DeviceStorage in DeviceRegs::Mmio>(@mutable regs);
+    let s: u32 = |layout|::read::<|layout|::Accessor<u32>, u32>(@view.status);
+    |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.command, 7u8);
+    transition s == 41u32 && regs.command == 7u8 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

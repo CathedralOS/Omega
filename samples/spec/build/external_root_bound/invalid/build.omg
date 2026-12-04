@@ -1,0 +1,28 @@
+use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "external_root_bound_invalid" };
+    Build::select_provider::<|app|::Console, |app|::SilentConsole>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Console, |app|::SilentConsole>(builder, windows_arm64);
+    Build::select_provider::<|app|::Console, |app|::SilentConsole>(builder, linux_x86_64);
+    Build::select_provider::<|app|::Console, |app|::SilentConsole>(builder, linux_arm64);
+    Build::select_provider::<|app|::Console, |app|::SilentConsole>(builder, macos_arm64);
+    Build::select_provider::<|app|::Console, |app|::SilentConsole>(builder, macos_x86_64);
+    Build::select_provider::<|app|::Disk, |app|::SilentDisk>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Disk, |app|::SilentDisk>(builder, windows_arm64);
+    Build::select_provider::<|app|::Disk, |app|::SilentDisk>(builder, linux_x86_64);
+    Build::select_provider::<|app|::Disk, |app|::SilentDisk>(builder, linux_arm64);
+    Build::select_provider::<|app|::Disk, |app|::SilentDisk>(builder, macos_arm64);
+    Build::select_provider::<|app|::Disk, |app|::SilentDisk>(builder, macos_x86_64);
+    Build::select_provider::<|app|::Logger, |app|::BadLogger>(builder, windows_x86_64);
+    Build::select_provider::<|app|::Logger, |app|::BadLogger>(builder, windows_arm64);
+    Build::select_provider::<|app|::Logger, |app|::BadLogger>(builder, linux_x86_64);
+    Build::select_provider::<|app|::Logger, |app|::BadLogger>(builder, linux_arm64);
+    Build::select_provider::<|app|::Logger, |app|::BadLogger>(builder, macos_arm64);
+    Build::select_provider::<|app|::Logger, |app|::BadLogger>(builder, macos_x86_64);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}
