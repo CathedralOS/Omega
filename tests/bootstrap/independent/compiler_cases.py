@@ -20,7 +20,7 @@ def application_packet(source):
     return encode([("app", 0)], [], units, 0, b"main", paths=paths)[0]
 
 
-def package_fixture(case_directory, manifest):
+def package_sources(case_directory, manifest):
     records = json.loads(manifest.read_text(encoding="utf-8"))
     packages = [(record["name"], record.get("role", 0)) for record in records]
     indices = {name: index for index, (name, _) in enumerate(packages)}
@@ -47,54 +47,72 @@ def package_fixture(case_directory, manifest):
             local_sources.discard(path)
     if not units or local_sources:
         raise ValueError(f"{case_directory}: missing unit or unlisted Omega source: {local_sources}")
-    return encode(packages, edges, units, 0, b"main", paths=paths)[0]
+    return packages, edges, units, paths
 
 
-def fixture_packet(case_directory):
+def fixture_sources(case_directory):
+    if case_directory.is_file():
+        return [("app", 0)], [], [(0, case_directory.read_bytes())], ["main.omg"]
     for manifest in (case_directory / "packages.json", case_directory.parent / "packages.json"):
         if manifest.is_file():
-            return package_fixture(case_directory, manifest)
+            return package_sources(case_directory, manifest)
     main = case_directory / "main.omg"
     if not main.is_file():
         raise ValueError(f"{case_directory}: missing main.omg")
     files = [main, *sorted(path for path in case_directory.iterdir() if path != main)]
     if any(path.suffix != ".omg" or not path.is_file() for path in files):
         raise ValueError(f"{case_directory}: expected only Omega source files")
-    return encode([("app", 0)], [], [(0, path.read_bytes()) for path in files],
-                  0, b"main", paths=[path.name for path in files])[0]
+    return [("app", 0)], [], [(0, path.read_bytes()) for path in files], [path.name for path in files]
 
 
-def fixture_cases(directory):
+def fixture_rows(directory):
     """Read each standalone Omega program with its expected Alpha exit or compiler refusal."""
-    outcomes = {"exit": [], "refuse": []}
+    results = []
     seen = set()
     remaining = {path for path in directory.iterdir() if path.is_dir() or path.suffix == ".omg"}
     manifest = directory / "cases.tsv"
     for line_number, row in enumerate(manifest.read_text(encoding="utf-8").splitlines(), 1):
         try:
-            name, outcome, status = row.split("\t")
+            name, outcome, status, *location = row.split("\t")
             code = int(status)
-            if outcome not in outcomes or name in seen or not name or Path(name).name != name:
+            if location and (outcome != "refuse" or len(location) != 2 or not location[1]):
+                raise ValueError
+            if outcome not in ("exit", "refuse") or name in seen or not name or Path(name).name != name:
                 raise ValueError
         except ValueError as error:
             raise ValueError(f"{manifest}:{line_number}: invalid or duplicate case: {row}") from error
         seen.add(name)
         file = directory / (name + ".omg")
         folder = directory / name
-        if file in remaining and folder in remaining:
-            raise ValueError(f"{manifest}:{line_number}: both a file and a directory for {name}")
-        if folder in remaining and folder.is_dir():
-            remaining.remove(folder)
-            source = fixture_packet(folder)
-        else:
-            remaining.discard(file)
-            source = file.read_bytes().decode("utf-8")
-        outcomes[outcome].append((name, source, code))
+        candidates = [path for path in (file, folder) if path in remaining]
+        if len(candidates) != 1:
+            raise ValueError(f"{manifest}:{line_number}: expected exactly one file or directory for {name}")
+        case = candidates[0]
+        remaining.remove(case)
+        packages, edges, units, paths = fixture_sources(case)
+        packet, _, _, rows = encode(packages, edges, units, 0, b"main", paths=paths)
+        if location:
+            try:
+                index = int(location[0])
+                if not 0 <= index < len(units):
+                    raise ValueError
+                offset = units[index][1].index(location[1].encode("utf-8"))
+            except ValueError as error:
+                raise ValueError(f"{manifest}:{line_number}: unknown unit or missing diagnostic text") from error
+            code = (code, rows[index][1] + offset)
+        results.append((name, packet, outcome, code))
     if not seen:
         raise ValueError(f"{manifest}: empty case suite")
     unlisted = sorted(path.name for path in remaining)
     if unlisted:
         raise ValueError(f"{manifest}: Omega sources without an expected outcome: {unlisted}")
+    return results
+
+
+def fixture_cases(directory):
+    outcomes = {"exit": [], "refuse": []}
+    for name, packet, outcome, code in fixture_rows(directory):
+        outcomes[outcome].append((name, packet, code))
     return outcomes["exit"], outcomes["refuse"]
 
 
@@ -129,7 +147,9 @@ def run_cases(description, programs=None, refusals=None):
         assert len(observation) >= 5 and observation[0] == 0, (name, observation[:40])
         status = struct.unpack_from("<i", observation, 1)[0]
         if expected is None:
-            assert status == expected_status and len(observation) == 9, (name, observation[:40])
+            assert len(observation) == 9, (name, observation[:40])
+            actual = struct.unpack_from("<iI", observation, 1) if isinstance(expected_status, tuple) else status
+            assert actual == expected_status, (name, actual, expected_status)
         else:
             assert status == 0 and len(observation) > 5, (name, observation[:40])
             tape = directory / (name + ".tape")

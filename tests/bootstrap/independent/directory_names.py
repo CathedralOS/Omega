@@ -9,10 +9,17 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compiled import ROOT, add_invocation_budget, execute, stamp
+from compiler_cases import fixture_rows
 
 
 # These fixture declarations preserve the records used by the original constructor tests.
 PROTOTYPE = Path(__file__).parent / "fixtures/prototype"
+
+
+def authored_cases(suite):
+    for name, packet, outcome, code in fixture_rows(ROOT / "tests/fixtures/bootstrap/compiler_cases" / suite):
+        expected = code if outcome == "exit" else struct.pack("<BII", 0, *code)
+        yield name, packet, expected
 
 
 def cases():
@@ -48,9 +55,9 @@ def cases():
         caller = selected + b"machine main()->u8{|copy|::score()}"
         yield name, packet([caller, copied], ["main.omg", "copy.omg"])[0], 42
 
-    yield from data_lifetime_cases(packet)
-    yield from trait_static_parameter_cases(packet)
-    yield from callback_destination_cases(packet)
+    yield from authored_cases("data_lifetime")
+    yield from authored_cases("trait_static_parameter")
+    yield from authored_cases("callback_destination")
     yield from invokes_cases(packet)
 
     # Retaining an access policy cannot authorize an ordinary scalar conversion.
@@ -687,7 +694,6 @@ def nominal_sum_cases(encode):
     yield "private-type-in-case-payload", data, struct.pack("<BII", 0, 1, coordinate)
 
 
-
 SYNTAX_FILE = "representations/syntax_trees/syntax_trees.omg"
 NUMERIC_FILE = "representations/tokens/numeric.omg"
 SOURCE_FILE = "representations/source_files/source.omg"
@@ -1171,69 +1177,6 @@ def predicate_transition_cases(encode):
             status, spelling = expected
             expected = struct.pack("<BII", 0, status, rows[0][1] + source.index(spelling))
         yield name, request, expected
-
-
-def callback_destination_cases(packet):
-    # The entry never calls the registrar. The checker still validates each
-    # destination before it can report the unimplemented native realization.
-    registrar = b"boundary trait Registrar { machine install<const Selected: Handler::run>(value:u8, native callback entry from Selected) reaches none; }"
-    main = b"machine main()->u8{42}"
-    handler = b" boundary trait Handler {machine run() reaches none;}"
-    ordinary = b"machine install(native callback entry from Selected){}"
-    for label, source, code, at in [
-        ("native-callback-needs-realization", registrar, 2, b"install"),
-        ("native-callback-unbound", registrar.replace(b"from Selected", b"from Missing"), 1, b"Missing"),
-        ("native-callback-type-binder", registrar.replace(b"const Selected: Handler::run", b"Selected"), 1, b"Selected)"),
-        ("native-callback-duplicate-name", registrar.replace(b"from Selected)", b"from Selected, native callback entry from Selected)"), 1, b"entry from Selected)"),
-        ("native-callback-other-requirement-binder", registrar.replace(b"const Selected", b"const Other").replace(
-            b"reaches none;", b"reaches none; machine another<const Selected: Handler::run>();"), 1, b"Selected)"),
-        ("native-callback-absent-from", registrar.replace(b"from Selected", b"Selected"), 1, b"Selected)"),
-        ("native-callback-in-plain-trait", registrar.replace(b"boundary trait", b"trait"), 1, b"callback"),
-        ("native-callback-in-machine", ordinary, 1, b"callback"),
-    ]:
-        source += handler
-        request, rows = packet([main, source], ["main.omg", "registrar.omg"])
-        yield label, request, struct.pack("<BII", 0, code, rows[1][1] + source.index(at))
-
-
-def trait_static_parameter_cases(packet):
-    for name, declarations, status, anchor in [
-        ("typed-static-trait-parameter", b"trait Calling<const Policy: CallingPolicy> {} trait CallingPolicy {}", 2, b"trait Calling<"),
-        ("retired-trait-evidence-binder", b"trait Calling<Policy satisfies CallingPolicy> {}", 1, b"satisfies"),
-        ("duplicate-static-trait-parameter", b"trait Calling<const Policy: A, const Policy: B> {}", 1, b"Policy: B"),
-        ("missing-static-trait-parameter-type", b"trait Calling<const Policy: > {}", 1, b">"),
-    ]:
-        source = declarations + b" machine main()->u8{42}"
-        request, rows = packet([source], ["main.omg"])
-        yield name, request, struct.pack("<BII", 0, status, rows[0][1] + source.index(anchor))
-
-
-def data_lifetime_cases(packet):
-    # A type binder is local to its declaration. A same-named nominal data
-    # declaration with a lifetime binder cannot impose its arity on T.
-    shadowed = b"data T<'region>{value:@'region u8;}data Cell<T>{value:T;}"
-    request, rows = packet([b"machine main()->u8{42}", shadowed], ["main.omg", "records.omg"])
-    yield "local-type-binder-lifetime-arity", request, struct.pack(
-        "<BII", 0, 2, rows[1][1] + shadowed.index(b"region"))
-    # The field names may be forwarded, repeated, or permuted. Each must bind
-    # in the declaring item, and the application must match the target's arity.
-    pair = b"public data Pair<'left,'right> { x: @'left u8; y: @'right u8; }"
-    consumer = b"use pair.omg;data Result<'a,'b> { case Stored(value: [|pair|::Pair<'b,'a>; 2]); }"
-    main = b"machine main()->u8{42}"
-    for name, source, status, anchor in [
-        ("valid-field-lifetime-application", consumer, 2, b"a,'b"),
-        ("repeated-field-lifetime-argument", consumer.replace(b"'b,'a>;", b"'a,'a>;"), 2, b"a,'b"),
-        ("undeclared-payload-lifetime", consumer.replace(b"'a>;", b"'unbound>;"), 1, b"unbound"),
-        ("too-few-field-lifetimes", consumer.replace(b"'b,'a>;", b"'b>;"), 1, b"|pair|::Pair<"),
-        ("too-many-field-lifetimes", consumer.replace(b"'b,'a>;", b"'b,'a,'a>;"), 1, b"|pair|::Pair<"),
-        ("omitted-field-lifetimes", consumer.replace(b"<'b,'a>;", b";"), 1, b"|pair|::Pair;"),
-        ("scalar-with-field-lifetimes", b"data Result<'a> { value: bool<'a>; }", 1, b"bool<"),
-        ("undeclared-reference-lifetime", b"data Result<'a> { value: @'missing [u8]; }", 1, b"missing"),
-        ("duplicate-data-lifetime", b"data Result<'a,'a> {}", 1, b"a>"),
-    ]:
-        sources = [main, source, pair]
-        request, rows = packet(sources, ["main.omg", "result.omg", "pair.omg"])
-        yield name, request, struct.pack("<BII", 0, status, rows[1][1] + source.index(anchor))
 
 
 def slice_conjunction_sources():
