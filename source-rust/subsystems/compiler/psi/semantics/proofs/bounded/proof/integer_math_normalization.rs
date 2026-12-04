@@ -86,6 +86,12 @@ fn exact_ring_carrier(scalar_type: &IntegerType) -> bool {
     scalar_type.is_computational()
 }
 
+/// The carriers an exact cast converts between: a computational integer, or
+/// an address. `can_exact_cast_to` then decides which pairs convert.
+fn exact_cast_carrier(scalar_type: &IntegerType) -> bool {
+    scalar_type.is_computational() || scalar_type.is_address()
+}
+
 pub(crate) fn lift_exact_integer_relation(
     proposition: &Proposition,
 ) -> Option<(IntegerMathTerm, IntegerMathTerm)> {
@@ -132,12 +138,14 @@ fn lift_exact_integer_term_inner(
         // `target_type` (Terminal semantics owes that range check at the
         // operation or clause formation site), so when it completes it
         // preserves the mathematical integer, just as exact arithmetic does.
+        // That holds between a count and an address too: the conversion
+        // changes the carrier and never the integer.
         ScalarTerm::IntegerExactCast {
             source_type,
             target_type,
             operand,
-        } if exact_ring_carrier(source_type)
-            && exact_ring_carrier(target_type)
+        } if exact_cast_carrier(source_type)
+            && exact_cast_carrier(target_type)
             && source_type != target_type
             && source_type.can_exact_cast_to(*target_type)
             && operand.scalar_type() == ScalarType::Integer(*source_type) =>

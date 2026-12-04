@@ -159,8 +159,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
   - 3 samples: "not supported yet: declaration proposition". Families: `named_proposition_roster` 1, `plural_named_witnesses` 1, `proposition_surface` 1.
 
-- **SAMPLE-SECTOR-ADDRESS-CASTS.** 2 failing samples. A session claimed this sector (address casts) on 2026-12-04.
-  - 2 samples: "not supported yet: expression cast to or from an address". Families: `address_model_package` 1, `exact_address_conversion` 1.
+- **SAMPLE-SECTOR-ADDRESS-CASTS.** 1 failing sample. A session claimed this sector (address casts) on 2026-12-04.
+  - `address_model_package`: `value as address` now checks. The package `model` then stops at "no `[]` declaration accepts collection `@[u8; 16]` and index `u64[in |numeric_policy|::Trapping]`". Its `read_word` indexes with a policy-qualified offset and recasts one borrowed byte to `@u64`, which [operand rules](wiki/spec/language/domains.md#operands) and [recasts](wiki/spec/layouts/recasts.md#shared-and-mutable-views) refuse, so the sample needs a valid read. With that read, package review refuses the public contract `offset <= 8` over a policy-qualified offset ("package review cannot retain the complete static, evidence or builtin arguments of this contract call").
 
 - **SAMPLE-SECTOR-UNCLAIMED.** 729 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
   - 22 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `match_computed_root` 4, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.
