@@ -1,6 +1,5 @@
-//! Core owns the public numeric declaration roster and each declaration's
-//! actual source form. Targets use the name view; receiving checks the form
-//! as well as the source, signature and complete contract.
+//! Canonical list of public float operations and their source declaration forms.
+//! Targets index by name; consumers verify form, source, signature, and contract.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FloatDeclarationForm {
@@ -19,7 +18,7 @@ macro_rules! declarations {
         pub const CANONICAL_FLOAT_DECLARATIONS: [FloatDeclaration; 104] = [
             $(FloatDeclaration { name: $name, form: FloatDeclarationForm::$form }),+
         ];
-        /// The original target-table view of the same declaration roster.
+        /// Name-only view of `CANONICAL_FLOAT_DECLARATIONS` for target tables.
         pub const CANONICAL_FLOAT_OPERATIONS: [&str; 104] = [$($name),+];
     };
 }
@@ -141,12 +140,9 @@ pub fn declaration_form(name: &str) -> Option<FloatDeclarationForm> {
 #[cfg(test)]
 mod tests;
 
-/// Finds the canonical `Owner::operation` spelling inside a requirement
-/// identity. Identities arrive as `operator::F32::negate(named(name(f32)))..`
-/// for named operations and as escaped `named-callable(path(nominal\\(..\\,
-/// path\\(Float::less\\)..` for spelled operator families, so the name is
-/// matched as a whole path token: the longest canonical name whose
-/// neighbouring characters are not identifier characters.
+/// Extracts the canonical `Owner::operation` name from a requirement identity
+/// (such as `operator::F32::negate(...)` or escaped operator-family paths) by
+/// finding the longest match bounded by non-identifier characters.
 pub fn canonical_float_operation_name(requirement: &str) -> Option<&'static str> {
     let identifier = |c: char| c.is_ascii_alphanumeric() || c == '_';
     CANONICAL_FLOAT_OPERATIONS
@@ -162,32 +158,31 @@ pub fn canonical_float_operation_name(requirement: &str) -> Option<&'static str>
         .max_by_key(|canonical| canonical.len())
 }
 
-/// A bundled core checked Omega machine that realizes one canonical float
-/// operation while proving its exact `FloatSemantics` contract.
+/// Bundled core Omega machine implementing a canonical float operation while
+/// proving its `FloatSemantics` contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CheckedFloatMachine {
-    /// Bundled core library file declaring the checked machine.
+    /// Bundled core library file declaring the machine.
     pub file: crate::bundled_files::BundledFile,
-    /// Exact declaration path of the checked machine inside `file`.
+    /// Declaration path of the machine inside `file`.
     pub machine: &'static str,
 }
 
-/// What a target's realization table declares for one canonical float
-/// operation, observed by source closure without ABI or ISA details.
+/// Target support for a canonical float operation, used during source closure
+/// without ABI or ISA details.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NumericOperationSupport {
-    /// Realized directly by the compiler's native catalog intrinsic.
+    /// Implemented directly by a compiler native intrinsic.
     CatalogIntrinsic,
-    /// Realized by a checked Omega machine satisfying the operation's contract.
+    /// Implemented by a checked Omega machine meeting the operation's contract.
     CheckedMachine(CheckedFloatMachine),
-    /// Unsupported on this target, naming the target constraint.
+    /// Unsupported on this target, with the reason.
     Unsupported(&'static str),
 }
 
-/// A target owner's declared support for numeric language operations.
-/// Source settlement observes support and checked-machine realizations; native
-/// planning separately chooses ISA realizations and proves their calling and
-/// control-state obligations.
+/// Target's declared support for numeric operations. Source closure checks
+/// support and checked-machine implementations; native planning handles ISA
+/// selection and calling/control-state checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NumericTargetCapabilities {
     pub target: &'static str,

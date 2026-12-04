@@ -1,6 +1,6 @@
 // Layer B: Native, mutual, and indexed inductive types ([I_0..I_{M-1}, C_0..C_{K-1}, I_0.rec..I_{M-1}.rec]).
-// Validates universe predicativity (level_leq), uniform parameter consistency,
-// mutual strict positivity, canonical recursor types, and registers constructor/recursor metadata.
+// Checks universe predicativity (level_leq), uniform parameters,
+// mutual strict positivity, and recursor types, then registers constructor and recursor metadata.
 
 use levels.omg as lvl;
 use term.omg as tm;
@@ -8,7 +8,7 @@ use subst.omg as sub;
 use whnf.omg as whnf;
 use typing.omg as typ;
 
-// Compact parsed inductive block scratch (kept local inside check_inductive_block / build_recursor_type).
+// Local scratch buffer for parsed inductive blocks in check_inductive_block / build_recursor_type.
 public data IndBlockScratch [copy] {
     param_types: [u32; 8];
     np: u32;
@@ -267,7 +267,7 @@ machine check_inductive_head(
     }
 }
 
-// Build canonical recursor type for `I_{target_m}` (1:1 port of Rust `build_recursor_type`).
+// Build the recursor type for `I_{target_m}` (mirrors Rust `build_recursor_type`).
 machine ind_done() terminates? {}
 
 public machine build_recursor_type(
@@ -1406,7 +1406,7 @@ requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64 terminates? {
     }
 }
 
-// Helper: populate `out[out_start .. out_start + 2*M + K]` with the canonical declarations for
+// Populate `out[out_start .. out_start + 2*M + K]` with generated declarations for
 // a mutual inductive block `[I_0..I_{M-1}, C_0..C_{K-1}, I_0.rec..I_{M-1}.rec]`.
 // Returns the number of declarations written (or 0 on overflow).
 public machine declare_mutual_inductive_family(

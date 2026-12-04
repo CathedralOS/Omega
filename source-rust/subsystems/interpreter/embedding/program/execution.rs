@@ -1,7 +1,7 @@
 use super::*;
 
-/// Received code needs the host's authorization; only its producer may
-/// reuse produced code without one.
+/// External code requires host authorization; only its producer may reuse
+/// locally produced code without it.
 fn require_produced(
     code: terminal_codec::TerminalExecutionView<'_>,
 ) -> Result<(), psi_authorization::ArtifactTrustError> {
@@ -76,8 +76,8 @@ impl<'artifact> TerminalProgram<'artifact> {
         crate::engine::capabilities::check(&self.program, installation)
     }
 
-    /// Report the checked call path to each import during the same
-    /// capability walk that computes the entry's requirements.
+    /// Reports checked call paths to each import alongside the entry's
+    /// execution requirements.
     pub fn execution_requirements_with_import_paths(
         &self,
         installation: Option<&crate::boundary::effects::TerminalRuntimeSupplies>,
@@ -101,10 +101,9 @@ impl<'artifact> TerminalProgram<'artifact> {
         Ok((requirements, paths))
     }
 
-    /// Build this program's callable projection once for `providers`, so
-    /// several checks and instances of its entries under the same
-    /// providers reuse it. Every check that receives it refuses a
-    /// projection built for another program or provider selection.
+    /// Builds this program's callable projection once for `providers` so
+    /// multiple checks and instances can reuse it. Consumers reject a
+    /// projection built for a different program or provider set.
     pub fn callable_analysis(
         &self,
         providers: Option<&psi_provider_selections::AdmittedProviderSelections>,
@@ -113,7 +112,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         crate::engine::capabilities::TerminalCallableAnalysis::new(self, installation.as_ref())
     }
 
-    /// [`Self::execution_requirements`] over a projection prepared by
+    /// Runs [`Self::execution_requirements`] using a projection from
     /// [`Self::callable_analysis`].
     pub fn execution_requirements_with_callable_analysis(
         &self,
@@ -147,10 +146,9 @@ impl<'artifact> TerminalProgram<'artifact> {
         )
     }
 
-    /// Execute an artifact the receiving host has authorized. The witness
-    /// binds the host's producer trust to this exact artifact; bytes,
-    /// a manifest digest or a producer name copied from the artifact
-    /// cannot construct it.
+    /// Admits an artifact authorized by the host. The authorization binds host
+    /// producer trust to this exact artifact; raw bytes, digests, or copied
+    /// producer names cannot forge it.
     pub fn admit(artifact: &'artifact psi_authorization::AuthorizedTerminalArtifact) -> Self {
         let view = terminal_codec::TerminalExecutionView::from(artifact.artifact().view());
         Self::from_admitted(AdmittedTerminalProgram::new(
@@ -161,10 +159,9 @@ impl<'artifact> TerminalProgram<'artifact> {
         ))
     }
 
-    /// Run an artifact the host admitted without producer trust. Its
-    /// instances need an invocation account, accept only adapters that
-    /// serve contained execution and take no component bindings. Native
-    /// lowering never accepts this admission.
+    /// Admits an artifact without producer trust for contained execution.
+    /// Instances require an invocation account, accept only contained adapters,
+    /// and forbid component bindings. Native lowering rejects this mode.
     pub fn admit_contained(
         artifact: &'artifact psi_authorization::ContainedTerminalArtifact,
     ) -> Self {
@@ -177,13 +174,13 @@ impl<'artifact> TerminalProgram<'artifact> {
         ))
     }
 
-    /// Whether this program runs without producer trust.
+    /// Returns true if this program runs without producer trust.
     pub fn is_contained(&self) -> bool {
         self.closed_module()
             .is_ok_and(terminal_codec::ClosedTerminalModule::admitted_for_contained_interpretation)
     }
 
-    /// [`Self::admit`] for a program that outlives the borrowed witness.
+    /// Like [`Self::admit`], retaining the code past the borrowed authorization.
     pub fn retain_authorized(
         artifact: &psi_authorization::AuthorizedTerminalArtifact,
     ) -> TerminalProgram<'static> {
@@ -196,10 +193,9 @@ impl<'artifact> TerminalProgram<'artifact> {
         ))
     }
 
-    /// Reuse code this process produced, such as a compiler stage's
-    /// published artifact or invocation code. Code decoded from bytes is
-    /// refused here: it executes only through [`Self::admit`] with the
-    /// host's authorization of its exact artifact and producer.
+    /// Reuses code produced in this process (e.g., from a compiler stage).
+    /// Rejects code decoded from bytes; use [`Self::admit`] with host
+    /// authorization instead.
     pub fn borrow(
         artifact: impl Into<terminal_codec::TerminalExecutionView<'artifact>>,
     ) -> Result<Self, psi_authorization::ArtifactTrustError> {
@@ -213,14 +209,11 @@ impl<'artifact> TerminalProgram<'artifact> {
         )))
     }
 
-    /// [`Self::borrow`] that also accepts code the host admitted for
-    /// contained interpretation (`psi_authorization::admit_contained_interpretation`).
-    /// Only that admission marks a module contained, and such a program
-    /// runs contained (see [`Self::is_contained`]): its instances need an
-    /// invocation account and bind only adapters that serve contained
-    /// execution. Compile-time evaluation during runtime admission uses this,
-    /// so a contained program's own policies and scalar conditions run
-    /// under the same containment as the program.
+    /// Like [`Self::borrow`], also accepting code admitted for contained
+    /// interpretation (`psi_authorization::admit_contained_interpretation`).
+    /// Contained programs keep containment rules ([`Self::is_contained`]) so
+    /// compile-time evaluation of their policies and scalar conditions stays
+    /// contained too.
     pub fn borrow_admitted(
         artifact: impl Into<terminal_codec::TerminalExecutionView<'artifact>>,
     ) -> Result<Self, psi_authorization::ArtifactTrustError> {
@@ -239,7 +232,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         )))
     }
 
-    /// [`Self::borrow`] for retained code that outlives its producer's view.
+    /// Like [`Self::borrow`], for retained code that outlives its producer's view.
     pub fn retain(
         code: terminal_codec::RetainedTerminalCode,
     ) -> Result<Self, psi_authorization::ArtifactTrustError> {
@@ -392,9 +385,8 @@ impl<'artifact> TerminalProgram<'artifact> {
             .declaration
             .as_ref()
             .map(|callable| callable.execution);
-        // Numeric declarations remain compiler owned, but their admitted
-        // scalar adapter executes through a host-import slot. A component
-        // or checked provider may not replace that declaration.
+        // Numeric primitives stay compiler-owned, though their scalar adapters
+        // execute via a host-import slot. Components and providers cannot replace them.
         if execution.is_some_and(|execution| execution.compiler_owned())
             && !(execution == Some(terminal_psi::CheckedBoundaryExecution::NumericPrimitive)
                 && supply == AdmittedBoundarySupply::HostImport)
@@ -476,7 +468,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         ))
     }
 
-    /// [`Self::instantiate`] over a projection prepared by
+    /// Runs [`Self::instantiate`] using a projection from
     /// [`Self::callable_analysis`].
     pub fn instantiate_with_callable_analysis<'host>(
         &self,
@@ -491,7 +483,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         ))
     }
 
-    /// Start the exact compiler invocation admitted for this artifact and target.
+    /// Instantiates the compiler evaluation admitted for this artifact and target.
     pub fn instantiate_compiler_evaluation<'host>(
         &self,
         mut request: TerminalInstantiation<'_>,

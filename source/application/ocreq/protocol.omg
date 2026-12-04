@@ -5,7 +5,7 @@
 //   Phase 1: Capacities (request_staging_bytes=65536, subject_bytes, invocation_bytes)
 //   Phase 2: Subject field/tag shape and structured source-lineage wire syntax
 //   Phase 3: PackageKeyIdentity BLAKE3 recomputation and strict unsigned byte ordering
-//   Phase 4: Dependency graph (root index & role, edge bounds & canonical order, acyclicity, reachability)
+//   Phase 4: Dependency graph (root index & role, edge bounds & sorted order, acyclicity, reachability)
 //   Phase 5: Snapshots (non-empty raw paths, strict raw-path order, parent directory closure)
 //   Phase 6: Invocation field/tag shape (product 1..4, target_profile, admissions, 32B commitment)
 //   Phase 7: Admissions (empty in V1)
@@ -841,7 +841,7 @@ terminates?
     }
 }
 
-// --- Phase 4: Dependency graph (root, roles, edge bounds, canonical edge order, acyclicity, reachability) ---
+// --- Phase 4: Dependency graph (root, roles, edge bounds, sorted edge order, acyclicity, reachability) ---
 
 machine validate_phase4_graph(req: @|input|::Request, p: @ParsedRequest) -> |results|::Outcome
 terminates?
@@ -881,7 +881,7 @@ terminates?
         }
     }
 
-    // Strict canonical edge order: requester, then alias bytes, then scope.
+    // Strict sorted edge order: requester, then alias bytes, then scope.
     machine check_edge_order(req: @|input|::Request, p: @ParsedRequest, e: u64, prev: u64) -> |results|::Outcome
     requires e < 32, prev < 32
     terminates? {
@@ -1293,7 +1293,7 @@ terminates?
     }
 
     machine one_adm(req: @|input|::Request, r: @mutable SectionReader, count: u64, i: u64) terminates? {
-        // No admission kind is assigned in V1, so any row rejects at its kind tag.
+        // V1 defines no admission kinds, so any row rejects at its kind tag.
         let _k: u64 = sr_take_tag(r, req, 1, 0);
         let _d: Span = sr_take_bytes(r, req);
         transition { _ -> walk_adm(req, r, count, i + 1) }
@@ -1389,8 +1389,8 @@ terminates?
     }
 }
 
-// Run all OCREQ V1 phases in contract order.
-// On Complete (tag 0), `out_buf` holds the unwrapped requested artifact bytes.
+// Run all OCREQ V1 phases in spec order.
+// On Complete (tag 0), `out_buf` holds the requested output bytes.
 // On any failure (tag 1/2/3), `out_buf.len` is 0 and the returned Outcome
 // encodes the closed OCOUT V1 failure frame.
 public machine compile_request(

@@ -68,7 +68,7 @@ public const PSI_ERR_SUMMARY_ABI: u8     = 8;  // M20 Section 6 ABI hash mismatc
 public const PSI_ERR_SUMMARY_HASH: u8    = 9;  // M20 Section 6 content SHA-256 mismatch
 public const PSI_ERR_LINK_UNRESOLVED: u8 = 10; // M20 Cross-package linker unresolved symbol
 
-// --- Canonical `encoding.md` Operation Tags ---
+// --- `encoding.md` operation tags ---
 
 public const P_OP_INT_CONST: u8   = 1;
 public const P_OP_BOOL_CONST: u8  = 2;
@@ -117,14 +117,14 @@ public const P_OP_SIMD_LOAD: u8        = 149;
 public const P_OP_SIMD_STORE: u8       = 150;
 public const P_OP_SIMD_SHUFFLE: u8     = 151;
 public const P_OP_SIMD_LANE: u8        = 152;
-// M16 Canonical `encoding.md` tags (122, 123, 138, 139, 141, 147):
+// M16 `encoding.md` tags (122, 123, 138, 139, 141, 147):
 public const P_OP_CODE_LAYOUT: u8      = 122;
 public const P_OP_STORAGE_ADDR: u8     = 123;
 public const P_OP_SELECT_MACHINE: u8   = 138;
 public const P_OP_CALL_MACHINE: u8     = 139;
 public const P_OP_STORAGE_ALIGN: u8    = 141;
 public const P_OP_FIXED_ARR_LEN: u8    = 147;
-// M17 Canonical `encoding.md` tags (125..=130) + owned activation (131):
+// M17 `encoding.md` tags (125..=130) and owned activation (131):
 public const P_OP_TRANSFORM_CONTENT: u8 = 125;
 public const P_OP_REGISTER_OBS: u8      = 126;
 public const P_OP_EST_ACT_CLAIM: u8     = 127;
@@ -132,7 +132,7 @@ public const P_OP_REL_ACT_CLAIM: u8     = 128;
 public const P_OP_SPLIT_ACT_CLAIM: u8   = 129;
 public const P_OP_MERGE_ACT_CLAIM: u8   = 130;
 public const P_OP_OWNED_ACT: u8         = 131; // sub-tag in (imm>>8)&255: 0=Park,2=Prepare,3=StepFixed,4=Resume,5=StepSplit; 1 REJECTED!
-// M18 Canonical `encoding.md` tags (36, 119, 121, 133..=137, 145, 146) + modeled halt/foreign (153, 154):
+// M18 `encoding.md` tags (36, 119, 121, 133..=137, 145, 146) and modeled halt/foreign (153, 154):
 public const P_OP_PORT_WRITE: u8        = 36;
 public const P_OP_ATOMIC_ACCESS: u8     = 93;
 public const P_OP_ATOMIC_FENCE: u8      = 119;
@@ -170,7 +170,7 @@ public const PSI_ADDR_STORAGE_NS: u64 = 9223372036854775808u64;  // 0x8000_0000_
 public const PSI_ADDR_NS_MASK: u64    = 13835058055282163712u64; // 0xC000_0000_0000_0000
 public const PSI_ADDR_AGG_TAG: u64    = 1152921504606846976u64;  // 0x1000_0000_0000_0000 (by-value aggregate handle)
 
-// --- Canonical `encoding.md` Terminator Tags ---
+// --- `encoding.md` terminator tags ---
 
 public const P_TERM_RETURN: u8      = 2;
 public const P_TERM_CRASH: u8       = 4;
@@ -475,7 +475,7 @@ machine w_u64(buf: @mutable PsiBuffer, v: u64) -> bool terminates? {
     }
 }
 
-// --- Low-level wire readers (fail-closed) ---
+// --- Checked low-level wire readers ---
 
 data ReadU8 [copy]  { ok: bool; val: u8; }
 data ReadU16 [copy] { ok: bool; val: u16; }
@@ -1038,7 +1038,7 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
     }
 }
 
-// --- Canonical `PSITERM\0` Wire Encoder ---
+// --- `PSITERM\0` Wire Encoder ---
 
 // The checked flat operation already has a place containing a reference to
 // the exact cell. Encode that one referent segment and the source ordering.
@@ -1294,7 +1294,7 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, ou
     }
 }
 
-// --- Fail-Closed `PSITERM\0` Wire Decoder ---
+// --- Checked `PSITERM\0` Wire Decoder ---
 
 machine decode_op_row(buf: @mutable PsiBuffer, m: @mutable PsiModule) -> bool terminates? {
     let oid: ReadU64 = r_u64(buf);
@@ -3650,7 +3650,7 @@ public machine psi_act_resume(
     }
 }
 
-// --- M18 Leaf-allocated PsiTargetEnv (fail-closed refusal on unsupported native DLL/table/syscall) ---
+// --- M18 leaf-allocated PsiTargetEnv (rejects unsupported native DLLs, tables, and syscalls) ---
 
 public data PsiTargetEnv [copy] {
     target_id: u8;          // 0 = portable/bare, 1 = Win64, 2 = SysV64, 3 = UEFI
@@ -3690,7 +3690,7 @@ public machine run_psi_module_with_env(m: @PsiModule, env: PsiTargetEnv, budget:
     }
 }
 
-// --- M19 `psi-execution-admission`, Pre-Opt History Retention & Structural Predicates ---
+// --- M19 `psi-execution-admission`, pre-opt history, and structural predicates ---
 
 public const PSI_ADMIT_TRUSTED: u8   = 1;
 public const PSI_ADMIT_UNTRUSTED: u8 = 2;
@@ -3700,11 +3700,11 @@ public const PSI_USE_INTERPRET: u8 = 1;
 public const PSI_USE_NATIVE: u8    = 2;
 public const PSI_USE_INSPECT: u8   = 3;
 
-// Ratified `psi-execution-admission` matrix (`wiki/spec/terminal-psi/product.md`):
-// - Trusted + Interpret|Native: requires host-supplied trust witness & exact digest match.
-// - Untrusted + Interpret: admitted for contained interpretation.
-// - Untrusted + Native: ALWAYS REFUSED!
-// - Inspect: structural validation only; refuses Interpret and Native.
+// `psi-execution-admission` rules (`wiki/spec/terminal-psi/product.md`):
+// - Trusted + Interpret|Native: requires host trust proof and exact digest match.
+// - Untrusted + Interpret: allowed for sandboxed interpretation.
+// - Untrusted + Native: always rejected.
+// - Inspect: validates structure only; rejects Interpret and Native.
 public machine admit_psi_execution(
     admit_kind: u8,
     use_kind: u8,
@@ -3719,8 +3719,8 @@ public machine admit_psi_execution(
     }
 }
 
-// Verify pre-opt retained history covers executable body's contributions (`product.md#semantic-boundary`).
-// Missing history supplies no absence evidence and fails closed.
+// Check that pre-opt history covers everything in the executable body (`product.md#semantic-boundary`).
+// Missing history proves nothing and is rejected.
 public machine psi_verify_preopt_history(
     history_retained: bool,
     preopt_ops_mask: u64,
@@ -3729,7 +3729,7 @@ public machine psi_verify_preopt_history(
     history_retained && ((exec_ops_mask & (~preopt_ops_mask)) == 0)
 }
 
-// Verify canonical `Equatable` structural predicate expansion (`structural_predicates.md`).
+// Check standard `Equatable` structural predicate expansion (`structural_predicates.md`).
 public machine psi_validate_struct_pred_canon(
     shape_kind: u8,
     canon_order: bool,
@@ -3880,8 +3880,8 @@ public machine encode_psi_with_summary(
     }
 }
 
-// Load upstream `.psi` artifact's Section 6 Package Interface Summary with zero re-lexing / re-checking.
-// Fails closed with `PSI_ERR_SUMMARY_ABI` if `expected_abi_hash != 0 && abi_hash != expected_abi_hash`.
+// Load an upstream `.psi` Section 6 package summary without re-lexing or re-checking.
+// Reject with `PSI_ERR_SUMMARY_ABI` if `expected_abi_hash != 0 && abi_hash != expected_abi_hash`.
 public machine load_psi_interface_summary(
     buf: @mutable PsiBuffer,
     max_input_bytes: u64,
@@ -4443,7 +4443,7 @@ public machine run_psi_build_module(
         st.frame_blk[0] = fblk;
         st.frame_pc[0] = 0;
         st.frame_ret_dst[0] = 0;
-        // Seed entry parameter 1 (`builder` handle) with the unforgeable activation ticket:
+        // Pass the unforgeable activation token as entry parameter 1 (`builder` handle):
         set_place(st, 0, 1, ticket);
         set_val(st, 0, 1, ticket);
         step_check(m, budget, st, host)
@@ -4522,7 +4522,7 @@ public machine run_psi_build_module(
     }
 }
 
-// --- Track 3: Live Psi Host Service Bridge Primitives (HOST_SVC_* = 2001..=2019) ---
+// --- Track 3: Psi host service callbacks (HOST_SVC_* = 2001..=2019) ---
 
 public const HOST_SVC_MIN: u64                  = 2001;
 public const HOST_SVC_CONSOLE_WRITE_STDOUT: u64 = 2001;
