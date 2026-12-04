@@ -18,6 +18,7 @@ macro_rules! define_punctuation {
                 &[$($(($spelling, Self::$kind),)*)*]
             }
 
+            #[inline]
             pub fn matching_prefix(source: &[u8]) -> Option<(&'static str, Self)> {
                 match *source.first()? {
                     $($first => {
