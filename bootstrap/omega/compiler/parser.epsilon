@@ -4886,13 +4886,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine finish_bodyless_predicate() {
-        transition (self.callable_alias_start >= 0) || (self.in_trait == 1) || (self.machine_is_boundary == 1) {
-            true -> finish_framed_expression()
-            _ -> finish_domain_predicate()
-        }
-    }
-    machine finish_domain_predicate() {
         transition self.requirement_owner {
+            OmegaRequirementOwner::Machine -> finish_framed_expression()
             OmegaRequirementOwner::Domain -> finish_framed_expression()
             _ -> incomplete_root()
         }
@@ -8652,7 +8647,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaPunctuationKind::LeftBracket -> begin_path_indexed_expression()
             OmegaPunctuationKind::DotDot -> retain_index_path()
             OmegaPunctuationKind::DotDotEqual -> retain_index_path()
-            OmegaPunctuationKind::Semicolon -> retain_additive_value_path()
+            OmegaPunctuationKind::Semicolon -> semicolon_path()
             OmegaPunctuationKind::Plus -> retain_framed_operator_path()
             OmegaPunctuationKind::Minus -> retain_framed_operator_path()
             OmegaPunctuationKind::Asterisk -> retain_framed_operator_path()
@@ -9029,12 +9024,11 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
-    machine retain_additive_value_path() {
+    machine semicolon_path() {
         transition self.expression_consumer {
-            OmegaExpressionConsumer::AssignmentValue ->
-                retain_assignment_value_path()
-            OmegaExpressionConsumer::LocalDataInitialValue ->
-                retain_local_data_initial_value_path()
+            OmegaExpressionConsumer::Requirement -> retain_path_expression()
+            OmegaExpressionConsumer::AssignmentValue -> retain_assignment_value_path()
+            OmegaExpressionConsumer::LocalDataInitialValue -> retain_local_data_initial_value_path()
             _ -> incomplete_root()
         }
     }

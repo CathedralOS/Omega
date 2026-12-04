@@ -48,6 +48,7 @@ machine Main::main(@mutable self) {
     self.parser.parse_view("machine f()->f32{1.0u32}");
     self.check_syntax_refused(17, 23);
     self.check_boundary_binders("public boundary machine view<'life, T, const Count:u64>(source:@'life T)->@'life T reaches none; machine ordinary()->u8{42}");
+    self.check_bodyless_contracts("boundary trait Index { machine at<T>(x:T, i:u32)->u8 requires i < x.length; } public machine bounded<const N:u64>() -> u8 requires N < 32u64; machine proves(x:u8)->u8 ensures result == x; machine main()->u8 {42}");
     self.check_applied_boundary_reach("boundary trait Port<T> { machine send<U>(value:U) reaches Port<T>, |other|::Port<Wrap<U>>; } boundary trait Plain {}");
     self.check_operation_binders("boundary trait Print { machine first<'a,T,const Count:u64>(bytes:@'a [T;Count]) reaches none; machine second<T>(limit:T) reaches none; }");
     self.check_type_aliases("public data Outer<'a> [copy] = Box<Inner<'a>>; data Byte=u8; data Record { byte:Byte; }");
@@ -2933,6 +2934,25 @@ machine Main::check_applied_boundary_reach(@mutable self, source: @[u8]) {
 machine Main::check_reach_application(@mutable self, index: i32) {
     transition self.parser.type_references[index].kind {
         OmegaTypeReferenceKind::Applied -> return
+        _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_bodyless_contracts(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.boundary_traits[0].requirement_count == 1;
+    assert self.parser.callable_signatures[0].predicate_count == 1;
+    assert self.parser.machine_items[0].is_bodyless == 1;
+    assert self.parser.machine_states[self.parser.machine_items[0].first_state].requirement_count == 1;
+    assert self.parser.machine_items[1].is_bodyless == 1;
+    assert self.parser.machine_states[self.parser.machine_items[1].first_state].requirement_count == 1;
+    assert self.parser.requirement_count == 3;
+    self.check_predicate_direction(self.parser.requirements[2].direction);
+}
+machine Main::check_predicate_direction(@mutable self, direction: OmegaPredicateDirection) {
+    transition direction {
+        OmegaPredicateDirection::Exit -> return
         _ -> self.console.exit_process(1)
     }
 }
