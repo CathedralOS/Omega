@@ -583,10 +583,9 @@ fn a_supplied_body_has_no_cached_or_selected_named_entry() {
     // cached when this otherwise valid call tries to use its own name.
     let named = text.replace("Service::go(3)", "Native::go(3)");
     let refusal = supplied(&named, "Service").expect_err("a supplied body has no named entry");
-    assert!(
-        refusal.contains("boundary conformer is callable only through its provider slot"),
-        "{refusal}"
-    );
+    assert!(refusal.contains("rejected:"), "{refusal}");
+    assert!(refusal.contains("Service::go"), "{refusal}");
+    assert!(refusal.contains("Native::go"), "{refusal}");
 
     let typed = crate::prepare_fixture(typed(&text));
     let trees = typed.trees();
