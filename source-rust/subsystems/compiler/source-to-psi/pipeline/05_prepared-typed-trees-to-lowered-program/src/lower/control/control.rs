@@ -1086,9 +1086,17 @@ impl Lowering<'_> {
         mut finish: impl FnMut(&mut Self, &Expression, &[PlaceId]) -> Checked<()>,
     ) -> Evaluation<()> {
         if let [subject] = subjects
-            && arms
+            && (arms
                 .iter()
                 .any(|(selector, _)| matches!(selector, Selector::Case(_)))
+                || (arms.is_empty()
+                    && default.is_none()
+                    && matches!(
+                        subject.value.result,
+                        Some(ValueType::Record(record, _, _))
+                            if self.records.inhabitation.status(record)
+                                == terminal_semantics::inhabitation::Status::ProvedEmpty
+                    )))
         {
             let cases = arms
                 .iter()

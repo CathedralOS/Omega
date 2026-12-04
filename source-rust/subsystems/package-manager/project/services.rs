@@ -391,11 +391,16 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
             .iter()
             .filter(|settled| settled.declaration.identity() == handoff.package())
         {
-            let (product, formed) = products.dependency_handoff(
+            // A backing may be declared in a module no entry imports, so
+            // the provider's Product holds the package's whole subject. A
+            // Build handoff commits to the sources consumed before that
+            // seeding, so it still equals the supplied library's handoff.
+            let (product, formed) = products.handoff_product(
                 &settled.build,
                 handoff.purpose(),
                 handoff.target(),
                 &mut DependencyProducts::default(),
+                HandoffSubject::WholePackage,
             )?;
             if formed == *handoff {
                 return Ok(product);
@@ -405,6 +410,15 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
             "Build provider source has no settled Product matching its library handoff",
         ))
     }
+}
+
+/// The files of a dependency that its handoff Product holds.
+#[derive(Clone, Copy)]
+enum HandoffSubject {
+    /// The entry, the operands and what they import.
+    ImportedClosure,
+    /// Every module the package owns, imported or not.
+    WholePackage,
 }
 
 pub(super) struct HandoffSources<'a> {
@@ -620,11 +634,36 @@ impl HandoffSources<'_> {
         target: target::TargetProfile,
         products: &mut DependencyProducts,
     ) -> Result<(project_build::PlannedProduct, PackageBuildHandoff), CompileFailure> {
+        self.handoff_product(
+            settled,
+            purpose,
+            target,
+            products,
+            HandoffSubject::ImportedClosure,
+        )
+    }
+
+    fn handoff_product(
+        &self,
+        settled: &project_build::SettledDependency,
+        purpose: DependencyPurpose,
+        target: target::TargetProfile,
+        products: &mut DependencyProducts,
+        subject: HandoffSubject,
+    ) -> Result<(project_build::PlannedProduct, PackageBuildHandoff), CompileFailure> {
         project_build::with_build_rechecks(|| {
             let opened = self
                 .dependency_inputs(settled, purpose, target, products)
                 .and_then(|inputs| {
-                    let pending = settled.open_pending_for_handoff(inputs)?;
+                    let pending = match subject {
+                        HandoffSubject::ImportedClosure => {
+                            settled.open_pending_for_handoff(inputs)?
+                        }
+                        HandoffSubject::WholePackage => settled.open_pending(
+                            inputs,
+                            project_build::DependencyCheck::DemandedClosure,
+                        )?,
+                    };
                     let handoff = pending.build_handoff(target);
                     Ok((pending, handoff))
                 });

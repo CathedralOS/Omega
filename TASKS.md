@@ -22,6 +22,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Immediate product closure
 
+- **SELFHOST-LINUX-EMISSION-STORAGE.** Make `omega build --target linux_x86_64 source/application/build.omg` publish a runnable Omega-written compiler. At [#8405](https://github.com/CathedralOS/Omega/pull/8405) the full product passes source checking and publishes Psi. The native entry needs 14,903,528 bytes of stack on its deepest call path. Linux supplies 8,388,608 bytes, including 65,536 reserved for loader and host calls. The streaming build currently puts its 10 MiB code buffer in a local in [cli_live.omg](source/application/cli_live.omg). Preserve the supported emission capacity and the checked stack bound. Verify the resulting Linux compiler can run `batch-check` and build and run `samples/cli/arithmetic/led_mixer`.
+
 - **WINDOWS-PROGRAM-LAUNCH-STATUS.** Preserve the full `u32` exit status of a tool launched by a Build on Windows. Exercise the same granted tool in two modes on a Windows host. One mode exits normally with `0xC0000005` and must yield `Exited(0xC0000005)`. The other mode terminates with an unhandled access violation carrying the same code and must yield `AbnormalExit`. [Launch completion](wiki/spec/build/program_launch.md#completion) · [Windows launcher tests](source-rust/subsystems/compiler/build/evaluation/authority/program/tests/confined.rs)
 
 - **LOCAL-CAPTURE-EXCLUDED-ENTRIES.** Compare the included names when opening and closing a mutable local source directory. Exercise creation and removal of the excluded root output directory between those observations, including the resulting change to parent metadata. Both must preserve the captured source identity. An added source file in the same enumerated directory must still reject, as must replacement of the selected directory. Keep exact materialized trees under their full verification policy. [Local source capture](wiki/spec/packages/sources.md#local-source-capture)
@@ -42,3 +44,173 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Establish repository, source semantics, Build and packages, native matrix, diagnostics and representative programs independently. Record expected outputs, intended rejection reasons and matching-host native runs. Include saved-Psi consumption after the producer exits. A gate with missing coverage stays open.
   - Exercise a wrapper that saves the result of `F(@words[0])`, writes `words[1]`, and returns the saved result. The checker must prove the callback’s guarantee for `words[0]`. Change only the write to overwrite `words[0]` with an independent value and require rejection at the wrapper’s postcondition. [Callback result relations](wiki/spec/language/effects.md#callback-result-relations) · [Reproduction in #8272](https://github.com/CathedralOS/Omega/pull/8272)
   - In the unfiltered six-host run, group failures by the first stage that loses the required fact. Check that forwarding a callback result preserves its relation to the same borrowed input and rejects a claim about an independent borrow. Check that taking, refilling and swapping a placed linear field preserves the displaced resources and rejects a second take before refill. If the selected programs omit a positive case or its intended rejection, keep source semantics open and record the missing case.
+
+## Sample failure sectors
+
+- **SAMPLE-SECTOR-MAP.** Each item below is one sector: a cause, or a few related causes, that fails many sample programs, so one repair can clear all of them. The counts come from the fast source check over all 8,817 sample projects at `0b040607` on 2026-12-03 (`mbx xtask sample-gate --source-only --out build/source.json`, target `linux_x86_64`), where 2,095 failed. Delete this item when no sector item remains.
+  - A bullet groups samples by their first compiler diagnostic, with names shown as `…` and numbers as `N`. Most families hold about 18 programs, 9 valid and 9 intended-invalid, and the invalid ones usually fail with the valid ones because the checker refuses before it reaches the intended error.
+  - Start a bullet with `mbx xtask sample-gate --source-only --filter samples/cli/facts/<core-or-extended>/<family>` on its largest family, and confirm the cause at your revision before repairing it. A shared diagnostic shows where the programs stop, not that they share one root cause.
+  - A sector that says a session claimed it was being worked on 2026-12-04. Delete a bullet when its samples pass the full gate, and recount with `mbx xtask sample-gate --summarize build/source.json`.
+
+- **SAMPLE-SECTOR-ACCEPTED-INVALID.** 15 failing samples. A session claimed this sector (soundness (accepted-invalid)) on 2026-12-04. The compiler accepts intended-invalid programs (the gate reports "expected rejection exit 1, got Some(0)"). Take this first: each one is a program the compiler should refuse.
+  - 15 samples: "expected rejection exit N, got Some(N)". Families: `foreign_reference_result` 9, `matched_field_windows` 4, `inline_member_helper` 1, `target_layout_derived_constant` 1.
+
+- **SAMPLE-SECTOR-SINGLE-FAMILY-A.** 262 failing samples. A session claimed this sector (single-family rows 19-32) on 2026-12-04.
+  - 19 samples: "not supported yet: contract clause application needs an unconditional pure and total operation". Families: `static_evidence_premise` 18, `denotational_self_requirement` 1.
+  - 19 samples: "not supported yet: contract result binding". Families: `outcome_structural_evidence` 19.
+  - 19 samples: "not supported yet: declaration a checked specialization has no prepared template contract". Families: `may_write_codec` 19.
+  - 19 samples: "not supported yet: declaration holding a call whose name resolves to no declaration". Families: `core_float_representation` 17, `w100` 2.
+  - 19 samples: "not supported yet: machine a boundary conformer is callable only through its provider slot; declaration … (Handle { arena_index: N, generation: N }); ". Families: `target_recursive_bound` 18, `selected_provider_ranges` 1.
+  - 19 samples: "not supported yet: machine a default requirement has no structural carrier". Families: `view_extent_after_write` 19.
+  - 19 samples: "not supported yet: machine declared requirement with external supply or an alias". Families: `open_index_distributivity` 18, `ring_law_trait` 1.
+  - 19 samples: "not supported yet: preparing logical claim transport: owned claim transport requires an exact inline path". Families: `recoverable_replacement_window` 19.
+  - 19 samples: "not supported yet: record operation argument lost its applied schema". Families: `implementation_region_forwarding` 19.
+  - 19 samples: "not supported yet: the checker could not judge this program (reference formation changes its captured referent type". Families: `reference_recast_backing_footprint` 18, `fixed_layout_storage` 1.
+  - 18 samples: "… does not satisfy the callback binder of …: its static parameters do not match the binder's". Families: `named_const_callable_family` 18.
+  - 18 samples: "applied requirement namespace needs an implementation operand". Families: `representation_agreement` 18.
+  - 18 samples: "call may block and requires a … or … acknowledgement". Families: `sealed_requirement_member` 17, `captured_map_result` 1.
+  - 18 samples: "not supported yet: a byte result has no admitted predicate source". Families: `saved_byte_predicate` 18.
+
+- **SAMPLE-SECTOR-SINGLE-FAMILY-B.** 225 failing samples. A session claimed this sector (single-family rows 33-45) on 2026-12-04.
+  - 18 samples: "not supported yet: call qualified or receiver call". Families: `resource_representation` 18.
+  - 18 samples: "not supported yet: expression fixed-array reference whose element differs from its view's". Families: `fixed_region_byte_roundtrip` 18.
+  - 18 samples: "not supported yet: parameter mutable binding of a shared reference". Families: `shared_byte_view_rebinding` 18.
+  - 18 samples: "the successor would borrow one place as mutable more than once". Families: `disjoint_windows` 18.
+  - 18 samples: "this call has no visible declaration in its source scope: an unknown machine name is an error wherever it appears, in a statement that never executes ". Families: `may_write_computed_receiver` 18.
+  - 18 samples: "this call is qualified by a data declaration, and data does not own machine declarations: call the machine through the module or package that declares". Families: `may_write_codec_argument` 18.
+  - 18 samples: "type argument … has the wrong arity (expected N lifetime and N ordinary arguments, found N and N)". Families: `fixed_layout_byte_roundtrip` 18.
+  - 17 samples: "call from … to … has an uncovered Trap crash route; publish a same-cause route whose guard covers this invocation". Families: `match_loan_last_use` 3, `crash_entry_nan_equality` 2, `nested_array_element_projection` 1, `nominal_loan_backing_cleanup` 1, `nominal_reference_cleanup` 1, `reference_arrival_handoff` 1, and 8 more.
+  - 17 samples: "exact arithmetic". Families: `data_where_standing` 13, `nested_array_element_projection` 1, `checked_dependency_reuse` 1, `bounded_exact_bareiss_step` 1, `build_member_selection` 1.
+  - 17 samples: "not supported yet: call reference descriptor has no complete original loan correspondence". Families: `write_only_indexed_reborrow` 8, `borrowed_case_result` 5, `reference_arrival_handoff` 4.
+  - 17 samples: "the carrier does not satisfy admission requirement … of domain … at ([i32; N]): an ineligible carrier application is rejected, not an empty domain whi". Families: `compound_index_guard` 17.
+  - 16 samples: "… does not satisfy the callback binder of reflect::visit_runtime_fields: it may crash, and the binder declares …". Families: `typed_reflection` 16.
+  - 15 samples: "builtin operator … takes unqualified operands only, but … has type … and no operator … is declared for it; remove the domain with a cast first, such a". Families: `foreign_nested_record_backing` 10, `computed_owned_operands` 1, `corrected_mass_domain` 1, `operator_requires_effects` 1, `plan_bits_compact` 1, `mold_front_vent_analysis` 1.
+
+- **SAMPLE-SECTOR-CONTENT-CUSTODY.** 158 failing samples. A session claimed this sector (content custody) on 2026-12-04.
+  - 72 samples: "not supported yet: the checker could not judge this program (invalid declared structural qualifications: a structural cast needs a proved transfer of ". Families: `address_count_partition` 17, `content_interval_adjacency` 17, `finite_family_owned_field` 16, `foreign_retained_shared_borrow` 10, `foreign_nested_record_backing` 8, `foreign_retained_mutable_borrow` 4.
+  - 26 samples: "not supported yet: the checker could not judge this program (invalid declared structural qualifications: transferring conserved content cannot also in". Families: `borrowed_content_partition` 16, `independent_content_partition` 9, `fact_dependencies` 1.
+  - 18 samples: "not supported yet: an abstract content guarantee needs its applied declaration contract". Families: `generic_content_transfer` 18.
+  - 10 samples: "not supported yet: while checking DecomposeStructuralValue: qualified decomposition requires its exact owned content input". Families: `content_reunion` 10.
+  - 9 samples: "not supported yet: while checking DecomposeStructuralValue: qualified decomposition requires a partition law for each independent input projection". Families: `independent_content_partition` 9.
+  - 5 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `content_reunion` 5.
+  - 4 samples: "cannot read stored contents through write-only access". Families: `write_only_reference_store` 4.
+  - 4 samples: "not supported yet: content ancestry cannot relate the returned qualification to an input". Families: `address_count_partition` 2, `content_interval_adjacency` 2.
+  - 3 samples: "this value…s result declares …: a type gains or loses a domain only through a cast that names the domain (…, …), never by where the value is supplied". Families: `content_reunion` 2, `borrowed_content_partition` 1.
+  - 2 samples: "cast entry … adds domain …, but the operand's type … already carries …; write … to keep it". Families: `content_reunion` 2.
+  - 2 samples: "constant … evaluation: this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through ". Families: `finite_family_owned_field` 2.
+  - 2 samples: "not supported yet: preparing logical claim transport: arrivals disagree on their exact logical claim frontier". Families: `borrowed_content_partition` 2.
+  - 1 samples: "constant … evaluation: Terminal result field …: Terminal result contents: Execution(StructuralArgumentPreparation { stage: \…, detail: \…source-rust/s". Families: `fixed_layout_bit_observation` 1.
+
+- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 105 failing samples. A session claimed this sector (borrow, view and domain) on 2026-12-04.
+  - 37 samples: "a reference to a fixed array is not a slice view; use … to borrow an explicit view of the array". Families: `mutable_slice_element_write_bound` 19, `match_runtime_view_extent` 18.
+  - 37 samples: "this explicit borrow adds a reference layer beyond the destination type". Families: `returned_write_destination` 11, `write_only_indexed_reborrow` 11, `recast_parent_restoration` 9, `saved_case_predicate` 4, `write_only_reference_store` 2.
+  - 31 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `w100` 3, `foreign_nested_record_backing` 2, `foreign_retained_shared_borrow` 2, `gene_set_enrichment_audit` 2, `foreign_retained_mutable_borrow` 1, `address_model_package` 1, and 20 more.
+
+- **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** 82 failing samples. A session claimed this sector (reach ceiling and result-domain) on 2026-12-04.
+  - 43 samples: "dependency … exceeds its reach ceiling with service …". Families: `opaque_closed_carrier_exchange` 40, `principal_component_row` 1, `process_exit_binding` 1, `range_only_localization` 1.
+  - 39 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `foreign_retained_shared_borrow` 9, `foreign_nested_record_backing` 8, `foreign_retained_mutable_borrow` 8, `selected_provider_issuance` 8, `case_store_shapes` 1, `const_extent_node_ordinal` 1, and 4 more.
+
+- **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 81 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
+  - 81 samples: "cannot prove requires contract for call ...". Families: `match_reference_referent` 13, `match_computed_root` 10, `machine_tuple_dispatch` 9, `nominal_loan_backing_cleanup` 9, `skipped_short_circuit_call` 9, `nested_array_element_projection` 8, and 13 more.
+
+- **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 78 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
+  - 29 samples: "not supported yet: cannot prove requires contract for call ...". Families: `signed_64bit_bitwise_and_mask_bound` 10, `unsigned_64bit_bitwise_or_bound` 10, `checked_asm_add_carry` 3, `signed_8bit_division_remainder_bound` 3, `checked_asm_flag_snapshot` 2, `runtime_count_index` 1.
+  - 26 samples: "unestablished storage: a dispatch selects no arm for a declared case". Families: `predicate_type_formation` 17, `contract_excluded_case` 9.
+  - 23 samples: "hosted … exposes no arrival parameters, but … declares N visible parameters". Families: `installed_entry_storage` 19, `spectrometer_attribution` 2, `placed_entry_ram` 1, `zero_float_case_round` 1.
+
+- **SAMPLE-SECTOR-TERMINATION.** 72 failing samples. A session claimed this sector (asm and machine termination) on 2026-12-04.
+  - 38 samples: "not supported yet: contract termination promise over an unranked cycle". Families: `checked_asm_countdown` 19, `checked_asm_zero_branch` 19.
+  - 34 samples: "recursive machine-call cycle has no ordinary termination proof: machine … guarantees termination and reaches the cycle through …; give each machine on". Families: `captured_storage_bounds` 18, `operating_envelope` 2, `descriptor_walk` 1, `framed_payload` 1, `fused_count_residual` 1, `generic_element_amplitude` 1, and 10 more.
+
+- **SAMPLE-SECTOR-MISSING-EXPECTATIONS.** 56 failing samples. A session claimed this sector (missing expectation files) on 2026-12-04. These intended-invalid samples lack a diagnostic expectation, which is a gap in the samples, not in the compiler.
+  - 56 samples: "intended-invalid sample requires diagnostic expectations". Families: `provider_contract_endpoint` 18, `indexed_recoverable_replacement_window` 9, `checked_asm_rank_decrease` 9, `selected_provider_issuance` 9, `saved_case_predicate` 8, `borrowed_store_call` 1, and 2 more.
+
+- **SAMPLE-SECTOR-ERASED-COORDINATES.** 52 failing samples. A session claimed this sector (erased fields / captured erased coordinates) on 2026-12-04.
+  - 27 samples: "not supported yet: machine captured storage address has erased runtime coordinates". Families: `computed_record_window` 15, `matched_field_windows` 8, `complex_amplitude_window` 1, `float_scan_filter` 1, `micrograph_row_windows` 1, `selected_repeat_filter` 1.
+  - 19 samples: "not supported yet: parameter erased reference parameter". Families: `erased_reference_contract` 19.
+  - 2 samples: "not supported yet: call executable borrowed-storage closure cannot be reconstructed: captured storage address has erased runtime coordinates for machi". Families: `match_loan_last_use` 2.
+  - 2 samples: "not supported yet: type data with an erased field that is not a plain scalar while reading the record application …". Families: `erased_member_proven` 1, `zero_value_membership` 1.
+  - 1 samples: "not supported yet: parameter erased parameter of a data type". Families: `erased_array_evidence` 1.
+  - 1 samples: "not supported yet: type data with an erased field that is not a plain scalar while reading the record application … while reading the record applicati". Families: `erased_witness` 1.
+
+- **SAMPLE-SECTOR-ATOMIC-BOUNDS.** 38 failing samples. A session claimed this sector (atomic bounds in data requires) on 2026-12-04.
+  - 38 samples: "not supported yet: expression anonymous integer literal without an expected type". Families: `atomic_bounded_fetch` 19, `atomic_bounded_resident` 19.
+
+- **SAMPLE-SECTOR-STATIC-MACHINE-ARGUMENTS.** 37 failing samples. A session claimed this sector (static machine arguments) on 2026-12-04.
+  - 37 samples: "not supported yet: call static machine arguments". Families: `bounded_activation` 19, `structural_issuer_forwarding` 18.
+
+- **SAMPLE-SECTOR-TYPE-EQUATION-ARMS.** 34 failing samples. A session claimed this sector (type-equation arm pruning) on 2026-12-04.
+  - 26 samples: "this value has scalar carrier … but the match's common result type requires …: there is no implicit scalar conversion at a receiving type". Families: `case_type_equation_recovery` 17, `case_dependent_default_domain` 9.
+  - 8 samples: "not supported yet: expression cast to a type that is not a scalar". Families: `case_dependent_default_domain` 8.
+
+- **SAMPLE-SECTOR-SUSPENSION.** 29 failing samples. A session claimed this sector (suspension) on 2026-12-04.
+  - 29 samples: "call may suspend but its caller's suspends ceiling is false". Families: `nested_machine_invocation` 20, `suspension_transported_loan` 9.
+
+- **SAMPLE-SECTOR-AARCH64-ASSEMBLY.** 25 failing samples. A session claimed this sector (aarch64 targeting) on 2026-12-04. These programs contain AArch64 checked assembly and were checked for `linux_x86_64`; run them on an ARM64 target before treating them as defects.
+  - 25 samples: "the … Build row: reachable machine … contains checked assembly that requires aarch64; the selected target is …". Families: `checked_asm_compare_preserves` 9, `checked_asm_arm_load` 8, `checked_asm_fence_contracts` 8.
+
+- **SAMPLE-SECTOR-GENERIC-DATA.** 9 failing samples. A session claimed this sector (quotient/opaque generic data) on 2026-12-04.
+  - 3 samples: "not supported yet: type generic data". Families: `case_dependent_default_domain` 1, `case_type_equation_recovery` 1, `predicate_type_formation` 1.
+  - 3 samples: "not supported yet: type generic data with a quotient, opaque shape or retired members". Families: `numbered_case_data` 1, `numbered_case_identities` 1, `numbered_cases` 1.
+  - 2 samples: "not supported yet: statement opaque initialization requires boundary-supplied contents". Families: `build_opaque_receipts` 1, `opaque_representation` 1.
+  - 1 samples: "opaque carrier contains independent ownership or cleanup". Families: `opaque_closed_carrier_exchange` 1.
+
+- **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
+  - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
+  - 3 samples: "not supported yet: declaration proposition". Families: `named_proposition_roster` 1, `plural_named_witnesses` 1, `proposition_surface` 1.
+
+- **SAMPLE-SECTOR-ADDRESS-CASTS.** 2 failing samples. A session claimed this sector (address casts) on 2026-12-04.
+  - 2 samples: "not supported yet: expression cast to or from an address". Families: `address_model_package` 1, `exact_address_conversion` 1.
+
+- **SAMPLE-SECTOR-UNCLAIMED.** 729 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
+  - 22 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `match_computed_root` 4, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.
+  - 21 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site". Families: `build_target_provider` 9, `disk_collision_lab` 5, `returned_write_destination` 4, `mold_front_vent_analysis` 2, `inferred_record_equation_call` 1.
+  - 20 samples: "root grant subject … must name one visible provider or admitted machine declaration". Families: `progress_selector` 9, `selected_value_application` 8, `write_only_reference_store` 1, `sealed_requirement_member` 1, `selected_crash_formal` 1.
+  - 19 samples: "cannot prove requires clause N of the called machine". Families: `ieee_guard_i32_from_f64` 11, `stored_exclusive_byte_view` 1, `stored_shared_byte_view_element_lend` 1, `signed_64bit_shift_right_arithmetic_bound` 1, `signed_64bit_wrapping_subtraction_bound` 1, `signed_8bit_exact_subtraction_bound` 1, and 3 more.
+  - 15 samples: "storage is observed outside its live exclusive reference (conflicting loans)". Families: `indexed_storage_address_identity` 9, `match_computed_root` 4, `selected_window_replacement` 1, `spatial_sensor_deployment` 1.
+  - 14 samples: "not supported yet: termination promise invokes a callable without a termination guarantee: machine … guarantees termination but calls a boundary servi". Families: `alarm_probe` 1, `alarm_probe2` 1, `array_index_from_call` 1, `direction_command` 1, `dual_accumulator_recursion` 1, `multi_value_calls` 1, and 8 more.
+  - 13 samples: "no … declaration accepts collection … and index …; a qualified index requires an exactly matching parameter or an explicit domain cast". Families: `div_result_loop` 1, `bounded_sequence_alignment` 1, `crossover_experiment_design` 1, `ecological_rarefaction` 1, `invalid_regularized_deconvolution` 1, `layered_toolpath_coverage` 1, and 7 more.
+  - 13 samples: "this value…s result declares …: a type gains or loses a domain only through a cast that names the domain (…, …), never by where the value is supplied". Families: `non_owning_reference_erasure` 10, `error_correcting_telemetry` 1, `research_record_linkage` 1, `trophic_energy_reconciliation` 1.
+  - 13 samples: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `match_projected_product_custody` 9, `borrowed_case_result` 3, `nested_machine_invocation` 1.
+  - 12 samples: "not supported yet: call a writable provider borrow needs its exact payload region". Families: `foreign_reference_result` 9, `computed_record_window` 2, `matched_field_windows` 1.
+  - 12 samples: "not supported yet: call argument that names storage another argument lends". Families: `descriptor_replacement_order` 9, `float_first_case_zero` 1, `stage_vector_match` 1, `layered_particle_settling` 1.
+  - 11 samples: "<path> … is not a type property: Omega has no data property or generic bound for suspension, CPU affinity, host-thread affinity or address stability". Families: `suspension_transported_loan` 9, `carry_axes` 1, `carry_packet` 1.
+  - 11 samples: "the evaluated call operand is not a runtime callable". Families: `phase_change_calorimetry` 2, `conservative_advection` 1, `d_optimal_calibration_design` 1, `laboratory_protocol` 1, `metabolic_flux_analysis` 1, `microphone_delay_beamforming` 1, and 4 more.
+  - 10 samples: "… has no field … for this pattern to name". Families: `foreign_nested_record_backing` 9, `foreign_retained_shared_borrow` 1.
+  - 10 samples: "boundary requirement … has no provider on target …: the Build selects none and the target package declares no default". Families: `foreign_indirect_float_record_result` 10.
+  - 10 samples: "not supported yet: boundary call needs its structural qualification proof". Families: `opaque_closed_carrier_exchange` 9, `linear_routed_label` 1.
+  - 10 samples: "not supported yet: cannot prove the entry requirement of assembly block … from the incoming register state". Families: `checked_asm_add_carry` 5, `checked_asm_flag_snapshot` 5.
+  - 10 samples: "not supported yet: machine generic machine read without arguments: …". Families: `indexed_recoverable_replacement_window` 9, `selector_once` 1.
+  - 10 samples: "runtime value … cannot be bound to … in a static-only application". Families: `selected_value_application` 8, `runtime_count_index` 2.
+  - 10 samples: "target … has no unique checked entry contract". Families: `ieee_guard_i32_from_f64` 6, `linear_ack_arms` 1, `exact_contingency_inference` 1, `layered_particle_settling` 1, `voice_period_tracking` 1.
+  - 10 samples: "this value has scalar carrier … but the machine's result requires …: there is no implicit scalar conversion at a receiving type". Families: `nested_machine_invocation` 9, `w100` 1.
+  - 10 samples: "this value has scalar carrier … but the parameter it is passed for requires …: there is no implicit scalar conversion at a receiving type". Families: `generic_requirement_statement_call` 9, `gene_set_enrichment_audit` 1.
+  - 9 samples: "cannot prove the value of this cast is in the domain it adds". Families: `fixed_layout_bit_observation` 8, `print_number` 1.
+  - 9 samples: "not supported yet: admitted source selection Operator remains unresolved as CheckedOperator in … at attributes.name.words[N]; operator completion: exp". Families: `nested_borrow_qualification` 9.
+  - 9 samples: "not supported yet: admitted source selection Operator remains unresolved as CheckedOperator in … at cells[__hoist_0].storage[N]; operator completion: ". Families: `borrowed_result_field_domains` 9.
+  - 9 samples: "not supported yet: call qualified or receiver call; the check". Families: `representation_conversion` 9.
+  - 9 samples: "not supported yet: contract index of something that is not storage". Families: `open_array_const_implementation` 9.
+  - 9 samples: "not supported yet: declaration a selected static callback exceeds its authored reach bound". Families: `static_callback_reach` 9.
+  - 9 samples: "not supported yet: typing array literal element". Families: `scalar_array_row_construction` 9.
+  - 9 samples: "not supported yet: typing case of another type than its subject's". Families: `generic_case_subject` 9.
+  - 9 samples: "this expression has no visible value declaration in its source scope: an unknown name is an error wherever it appears". Families: `checked_asm_rank_decrease` 9.
+  - 9 samples: "this value's type carries no domain and the place it is assigned to declares …: a type gains or loses a domain only through a cast that names the doma". Families: `nominal_loan_backing_cleanup` 2, `data_where_standing` 1, `dimensional_stack_audit` 1, `finite_horizon_controller` 1, `landcover_area_resampling` 1, `rail_limited_amplifier` 1, and 2 more.
+  - 8 samples: "call … has no observation-free, reach-free, crash-free value denotation". Families: `provider_contract_endpoint` 8.
+  - 8 samples: "cannot prove requires clause N of a data type". Families: `data_where_standing` 4, `coupled_requires_construction` 1, `integer_multiple_remainder` 1, `field_order_cycle` 1, `site_service_regions` 1.
+  - 8 samples: "not supported yet: admitted source selection Operator remains unresolved as CheckedOperator in … at cell.storage[N]; operator completion: expected (Ha". Families: `borrowed_result_field_domains` 8.
+  - 8 samples: "not supported yet: contract clause application has no record in scope". Families: `provider_contract_endpoint` 8.
+  - 8 samples: "not supported yet: contract termination under a progress premise". Families: `progress_selector` 8.
+  - 8 samples: "not supported yet: machine a named default has no complete storage predicate theory". Families: `foreign_retained_shared_borrow` 8.
+  - 8 samples: "source declaration-selection admission: selected local binding is outside its actual lexical context; lexical owner (\…, Handle { arena_index: N, gene". Families: `runtime_count_index` 8.
+  - 8 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain ". Families: `opaque_closed_carrier_exchange` 2, `selected_provider_issuance` 2, `derived_content_partition` 2, `ascii_indexed_write` 1, `borrowed_ascii_array_param` 1.
+  - 7 samples: "native syscall binding for … requires a calling policy with target SupervisorCall entry control". Families: `nominal_loan_backing_cleanup` 6, `progress_provider` 1.
+  - 7 samples: "no direct product dependency named … supplies …". Families: `recorded_build_role` 7.
+  - 7 samples: "not supported yet: expression storage view differs from its retained reference type". Families: `non_owning_reference_erasure` 7.
+  - 7 samples: "this value's type carries no domain and the field it initializes declares …: a type gains or loses a domain only through a cast that names the domain ". Families: `foreign_nested_record_backing` 2, `foreign_retained_shared_borrow` 2, `foreign_retained_mutable_borrow` 1, `indexed_account_post` 1, `transmission_line_reflections` 1.
+  - 6 samples: "cannot prove ensures contract for exit ...". Families: `target_layout_derived_constant` 2, `operand_schedule` 1, `profile_slot_index` 1, `quantizer_reconstruction_bound` 1, `sibling_dep_queries` 1.
+  - 6 samples: "cannot prove subslice range". Families: `nested_result_extent` 6.
+  - 6 samples: "not supported yet: a borrowed window has no exact live backing correspondence". Families: `match_effectful_subject_custody` 6.
+  - 6 samples: "not supported yet: call reference descriptor has no authenticated formation or incoming loan". Families: `case_match_payload_loan` 6.
+  - 6 samples: "not supported yet: cleanup reference write has no actual owner-prestate backing". Families: `match_effectful_subject_custody` 6.
+  - 6 samples: "not supported yet: the checker could not judge this program (component cleanup exceeds its supplied action bound". Families: `match_effectful_subject_custody` 6.
+  - 225 samples across 139 further diagnostics, fewer than six samples each, mostly single programs under `samples/cli/probes/` and `samples/cli/scientific/`. List them with the summarize command in **SAMPLE-SECTOR-MAP**.

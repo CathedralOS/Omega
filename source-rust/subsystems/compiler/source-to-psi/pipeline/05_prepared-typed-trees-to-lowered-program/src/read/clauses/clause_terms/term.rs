@@ -14,6 +14,17 @@ impl Program<'_> {
         if !expression.is_valid() {
             return Err(unavailable("missing term"));
         }
+        // A parameter of a named proposition being read is the argument
+        // written for it where the proposition was applied, in every use: an
+        // operand with or without an expected type, a scalar, or a place.
+        if let ExpressionNode::Name(path) = table.expression(expression)
+            && !path.static_application.is_valid()
+            && !path.reserved_result_of.is_valid()
+            && table.name_path_members(path.members).len() == 1
+            && let Some(actual) = self.proposition_argument(path.symbol)
+        {
+            return self.clause_term(id, scope, actual, usage);
+        }
 
         // A constructed term forms every declared field under the callee's
         // argument bindings. The called machine checks the record invariant.
@@ -1474,14 +1485,6 @@ impl Program<'_> {
             _ => None,
         };
         if let Some((mut expected, values)) = operands {
-            // A parameter of a named proposition being read is the argument
-            // written for it where the proposition was applied.
-            if let ExpressionNode::Name(path) = table.expression(expression)
-                && let Some(expected) = expected
-                && let Some(actual) = self.proposition_argument(path.symbol)
-            {
-                return self.clause_term(id, scope, actual, ClauseUse::Operand(expected, values));
-            }
             let operand = match (table.expression(expression), expected) {
                 // The value a for-every definition being read binds.
                 (ExpressionNode::Name(path), _)

@@ -5,7 +5,10 @@
 //! Unknown contracts and cycles alone prove nothing. The reverse dependency graph
 //! propagates each exclusion once, including through cycles with a real false seed.
 
-use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, StructuralTypeId, ValueId};
+use semantic_vocabulary::{
+    IntegerValue, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralCaseId, StructuralTypeId,
+    ValueId,
+};
 use terminal_psi::{
     StructuralAccess, StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeDeclaration,
     StructuralTypeShape,
@@ -29,6 +32,12 @@ pub trait TypeContracts {
     /// Zero cases supplies no exclusion evidence; a missing/unfinished shape
     /// must never become a vacuous proof of emptiness.
     fn cases(&self, index: usize) -> Option<usize>;
+    /// Declared case identity for a sum's `case`-th variant, when unique and
+    /// retained. Used to prove a sum case empty from the type's own `requires`.
+    fn case_id(&self, index: usize, case: usize) -> Option<StructuralCaseId> {
+        let _ = (index, case);
+        None
+    }
     fn visit_owned_fields(&self, index: usize, visit: impl FnMut(Option<usize>, StructuralTypeId));
 }
 
@@ -51,6 +60,27 @@ pub fn predicates_are_false(predicates: &[Proposition]) -> bool {
     predicates_are_false_with(predicates, |_| None)
 }
 
+/// Whether retained clauses exclude a sum's `selected_case` at `subject_root`
+/// (`self_place()` / `invariant_self()`). Each `self in case` leaf at that exact
+/// root decides true for `selected_case` and false for any other case; every
+/// runtime or open atom stays unknown so only proved contradictions exclude.
+pub fn predicates_exclude_case(
+    predicates: &[Proposition],
+    subject_root: PlaceId,
+    selected_case: StructuralCaseId,
+) -> bool {
+    let mut bindings = KnownLiterals(|_| None);
+    let mut integers = closed_predicates::ClosedIntegerEvaluator::default();
+    predicates.iter().any(|predicate| {
+        literal_predicate(
+            predicate,
+            Some((subject_root, selected_case)),
+            &mut bindings,
+            &mut integers,
+        ) == Some(false)
+    })
+}
+
 /// Bind the visible contract's exact formal IDs to known typed literals. The
 /// resolver must expose only actual parameters, including real erased scalar
 /// formals; result and foreign IDs remain unknown despite numeric collisions.
@@ -59,35 +89,52 @@ pub fn predicates_are_false_with(
     predicates: &[Proposition],
     mut scalar_value: impl FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
 ) -> bool {
-    let mut bindings = KnownLiterals(&mut scalar_value);
+    let mut bindings = KnownLiterals(|id| compact_literal(scalar_value(id)?));
     let mut integers = closed_predicates::ClosedIntegerEvaluator::default();
-    predicates
-        .iter()
-        .any(|predicate| literal_predicate(predicate, &mut bindings, &mut integers) == Some(false))
+    predicates.iter().any(|predicate| {
+        literal_predicate(predicate, None, &mut bindings, &mut integers) == Some(false)
+    })
 }
 
 /// The truth of a checked scalar predicate under one concrete assignment.
 /// An unavailable input or unsupported observation supplies no decision.
 pub fn known_predicate_with(
     predicate: &Proposition,
-    mut scalar_value: impl FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
+    mut scalar_value: impl FnMut(ValueId) -> Option<(ScalarType, IntegerValue)>,
+) -> Option<bool> {
+    known_predicate_with_literals(predicate, |id| compact_literal(scalar_value(id)?))
+}
+
+/// Replay a checked predicate with boolean and integer literals of their declared types.
+pub fn known_predicate_with_literals(
+    predicate: &Proposition,
+    scalar_value: impl FnMut(ValueId) -> Option<ScalarTerm>,
 ) -> Option<bool> {
     literal_predicate(
         predicate,
-        &mut KnownLiterals(&mut scalar_value),
+        None,
+        &mut KnownLiterals(scalar_value),
         &mut closed_predicates::ClosedIntegerEvaluator::default(),
     )
 }
 
 fn literal_predicate<F>(
     predicate: &Proposition,
-    bindings: &mut KnownLiterals<'_, F>,
+    selected_case: Option<(PlaceId, StructuralCaseId)>,
+    bindings: &mut KnownLiterals<F>,
     integers: &mut closed_predicates::ClosedIntegerEvaluator,
 ) -> Option<bool>
 where
-    F: FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
+    F: FnMut(ValueId) -> Option<ScalarTerm>,
 {
     closed_predicates::closed_guard_with(predicate, |leaf| {
+        if let Some((subject_root, selected_case)) = selected_case
+            && let Proposition::StructuralCaseMembership { subject, case } = leaf
+            && subject.root() == subject_root
+            && subject.path().is_empty()
+        {
+            return Ok::<_, std::convert::Infallible>(Some(*case == selected_case));
+        }
         // The general crash-guard evaluator also decides IEEE relations.
         // This query admits only the Boolean/integer part of that owner.
         let allowed = matches!(
@@ -128,53 +175,74 @@ pub fn known_scalar_value_with(
     term: &ScalarTerm,
     mut scalar_value: impl FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
 ) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)> {
-    use semantic_vocabulary::IntegerValue;
+    let literal = known_scalar_literal_with(term, |id| compact_literal(scalar_value(id)?))?;
+    match literal {
+        ScalarTerm::Boolean(value) => Some((
+            ScalarType::Boolean,
+            IntegerValue::Unsigned(u128::from(value)),
+        )),
+        _ => Some((literal.scalar_type(), literal.integer_value()?.1)),
+    }
+}
+
+/// Evaluate a scalar at its declared width under a concrete assignment.
+pub fn known_scalar_literal_with(
+    term: &ScalarTerm,
+    scalar_value: impl FnMut(ValueId) -> Option<ScalarTerm>,
+) -> Option<ScalarTerm> {
     term.validate().ok()?;
     let closed = crate::substitution::clauses::substitute_clause_term(
         term,
-        &mut KnownLiterals(&mut scalar_value),
+        &mut KnownLiterals(scalar_value),
     )
     .ok()?;
     closed.validate().ok()?;
     match closed.scalar_type() {
-        ScalarType::Boolean => Some((
-            ScalarType::Boolean,
-            IntegerValue::Unsigned(u128::from(u8::from(closed.boolean_value()?))),
-        )),
+        ScalarType::Boolean => Some(ScalarTerm::Boolean(closed.boolean_value()?)),
         ScalarType::Integer(integer) if integer.bits().is_some() => {
-            let (actual, value) = closed.integer_value()?;
-            (actual == integer && integer.admits(value))
-                .then_some((ScalarType::Integer(integer), value))
+            if matches!(closed, semantic_vocabulary::scalar_integer_literal!()) {
+                return Some(closed);
+            }
+            let (actual, value) = closed.integer_big()?;
+            if actual != integer {
+                return None;
+            }
+            ScalarTerm::integer_literal(integer, value).ok()
         }
         _ => None,
     }
 }
 
-struct KnownLiterals<'a, F>(&'a mut F);
+fn compact_literal((ty, value): (ScalarType, IntegerValue)) -> Option<ScalarTerm> {
+    match (ty, value) {
+        (ScalarType::Boolean, IntegerValue::Unsigned(value @ 0..=1)) => {
+            Some(ScalarTerm::Boolean(value != 0))
+        }
+        (ScalarType::Integer(integer), value) => ScalarTerm::integer(integer, value).ok(),
+        _ => None,
+    }
+}
 
-impl<F> crate::substitution::clauses::ClauseBindings for KnownLiterals<'_, F>
+struct KnownLiterals<F>(F);
+
+impl<F> crate::substitution::clauses::ClauseBindings for KnownLiterals<F>
 where
-    F: FnMut(ValueId) -> Option<(ScalarType, semantic_vocabulary::IntegerValue)>,
+    F: FnMut(ValueId) -> Option<ScalarTerm>,
 {
     type Error = &'static str;
 
     fn value(&mut self, id: ValueId, expected: ScalarType) -> Result<ScalarTerm, Self::Error> {
-        use semantic_vocabulary::IntegerValue;
-        let (actual, value) = (self.0)(id).ok_or("scalar value is unavailable")?;
-        if actual != expected {
+        let literal = (self.0)(id).ok_or("scalar value is unavailable")?;
+        if literal.scalar_type() != expected {
             return Err("scalar actual has another carrier");
         }
-        match (actual, value) {
-            (ScalarType::Boolean, IntegerValue::Unsigned(value @ 0..=1)) => {
-                Ok(ScalarTerm::Boolean(value != 0))
-            }
-            (ScalarType::Integer(integer), value)
-                if integer.bits().is_some() && integer.admits(value) =>
+        match literal {
+            ScalarTerm::Boolean(_) => Ok(literal),
+            semantic_vocabulary::scalar_integer_literal!()
+                if expected.as_integer().is_some_and(|ty| ty.bits().is_some())
+                    && literal.validate().is_ok() =>
             {
-                Ok(ScalarTerm::Integer {
-                    scalar_type: integer,
-                    value,
-                })
+                Ok(literal)
             }
             _ => Err("scalar actual has no valid closed literal"),
         }
@@ -328,6 +396,15 @@ impl Inhabitation {
             });
             if predicates_are_false(contracts.requires(index)) {
                 self.exclude(index, &mut queue);
+            } else if let Some(count) = count {
+                let subject_root = crate::theorems::data_subjects::invariant_self();
+                for case in 0..count {
+                    if let Some(case_id) = contracts.case_id(index, case)
+                        && predicates_exclude_case(contracts.requires(index), subject_root, case_id)
+                    {
+                        self.notify(Dependent::Case(first_case + case), &mut queue);
+                    }
+                }
             }
         }
         for (owner, case, child) in fields {
@@ -593,6 +670,16 @@ impl TypeContracts for TerminalContracts<'_> {
             | StructuralTypeShape::TargetSum { cases, .. } => Some(cases.len()),
             _ => None,
         }
+    }
+    fn case_id(&self, index: usize, case: usize) -> Option<StructuralCaseId> {
+        let cases = match &self.declarations[index].shape {
+            StructuralTypeShape::Sum { cases }
+            | StructuralTypeShape::Mixed { cases, .. }
+            | StructuralTypeShape::TargetSum { cases, .. } => cases.as_slice(),
+            _ => return None,
+        };
+        let id = cases.get(case)?.id;
+        (cases.iter().filter(|variant| variant.id == id).count() == 1).then_some(id)
     }
     fn visit_owned_fields(
         &self,
@@ -1403,5 +1490,51 @@ mod tests {
         );
         condition.validate().unwrap();
         assert!(!predicates_are_false(&[condition]));
+    }
+
+    #[test]
+    fn case_exclusion_from_requires_proves_unreachable_cases_and_empty_sums() {
+        let subject = crate::theorems::data_subjects::invariant_self();
+        let case_1 = StructuralCaseId::new(1).unwrap();
+        let case_2 = StructuralCaseId::new(2).unwrap();
+        let in_case = |case| Proposition::StructuralCaseMembership {
+            subject: semantic_vocabulary::StructuralCaseSubject::new(subject, Vec::new()),
+            case,
+        };
+
+        // Positive: `((self in Integer) && true) || ((self in Boolean) && false)`
+        // leaves case 0 live and proves case 1 uninhabited.
+        let mut partial = declaration(1, sum(&[&[], &[]]));
+        partial.requires.push(Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![in_case(case_1), Proposition::Truth]),
+            Proposition::Conjunction(vec![in_case(case_2), Proposition::Falsehood]),
+        ]));
+
+        // Positive (whole-type empty): both cases excluded by false conjuncts.
+        let mut all_excluded = declaration(2, sum(&[&[], &[]]));
+        all_excluded.requires.push(Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![in_case(case_1), Proposition::Falsehood]),
+            Proposition::Conjunction(vec![in_case(case_2), Proposition::Falsehood]),
+        ]));
+
+        // Negative twin: omitting the false conjunct on case 2 keeps both cases live.
+        let mut unexcluded = declaration(3, sum(&[&[], &[]]));
+        unexcluded.requires.push(Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![in_case(case_1), Proposition::Truth]),
+            in_case(case_2),
+        ]));
+
+        let inhabitation = prepare(&[partial, all_excluded, unexcluded]);
+        assert_eq!(inhabitation.status(id(1)), Status::Unknown);
+        assert_eq!(inhabitation.case_status(id(1), 0), Status::Unknown);
+        assert_eq!(inhabitation.case_status(id(1), 1), Status::ProvedEmpty);
+
+        assert_eq!(inhabitation.status(id(2)), Status::ProvedEmpty);
+        assert_eq!(inhabitation.case_status(id(2), 0), Status::ProvedEmpty);
+        assert_eq!(inhabitation.case_status(id(2), 1), Status::ProvedEmpty);
+
+        assert_eq!(inhabitation.status(id(3)), Status::Unknown);
+        assert_eq!(inhabitation.case_status(id(3), 0), Status::Unknown);
+        assert_eq!(inhabitation.case_status(id(3), 1), Status::Unknown);
     }
 }

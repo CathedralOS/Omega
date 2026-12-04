@@ -20,3 +20,8 @@ Compile-checked only (no ProcessExit provider):
 mbx run -p omega -- --check samples/cli/probes/named_proposition_roster/main.omg
 mbx run -p omega -- packages update --project samples/cli/probes/named_proposition_roster
 ```
+
+The checker refuses this probe: it declares `proposition` forms the specification
+excludes and names no replacement for. See the open
+[owner question](../../../../OWNER_QUESTIONS.md#open-questions) on formula-less and
+evidence-carrying propositions.

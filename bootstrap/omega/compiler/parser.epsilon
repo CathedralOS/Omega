@@ -106,6 +106,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.data_payload_field_count = 0;
     self.data_case_count = 0;
     self.type_reference_count = 0;
+    self.type_domain_count = 0;
 }
 
 machine OmegaParser::reset_stream_totals(@mutable self) {
@@ -440,6 +441,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.type_name_end = 0;
     self.type_end = 0;
     self.type_constraint_depth = -1;
+    self.type_last_domain = -1;
     self.type_domain_name_start = 0;
     self.type_domain_name_end = 0;
     self.type_root = 0;
@@ -499,6 +501,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.statement_path_member_count = 0;
     self.statement_name_member_count = 0;
     self.statement_starts_at_self = 0;
+    self.call_owner_type = -1;
     self.call_first_machine_argument = 0;
     self.call_machine_argument_count = 0;
     self.call_first_argument = 0;
@@ -643,7 +646,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: OmegaGrammarGoal) {
     transition goal {
         OmegaGrammarGoal::SourceUnit -> scan_semantic(0)
-        OmegaGrammarGoal::EqualityOperand -> initialize_type(13)
+        OmegaGrammarGoal::AppliedOperand -> initialize_type(13)
     }
 
     machine scan_semantic(purpose: i32) {
@@ -695,7 +698,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             17 -> type_domain_token()
             18 -> type_domain_end_token()
             240 -> type_domain_member_token()
-            241 -> finish_type_domain()
             242 -> alias_target_token()
             243 -> named_match_next_pattern()
             19 -> requirement_token()
@@ -854,6 +856,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             211 -> callback_from()
             212 -> callback_binder()
             213 -> callback_end()
+            214 -> applied_member_name()
+            215 -> applied_member_tail()
+            216 -> applied_member_operands()
             193 -> assembly_operand_tail()
             207 -> next_type_argument()
             208 -> value_argument_end()
@@ -886,6 +891,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             211 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameter, source.len, source.len)
             212 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameter, source.len, source.len)
             213 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameterEnd, source.len, source.len)
+            214 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedExpressionPathMember, source.len, source.len)
+            215 -> incomplete_at_end()
+            216 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
             208 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, source.len, source.len)
             207 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgument, source.len, source.len)
             206 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
@@ -960,7 +968,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             )
             18 -> type_end_at_view_end()
             240 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTypeDomain, source.len, source.len)
-            241 -> type_end_at_view_end()
             242 -> type_missing_at_view_end()
             243 -> incomplete_at_end()
             19 -> requirement_failure(source.len, source.len)
@@ -7384,6 +7391,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_call_acknowledgements() {
+        self.call_owner_type = -1;
         transition self.pending_callee == self.call_start {
             true -> retain_marked_call()
             _ -> retain_unmarked_call()
@@ -7960,6 +7968,74 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine static_call_open_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::LeftParen -> begin_call_arguments()
+            OmegaPunctuationKind::ColonColon -> applied_owner()
+            _ -> incomplete_root()
+        }
+    }
+
+    // In Owner::<T>::member::<U>(...) the first list belongs to the
+    // type receiver. Only the second list specializes the selected member.
+    machine applied_owner() {
+        transition (self.call_owner_type < 0) && (self.call_starts_at_self == 0) &&
+            (self.call_name_member_count == self.call_path_member_count) {
+            true -> build_owner()
+            _ -> incomplete_root()
+        }
+    }
+    machine build_owner() {
+        self.call_owner_type = self.applied_call_owner();
+        transition self.call_owner_type >= 0 {
+            true -> after_double_colon(214)
+            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.type_reference_count + 1)
+        }
+    }
+    machine applied_member_name() {
+        transition self.ordinary_name_token() {
+            1 -> applied_member_capacity()
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedExpressionPathMember,
+                self.scan.token_start, self.scan.token_end)
+        }
+    }
+    machine applied_member_capacity() {
+        transition self.member_count < 16384 {
+            true -> select_applied_member(self.member_count)
+            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+        }
+    }
+    machine select_applied_member(slot: i32) {
+        self.members[slot].start = self.scan.token_start;
+        self.members[slot].end = self.scan.token_end;
+        self.member_count = slot + 1;
+        self.call_first_path_member = slot;
+        self.call_path_member_count = 1;
+        self.call_name_member_count = 1;
+        self.call_machine_argument_count = 0;
+        self.static_machine_argument_count = self.call_first_machine_argument;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(215) }
+    }
+    machine applied_member_tail() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> applied_member_punctuation()
+            _ -> incomplete_root()
+        }
+    }
+    machine applied_member_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftParen -> begin_call_arguments()
+            OmegaPunctuationKind::ColonColon -> after_double_colon(216)
+            _ -> incomplete_root()
+        }
+    }
+    machine applied_member_operands() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> applied_member_angle()
+            _ -> incomplete_root()
+        }
+    }
+    machine applied_member_angle() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Less -> begin_call_static_arguments()
             _ -> incomplete_root()
         }
     }
@@ -8540,6 +8616,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine save_enclosing_call(context: OmegaCallParseContext) {
         let frame: i32 = self.call_parse_frame_count;
+        self.call_parse_frames[frame].owner_type = self.call_owner_type;
         self.call_parse_frames[frame].first_machine_argument = self.call_first_machine_argument;
         self.call_parse_frames[frame].machine_argument_count = self.call_machine_argument_count;
         self.call_parse_frames[frame].context = self.call_context;
@@ -9405,7 +9482,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_call_expression() {
-        transition self.call_path_member_count > 1 {
+        transition (self.call_owner_type >= 0) || (self.call_path_member_count > 1) {
             true -> retain_call_expression_with_receiver()
             _ -> retain_call_expression_without_receiver()
         }
@@ -9438,8 +9515,24 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine begin_retain_call_expression() {
         transition self.call_has_receiver {
-            1 -> retain_call_receiver_path()
+            1 -> retain_call_receiver()
             _ -> retain_call_expression_bounded()
+        }
+    }
+
+    machine retain_call_receiver() {
+        transition self.call_owner_type >= 0 {
+            true -> retain_applied_receiver()
+            _ -> retain_call_receiver_path()
+        }
+    }
+    machine retain_applied_receiver() {
+        self.call_receiver_expression = self.expression_count;
+        self.write_payload_node(OmegaExpressionKind::TypeExpression, self.call_owner_type);
+        self.expressions[self.expression_count].payload1 = self.call_start;
+        self.expression_count = self.expression_count + 1;
+        transition true {
+            true -> retain_call_expression_bounded()
         }
     }
 
@@ -9568,6 +9661,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine restore_enclosing_call_bounded() {
         self.call_parse_frame_count = self.call_parse_frame_count - 1;
         let frame: OmegaCallParseFrame = self.call_parse_frames[self.call_parse_frame_count];
+        self.call_owner_type = frame.owner_type;
         self.call_first_machine_argument = frame.first_machine_argument;
         self.call_machine_argument_count = frame.machine_argument_count;
         self.call_context = frame.context;
@@ -9617,6 +9711,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_call_statement_bounded() {
+        self.call_statements[self.call_statement_count].owner_type = self.call_owner_type;
         self.call_statements[self.call_statement_count].name_member_count = self.call_name_member_count;
         self.call_statements[self.call_statement_count].first_receiver_member =
             self.call_first_path_member;
@@ -11636,6 +11731,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         frame.end = self.type_end;
         frame.first_lifetime = self.type_first_lifetime;
         frame.lifetime_count = self.type_lifetime_count;
+        frame.last_domain = self.type_last_domain;
         frame.constraint_depth = self.type_constraint_depth;
         frame.domain_name_start = self.type_domain_name_start;
         frame.domain_name_end = self.type_domain_name_end;
@@ -12148,6 +12244,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.applied_type = -1;
         self.type_lifetime_count = 0;
         self.type_constraint_depth = -1;
+        self.type_last_domain = -1;
         self.type_array_frame_count = 0;
         self.type_array_depth = 0;
         self.type_base_kind = OmegaTypeBaseKind::Named;
@@ -12705,7 +12802,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine type_end_token() {
         transition self.type_consumer {
-            OmegaTypeConsumer::EqualityOperand -> tentative_type_end()
+            OmegaTypeConsumer::AppliedOperand -> tentative_type_end()
             OmegaTypeConsumer::ExpressionOperand -> retain_type_nodes(self.type_end, self.scan.token_start)
             OmegaTypeConsumer::DomainCarrier -> domain_separator_token()
             OmegaTypeConsumer::DomainPolicy -> domain_policy_tail()
@@ -12856,13 +12953,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     // Whole-type domain casts (`as T in D`) are retired. Qualified carrier
-    // targets and multiple entries remain explicit parser coverage boundaries.
+    // targets remain an explicit parser coverage boundary.
     machine cast_type_suffix_identifier() {
         transition true { true -> incomplete_root() }
     }
 
     machine begin_type_domain() {
-        // This profile retains one named domain per type. Never let an outer
+        // This profile retains one qualification per array chain. Never let an outer
         // qualification replace the element's already recorded constraint.
         transition self.type_constraint_depth < 0 {
             true -> advance_type_domain()
@@ -12915,12 +13012,73 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine type_domain_end_token() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> type_domain_separator()
-            _ -> finish_type_domain()
+            _ -> append_type_domain(-1)
         }
     }
     machine type_domain_separator() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::ColonColon -> begin_domain_member()
+            OmegaPunctuationKind::Less -> parse_domain_application()
+            _ -> append_type_domain(-1)
+        }
+    }
+    machine parse_domain_application() {
+        let trial: OmegaParser = self;
+        trial.cursor = self.type_domain_name_start;
+        trial.type_consumer = OmegaTypeConsumer::AppliedOperand;
+        trial.read_unit_grammar(source, OmegaGrammarGoal::AppliedOperand);
+        transition trial.status {
+            OmegaParserStatus::Parsing -> parsed_domain_application(trial)
+            _ -> domain_application_failure(trial)
+        }
+    }
+    machine domain_application_failure(trial: OmegaParser) {
+        self.status = trial.status;
+        self.diagnostic_code = trial.diagnostic_code;
+        self.diagnostic_start = trial.diagnostic_start;
+        self.diagnostic_end = trial.diagnostic_end;
+        self.incomplete_start = trial.incomplete_start;
+        self.incomplete_end = trial.incomplete_end;
+        self.resource = trial.resource;
+        self.resource_limit = trial.resource_limit;
+        self.resource_requested = trial.resource_requested;
+        self.scan = trial.scan;
+        return;
+    }
+    machine parsed_domain_application(trial: OmegaParser) {
+        transition trial.applied_type >= 0 {
+            true -> retain_domain_application(trial)
+            _ -> incomplete_root()
+        }
+    }
+    machine retain_domain_application(trial: OmegaParser) {
+        self.commit_type_operand_syntax(trial);
+        self.type_end = trial.type_end;
+        self.cursor = trial.cursor;
+        self.scan = trial.scan;
+        transition true { true -> append_type_domain(trial.type_root) }
+    }
+    machine append_type_domain(application: i32) {
+        transition self.type_domain_count < 16384 {
+            true -> save_type_domain(application, self.type_domain_count)
+            _ -> resource_failure(OmegaParserResource::TypeDomains, 16384, self.type_domain_count + 1)
+        }
+    }
+    machine save_type_domain(application: i32, index: i32) {
+        self.type_domains[index].previous = self.type_last_domain;
+        self.type_domains[index].name.start = self.type_domain_name_start;
+        self.type_domains[index].name.end = self.type_domain_name_end;
+        self.type_domains[index].application = application;
+        self.type_last_domain = index;
+        self.type_domain_count = index + 1;
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> domain_continuation()
+            _ -> finish_type_domain()
+        }
+    }
+    machine domain_continuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Ampersand -> advance_type_domain()
             _ -> finish_type_domain()
         }
     }
@@ -12946,7 +13104,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.type_domain_name_end = self.scan.token_end;
         self.type_end = self.scan.token_end;
         self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(241) }
+        transition true { true -> scan_semantic(18) }
     }
     machine finish_type_domain() {
         transition self.type_array_depth > 0 {
@@ -13136,6 +13294,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.type_end = frame.end;
         self.type_first_lifetime = frame.first_lifetime;
         self.type_lifetime_count = frame.lifetime_count;
+        self.type_last_domain = frame.last_domain;
         self.type_constraint_depth = frame.constraint_depth;
         self.type_domain_name_start = frame.domain_name_start;
         self.type_domain_name_end = frame.domain_name_end;
@@ -13163,7 +13322,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine type_consumer_punctuation() {
         transition self.type_consumer {
             OmegaTypeConsumer::ExpressionOperand -> retain_type_nodes(self.type_end, self.scan.token_start)
-            OmegaTypeConsumer::EqualityOperand -> incomplete_root()
+            OmegaTypeConsumer::AppliedOperand -> incomplete_root()
             OmegaTypeConsumer::StaticCallOperand -> static_operand_type_end()
             OmegaTypeConsumer::ImplementationTrait -> implementation_trait_end()
             OmegaTypeConsumer::DomainPolicy -> domain_policy_end()
@@ -13757,9 +13916,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.type_references[self.type_reference_count].payload0 =
             self.type_root;
         self.type_references[self.type_reference_count].payload1 =
-            self.type_domain_name_start;
-        self.type_references[self.type_reference_count].payload2 =
-            self.type_domain_name_end;
+            self.type_last_domain;
         self.type_root = self.type_reference_count;
         self.type_reference_count = self.type_reference_count + 1;
         transition true {
@@ -13839,7 +13996,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine retain_type_consumer_row(member_end: i32, next_cursor: i32) {
         transition self.type_consumer {
-            OmegaTypeConsumer::EqualityOperand -> return
+            OmegaTypeConsumer::AppliedOperand -> return
             OmegaTypeConsumer::ExpressionOperand -> type_operand_node()
             OmegaTypeConsumer::StaticCallOperand -> retain_static_application()
             OmegaTypeConsumer::ImplementationTrait -> retain_implementation_trait()

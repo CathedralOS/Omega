@@ -446,11 +446,11 @@ data OmegaDataMemberKind {
 
 data OmegaGrammarGoal {
     case SourceUnit;
-    case EqualityOperand;
+    case AppliedOperand;
 }
 
 data OmegaTypeConsumer {
-    case EqualityOperand;
+    case AppliedOperand;
     case StaticCallOperand;
     case ExpressionOperand;
     case ImplementationTrait;
@@ -506,7 +506,7 @@ data OmegaTypeArrayKind {
 // these ordered arguments remain separate from runtime type arguments.
 // Applied uses payload0 for the constructor or preceding application and payload1 for one type argument.
 // AppliedValue uses the same constructor link, with an expression node in payload1.
-// Constrained uses payload0 for its base and payload1/payload2 for its domain.
+// Constrained uses payload0 for its carrier and payload1 for its last domain term.
 // Callable uses payload0 for its complete structural signature.
 // FixedArray uses payload0 for its element and payload1/payload2 for its length.
 // Slice uses payload0 for its element.
@@ -524,6 +524,14 @@ data OmegaTypeReferenceSyntax {
     payload3: i32;
     payload4: i32;
     payload5: i32;
+}
+
+// Terms link to their predecessor because nested static arguments can contain
+// qualifications of their own. An unapplied domain has application = -1.
+data OmegaTypeDomainSyntax {
+    previous: i32;
+    name: OmegaRelativeSpan;
+    application: i32;
 }
 
 data OmegaTypeArrayFrame {
@@ -689,6 +697,8 @@ data OmegaStatementSyntax {
 }
 
 data OmegaCallStatementSyntax {
+    // A specialized type receiver has its own type root. Plain paths use -1.
+    owner_type: i32;
     acknowledgements: i32;
     name_member_count: i32;
     first_receiver_member: i32;
@@ -1254,6 +1264,7 @@ data OmegaParserResource {
     case PathMembers;
     case DataMembers;
     case TypeNodes;
+    case TypeDomains;
     case TypeDepth;
     case ExpressionDepth;
     case Statements;
@@ -1272,6 +1283,7 @@ data OmegaCallParseContext {
 }
 
 data OmegaCallParseFrame {
+    owner_type: i32;
     acknowledgements: i32;
     first_machine_argument: i32;
     machine_argument_count: i32;
@@ -1355,6 +1367,7 @@ data OmegaNestedTypeFrame {
     constraint_depth: i32;
     domain_name_start: i32;
     domain_name_end: i32;
+    last_domain: i32;
     array_first: i32;
     array_frame_count: i32;
     array_depth: i32;
@@ -1466,6 +1479,7 @@ data OmegaParser {
     // arena can.
     data_payload_fields: [OmegaDataFieldSyntax; 16384];
     data_cases: [OmegaDataCaseSyntax; 16384];
+    type_domains: [OmegaTypeDomainSyntax; 16384];
     type_references: [OmegaTypeReferenceSyntax; 16384];
     type_array_first: i32;
     type_array_frames: [OmegaTypeArrayFrame; 128];
@@ -1518,6 +1532,7 @@ data OmegaParser {
     data_field_count: i32;
     data_payload_field_count: i32;
     data_case_count: i32;
+    type_domain_count: i32;
     type_reference_count: i32;
     cursor: i32;
     item_start: i32;
@@ -1553,6 +1568,7 @@ data OmegaParser {
     type_constraint_depth: i32;
     type_domain_name_start: i32;
     type_domain_name_end: i32;
+    type_last_domain: i32;
     type_root: i32;
     type_array_frame_count: i32;
     type_array_depth: i32;
@@ -1618,6 +1634,7 @@ data OmegaParser {
     statement_path_member_count: i32;
     statement_name_member_count: i32;
     statement_starts_at_self: i32;
+    call_owner_type: i32;
     call_first_machine_argument: i32;
     call_machine_argument_count: i32;
     call_first_argument: i32;

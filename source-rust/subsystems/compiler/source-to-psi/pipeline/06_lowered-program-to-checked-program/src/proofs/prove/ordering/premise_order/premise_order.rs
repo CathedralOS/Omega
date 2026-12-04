@@ -390,7 +390,12 @@ impl Prover<'_> {
                                     return Search::Path(path(&steps, index));
                                 }
                             } else {
-                                endpoint = Some((distance.clone(), index));
+                                // A stronger finite bound reaches this endpoint along
+                                // another path. Leaving it and returning can improve
+                                // the distance only if the premises contain a positive
+                                // cycle, which the contradiction search checks.
+                                endpoint = Some((distance, index));
+                                continue;
                             }
                         }
                         // Every node on this walk has already been reached.

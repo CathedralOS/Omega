@@ -957,6 +957,14 @@ machine OmegaScalarCompiler::fold_expression(
     }
 }
 
+machine OmegaScalarCompiler::simple_type_domain(@mutable self, row: OmegaTypeReferenceSyntax) -> i32 {
+    let domain: OmegaTypeDomainSyntax = self.parser.type_domains[row.payload1];
+    transition (domain.previous < 0) && (domain.application < 0) {
+        true -> return row.payload1
+        _ -> return -1
+    }
+}
+
 // Preserve the complete supported scalar type, including policy. Unknown
 // constraints stay unsupported; a domain is never erased to reach its carrier.
 machine OmegaScalarCompiler::primitive_type(
@@ -980,10 +988,17 @@ machine OmegaScalarCompiler::primitive_type(
         transition carrier < 100000 { true -> return carrier _ -> return 0 }
     }
     machine constrained(row: OmegaTypeReferenceSyntax) {
+        let domain_index: i32 = self.simple_type_domain(row);
+        transition domain_index >= 0 {
+            true -> named_domain(row, self.parser.type_domains[domain_index].name)
+            _ -> return 0
+        }
+    }
+    machine named_domain(row: OmegaTypeReferenceSyntax, name: OmegaRelativeSpan) {
         let base: OmegaTypeReferenceSyntax = self.parser.type_references[row.payload0];
         transition base.kind {
             OmegaTypeReferenceKind::Named -> return self.policy_word(self.primitive_type(source, row.payload0),
-                self.word_policy(source, row.payload1, row.payload2))
+                self.word_policy(source, name.start, name.end))
             _ -> return 0
         }
     }
@@ -4894,7 +4909,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_call(index: i32, state_index: i32, statement: i32) {
         let call: OmegaCallStatementSyntax = self.parser.call_statements[
             self.parser.statements[statement].item_index];
-        transition (call.receiver_member_count + 1 == call.name_member_count) &&
+        transition (call.owner_type < 0) && (call.receiver_member_count + 1 == call.name_member_count) &&
             (call.receiver_starts_at_self == 0) &&
             (call.machine_argument_count == 0) {
             true -> call_target(index, state_index, statement, call)
@@ -6288,7 +6303,14 @@ machine OmegaScalarCompiler::scalar_type(
         transition row.payload2 == 0 { 1 -> return self.reference_carrier(source, row) _ -> return 0 }
     }
     machine qualified(row: OmegaTypeReferenceSyntax) {
-        transition self.span_equals(source, row.payload1, row.payload2, "Trapping") {
+        let domain_index: i32 = self.simple_type_domain(row);
+        transition domain_index >= 0 {
+            true -> named_policy(row, self.parser.type_domains[domain_index].name)
+            _ -> return 0
+        }
+    }
+    machine named_policy(row: OmegaTypeReferenceSyntax, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "Trapping") {
             1 -> array_base(row)
             _ -> return 0
         }

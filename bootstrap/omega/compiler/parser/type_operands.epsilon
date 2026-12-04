@@ -3,8 +3,8 @@ machine OmegaParser::try_equality_application(@mutable self, source: @[u8]) -> i
     let trial: OmegaParser = self;
     trial.member_count = self.argument_first_path_member;
     trial.cursor = self.members[self.argument_first_path_member].start;
-    trial.type_consumer = OmegaTypeConsumer::EqualityOperand;
-    trial.read_unit_grammar(source, OmegaGrammarGoal::EqualityOperand);
+    trial.type_consumer = OmegaTypeConsumer::AppliedOperand;
+    trial.read_unit_grammar(source, OmegaGrammarGoal::AppliedOperand);
     transition trial.status {
         OmegaParserStatus::Parsing -> parsed_type_equality(trial)
         _ -> return 0
@@ -17,12 +17,7 @@ machine OmegaParser::try_equality_application(@mutable self, source: @[u8]) -> i
     }
     machine commit_operand(trial: OmegaParser) {
         self.type_operand_start = self.members[self.argument_first_path_member].start;
-        self.type_references = trial.type_references;
-        self.type_reference_count = trial.type_reference_count;
-        self.members = trial.members;
-        self.member_count = trial.member_count;
-        self.expressions = trial.expressions;
-        self.expression_count = trial.expression_count;
+        self.commit_type_operand_syntax(trial);
         self.type_root = trial.type_root;
         self.type_end = trial.type_end;
         self.cursor = trial.cursor;
@@ -98,5 +93,65 @@ machine OmegaParser::ends_equality_operand(@mutable self, source: @[u8]) -> i32 
             OmegaPunctuationKind::ExclamationEqual -> return 1
             _ -> frame(look, groups)
         }
+    }
+}
+
+// Snapshot parsing commits only storage that the returned type can reference.
+machine OmegaParser::commit_type_operand_syntax(@mutable self, trial: OmegaParser) {
+    self.type_references = trial.type_references;
+    self.type_reference_count = trial.type_reference_count;
+    self.members = trial.members;
+    self.member_count = trial.member_count;
+    self.expressions = trial.expressions;
+    self.expression_count = trial.expression_count;
+    self.first_scoped_data_type = trial.first_scoped_data_type;
+    self.type_domains = trial.type_domains;
+    self.type_domain_count = trial.type_domain_count;
+}
+
+// Fold the already parsed static arguments into the ordinary type arena.
+// A named operand owns its complete source span, an applied operand already
+// has a type root and a literal retains its expression handle.
+machine OmegaParser::applied_call_owner(@mutable self) -> i32 {
+    let head: i32 = self.append_call_owner_node(OmegaTypeReferenceKind::Named,
+        self.members[self.call_first_path_member].start,
+        self.members[self.call_first_path_member + self.call_path_member_count - 1].end);
+    transition true { true -> operand(head, 0) }
+    machine operand(owner: i32, index: i32) {
+        transition (owner >= 0) && (index < self.call_machine_argument_count) {
+            true -> argument(owner, index, self.static_machine_arguments[self.call_first_machine_argument + index])
+            _ -> return owner
+        }
+    }
+    machine argument(owner: i32, index: i32, argument: OmegaStaticMachineArgumentSyntax) {
+        transition argument.kind {
+            OmegaStaticMachineArgumentKind::Application{root} -> apply(owner, index, root, OmegaTypeReferenceKind::Applied)
+            OmegaStaticMachineArgumentKind::Literal{expression} -> apply(owner, index, expression, OmegaTypeReferenceKind::AppliedValue)
+            OmegaStaticMachineArgumentKind::Path{first, count} -> apply(owner, index,
+                self.append_call_owner_node(OmegaTypeReferenceKind::Named, argument.start, argument.end), OmegaTypeReferenceKind::Applied)
+        }
+    }
+    machine apply(owner: i32, index: i32, child: i32, kind: OmegaTypeReferenceKind) {
+        transition child >= 0 {
+            true -> operand(self.append_call_owner_node(kind, owner, child), index + 1)
+            _ -> return -1
+        }
+    }
+}
+
+machine OmegaParser::append_call_owner_node(@mutable self, kind: OmegaTypeReferenceKind, left: i32, right: i32) -> i32 {
+    transition self.type_reference_count < 16384 {
+        true -> append(self.type_reference_count)
+        _ -> return -1
+    }
+    machine append(slot: i32) {
+        let node: OmegaTypeReferenceSyntax = self.type_references[slot];
+        node.kind = kind;
+        node.payload0 = left;
+        node.payload1 = right;
+        node.payload2 = 0;
+        self.type_references[slot] = node;
+        self.type_reference_count = slot + 1;
+        return slot;
     }
 }

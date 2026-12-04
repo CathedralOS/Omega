@@ -239,7 +239,7 @@ fn parse_instruction<'tokens, 'source>(
     let site = input;
     let (mnemonic, rest) = parse_asm_mnemonic(syntax, input)?;
     input = rest;
-    if let Some(qualifiers) = site.file_qualifiers
+    if let Some(qualifiers) = site.file_qualifiers()
         && language_core::sealed_intrinsics::PackedIntegerPrimitive::from_mnemonic(
             mnemonic.as_str(syntax),
         )
