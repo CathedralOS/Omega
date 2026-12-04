@@ -34,6 +34,7 @@ def expected_image():
     page[0] = 17
     page[-1] = 77
     image = page * 160
+    struct.pack_into("<i", image, 0, 16 - 4)
     for pos, target in ((2097152, 10485748), (2162686, 10485748), (10485756, 16)):
         struct.pack_into("<i", image, pos, target - (pos + 4))
 

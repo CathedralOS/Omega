@@ -25,7 +25,8 @@ reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|:
     let offsets: [u64; 2] = [16, 10485748];
     let emitted: [u8; 2] = [1, 1];
     view.fixup_count = 3;
-    let calls: bool = full && blocks? |code|::patch_calls(scratch.file, @view, true, @x64[..],
+    let dense: bool = full && blocks? full_fixup_table(scratch.file);
+    let calls: bool = dense && blocks? |code|::patch_calls(scratch.file, @view, true, @x64[..],
         @pos[..], @tgt[..], @offsets[..], @emitted[..]);
     let arm: [u8; 1] = [5]; let ap: [u32; 1] = [5242880]; let at: [u32; 1] = [0];
     view.fixup_count = 1;
@@ -55,5 +56,26 @@ blocks? reaches |auth|::FilesystemContentWrite terminates? {
             _ -> false
         },
         _ -> true
+    }
+}
+
+machine full_fixup_table(file: |fs|::File) -> bool
+blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+    let mutable kinds: [u8; 131072];
+    let positions: [u32; 131072];
+    let targets: [u32; 131072];
+    let offsets: [u64; 1] = [16];
+    let emitted: [u8; 1] = [1];
+    let mutable view: |slab|::OutputView;
+    view.ok = true; view.len = 10485760; view.fixup_count = 131072;
+    fill_calls(@mutable kinds, 0);
+    blocks? |code|::patch_calls(file, @view, true, @kinds[..], @positions[..], @targets[..], @offsets[..], @emitted[..])
+
+    machine fill_calls(kinds: @mutable [u8; 131072], i: u64) terminates? {
+        transition i < 131072 { true -> store(kinds, i), _ -> {} }
+    }
+    machine store(kinds: @mutable [u8; 131072], i: u64) requires i < 131072 terminates? {
+        kinds[i] = 2;
+        transition { _ -> fill_calls(kinds, i + 1) }
     }
 }

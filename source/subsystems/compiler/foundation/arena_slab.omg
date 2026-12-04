@@ -4,7 +4,7 @@ Mechanism (Notes Last Updated: 2026-11-30)
 This file is the anchor for MARK III M20's extent-backed growable SoA arena
 layer (`compiler_foundation/arena_slab.omg`).
 
-Dual-Mode Slice Views:
+Compiler buffer views:
   - Existing stack-allocated structs (`TokenStream`, `ProgramArena`, `FlatIR`,
     `OutputBuffer`, `Pe64Image`) remain the zero-syscall fast path for small
     inputs and unit tests (Layers 1–12 pay 0 ns overhead).
@@ -12,6 +12,8 @@ Dual-Mode Slice Views:
     >64 KiB `.text`), callers construct slice-backed views (`TokenStreamView`,
     `ProgramView`, `OutputView`, `ImageView`) paired with caller-owned
     `@mutable [T]` backing slices (either stack slices or extent-backed slabs).
+  - The streaming linker keeps code lengths and fixup counts in a file-backed
+    `OutputView`. The application owns the scratch file and patches bounded windows.
   - Bucket indices and fixup target IDs are widened to `u32` (>65,535 decls).
   - `ExtentLedger` tracks linear extent conservation (`granted_bytes`,
     `active_bytes`, `released_bytes`, `active_extents`), failing closed on
