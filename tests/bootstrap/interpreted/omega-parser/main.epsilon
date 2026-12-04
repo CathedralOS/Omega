@@ -36,6 +36,9 @@ machine Main::main(@mutable self) {
     self.check_implementation_parameters("public BuildLayout<T,const Width:u64> satisfies |layout|::FixedLayout<T> { public machine plan(value:T)->T {value} } Private<'a> satisfies Device {} Plain satisfies Device {}");
     self.parser.parse_view("public Duplicate<T,T> satisfies Device {}");
     self.check_syntax_refused(19, 20);
+    self.check_membership_terms("machine test()->bool { pick() in A | B & Rules::C }");
+    self.parser.parse_view("machine test()->bool { pick() in A & }");
+    self.check_syntax_refused(37, 38);
     self.check_instruction_effects();
     self.parser.parse_view("machine enter(x: Extent in Extent::Granted) {}");
     self.check_complete();
@@ -3390,5 +3393,35 @@ machine Main::check_static_call(@mutable self, source: @[u8], index: i32, termin
         let argument: OmegaExpressionSyntax = self.parser.expressions[self.parser.call_arguments[row.first_argument]];
         assert argument.payload1 == 2;
         self.check_span(source, self.parser.members[argument.payload0 + 1], terminal);
+    }
+}
+
+machine Main::check_membership_terms(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.call_expression_count == 1;
+    assert self.parser.binary_expression_count == 2;
+    let either: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[0];
+    let both: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[1];
+    let first: OmegaExpressionSyntax = self.parser.expressions[either.left];
+    let second: OmegaExpressionSyntax = self.parser.expressions[either.right];
+    let third: OmegaExpressionSyntax = self.parser.expressions[both.right];
+    assert first.payload0 == second.payload0;
+    assert first.payload0 == third.payload0;
+    assert first.payload2 == 1;
+    assert second.payload2 == 1;
+    assert third.payload2 == 2;
+    assert self.parser.expressions[both.left].payload0 == 0;
+    assert source[either.operator_start] == '|';
+    assert source[both.operator_start] == '&';
+    transition either.operator {
+        OmegaBinaryOperatorKind::Or -> check_and()
+        _ -> self.console.exit_process(1)
+    }
+    machine check_and() {
+        transition self.parser.binary_expressions[1].operator {
+            OmegaBinaryOperatorKind::And -> return
+            _ -> self.console.exit_process(1)
+        }
     }
 }

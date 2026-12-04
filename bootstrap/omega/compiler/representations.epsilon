@@ -1031,6 +1031,11 @@ data OmegaBinaryOperatorKind {
     case BitwiseXor;
 }
 
+data OmegaMembershipPrefix {
+    case First;
+    case Join(left: i32, operator: OmegaBinaryOperatorKind, start: i32, end: i32);
+}
+
 data OmegaBinaryExpressionSyntax {
     left: i32;
     operator: OmegaBinaryOperatorKind;
@@ -1901,6 +1906,8 @@ data OmegaParser {
     expression_pending_operator_start: i32;
     expression_pending_operator_end: i32;
     membership_domain_active: i32;
+    membership_subject: i32;
+    membership_prefix: OmegaMembershipPrefix;
     match_frames: [OmegaMatchExpressionFrame; 128];
     match_depth: i32;
     // Streaming multi-unit parse mode resets syntax arenas after each
