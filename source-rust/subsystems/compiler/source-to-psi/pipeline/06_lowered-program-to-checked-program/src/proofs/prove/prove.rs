@@ -596,6 +596,12 @@ pub(crate) struct Prover<'a> {
     /// All order facts stay fixed within one branch. Repeated failed goals
     /// share the result of looking for a positive cycle among those facts.
     order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
+    /// For each term asked about, the facts that bound it from above and
+    /// from below (`mathematical_relation_image`), by `Direction::index`.
+    facts_bounding: [std::collections::HashMap<IntegerMathTerm, Arc<[usize]>, CandidateHash>; 2],
+    /// Each fact as a mathematical relation, read the first time a bound
+    /// image asks for it.
+    fact_relations: Vec<std::cell::OnceCell<Option<arithmetic::mathematical_bounds::FactRelation>>>,
     /// Pre-parsed difference-constraint graph built lazily on first order
     /// search so repeated queries never re-parse facts or fan out through zero.
     order_graph: std::cell::OnceCell<ordering::premise_order::OrderGraph>,
@@ -1202,6 +1208,7 @@ impl<'a> Prover<'a> {
                 );
         }
         let bound_facts = BoundFacts::new(&facts, &definitions);
+        let fact_relations = facts.iter().map(|_| std::cell::OnceCell::new()).collect();
         let bounds = definitions.like([Slot::Unknown, Slot::Unknown]);
         #[cfg(test)]
         {
@@ -1228,6 +1235,10 @@ impl<'a> Prover<'a> {
             bounds,
             bound_facts,
             order_contradiction: std::cell::OnceCell::new(),
+            fact_relations,
+            facts_bounding: std::array::from_fn(|_| {
+                std::collections::HashMap::with_hasher(CandidateHash::default())
+            }),
             order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
