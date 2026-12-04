@@ -269,6 +269,15 @@ impl<'t> Program<'t> {
                     .chain(parameters.iter())
                     .map(|parameter| parameter.symbol),
             );
+        // The form quantifies the same binders, in the order their rigid
+        // ordinals count them, so a binder's storage names its own binder.
+        self.generic_binders.extend(
+            owner_parameters
+                .into_iter()
+                .flatten()
+                .chain(parameters.iter())
+                .map(|parameter| parameter.symbol),
+        );
         self.rigid_requirement_header(declared)
     }
 
