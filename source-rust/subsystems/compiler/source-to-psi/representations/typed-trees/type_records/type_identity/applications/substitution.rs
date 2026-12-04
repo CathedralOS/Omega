@@ -847,13 +847,7 @@ fn index_reference_canonical(
 ) -> CanonicalIndex {
     if context.invalid_application.is_some()
         && let Ok(selected) = program.static_operand_from_type_reference(reference)
-        && selected.symbol.is_valid()
-        && matches!(
-            program.symbols.get(selected.symbol).kind,
-            symbols::SymbolKind::Machine
-                | symbols::SymbolKind::State
-                | symbols::SymbolKind::Conformance
-        )
+        && identifies_as_static_operand(program, reference, &selected)
     {
         return index_argument_canonical(
             program,
@@ -881,6 +875,36 @@ fn index_reference_canonical(
     }
 }
 
+/// A machine, state or applied implementation keeps its operand identity.
+/// A closed implementation written by name is the same const record value
+/// a call site supplies for it, so it takes `index_name`'s record identity.
+fn identifies_as_static_operand(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+    selected: &crate::source_state::expression::StaticMachineArgument,
+) -> bool {
+    if !selected.symbol.is_valid() {
+        return false;
+    }
+    match program.symbols.get(selected.symbol).kind {
+        symbols::SymbolKind::Machine | symbols::SymbolKind::State => true,
+        symbols::SymbolKind::Conformance => {
+            selected.application.is_some()
+                || !matches!(
+                    program.type_reference_table.type_reference(reference),
+                    TypeReferenceNode::Named { .. }
+                )
+                || program
+                    .conformance_by_symbol(selected.symbol)
+                    .is_none_or(|record| {
+                        !record.lifetime_parameters.is_empty()
+                            || !program.conformance_type_parameters(record).is_empty()
+                    })
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn index(
     program: &TypedTrees,
     symbol: SymbolHandle,
@@ -897,13 +921,7 @@ fn index_reference(
 ) -> String {
     if context.invalid_application.is_some()
         && let Ok(selected) = program.static_operand_from_type_reference(reference)
-        && selected.symbol.is_valid()
-        && matches!(
-            program.symbols.get(selected.symbol).kind,
-            symbols::SymbolKind::Machine
-                | symbols::SymbolKind::State
-                | symbols::SymbolKind::Conformance
-        )
+        && identifies_as_static_operand(program, reference, &selected)
     {
         return index_argument(
             program,

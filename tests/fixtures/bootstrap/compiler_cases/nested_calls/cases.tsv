@@ -36,3 +36,5 @@ forbidden-block	refuse	1
 overlapping-call-arguments	refuse	1
 mutation-invalidates-fact	refuse	2
 forbidden-trap	refuse	2
+boolean-callee	refuse	1	0	true()
+word-callee	refuse	1	0	(value)()

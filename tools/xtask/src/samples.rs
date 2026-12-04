@@ -11,6 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use sha2::{Digest, Sha256};
+
 use crate::{execution, producer, producer::host_target, repo_root};
 
 const REJECTION_FILES: &[&str] = &[
@@ -856,7 +858,7 @@ fn verify_sample_in_mode(
         return Ok("rejected".to_owned());
     }
 
-    if project.rel_path.starts_with("samples/uefi/") {
+    if project.rel_path.starts_with("samples/programs/uefi/") {
         return Ok("not-host-runnable".to_owned());
     }
     let targets = bound_targets(&project.directory)?;
@@ -1063,6 +1065,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .map_or(available, |limit| available.min(limit.get()));
     let mut jobs = available;
     let mut mode = GateMode::Full;
+    let mut use_cache = true;
     let mut out: Option<PathBuf> = None;
     let mut cli_override: Option<PathBuf> = None;
     let mut target = host_target().to_owned();
@@ -1072,10 +1075,11 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
+                    "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only] [--no-cache] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
                 );
                 return Ok(());
             }
+            "--no-cache" => use_cache = false,
             "--check-only" | "--source-only" => {
                 let selected = if args[i] == "--check-only" {
                     GateMode::CheckOnly
@@ -1146,10 +1150,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         i += 1;
     }
 
-    let search_root = if facts_core_only {
-        repo.join("samples/cli/facts/core")
-    } else if facts_only {
-        repo.join("samples/cli/facts")
+    let search_root = if facts_core_only || facts_only {
+        repo.join("samples/spec")
+    } else if programs_only {
+        repo.join("samples/programs")
     } else {
         repo.join("samples")
     };
@@ -1201,6 +1205,12 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     };
     println!("sample-gate: {jobs} concurrent sample(s), {workers} compiler worker(s) per sample");
 
+    let cache = if use_cache {
+        SampleGateCache::prepare(&repo, &producer.cli, &library, &target, mode).ok()
+    } else {
+        None
+    };
+
     // Each sample is verified on its own: its own directory, its own evidence
     // folder, the shared read-only compiler. `--jobs` runs that many at once;
     // the results are kept in sample order for `--out`.
@@ -1210,11 +1220,21 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .collect();
     let directories: Vec<&Path> = projects.iter().map(|p| p.directory.as_path()).collect();
     let schedule = NestedSchedule::new(&directories);
+    let cache = cache.as_ref();
     std::thread::scope(|scope| {
         for _ in 0..jobs {
             scope.spawn(|| {
                 while let Some(index) = schedule.claim() {
                     let proj = &projects[index];
+                    let cache_key = cache.and_then(|c| c.key_for(proj));
+                    if let (Some(c), Some(key)) = (cache, cache_key.as_deref())
+                        && let Some(cached) = c.load(key)
+                    {
+                        println!("{cached} (cached)\t{}", proj.rel_path);
+                        *results[index].lock().expect("sample result") = Some(Ok(cached));
+                        schedule.finish(index);
+                        continue;
+                    }
                     let outcome = verify_sample_in_mode(
                         cli,
                         proj,
@@ -1223,7 +1243,12 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                         mode,
                     );
                     match &outcome {
-                        Ok(state) => println!("{state}\t{}", proj.rel_path),
+                        Ok(state) => {
+                            if let (Some(c), Some(key)) = (cache, cache_key.as_deref()) {
+                                c.store(key, state);
+                            }
+                            println!("{state}\t{}", proj.rel_path);
+                        }
                         Err(reason) => eprintln!(
                             "{}",
                             failure_report(&proj.rel_path, reason, &evidence.join(&proj.rel_path))
@@ -1292,6 +1317,99 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         );
         Ok(())
     }
+}
+
+struct SampleGateCache {
+    dir: PathBuf,
+    base_digest: String,
+}
+
+impl SampleGateCache {
+    fn prepare(
+        repo: &Path,
+        cli_path: &Path,
+        library_dir: &Path,
+        target: &str,
+        mode: GateMode,
+    ) -> Result<Self, String> {
+        let dir = repo.join("build/sample-gate-cache");
+        fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"sample-gate-cache-v1\0");
+        hasher.update(execution::digest(cli_path)?.as_bytes());
+        hasher.update(b"\0");
+        hash_tree(library_dir, &mut hasher)?;
+        hasher.update(b"\0");
+        hasher.update(target.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(mode.name().as_bytes());
+        Ok(Self {
+            dir,
+            base_digest: format!("{:x}", hasher.finalize()),
+        })
+    }
+
+    fn key_for(&self, proj: &SampleProject) -> Option<String> {
+        let build_path = proj.directory.join("build.omg");
+        if let Ok(build_txt) = fs::read_to_string(&build_path)
+            && build_txt.contains("Source::Path")
+        {
+            return None;
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(self.base_digest.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(proj.rel_path.as_bytes());
+        hasher.update(b"\0");
+        hash_tree(&proj.directory, &mut hasher).ok()?;
+        Some(format!("{:x}", hasher.finalize()))
+    }
+
+    fn load(&self, key: &str) -> Option<String> {
+        let content = fs::read_to_string(self.dir.join(format!("{key}.txt"))).ok()?;
+        let trimmed = content.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+
+    fn store(&self, key: &str, state: &str) {
+        let path = self.dir.join(format!("{key}.txt"));
+        let _ = fs::write(path, format!("{state}\n"));
+    }
+}
+
+fn hash_tree(root: &Path, hasher: &mut Sha256) -> Result<(), String> {
+    let mut stack = vec![root.to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let entries = fs::read_dir(&dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("entry in {}: {e}", dir.display()))?;
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if matches!(name.as_ref(), "build" | "target" | ".git" | "omega.lock") {
+                continue;
+            }
+            let file_type = entry
+                .file_type()
+                .map_err(|e| format!("stat {}: {e}", path.display()))?;
+            if file_type.is_dir() {
+                stack.push(path);
+            } else if file_type.is_file() {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    for file in files {
+        let rel = file.strip_prefix(root).unwrap_or(&file);
+        hasher.update(rel.to_string_lossy().replace('\\', "/").as_bytes());
+        hasher.update(b"\0");
+        let bytes = fs::read(&file).map_err(|e| format!("read {}: {e}", file.display()))?;
+        hasher.update(&bytes);
+        hasher.update(b"\0");
+    }
+    Ok(())
 }
 
 /// Hands out sample indices to gate workers, in order, without ever running

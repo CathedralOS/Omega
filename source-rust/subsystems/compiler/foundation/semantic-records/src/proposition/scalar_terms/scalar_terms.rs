@@ -87,6 +87,14 @@ impl IeeeFloatFormat {
             Self::Binary64 => 8,
         }
     }
+
+    /// The unsigned integer as wide as the format, which carries its bits.
+    pub fn bits_type(self) -> IntegerType {
+        IntegerType::from_fixed(numerics::integer_carrier::FixedInteger::unsigned(
+            u64::from(self.byte_size()) * 8,
+        ))
+        .expect("32 and 64 are fixed integer widths")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -423,6 +431,16 @@ pub enum ScalarTerm {
         scalar_type: IntegerType,
         value: Box<bignum::BigInt>,
     },
+    /// The representation bits a float value presents, read as the unsigned
+    /// integer of its format's width. `|float|::to_bits` and a same-width
+    /// scalar representation view (`@value as @u32`, recasts.md) observe
+    /// exactly these bits: sign, exponent and payload, NaNs included. It is
+    /// representation identity, not IEEE equality: two NaNs that compare
+    /// unequal may share bits, and `0.0 == -0.0` does not.
+    IeeeFloatBits {
+        format: IeeeFloatFormat,
+        operand: Box<ScalarTerm>,
+    },
 }
 
 #[macro_export]
@@ -438,6 +456,10 @@ macro_rules! scalar_term_unary_operand {
                 ..
             }
             | $crate::ScalarTerm::IntegerExactCast {
+                operand: $operand,
+                ..
+            }
+            | $crate::ScalarTerm::IeeeFloatBits {
                 operand: $operand,
                 ..
             }
@@ -811,6 +833,32 @@ impl ScalarTerm {
     }
 
     integer_binary_term!(integer_bitwise_and => IntegerBitwiseAnd);
+
+    /// The bits `operand`, a float of `format`, presents.
+    pub fn ieee_float_bits(
+        format: IeeeFloatFormat,
+        operand: ScalarTerm,
+    ) -> Result<Self, PropositionError> {
+        if operand.scalar_type() != ScalarType::IeeeFloat(format) {
+            return Err(PropositionError::MismatchedScalarTypes {
+                left: ScalarType::IeeeFloat(format),
+                right: operand.scalar_type(),
+            });
+        }
+        // A literal's representation is written in the term itself, so its
+        // bits are that unsigned integer: `bits(from_bits(c))` is `c`.
+        if let Self::IeeeFloatLiteral(value) = operand {
+            let bits = match value {
+                IeeeFloatValue::Binary32(bits) => u128::from(bits),
+                IeeeFloatValue::Binary64(bits) => u128::from(bits),
+            };
+            return Self::integer(format.bits_type(), IntegerValue::Unsigned(bits));
+        }
+        Ok(Self::IeeeFloatBits {
+            format,
+            operand: Box::new(operand),
+        })
+    }
 
     pub fn integer_bitwise_not(
         scalar_type: IntegerType,

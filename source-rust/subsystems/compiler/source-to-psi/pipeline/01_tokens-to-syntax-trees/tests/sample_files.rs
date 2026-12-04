@@ -10,7 +10,7 @@ fn parses_dungeon_sample_project() {
         .ancestors()
         .find(|directory| directory.join("rust-toolchain.toml").is_file())
         .expect("parser tests need the Omega repository root");
-    let sample_root = repo_root.join("samples/cli/games/dungeon_crawler_cli");
+    let sample_root = repo_root.join("samples/programs/games/dungeon_crawler_cli");
     let mut omega_files = Vec::new();
 
     collect_omega_files(&sample_root, &mut omega_files);

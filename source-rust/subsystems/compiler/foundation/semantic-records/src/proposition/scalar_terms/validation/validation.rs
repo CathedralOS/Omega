@@ -174,6 +174,15 @@ impl ScalarTerm {
                 left,
                 right,
             } => validate_integer_comparison_operands(*scalar_type, left, right),
+            Self::IeeeFloatBits { format, operand } => {
+                if operand.scalar_type() != ScalarType::IeeeFloat(*format) {
+                    return Err(PropositionError::MismatchedScalarTypes {
+                        left: ScalarType::IeeeFloat(*format),
+                        right: operand.scalar_type(),
+                    });
+                }
+                Ok(())
+            }
             Self::IntegerBitwiseNot {
                 scalar_type,
                 operand,

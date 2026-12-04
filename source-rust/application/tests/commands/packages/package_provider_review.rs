@@ -526,7 +526,7 @@ public machine calculate(value: f64) -> f64 { value + 1.0 }"#;
 #[test]
 fn reviewed_service_rows_preserve_authored_provider_reach_and_checked_effects() {
     let repo_root = super::support::repository_root();
-    let probes = repo_root.join("samples/cli/probes");
+    let probes = repo_root.join("samples/spec/packages");
 
     let support = project::omega(
         &probes.join("reviewed_service_rows_support"),

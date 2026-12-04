@@ -38,7 +38,7 @@ use self::ratchets::{
 
 const COMPILER_GUIDE: &str = "source-rust/subsystems/compiler/README.md";
 
-pub(super) const FACTS_ROOT: &str = "samples/cli/facts/";
+pub(super) const FACTS_ROOT: &str = "samples/spec/";
 
 pub(super) fn show_git_file(root: &Path, rev: &str, path: &str) -> Result<String, String> {
     git(root, &["show", &format!("{rev}:{path}")])

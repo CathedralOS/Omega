@@ -803,10 +803,27 @@ impl Program<'_> {
         let unavailable = |detail| refuse_at(id, Unserved::Type(detail));
         let (leaf, dimensions) = self.unwrap_access_field_shape(id, schema_field_type)?;
         let scalar_bytes = match leaf {
-            ValueType::Scalar(scalar, _) => Some(u64::from(
-                terminal_semantics::reference_storage_byte_width(scalar)
-                    .ok_or_else(|| unavailable("placed accessor scalar has no fixed width"))?,
-            )),
+            ValueType::Scalar(scalar, _) => {
+                let bytes = match terminal_semantics::reference_storage_byte_width(scalar) {
+                    Some(width) => u64::from(width),
+                    None => {
+                        let (size, _) = field_geometry.ok_or_else(|| {
+                            unavailable("placed accessor scalar has no fixed width")
+                        })?;
+                        let count = dimensions
+                            .iter()
+                            .try_fold(1u64, |acc, dim| acc.checked_mul(*dim))
+                            .ok_or_else(|| {
+                                unavailable("placed access array byte length overflows")
+                            })?;
+                        if count == 0 || size == 0 || size % count != 0 {
+                            return Err(unavailable("placed accessor scalar has no fixed width"));
+                        }
+                        size / count
+                    }
+                };
+                Some(bytes)
+            }
             _ => None,
         };
         if let Some(bytes) = scalar_bytes

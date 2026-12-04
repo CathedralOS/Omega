@@ -425,7 +425,11 @@ pub(crate) fn provider_loan_access(
     }
     // A mutable reference can lend its provider's storage when every possible
     // result grants exclusive access. A writable input debt could be the
-    // original storage; that case still needs a captured write footprint.
+    // original storage, so the result reborrows it: the input stays frozen
+    // while the result lives, and the call already forgot what it knew about
+    // that input. Only a guarantee the boundary publishes about its state
+    // after the call could survive a later write through the result, so such
+    // a boundary still needs a captured write footprint.
     if access == StructuralAccess::MutableBorrow
         && !origins.iter().all(|origin| {
             use crate::descriptor_results::{DescriptorProviderOutput, DescriptorSourceOrigin};
@@ -450,11 +454,26 @@ pub(crate) fn provider_loan_access(
                         )
                 )
             });
-            (is_access_view
-                || provider
-                    .lifetime_dependencies
-                    .iter()
-                    .all(|debt| debt.access == StructuralAccess::SharedBorrow))
+            let shared_inputs = provider
+                .lifetime_dependencies
+                .iter()
+                .all(|debt| debt.access == StructuralAccess::SharedBorrow);
+            // Only a result that is itself the reference reborrows the input;
+            // a reference stored inside a returned record still needs its
+            // exact payload region.
+            let reborrows_writable_input = path.is_empty()
+                && provider.lifetime_dependencies.iter().all(|debt| {
+                    matches!(
+                        debt.access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    )
+                })
+                && boundary.scalar_ensures.is_empty()
+                && boundary.membership_ensures.is_empty()
+                && boundary.normal_qualifications.is_empty()
+                && boundary.content_guarantees.is_empty()
+                && boundary.reference_outputs.is_empty();
+            (is_access_view || shared_inputs || reborrows_writable_input)
                 && crate::runtime_structural_path_tip(
                     module.types.structural_types.iter(),
                     result.structural_type,
@@ -616,12 +635,37 @@ pub fn borrowed_loan_sources<'a>(
         ),
     >,
 ) -> Result<BorrowedLoanSources, &'static str> {
+    borrowed_loan_sources_with_resolve(module, machine, analysis, at, descriptor, candidates, true)
+}
+
+fn borrowed_loan_sources_with_resolve<'a>(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    at: crate::descriptor_lifetimes::DescriptorPosition,
+    descriptor: &crate::descriptor_lifetimes::DescriptorLocation,
+    candidates: impl Iterator<
+        Item = (
+            semantic_vocabulary::ObligationId,
+            &'a crate::descriptor_lifetimes::DescriptorLifetime,
+        ),
+    >,
+    allow_resolve: bool,
+) -> Result<BorrowedLoanSources, &'static str> {
+    let may_resolve = allow_resolve
+        && descriptor
+            .path
+            .contains(&crate::descriptor_lifetimes::DescriptorPathSegment::Referent);
+    let mut saved_candidates = Vec::new();
     let mut parent = None;
     let mut alternatives = Vec::new();
     // Loans that may still own the descriptor here, but not on every
     // arrival: each arm of a join formed its own loan.
     let mut joined = Vec::new();
     for (identity, lifetime) in candidates {
+        if may_resolve {
+            saved_candidates.push((identity, lifetime));
+        }
         // An input a provider-returned view keeps borrowed is retained for
         // the result's use, but the provider lends the bytes: that
         // lifetime authorizes no carrier anywhere and is never a view's
@@ -727,6 +771,25 @@ pub fn borrowed_loan_sources<'a>(
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Loan(
             parent,
         )));
+    }
+    // A reference read through another reference (such as `active.body` where
+    // `active` is a match payload binding `@mutable Message` pointing to local
+    // `message`) names `active.*.body`, whereas the stored loan's lifetime
+    // tracks the canonical storage slot `message.body`. Resolve the `Referent`
+    // prefix to that canonical slot and check the same candidate loans.
+    if may_resolve
+        && let Some(resolved) = analysis.location(machine.id, at, descriptor)
+        && resolved != *descriptor
+    {
+        return borrowed_loan_sources_with_resolve(
+            module,
+            machine,
+            analysis,
+            at,
+            &resolved,
+            saved_candidates.into_iter(),
+            false,
+        );
     }
     // A borrowed block header can continue a borrowed machine input
     // without creating a new loan occurrence. Read its original storage

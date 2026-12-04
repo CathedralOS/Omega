@@ -757,6 +757,10 @@ pub(crate) fn substitute_scalar_term_values_with<'input>(
             scalar_type,
             operand,
         } => typed_unary_body!(IntegerBitwiseNot, scalar_type, operand),
+        ScalarTerm::IeeeFloatBits { format, operand } => ScalarTerm::IeeeFloatBits {
+            format: *format,
+            operand: Box::new(recurse(operand)),
+        },
         ScalarTerm::IntegerWiden {
             source_type,
             target_type,

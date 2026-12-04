@@ -1,0 +1,11 @@
+// Expected exit: 0
+// Fact: A crash-free machine satisfies a crash-free runtime callable type.
+data PureStep = machine(x: u32) -> u32 reaches none requires x < 100;
+machine add_one(x: u32) -> u32 requires x < 100 { x + 1 }
+machine main() crashes? Trap {
+    let step: PureStep = add_one;
+    let v: u32 = step(41);
+    transition v == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

@@ -911,7 +911,8 @@ pub(super) fn generate(
     let bound = operands
         .iter()
         .filter_map(|operand| match operand.value {
-            StaticMachineBindingValue::Type(reference) => {
+            StaticMachineBindingValue::Type(reference)
+            | StaticMachineBindingValue::Const(reference) => {
                 Some((operand.parameter, callable_binder::Bound::Type(reference)))
             }
             _ => None,

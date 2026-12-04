@@ -1,0 +1,61 @@
+use io/input/input.omg;
+use io/report/report.omg;
+use physics/model/model.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+// Expected exit: 64 with empty stdin.
+// Expected output contains: ERROR input:
+// Valid requests in data/*.stdin exit 0 and emit the wave/voltage/energy records.
+// Complete bounded transmission-line pulse simulation. Output is CSV records
+// in micro-units; see data/oracle.json for independently frozen exact fractions.
+
+data Main { }
+machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    let request: |input|::Request = blocks? |input|::read_request();
+    transition request.valid {
+        true -> start(request.identifier, request.horizon),
+        false -> invalid()
+    }
+    machine start(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) terminates? {
+        let model: |model|::LineModel = |model|::preset(identifier as - |numeric_policy|::Saturating);
+        let mutable tree: |model|::ReflectionTree;
+        |console|::Console::write_line("transmission_line_reflections v1 micro-units");
+        transition { _ -> simulate(@mutable tree, @model, 0 as + |numeric_policy|::Saturating, horizon) }
+    }
+    machine simulate(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) terminates? {
+        transition tick < horizon && tick < 24 {
+            true -> step(tree, model, tick, horizon),
+            false -> finish()
+        }
+    }
+    machine step(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating)
+    terminates? requires tick < 24
+    {
+        let okay: bool = |model|::propagate(tree, model, tick as - |numeric_policy|::Saturating);
+        transition okay {
+            true -> emit(tree, model, tick, horizon),
+            false -> failed()
+        }
+    }
+    machine emit(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating)
+    terminates? requires tick < 24
+    {
+        |report|::report(tick as - |numeric_policy|::Saturating, tree);
+        let residual: f64 = tree.supplied - tree.source_heat - tree.load_heat - tree.travelling;
+        transition residual >= -0.000000001 && residual <= 0.000000001 {
+            true -> simulate(tree, model, tick + 1, horizon),
+            false -> failed()
+        }
+    }
+    machine finish() { |console|::Console::write_line("END"); |process_exit|::ProcessExit::exit_process(0); }
+    machine invalid() { |console|::Console::write_line("ERROR input: expected case 0..5 and horizon 1..24 followed by LF"); |process_exit|::ProcessExit::exit_process(64); }
+    machine failed() { |console|::Console::write_line("ERROR simulation invariant"); |process_exit|::ProcessExit::exit_process(70); }
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    let mutable entry_storage: Main;
+    blocks? main(@mutable entry_storage);
+}
