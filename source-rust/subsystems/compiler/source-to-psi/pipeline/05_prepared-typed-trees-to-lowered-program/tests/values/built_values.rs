@@ -475,6 +475,40 @@ fn a_literal_of_another_carrier_is_refused_at_the_literal() {
         .accepted();
 }
 
+/// A generic body is checked against its own type parameter, whatever a
+/// caller supplies (`wiki/spec/language/generics.md`: "The compiler checks
+/// generic bodies against their declared requirements"). Returning `true`
+/// where `T` is required is refused at the value, against `T`, even when a
+/// caller applies the machine at `u64`. The applied copy's own `u64` refusal
+/// follows the template's, so the report shows that the body was judged
+/// against `T`, not against `u64`.
+#[test]
+fn a_generic_result_is_judged_against_its_type_parameter() {
+    const TEMPLATE: &str = "Violation: this value has type `bool` but the machine's result \
+         requires the type parameter `T`: a generic body is checked against its declared type \
+         parameters, whatever types a caller supplies";
+    for source in [
+        "machine keep<T>(value: T) -> T { true } \
+         machine call() -> u64 { keep::<u64>(42) }",
+        "machine identity<T>(value: T) -> T { hold(value) machine hold(item: T) -> T { true } } \
+         machine call() -> u64 { identity::<u64>(42) }",
+    ] {
+        let refusal = refused(source);
+        assert_eq!(
+            (refusal.stage, refusal.at.as_str()),
+            ("lowering", "true"),
+            "{source}"
+        );
+        assert!(refusal.message.starts_with(TEMPLATE), "{refusal:?}");
+    }
+    Program::of(
+        "machine keep<T>(value: T) -> T { value } \
+         machine call() -> u64 { keep::<u64>(42) }",
+    )
+    .judged(|_| {})
+    .accepted();
+}
+
 /// A record literal's borrowed field must hold a view of the lifetime its
 /// declared type names for that field. `Pair<'a, 'b>` puts `'b` on `left`
 /// and `'a` on `right`, so `Pair { left: y, right: x }` is accepted, and

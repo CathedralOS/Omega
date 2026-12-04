@@ -527,8 +527,13 @@ pub(crate) fn prepare_closure<'source>(
             )
         }
         Err(mut refused) => {
-            let first = refused.remove(0);
+            let mut first = refused.remove(0);
             further = refused;
+            if let Some(template) =
+                refused_template(typed, compilation.purpose, &captures, publication, &first)
+            {
+                further.insert(0, std::mem::replace(&mut first, template));
+            }
             (Err(first), None, Vec::new(), Vec::new(), Vec::new(), None)
         }
     };
@@ -1079,6 +1084,53 @@ pub(crate) fn prepare_selected_signatures<'source>(
         }
     }
     Ok(signatures)
+}
+
+/// A refusal of a generic body declared in the same source file as the
+/// primary refusal `first`. A failed primary reading never reaches the
+/// generic check forms, so an error a specialization inherits from its
+/// template would otherwise be reported only as the specialized copy's,
+/// against whatever type a caller supplied (`wiki/spec/language/generics.md`:
+/// "The compiler checks generic bodies against their declared
+/// requirements"). The template's own rejection is reported first. Only a
+/// definite rejection replaces `first`; the compilation fails either way.
+fn refused_template(
+    typed: &TypedTrees,
+    purpose: source_provenance::DependencyScope,
+    captures: &crate::SharedReading,
+    publication: terminal_codec::TerminalPublication,
+    first: &terminal_check_tables::Refusal,
+) -> Option<terminal_check_tables::Refusal> {
+    let definite = |refusal: &terminal_check_tables::Refusal| {
+        refusal.reason != terminal_check_tables::RefusalReason::Unsupported
+    };
+    if !definite(first) {
+        return None;
+    }
+    let source = first.source_span?.source_id;
+    typed
+        .machines()
+        .iter()
+        .filter(|machine| {
+            crate::is_generic_template(typed, machine)
+                && crate::template_of(typed, machine.symbol).is_none()
+                && typed
+                    .symbols
+                    .symbol_provenance_source_span(machine.symbol)
+                    .is_some_and(|span| span.source_id == source)
+        })
+        .find_map(|machine| {
+            crate::prepare_generic_forms(
+                typed,
+                purpose,
+                &[machine.symbol],
+                captures.clone(),
+                publication,
+                false,
+            )
+            .err()
+            .filter(definite)
+        })
 }
 
 fn prepare_generic_forms(

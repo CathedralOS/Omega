@@ -174,6 +174,9 @@ impl Program<'_> {
                 ),
             );
         }
+        if let Some(rejection) = self.rigid_mismatch(id, at, destination, expected, found) {
+            return rejection;
+        }
         let (wanted, carried) = (expected.qualification(), found.qualification());
         let carrier = |value_type: ValueType| value_type.erased().qualified(Qualification::NONE);
         if wanted != carried && carrier(expected).is_some() && carrier(expected) == carrier(found) {
@@ -792,6 +795,58 @@ impl Program<'_> {
                 || String::from("<unnamed>"),
                 |symbol| self.typed.symbols.display_path(symbol, "::"),
             )
+    }
+
+    /// The rejection when a generic body supplies a scalar where its type
+    /// parameter is required, or the reverse, or one type parameter where
+    /// another is required. The body is checked against its declared type
+    /// parameters, never against what a caller later supplies
+    /// (`wiki/spec/language/generics.md`: "The compiler checks generic bodies
+    /// against their declared requirements"). A type parameter that a
+    /// requirement equates with a concrete type is not rigid in `scope`, and
+    /// records are left to the rules below, so only these unambiguous pairs
+    /// reject here.
+    fn rigid_mismatch(
+        &self,
+        id: MachineId,
+        at: SourceOrigin,
+        destination: Destination,
+        expected: ValueType,
+        found: ValueType,
+    ) -> Option<Refusal> {
+        let rigid = |value_type| self.logical_parameter(value_type);
+        let scalar = |value_type| matches!(value_type, ValueType::Scalar(..));
+        let disagree = match (rigid(expected), rigid(found)) {
+            (Some(wanted), Some(actual)) => wanted != actual,
+            (Some(_), None) => scalar(found),
+            (None, Some(_)) => scalar(expected),
+            (None, None) => false,
+        };
+        if !disagree {
+            return None;
+        }
+        let named = |value_type| match rigid(value_type) {
+            Some(parameter) => {
+                let (binder, _) = self
+                    .scope
+                    .iter()
+                    .find(|(_, bound)| self.logical_parameter(*bound) == Some(parameter))?;
+                let path = self.typed.symbols.display_path(*binder, "::");
+                let name = path.rsplit("::").next().unwrap_or(&path).to_owned();
+                Some(format!("the type parameter `{name}`"))
+            }
+            None => Some(format!("`{}`", self.value_type_named(value_type)?)),
+        };
+        let (wanted, carried) = (named(expected)?, named(found)?);
+        Some(reject(
+            id,
+            at,
+            format!(
+                "this value has type {carried} but {} requires {wanted}: a generic body is \
+                 checked against its declared type parameters, whatever types a caller supplies",
+                destination.named(),
+            ),
+        ))
     }
 
     /// A value type as a diagnostic names it, when its name is known.

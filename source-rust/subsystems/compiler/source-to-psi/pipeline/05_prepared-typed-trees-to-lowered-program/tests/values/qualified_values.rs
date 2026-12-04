@@ -729,18 +729,20 @@ machine main() {}";
         generic.forms.as_ref().err()
     );
 
-    // The physical carrier remains Run in both calls. Only the domain tuple changes.
+    // The physical carrier remains Run in both calls. Only the domain tuple
+    // changes. `forward`'s own body is judged against its binders, so the
+    // refusal names them, not the types `carry` supplies.
     let crossed = source.replace("recertify::<P,T>(r)", "recertify::<T,P>(r)");
     let refusal = Program::try_of(&[("product/main.omg", &crossed)])
         .err()
         .expect("swapping two distinct placement arguments must be refused");
     assert!(
-        refusal.message.contains("`Run::Live` at (Placement, Word)"),
+        refusal.message.contains("`Run::Live` at (P, T)"),
         "{}",
         refusal.message
     );
     assert!(
-        refusal.message.contains("`Run::Live` at (Word, Placement)"),
+        refusal.message.contains("`Run::Live` at (T, P)"),
         "{}",
         refusal.message
     );
