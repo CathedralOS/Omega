@@ -538,7 +538,7 @@ impl Program<'_> {
             crate::body::StorageShape::Opaque
             | crate::body::StorageShape::TypeParameter(_)
             | crate::body::StorageShape::ByteSequence(_)
-            | crate::body::StorageShape::AtomicCell(_)
+            | crate::body::StorageShape::AtomicCell(..)
             | crate::body::StorageShape::PrimitiveScalar { .. } => false,
         });
         visited.pop();
@@ -1088,7 +1088,7 @@ impl Program<'_> {
             | StorageShape::BorrowingOpaque { .. }
             | StorageShape::TypeParameter(_)
             | StorageShape::ByteSequence(_)
-            | StorageShape::AtomicCell(_)
+            | StorageShape::AtomicCell(..)
             | StorageShape::PrimitiveScalar { .. } => vec![false; arity],
         };
         active.pop();

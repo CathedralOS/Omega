@@ -238,6 +238,41 @@ impl DeclaredExpressionTypes {
                 let receiver = self.get(program, owner, member.receiver)?;
                 selected_member_value_type(program, receiver, member.selection)
             }
+            // An atomic load observes the cell's resident type, which
+            // `Atomic<T>` writes as its one argument (concurrency.md,
+            // "Atomic operations"). A shorthand's resident is a bare carrier
+            // with no written reference.
+            ExpressionNode::Atomic(atomic)
+                if matches!(
+                    atomic.ordering,
+                    language_core::atomic::AtomicOrderingPlan::Load(_)
+                ) =>
+            {
+                let mut cell = self.get(program, owner, atomic.value)?;
+                loop {
+                    match program.type_reference_table.type_reference(cell) {
+                        TypeReferenceNode::Reference { referee, .. } => cell = *referee,
+                        TypeReferenceNode::Generic {
+                            base_symbol,
+                            arguments,
+                            lifetime_arguments,
+                            ..
+                        } if lifetime_arguments.is_empty()
+                            && program.symbols.builtin_type_atom(*base_symbol)
+                                == Some(BuiltinTypeAtom::Atomic) =>
+                        {
+                            let [resident] = program
+                                .type_reference_table
+                                .type_reference_handles(*arguments)
+                            else {
+                                return None;
+                            };
+                            return Some(*resident);
+                        }
+                        _ => return None,
+                    }
+                }
+            }
             // A `match` has the common type of its typed arms; anonymous numeric arms
             // adopt that numeric type, and disagreeing arms yield `None`.
             ExpressionNode::Match(dispatch) => {

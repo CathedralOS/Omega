@@ -45,10 +45,9 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **GENERIC-LET-CONTRACTS.** Read a parameterized `let` predicate with type or const parameters inside a contract ([mathematical bindings](wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)).
   - Stage 05 refuses `requires terminal_relation_alias::<i32, 7>(7i32)` over `let terminal_relation_alias<T, const Limit: u32>(value: T)` ("non-builtin mathematical formal" for `T`, and "a static scalar requires its canonical closed value" when the alias forwards `Limit`). The `proposition_surface` probe uses value parameters until this works.
 
-- **ATOMIC-DOMAIN-RESIDENT.** Implement the ratified `Atomic<T>` domain-qualified resident-value contract in [atomic operations](wiki/spec/language/concurrency.md#atomic-operations) and [data constraints](wiki/spec/language/data_and_literals.md).
-  - Parameterize builtin atomics as `Atomic<T>` over admitted hardware atomic scalar carriers (`bool`, `i8`/`i16`/`i32`/`i64`, `u8`/`u16`/`u32`/`u64`, optionally qualified `in D`), keeping `AtomicBool`/`AtomicI8`–`AtomicI64`/`AtomicU8`–`AtomicU64` as unqualified shorthands and rejecting non-hardware widths (`u23`, `u69`) and non-atomic types.
-  - Enforce `T`'s domain on zero-initialization, `store`, `swap`, `compare_exchange`, and RMW `fetch_*` (requiring proof that the post-state stays in `T`'s domain for every prior `old: T`), and return `T` with its domain on `load` and prior-value results.
-  - Reject `data requires` scalar predicates written directly against atomic cell fields as ill-typed, and rewrite the 38 `atomic_bounded_fetch` and `atomic_bounded_resident` samples onto `Atomic<u32 in AtMost<100>>`.
+- **ATOMIC-DOMAIN-RESIDENT.** `Atomic<T in D>` is implemented across typing, lowering, the checker and Psi validation ([atomic operations](wiki/spec/language/concurrency.md#atomic-operations)), `data requires` over an atomic field rejects, and the 38 `atomic_bounded_fetch` and `atomic_bounded_resident` samples are rewritten onto `Atomic<u32 in AtMost<100>>`; 37 pass. What remains:
+  - `atomic_bounded_fetch/target_body` fails Psi's private-wait progress check ("cannot prove synchronization progress at this wait") at `100 - observed` once `main` calls an atomic read-modify-write or swap helper and then reads the cell through a selected provider. A plain `AtomicU32` without any domain fails the same way, so the cause is the progress analysis, not the resident domain.
+  - Swap and compare-exchange through `@Atomic<T>` parameters, and `Atomic<bool in D>`, have no sample yet.
 
 - **ELIDED-LOCAL-VIEW-REBINDING.** Implement the ratified [carried-loan transport](wiki/spec/language/lifetimes.md#carried-loan-transport) rule allowing a `mutable` local with an elided view lifetime to take the common intersection of all input lifetimes assigned to it.
   - Update Stage 05 `read/storage/regions/regions.rs` so an elided-lifetime `mutable` local accepts views from different input lifetimes for reads, calls, and reborrows inside the body, while still rejecting returns or stores under any lifetime `'a` not carried by every reaching assignment (and keeping explicitly annotated `mutable cursor: @'a [u8]` pinned to `'a`).
@@ -184,8 +183,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 1 samples: "not supported yet: parameter erased parameter of a data type". Families: `erased_array_evidence` 1.
   - 1 samples: "not supported yet: type data with an erased field that is not a plain scalar while reading the record application … while reading the record applicati". Families: `erased_witness` 1.
 
-- **SAMPLE-SECTOR-ATOMIC-BOUNDS.** 38 failing samples. A session claimed this sector (atomic bounds in data requires) on 2026-12-04.
-  - 38 samples: "not supported yet: expression anonymous integer literal without an expected type". Families: `atomic_bounded_fetch` 19, `atomic_bounded_resident` 19.
+- **SAMPLE-SECTOR-ATOMIC-BOUNDS.** 1 failing sample, `atomic_bounded_fetch/target_body`: "cannot prove synchronization progress at this wait" (see **ATOMIC-DOMAIN-RESIDENT**).
 
 - **SAMPLE-SECTOR-STATIC-MACHINE-ARGUMENTS.** 19 failing samples. A session claimed this sector (static machine arguments) on 2026-12-04.
   - 19 samples: "not supported yet: call static machine arguments". Families: `bounded_activation` 19.
