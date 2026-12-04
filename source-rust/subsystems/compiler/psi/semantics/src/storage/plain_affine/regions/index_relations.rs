@@ -3,7 +3,7 @@
 //! Runtime-indexed moves and stores need to know whether two selectors name the
 //! same element (`Equal`), two distinct elements (`NotEqual`), or cannot be
 //! related (`Unknown`). Every answer comes from exact integer definitions, the
-//! machine's entry `requires` clauses, and dominating branch guards; unproved
+//! machine's entry `requires` clauses, call result guarantees, and dominating guards; unproved
 //! pairs stay `Unknown` and never authorize a read or restoration.
 
 use crate::control_graph::{DominatorTree, checked_dominators};
@@ -390,6 +390,52 @@ fn sorted_set<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
     }
 }
 
+/// Import only a literal proved for this call's own normal result. Other
+/// guarantees about its arguments may hold only at the call site.
+fn record_constant_call_results(
+    module: &terminal_psi::TerminalModule,
+    machine: &TerminalMachine,
+    terms: &mut Vec<(ValueId, Term)>,
+) {
+    use crate::descriptor_results::{
+        TerminalScalarExpressions,
+        scalar_contracts::{MachineScalarValueTypes, terminal_postconditions},
+    };
+    let mut context = None;
+    for op in machine.operations() {
+        let Some(result) = op.result.scalar_ref() else {
+            continue;
+        };
+        if op.kind.direct_callee().is_none()
+            || !matches!(result.scalar_type, ScalarType::Integer(_))
+        {
+            continue;
+        }
+        let (expressions, types, slots) = context.get_or_insert_with(|| {
+            (
+                TerminalScalarExpressions::new(machine),
+                MachineScalarValueTypes::new(machine),
+                crate::module_analyses::MachineSlots::new(module).ok(),
+            )
+        });
+        let Some(guarantees) =
+            terminal_postconditions(module, machine, op, expressions, types, slots.as_ref(), &[])
+        else {
+            continue;
+        };
+        let Some(result_term) = sorted_get(terms, &result.id) else {
+            continue;
+        };
+        let mut bounds = IndexBounds::default();
+        for premise in &guarantees.scalar {
+            bounds.assume_proposition(premise, 0);
+        }
+        if let Term::IntegerLiteral(value) = bounds.representative(result_term) {
+            sorted_set(terms, result.id, Term::IntegerLiteral(*value));
+        }
+    }
+}
+
 pub struct IndexRelations {
     dominators: Option<DominatorTree>,
     /// Where each scalar `ValueId` is defined (sorted by `ValueId`).
@@ -406,6 +452,13 @@ pub struct IndexRelations {
 
 impl IndexRelations {
     pub fn new(machine: &TerminalMachine) -> Self {
+        Self::with_module(machine, None)
+    }
+
+    pub fn with_module(
+        machine: &TerminalMachine,
+        module: Option<&terminal_psi::TerminalModule>,
+    ) -> Self {
         let dominators = checked_dominators(machine).ok();
         let mut definitions = Vec::new();
         let mut scalar_types = Vec::new();
@@ -437,6 +490,9 @@ impl IndexRelations {
             {
                 terms.push((id, embedded));
             }
+        }
+        if let Some(module) = module {
+            record_constant_call_results(module, machine, &mut terms);
         }
         let mut booleans: Vec<(ValueId, BoolFact)> = Vec::new();
         for _ in 0..2 {

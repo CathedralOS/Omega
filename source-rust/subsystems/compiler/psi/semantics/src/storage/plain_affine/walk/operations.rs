@@ -315,8 +315,12 @@ impl<'a> Analysis<'a> {
                         self.read(state, *destination, &path, site)?;
                     } else {
                         let block = self.position.map(|(block, _)| block);
-                        let mut rel =
-                            Self::relation_fn(&mut self.index_relations, self.body, block);
+                        let mut rel = Self::relation_fn(
+                            &mut self.index_relations,
+                            self.body,
+                            self.module,
+                            block,
+                        );
                         let region = state.regions[index(destination.get())?]
                             .as_mut()
                             .ok_or(Error::malformed("scalar store has no destination home"))?;
@@ -514,8 +518,12 @@ impl<'a> Analysis<'a> {
                     } else {
                         let root_type = root.structural_type;
                         let block = self.position.map(|(block, _)| block);
-                        let mut rel =
-                            Self::relation_fn(&mut self.index_relations, self.body, block);
+                        let mut rel = Self::relation_fn(
+                            &mut self.index_relations,
+                            self.body,
+                            self.module,
+                            block,
+                        );
                         if let Some(region) = &mut state.regions[index(destination.get())?] {
                             if region.contains_partition_with(path, &mut rel) {
                                 return Err(Error::unsupported(

@@ -243,6 +243,7 @@ impl<'a> Analysis<'a> {
     pub(super) fn relation_fn<'b>(
         index_relations: &'b mut Option<IndexRelations>,
         body: Option<&'b TerminalMachine>,
+        module: Option<&'b terminal_psi::TerminalModule>,
         block: Option<BlockId>,
     ) -> impl FnMut(IndexSelector, IndexSelector) -> IndexRelation + 'b {
         move |left, right| {
@@ -259,7 +260,8 @@ impl<'a> Analysis<'a> {
             let (Some(body), Some(block)) = (body, block) else {
                 return IndexRelation::Unknown;
             };
-            let relations = index_relations.get_or_insert_with(|| IndexRelations::new(body));
+            let relations =
+                index_relations.get_or_insert_with(|| IndexRelations::with_module(body, module));
             relations.relation(block, left, right)
         }
     }
@@ -317,7 +319,7 @@ impl<'a> Analysis<'a> {
         let mut declaration = lookup_structural_type(self.types, root_type)
             .ok_or(Error::malformed("nominal projection has no root type"))?;
         let block = self.position.map(|(block, _)| block);
-        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
         while !path.is_empty() {
             if declaration.nominal_cleanup.is_some()
                 && !region.is_some_and(|region| region.mode == Mode::Components)
@@ -477,6 +479,7 @@ impl<'a> Analysis<'a> {
         let mut relation = Self::relation_fn(
             &mut self.index_relations,
             self.body,
+            self.module,
             self.position.map(|(block, _)| block),
         );
         Ok(if region.initializing_with(path, &mut relation) {
@@ -559,7 +562,8 @@ impl<'a> Analysis<'a> {
                 .handoff(argument.place, &argument.path, site)?;
             let block = self.position.map(|(block, _)| block);
             let partitioned = {
-                let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+                let mut rel =
+                    Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
                 state.regions[index(argument.place.get())?]
                     .as_ref()
                     .is_some_and(|region| region.contains_partition_with(&path, &mut rel))
@@ -611,7 +615,7 @@ impl<'a> Analysis<'a> {
         path: &[AffineSegment],
     ) -> Result<(), Error> {
         let block = self.position.map(|(block, _)| block);
-        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+        let mut rel = Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
         let region = state
             .regions
             .get_mut(index(place.get())?)

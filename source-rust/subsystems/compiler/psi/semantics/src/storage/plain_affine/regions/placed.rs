@@ -225,7 +225,8 @@ impl Analysis<'_> {
                     self.read(state, place, &selected, site)?;
                     return Ok(true);
                 };
-                let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+                let mut rel =
+                    Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
                 if !region.base || region.contains_partition_with(&selected, &mut rel) {
                     return Err(Error::unsupported(
                         "stable write cannot reconstruct an ended owner",

@@ -1180,6 +1180,32 @@ fn an_untracked_copyable_carrier_does_not_erase_an_explicit_window() {
     ));
 }
 
+#[test]
+fn separate_calls_restore_an_element_when_their_results_prove_the_same_index() {
+    let swap = |right: &str| {
+        format!(
+            r#"
+data Pocket {{ cells: [Inner; 2]; }}
+machine first() -> u64 ensures result == 0 {{ 0 }}
+machine also_first() -> u64 ensures result == 0 {{ 0 }}
+machine second() -> u64 ensures result == 1 {{ 1 }}
+machine bounded(i: u64) -> u64 requires i < 2 ensures result < 2 {{ i }}
+machine swap(p: @mutable Pocket, i: u64) requires i < 2 {{
+    let saved: Inner = p.cells[first()];
+    p.cells[{right}] = saved;
+}}
+"#
+        )
+    };
+    accepted(&swap("first()"));
+    accepted(&swap("also_first()"));
+    rejected(&swap("second()"), NOT_RESTORED);
+    rejected(
+        &swap("bounded(i)"),
+        "neither proved equal to the vacant slot nor proved distinct",
+    );
+}
+
 /// A retained descriptor spells access through its own exclusive loan while
 /// the hole and its repair remain on the original incoming parameter.
 #[test]
