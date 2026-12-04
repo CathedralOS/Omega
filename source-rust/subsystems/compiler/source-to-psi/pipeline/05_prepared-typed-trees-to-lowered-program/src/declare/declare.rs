@@ -486,7 +486,27 @@ pub(crate) fn declare(
             &mut identities,
         )?;
         for definition in program.predicate_definitions.iter().flatten() {
-            let declaration = semantic_identity(typed, definition.symbol, &mut identities)?;
+            let base = semantic_identity(typed, definition.symbol, &mut identities)?;
+            let declaration = if definition.type_instantiation.is_empty() {
+                base
+            } else {
+                let base_text = identities
+                    .text(base)
+                    .ok_or("the declaration has no hermetic identity")?
+                    .to_owned();
+                let mut instantiated = String::with_capacity(base_text.len() + 32);
+                instantiated.push_str(&base_text);
+                instantiated.push_str("::<");
+                for (index, (slot, scalar)) in definition.type_instantiation.iter().enumerate() {
+                    if index > 0 {
+                        instantiated.push(',');
+                    }
+                    use std::fmt::Write as _;
+                    let _ = write!(&mut instantiated, "{slot}={scalar:?}");
+                }
+                instantiated.push('>');
+                identities.intern(&instantiated)
+            };
             elaboration
                 .module
                 .scalars

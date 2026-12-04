@@ -167,6 +167,7 @@ impl<'a> MathematicalAddressContext<'a> {
 
 pub(in crate::read) struct MathematicalInputs {
     type_arguments: Vec<(SymbolHandle, terminal_psi::MathematicalPredicateBody)>,
+    scalar_type_arguments: Vec<(SymbolHandle, ScalarType)>,
     inputs: Inputs,
     members: Arena<SymbolHandle>,
 }
@@ -179,7 +180,7 @@ impl MathematicalInputs {
         parameters: arena::RootRows<'_, crate::source_state::mathematical::MathematicalParameter>,
         address: MathematicalAddressContext<'_>,
     ) -> Checked<Self> {
-        Self::with_binders(typed, machine, &[], parameters, address)
+        Self::with_binders(typed, machine, &[], parameters, address, &[])
     }
 
     /// Builds mathematical inputs for a definition with value/type binders
@@ -192,10 +193,12 @@ impl MathematicalInputs {
         binders: &[crate::read::mathematics::DefinitionBinder],
         parameters: arena::RootRows<'_, crate::source_state::mathematical::MathematicalParameter>,
         address: MathematicalAddressContext<'_>,
+        scalar_type_arguments: &[(SymbolHandle, ScalarType)],
     ) -> Checked<Self> {
         let mut inputs = Inputs::default();
         let member_arena = Arena::new();
         let mut type_arguments = Vec::new();
+        let mut bound_scalar_types = Vec::new();
         let mut level_binders = Vec::new();
         let mut next_ordinal = 0usize;
         for binder in binders {
@@ -216,12 +219,20 @@ impl MathematicalInputs {
                     next_ordinal += 1;
                 }
                 crate::read::mathematics::DefinitionBinder::Type(symbol) => {
-                    let slot = u32::try_from(next_ordinal)
-                        .map_err(|_| identity(machine, "mathematical formal ordinal overflow"))?;
-                    type_arguments.push((
-                        symbol,
-                        terminal_psi::MathematicalPredicateBody::TypeParameter(slot),
-                    ));
+                    if let Some(&(_, scalar)) = scalar_type_arguments
+                        .iter()
+                        .find(|(formal, _)| *formal == symbol)
+                    {
+                        bound_scalar_types.push((symbol, scalar));
+                    } else {
+                        let slot = u32::try_from(next_ordinal).map_err(|_| {
+                            identity(machine, "mathematical formal ordinal overflow")
+                        })?;
+                        type_arguments.push((
+                            symbol,
+                            terminal_psi::MathematicalPredicateBody::TypeParameter(slot),
+                        ));
+                    }
                     next_ordinal += 1;
                 }
             }
@@ -272,7 +283,7 @@ impl MathematicalInputs {
                     root: parameter.symbol,
                     members: HandleSpan::empty(),
                 },
-                scalar: scalar_type(typed, machine, *reference, address)?,
+                scalar: scalar_type_in(typed, machine, *reference, address, &bound_scalar_types)?,
                 origin: ordinal,
                 reference: None,
             });
@@ -310,6 +321,7 @@ impl MathematicalInputs {
         }
         Ok(Self {
             type_arguments,
+            scalar_type_arguments: bound_scalar_types,
             inputs,
             members: member_arena,
         })
@@ -321,6 +333,14 @@ impl MathematicalInputs {
         body: terminal_psi::MathematicalPredicateBody,
     ) {
         self.type_arguments.push((symbol, body));
+    }
+
+    pub(in crate::read) fn bind_scalar_type(&mut self, symbol: SymbolHandle, scalar: ScalarType) {
+        self.scalar_type_arguments.push((symbol, scalar));
+    }
+
+    pub(in crate::read) fn scalar_type_arguments(&self) -> &[(SymbolHandle, ScalarType)] {
+        &self.scalar_type_arguments
     }
 
     pub(in crate::read) fn type_parameter_ordinals(&self) -> Vec<u32> {
@@ -336,6 +356,7 @@ impl MathematicalInputs {
     pub(in crate::read) fn empty() -> Self {
         Self {
             type_arguments: Vec::new(),
+            scalar_type_arguments: Vec::new(),
             inputs: Inputs::default(),
             members: Arena::new(),
         }
@@ -349,6 +370,7 @@ impl MathematicalInputs {
     ) -> LogicalScope<'a> {
         LogicalScope {
             type_arguments: &self.type_arguments,
+            scalar_type_arguments: &self.scalar_type_arguments,
             inputs: &self.inputs,
             members: &self.members,
             subject: None,
@@ -406,6 +428,7 @@ impl MathematicalInputs {
 #[derive(Clone, Copy)]
 pub(in crate::read) struct LogicalScope<'a> {
     type_arguments: &'a [(SymbolHandle, terminal_psi::MathematicalPredicateBody)],
+    scalar_type_arguments: &'a [(SymbolHandle, ScalarType)],
     inputs: &'a Inputs,
     members: &'a Arena<SymbolHandle>,
     subject: Option<(SymbolHandle, &'a SymbolPath)>,
@@ -451,6 +474,33 @@ impl<'a> LogicalScope<'a> {
             .iter()
             .find(|(formal, _)| *formal == symbol)
             .map(|(_, body)| body)
+    }
+
+    pub(in crate::read) fn scalar_type_argument(self, symbol: SymbolHandle) -> Option<ScalarType> {
+        self.scalar_type_arguments
+            .iter()
+            .find(|(formal, _)| *formal == symbol)
+            .map(|&(_, scalar)| scalar)
+    }
+
+    /// Resolves a plain logical formal (such as a `const` binder on a `let`
+    /// definition during declaration validation) by its exact symbol identity.
+    pub(in crate::read) fn leaf_value(
+        self,
+        symbol: SymbolHandle,
+    ) -> Checked<Option<(ValueId, ScalarType)>> {
+        let Some((position, leaf)) = self.inputs.leaves.iter().enumerate().find(|(_, leaf)| {
+            leaf.path.root == symbol && leaf.path.members.is_empty() && leaf.reference.is_none()
+        }) else {
+            return Ok(None);
+        };
+        let value = ValueId::new(position as u64 + 1).ok_or_else(|| {
+            refuse_at(
+                self.machine,
+                Unserved::Contract("logical value identity overflow"),
+            )
+        })?;
+        Ok(Some((value, leaf.scalar)))
     }
 
     pub(in crate::read) fn normal_return(self) -> Self {
@@ -740,6 +790,16 @@ pub(in crate::read) fn scalar_type(
     reference: TypeReferenceHandle,
     address: MathematicalAddressContext<'_>,
 ) -> Checked<ScalarType> {
+    scalar_type_in(typed, machine, reference, address, &[])
+}
+
+pub(in crate::read) fn scalar_type_in(
+    typed: &TypedTrees,
+    machine: MachineId,
+    reference: TypeReferenceHandle,
+    address: MathematicalAddressContext<'_>,
+    scalar_type_arguments: &[(SymbolHandle, ScalarType)],
+) -> Checked<ScalarType> {
     if !typed
         .type_reference_table
         .contains_type_reference(reference)
@@ -762,6 +822,12 @@ pub(in crate::read) fn scalar_type(
             machine,
             "mathematical input carrier has no exact declaration",
         ));
+    }
+    if let Some(&(_, scalar)) = scalar_type_arguments
+        .iter()
+        .find(|(formal, _)| *formal == *symbol)
+    {
+        return Ok(scalar);
     }
     let atom = typed
         .symbols
@@ -1474,6 +1540,7 @@ pub(crate) fn projected_arrival(
     let required_contracts: Vec<_> = typed.state_signature_contracts(required).iter().collect();
     let (entry_signature, mut entry_names) = LogicalScope {
         type_arguments: &[],
+        scalar_type_arguments: &[],
         inputs: &required_inputs,
         members: &member_arena,
         subject: None,
@@ -1486,6 +1553,7 @@ pub(crate) fn projected_arrival(
     .signature(&mut program, required.symbol, &required_contracts)?;
     let (callee_signature, mut callee_names) = LogicalScope {
         type_arguments: &[],
+        scalar_type_arguments: &[],
         inputs: &supplied_inputs,
         members: &member_arena,
         subject: None,

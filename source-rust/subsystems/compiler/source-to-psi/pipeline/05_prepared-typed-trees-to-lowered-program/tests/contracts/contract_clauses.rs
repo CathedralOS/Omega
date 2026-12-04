@@ -569,3 +569,63 @@ machine caller(v: u8) -> u8 {{ guarded(v) }}"
         "{rejection:?}"
     );
 }
+
+#[test]
+fn generic_let_predicates_with_type_and_const_binders_check_each_instantiation() {
+    const FOUNDATION: &str =
+        include_str!("../../../../../../../../source/library/core/foundation.omg");
+    let with_foundation = |source: &str| {
+        Program::try_of(&[
+            ("core/foundation.omg", FOUNDATION),
+            ("product/main.omg", source),
+        ])
+        .unwrap()
+    };
+    let header = "use {omega}/language/core/foundation.omg as proof;
+let terminal_relation<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    Limit == 7 && value == 7;
+let terminal_relation_alias<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    terminal_relation::<T, Limit>(value);";
+
+    // Positive: distinct scalar type instantiations and forwarded machine const binder.
+    let valid = format!(
+        "{header}
+machine check_i32<const K: u32>(x: i32) -> i32
+requires terminal_relation_alias::<i32, K>(x)
+ensures K == 7 && x == 7 {{ x }}
+machine check_u64(y: u64) -> u64
+requires terminal_relation_alias::<u64, 7>(y)
+ensures y == 7 {{ y }}
+machine caller() -> u64 {{
+    let _a: i32 = check_i32::<7>(7i32);
+    check_u64(7u64)
+}}"
+    );
+    with_foundation(&valid).judged(|_| {}).accepted();
+
+    // Negative twin: caller violates the unfolded predicate on the value argument.
+    let unsatisfied = format!(
+        "{header}
+machine check_i32(x: i32) -> i32
+requires terminal_relation_alias::<i32, 7>(x) {{ x }}
+machine caller() -> i32 {{ check_i32(8i32) }}"
+    );
+    let rejection = with_foundation(&unsatisfied).judged(|_| {}).rejected();
+    assert!(!rejection.unproved.is_empty(), "{rejection:?}");
+
+    // Negative twin: predicate body formation is checked per concrete scalar
+    // instantiation without caller facts, so an unguarded division rejects.
+    let unformed = "use {omega}/language/core/foundation.omg as proof;
+let bad_div<T, const Limit: u32>(value: T): |proof|::Strict<0> =
+    Limit == 7 && 10 / value == 5;
+machine check_div() -> i32
+requires bad_div::<i32, 7>(2i32) { 2i32 }";
+    let rejection = with_foundation(unformed).judged(|_| {}).rejected();
+    assert!(
+        rejection
+            .violations
+            .iter()
+            .any(|detail| detail.contains("named predicate `bad_div`")),
+        "{rejection:?}"
+    );
+}

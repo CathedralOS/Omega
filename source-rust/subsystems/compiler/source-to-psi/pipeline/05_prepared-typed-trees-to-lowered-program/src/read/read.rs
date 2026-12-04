@@ -173,6 +173,10 @@ impl DeclaredDomain {
 pub(crate) struct PredicateDefinition {
     pub symbol: SymbolHandle,
     pub diagnostic: MachineId,
+    /// Concrete scalar type arguments bound to `Type` binders when a generic
+    /// `let` predicate is instantiated at a call site; empty for uninstantiated
+    /// declarations.
+    pub type_instantiation: Vec<(u32, semantic_vocabulary::ScalarType)>,
     pub parameters: Vec<terminal_psi::ValueDeclaration>,
     pub type_parameters: Vec<u32>,
     pub body: terminal_psi::MathematicalPredicateBody,

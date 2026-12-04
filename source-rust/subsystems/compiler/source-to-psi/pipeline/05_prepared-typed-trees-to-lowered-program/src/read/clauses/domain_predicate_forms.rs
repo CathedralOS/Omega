@@ -475,6 +475,7 @@ impl Program<'_> {
         self.predicate_definitions.push(Some(PredicateDefinition {
             symbol: domain.symbol,
             diagnostic: id,
+            type_instantiation: Vec::new(),
             parameters,
             type_parameters: Vec::new(),
             body: MathematicalPredicateBody::Proposition(predicate),

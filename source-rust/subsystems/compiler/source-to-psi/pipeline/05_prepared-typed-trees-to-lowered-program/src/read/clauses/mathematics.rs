@@ -345,14 +345,68 @@ impl<'t> Program<'t> {
                         }
                     }
                     DefinitionBinder::Value(symbol, scalar) => {
-                        bound.push((
-                            *symbol,
-                            self.bound_scalar_value(id, *scalar, argument, true)?,
-                        ));
+                        let forwarded = if argument.const_literal.is_none()
+                            && argument.application.is_none()
+                            && argument.evidence_projection.is_none()
+                        {
+                            let arg_symbol = if argument.symbol.is_valid() {
+                                Some(argument.symbol)
+                            } else if argument.type_reference.is_valid() {
+                                match self
+                                    .typed
+                                    .type_reference_table
+                                    .type_reference(argument.type_reference)
+                                {
+                                    TypeReferenceNode::Named { symbol, .. }
+                                        if symbol.is_valid() =>
+                                    {
+                                        Some(*symbol)
+                                    }
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
+                            if let Some(arg_symbol) = arg_symbol {
+                                if let Some((_, term)) =
+                                    scope.bound.iter().find(|(bound, _)| *bound == arg_symbol)
+                                {
+                                    if term.scalar_type() != *scalar {
+                                        return Err(unserved(
+                                            "mathematical premise value binder carrier differs",
+                                        ));
+                                    }
+                                    Some(term.clone())
+                                } else if let Some(logical) = scope.logical
+                                    && let Some((value, leaf_scalar)) =
+                                        logical.leaf_value(arg_symbol)?
+                                {
+                                    if leaf_scalar != *scalar {
+                                        return Err(unserved(
+                                            "mathematical premise value binder carrier differs",
+                                        ));
+                                    }
+                                    Some(semantic_vocabulary::ScalarTerm::value(value, leaf_scalar))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        let term = match forwarded {
+                            Some(term) => term,
+                            None => self.bound_scalar_value(id, *scalar, argument, true)?,
+                        };
+                        bound.push((*symbol, term));
                     }
                     DefinitionBinder::Type(symbol) => {
                         if argument.const_literal.is_some()
-                            || (!argument.symbol.is_valid() && argument.application.is_none())
+                            || (!argument.symbol.is_valid()
+                                && argument.application.is_none()
+                                && !argument.type_reference.is_valid())
                         {
                             return Err(unserved(
                                 "mathematical premise type binder without a type argument",
@@ -363,6 +417,10 @@ impl<'t> Program<'t> {
                             && let Some(body) = logical.type_argument(argument.symbol)
                         {
                             actual_inputs.bind_type(*symbol, body.clone());
+                        } else if let Some(scalar) =
+                            self.mathematical_scalar_type_argument(id, scope, argument)?
+                        {
+                            actual_inputs.bind_scalar_type(*symbol, scalar);
                         }
                     }
                 }
@@ -446,11 +504,12 @@ impl<'t> Program<'t> {
                 actual_inputs.bind_type(parameter.symbol, actual);
                 continue;
             }
-            let scalar = crate::read::logical::scalar_type(
+            let scalar = crate::read::logical::scalar_type_in(
                 self.typed,
                 id,
                 *reference,
                 MathematicalAddressContext::of(scope),
+                actual_inputs.scalar_type_arguments(),
             )?;
             let (term, actual) = self
                 .clause_term(id, scope, *argument, ClauseUse::Scalar(Some(scalar)))?
@@ -462,8 +521,13 @@ impl<'t> Program<'t> {
         }
         let address = MathematicalAddressContext::of(scope);
         let expanding = scope.logical.map_or(&[][..], |logical| logical.expanding);
-        let body =
-            self.mathematical_predicate_definition(id, definition_index, address, expanding)?;
+        let body = self.mathematical_predicate_definition(
+            id,
+            definition_index,
+            address,
+            expanding,
+            actual_inputs.scalar_type_arguments(),
+        )?;
         let mut expanding = expanding.to_vec();
         expanding.push(definition.symbol);
         let scope = ClauseScope {
@@ -565,6 +629,7 @@ impl<'t> Program<'t> {
                     definition_index,
                     address,
                     expanding,
+                    &[],
                 )?;
                 let mut expanding = expanding.to_vec();
                 expanding.push(definition.symbol);
@@ -718,6 +783,91 @@ impl<'t> Program<'t> {
             .and_then(|(_, definition)| self.predicate_result(definition))
     }
 
+    /// Resolves a `Type` binder argument to a concrete scalar carrier when it
+    /// names a builtin scalar type or forwards a scalar-bound type parameter
+    /// from an enclosing `let` definition.
+    fn mathematical_scalar_type_argument(
+        &self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        argument: &crate::source_state::expression::StaticMachineArgument,
+    ) -> Checked<Option<semantic_vocabulary::ScalarType>> {
+        let symbol = if argument.symbol.is_valid() {
+            Some(argument.symbol)
+        } else if argument.type_reference.is_valid() {
+            match self
+                .typed
+                .type_reference_table
+                .type_reference(argument.type_reference)
+            {
+                TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => Some(*symbol),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let Some(symbol) = symbol else {
+            return Ok(None);
+        };
+        if let Some(logical) = scope.logical
+            && let Some(scalar) = logical.scalar_type_argument(symbol)
+        {
+            return Ok(Some(scalar));
+        }
+        if !self.typed.symbols.symbols().nodes().is_valid(symbol) {
+            return Ok(None);
+        }
+        let Some(atom) = self.typed.symbols.builtin_type_atom(symbol) else {
+            return Ok(None);
+        };
+        if atom == symbols::BuiltinTypeAtom::Address {
+            return Ok(Some(semantic_vocabulary::ScalarType::Integer(
+                MathematicalAddressContext::of(scope)
+                    .carrier(id)?
+                    .as_checking(),
+            )));
+        }
+        crate::read::types::atom_type(atom, id).map(Some)
+    }
+
+    /// True when a `let` definition has a `Type` binder that types one of its
+    /// ordinary value parameters (`let f<T>(value: T)`). Such a definition has
+    /// no concrete scalar formal carrier until instantiated at an application.
+    pub(in crate::read) fn has_type_parameterized_value_formal(
+        &self,
+        definition: &MathematicalDefinition,
+    ) -> bool {
+        use crate::source_state::data::TypeParameterKind;
+        let typed = self.typed;
+        let type_binders: Vec<SymbolHandle> = typed
+            .data_type_parameters
+            .span_or_empty(definition.binders)
+            .iter()
+            .filter_map(|binder| {
+                matches!(binder.kind, TypeParameterKind::Type).then_some(binder.symbol)
+            })
+            .collect();
+        if type_binders.is_empty() {
+            return false;
+        }
+        typed
+            .mathematical_parameters(definition.parameters)
+            .iter()
+            .any(|parameter| {
+                typed.mathematical_types.is_valid(parameter.ty)
+                    && matches!(
+                        typed.mathematical_type(parameter.ty),
+                        MathematicalType::Ordinary(reference)
+                            if typed.type_reference_table.contains_type_reference(*reference)
+                                && matches!(
+                                    typed.type_reference_table.type_reference(*reference),
+                                    TypeReferenceNode::Named { symbol, .. }
+                                        if type_binders.contains(symbol)
+                                )
+                    )
+            })
+    }
+
     /// Retain a transparent predicate under its own formals before unfolding
     /// it at a caller. The checker judges these operands independently of
     /// caller facts, including when the subject never uses the declaration.
@@ -727,6 +877,7 @@ impl<'t> Program<'t> {
         definition_index: usize,
         address: MathematicalAddressContext<'_>,
         expanding: &[SymbolHandle],
+        scalar_type_arguments: &[(SymbolHandle, semantic_vocabulary::ScalarType)],
     ) -> Checked<MathematicalBody> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let definition = self
@@ -767,13 +918,42 @@ impl<'t> Program<'t> {
         if expanding.contains(&definition.symbol) {
             return Err(unserved("recursive mathematical premise theory"));
         }
+        let mut type_instantiation = Vec::new();
+        let mut next_ordinal = 0u32;
+        for binder in &binders {
+            match *binder {
+                DefinitionBinder::Level(_) => {}
+                DefinitionBinder::Value(_, _) => {
+                    next_ordinal = next_ordinal
+                        .checked_add(1)
+                        .ok_or_else(|| unserved("mathematical formal ordinal overflow"))?;
+                }
+                DefinitionBinder::Type(symbol) => {
+                    if let Some(&(_, scalar)) = scalar_type_arguments
+                        .iter()
+                        .find(|(formal, _)| *formal == symbol)
+                    {
+                        type_instantiation.push((next_ordinal, scalar));
+                    }
+                    next_ordinal = next_ordinal
+                        .checked_add(1)
+                        .ok_or_else(|| unserved("mathematical formal ordinal overflow"))?;
+                }
+            }
+        }
         let mut expanding = expanding.to_vec();
         expanding.push(definition.symbol);
         // This environment has only the declaration's binders and formals.
         // Actual argument terms enter later by exact symbol substitution,
         // without caller assumptions.
-        let formal_inputs =
-            MathematicalInputs::with_binders(self.typed, id, &binders, parameters, address)?;
+        let formal_inputs = MathematicalInputs::with_binders(
+            self.typed,
+            id,
+            &binders,
+            parameters,
+            address,
+            scalar_type_arguments,
+        )?;
         let declaration_scope = ClauseScope {
             slots: &[],
             values: &[],
@@ -787,13 +967,41 @@ impl<'t> Program<'t> {
         let formed = self.definition_body(id, &declaration_scope, definition, body.clone())?;
         let parameters = formal_inputs.validate_body(id, &formed)?;
         let type_parameters = formal_inputs.type_parameter_ordinals();
-        let output = self
-            .predicate_definitions
-            .get_mut(definition_index)
-            .ok_or_else(|| unserved("mathematical predicate has no declaration output slot"))?;
-        if let Some(retained) = output {
-            if retained.symbol != definition.symbol
-                || retained.parameters != parameters
+        if type_instantiation.is_empty() {
+            let output = self
+                .predicate_definitions
+                .get_mut(definition_index)
+                .ok_or_else(|| unserved("mathematical predicate has no declaration output slot"))?;
+            if let Some(retained) = output {
+                if retained.symbol != definition.symbol
+                    || retained.parameters != parameters
+                    || retained.type_parameters != type_parameters
+                    || retained.body != formed
+                {
+                    return Err(unserved(
+                        "mathematical definition has inconsistent formal meaning",
+                    ));
+                }
+            } else {
+                *output = Some(crate::read::PredicateDefinition {
+                    symbol: definition.symbol,
+                    diagnostic: id,
+                    type_instantiation,
+                    parameters,
+                    type_parameters,
+                    body: formed,
+                });
+            }
+        } else if let Some(retained) =
+            self.predicate_definitions
+                .iter()
+                .flatten()
+                .find(|retained| {
+                    retained.symbol == definition.symbol
+                        && retained.type_instantiation == type_instantiation
+                })
+        {
+            if retained.parameters != parameters
                 || retained.type_parameters != type_parameters
                 || retained.body != formed
             {
@@ -802,13 +1010,15 @@ impl<'t> Program<'t> {
                 ));
             }
         } else {
-            *output = Some(crate::read::PredicateDefinition {
-                symbol: definition.symbol,
-                diagnostic: id,
-                parameters,
-                type_parameters,
-                body: formed,
-            });
+            self.predicate_definitions
+                .push(Some(crate::read::PredicateDefinition {
+                    symbol: definition.symbol,
+                    diagnostic: id,
+                    type_instantiation,
+                    parameters,
+                    type_parameters,
+                    body: formed,
+                }));
         }
         Ok(body)
     }

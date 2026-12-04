@@ -709,9 +709,13 @@ impl Program<'_> {
             let read = (|| -> Checked<()> {
                 // Definitions returning indexed data are checked by the
                 // mathematical reader (`families::evidence_definition`).
+                // Definitions whose ordinary value formals are typed by a
+                // generic `Type` binder have no concrete scalar carrier until
+                // instantiated at an application site (`applied_definition`).
                 if self.returns_indexed_data(definition)
                     || self.predicate_result(definition).is_none()
                     || self.kernel_term_proposition(definition)
+                    || self.has_type_parameterized_value_formal(definition)
                 {
                     return Ok(());
                 }
@@ -720,6 +724,7 @@ impl Program<'_> {
                         entry,
                         definition_index,
                         crate::read::logical::MathematicalAddressContext::Ordinary,
+                        &[],
                         &[],
                     )?;
                 }
