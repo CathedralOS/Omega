@@ -31,7 +31,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition result {
             |console|::LineReadResult::Error { count } -> exit(74),
             |console|::LineReadResult::LineComplete { count } -> blocks? process(application, @line, count as + |numeric_policy|::Wrapping, false),
-            |console|::LineReadResult::EndOfInput { count } -> blocks? eof(application, @line, count),
+            |console|::LineReadResult::EndOfInput { count } -> blocks? eof(application, @line, count as + |numeric_policy|::Wrapping),
             |console|::LineReadResult::Full { count } -> overflow(application),
             |console|::LineReadResult::Invalid -> overflow(application)
         }
@@ -166,7 +166,7 @@ machine consume(application: @mutable Application, input: @|input|::Input) -> u6
         |normalization|::normalize(reference, input.position, @input.removed, @input.inserted, @mutable result);
         transition result.status {
             0 -> accepted(application, input, @mutable result),
-            1 -> 3,
+            1 -> 3 as + |numeric_policy|::Wrapping,
             2 -> 4,
             _ -> 5
         }

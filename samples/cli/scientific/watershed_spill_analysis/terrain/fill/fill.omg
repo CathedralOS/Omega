@@ -9,12 +9,12 @@ public machine fill(raster: @mutable |raster|::Raster) -> bool terminates? {
     machine initialize(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index >= 0 && index < 25 {
             true -> initialize_cell(raster, index),
-            _ -> scan(raster, 0 as + |numeric_policy|::Wrapping, 0 - 1, 99 as + |numeric_policy|::Wrapping)
+            _ -> scan(raster, 0 as + |numeric_policy|::Wrapping, (0 - 1) as + |numeric_policy|::Wrapping, 99 as + |numeric_policy|::Wrapping)
         }
     }
     machine initialize_cell(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         raster.settled[index as - |numeric_policy|::Wrapping] = false;
-        raster.volumes[index as - |numeric_policy|::Wrapping] = 0;
+        raster.volumes[index as - |numeric_policy|::Wrapping] = 0 as + |numeric_policy|::Wrapping;
         raster.parents[index as - |numeric_policy|::Wrapping] = index;
         raster.outlets[index as - |numeric_policy|::Wrapping] = index;
         transition index / 5 == 0 || index / 5 == 4 || index % 5 == 0 || index % 5 == 4 {
@@ -27,7 +27,7 @@ public machine fill(raster: @mutable |raster|::Raster) -> bool terminates? {
         transition { _ -> initialize(raster, index + 1) }
     }
     machine interior(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        raster.filled[index as - |numeric_policy|::Wrapping] = 99;
+        raster.filled[index as - |numeric_policy|::Wrapping] = 99 as + |numeric_policy|::Wrapping;
         transition { _ -> initialize(raster, index + 1) }
     }
     machine scan(raster: @mutable |raster|::Raster, index: i32 in |numeric_policy|::Wrapping,
@@ -60,7 +60,7 @@ public machine fill(raster: @mutable |raster|::Raster) -> bool terminates? {
                     index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition index >= 0 && index < 25 && best >= 0 && best < 25 {
             true -> adjacent(raster, best, index),
-            _ -> scan(raster, 0 as + |numeric_policy|::Wrapping, 0 - 1, 99 as + |numeric_policy|::Wrapping)
+            _ -> scan(raster, 0 as + |numeric_policy|::Wrapping, (0 - 1) as + |numeric_policy|::Wrapping, 99 as + |numeric_policy|::Wrapping)
         }
     }
     machine adjacent(raster: @mutable |raster|::Raster, best: i32 in |numeric_policy|::Wrapping,

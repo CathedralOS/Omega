@@ -4,7 +4,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // shortcut: capacities couple demand choices. Assignment digit 0 means unserved.
 machine evaluate(problem: @|model|::Problem, work: @mutable |model|::Evaluation,
                  mask: u64 in |numeric_policy|::Wrapping, code: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
-    work.loads[0] = 0 as + |numeric_policy|::Wrapping; work.loads[1] = 0 as + |numeric_policy|::Wrapping; work.loads[2] = 0; work.score = 0 as + |numeric_policy|::Wrapping;
+    work.loads[0] = 0 as + |numeric_policy|::Wrapping; work.loads[1] = 0 as + |numeric_policy|::Wrapping; work.loads[2] = 0 as + |numeric_policy|::Wrapping; work.score = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> demand(problem, work, mask, code, 0 as + |numeric_policy|::Wrapping) }
     machine demand(problem: @|model|::Problem, work: @mutable |model|::Evaluation, mask: u64 in |numeric_policy|::Wrapping,
                  remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
@@ -113,8 +113,8 @@ public machine solve(search: @mutable |model|::Search, problem: @|model|::Proble
     }
     machine initialize(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
         let cost: u64 in |numeric_policy|::Wrapping = deployment_cost(problem, mask);
-        search.rows[mask as - |numeric_policy|::Wrapping].cost = cost; search.rows[mask as - |numeric_policy|::Wrapping].score = 0;
-        search.rows[mask as - |numeric_policy|::Wrapping].feasible = 0; search.rows[mask as - |numeric_policy|::Wrapping].code = 0;
+        search.rows[mask as - |numeric_policy|::Wrapping].cost = cost; search.rows[mask as - |numeric_policy|::Wrapping].score = 0 as + |numeric_policy|::Wrapping;
+        search.rows[mask as - |numeric_policy|::Wrapping].feasible = 0 as + |numeric_policy|::Wrapping; search.rows[mask as - |numeric_policy|::Wrapping].code = 0 as + |numeric_policy|::Wrapping;
         transition cost <= problem.budget {
             true -> assignment(search, problem, mask, 0 as + |numeric_policy|::Wrapping),
             false -> subset(search, problem, mask + 1)

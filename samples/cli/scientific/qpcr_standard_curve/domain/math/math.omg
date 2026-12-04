@@ -46,7 +46,7 @@ crashes? Trap terminates?
         transition index >= 0 && (index as - |numeric_policy|::Wrapping) < logarithms.length { true -> value(logarithms, cycles, residuals, slope, intercept, index, sum), _ -> sum }
     }
     machine value(logarithms: @[f64], cycles: @[f64], residuals: @mutable [f64], slope: f64, intercept: f64, index: i32 in |numeric_policy|::Wrapping, sum: f64) -> f64
-    requires logarithms.length == cycles.length && cycles.length == residuals.length && index >= 0 && index < logarithms.length terminates?
+    requires logarithms.length == cycles.length && cycles.length == residuals.length && index >= 0 && (index as - |numeric_policy|::Wrapping) < logarithms.length terminates?
     {
         let residual: f64 = cycles[index as - |numeric_policy|::Wrapping] - (intercept + slope * logarithms[index as - |numeric_policy|::Wrapping]);
         residuals[index as - |numeric_policy|::Wrapping] = residual;

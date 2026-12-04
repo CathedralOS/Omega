@@ -1,9 +1,16 @@
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
 use invalid.omg;
 use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "resource_scheduler_invalid" };
-    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |invalid|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |invalid|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |invalid|::entry_start);

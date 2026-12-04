@@ -99,7 +99,7 @@ terminates?
 public machine at(tokens: @Tokens, index: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
     transition index >= 0 && index < 51 {
         true -> read(tokens, index),
-        _ -> (-1)
+        _ -> ((-1) as + |numeric_policy|::Saturating)
     }
     machine read(tokens: @Tokens, index: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating
     requires index >= 0 && index < 51

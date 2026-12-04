@@ -38,7 +38,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         }
     }
     machine rows(context: @mutable Main) blocks? terminates? {
-        let first: [i64 in |numeric_policy|::Wrapping; 4] = [2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 1, 0];
+        let first: [i64 in |numeric_policy|::Wrapping; 4] = [2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0];
         let second: [i64 in |numeric_policy|::Wrapping; 4] = [0, 1, 0, 0];
         let third: [i64 in |numeric_policy|::Wrapping; 4] = [0, 0, 0, 1];
         let selected: @[i64 in |numeric_policy|::Wrapping; 4] = |balance|::axis(@first, @second, @third, 0);
@@ -51,7 +51,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         }
     }
     machine windows(context: @mutable Main) blocks? terminates? {
-        let mutable coefficients: [i64 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0, 0];
+        let mutable coefficients: [i64 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0];
         let reactants_mut: @mutable [i64 in |numeric_policy|::Wrapping] = |balance|::mutable_reactant_window(@mutable coefficients, 0);
         |balance|::write_reactants(reactants_mut);
         let reactants: @[i64 in |numeric_policy|::Wrapping] = |balance|::reactant_window(@coefficients, 0);

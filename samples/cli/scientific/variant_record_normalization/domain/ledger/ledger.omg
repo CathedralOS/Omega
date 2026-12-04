@@ -43,12 +43,12 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
         combined.provenance = previous.provenance | variant.provenance;
         ledger.variants[index as - |numeric_policy|::Wrapping] = combined;
         ledger.merged = ledger.merged + 1;
-        (1)
+        (1 as + |numeric_policy|::Wrapping)
     }
     machine capacity(ledger: @mutable Ledger, variant: @|normalization|::Variant) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition ledger.count < 32 {
             true -> conflicts(ledger, variant, 0 as + |numeric_policy|::Wrapping),
-            _ -> 2
+            _ -> 2 as + |numeric_policy|::Wrapping
         }
     }
     machine conflicts(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
@@ -82,6 +82,6 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
             inserted: variant.inserted, provenance: variant.provenance
         };
         ledger.count = index + 1;
-        (0)
+        (0 as + |numeric_policy|::Wrapping)
     }
 }

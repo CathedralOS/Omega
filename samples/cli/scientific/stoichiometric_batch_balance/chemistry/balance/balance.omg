@@ -87,7 +87,7 @@ machine conserved(atoms: @[i64 in |numeric_policy|::Wrapping; 4], coefficient_fi
 machine solve(reaction: @|model|::Reaction, result: @mutable |model|::Balance) terminates? {
     result.coefficients[0] = 0 as + |numeric_policy|::Wrapping;
     result.coefficients[1] = 0 as + |numeric_policy|::Wrapping;
-    result.coefficients[2] = 0;
+    result.coefficients[2] = 0 as + |numeric_policy|::Wrapping;
     result.coefficients[3] = 0;
     result.solutions = 0 as + |numeric_policy|::Wrapping;
     result.sum = 33 as + |numeric_policy|::Wrapping;

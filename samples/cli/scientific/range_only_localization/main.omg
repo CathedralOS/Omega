@@ -39,7 +39,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine demo(problem: @mutable |model|::Problem) terminates? {
         // Three exact circles through (3,4): radii 5,5,3.
         problem.values[0] = (-8) as + |numeric_policy|::Wrapping; problem.values[1] = 8 as + |numeric_policy|::Wrapping;
-        problem.values[2] = -8; problem.values[3] = 8;
+        problem.values[2] = (-8) as + |numeric_policy|::Wrapping; problem.values[3] = 8;
         problem.values[4] = 3;
         problem.values[5] = 0; problem.values[6] = 0;
         problem.values[7] = 5; problem.values[8] = 5;

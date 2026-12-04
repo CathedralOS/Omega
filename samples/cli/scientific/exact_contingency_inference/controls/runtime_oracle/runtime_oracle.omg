@@ -20,7 +20,7 @@ invokes |console|::Console terminates?
 {
     transition { _ -> case_0() }
     machine case_0() terminates? {
-        let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2, 2],
+        let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 2],
             observed: |tables|::Table { cells: [1, 1, 1, 1, 1, 1] }, zeros: [0, 0, 0, 0, 0, 0] };
         let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 7, partition: 1800, observed_weight: 720, score: 0, denominator: 432, probability_tail: 1800, association_tail: 1800, ties: 1 };
         transition snapshot(@model, @expected) {
@@ -29,7 +29,7 @@ invokes |console|::Console terminates?
         }
     }
     machine case_1() terminates? {
-        let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2, 2],
+        let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 2],
             observed: |tables|::Table { cells: [2, 1, 0, 0, 1, 2] }, zeros: [0, 0, 0, 0, 0, 0] };
         let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 7, partition: 1800, observed_weight: 180, score: 1728, denominator: 432, probability_tail: 1080, association_tail: 1080, ties: 6 };
         transition snapshot(@model, @expected) {
@@ -38,7 +38,7 @@ invokes |console|::Console terminates?
         }
     }
     machine case_2() terminates? {
-        let model: |tables|::Model = |tables|::Model { rows: [2 as + |numeric_policy|::Wrapping, 6 as + |numeric_policy|::Wrapping], columns: [1 as + |numeric_policy|::Wrapping, 2, 5],
+        let model: |tables|::Model = |tables|::Model { rows: [2 as + |numeric_policy|::Wrapping, 6 as + |numeric_policy|::Wrapping], columns: [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 5],
             observed: |tables|::Table { cells: [0, 0, 2, 1, 2, 3] }, zeros: [0, 0, 0, 0, 0, 0] };
         let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 5, partition: 4704, observed_weight: 1680, score: 1536, denominator: 960, probability_tail: 4704, association_tail: 3024, ties: 1 };
         transition snapshot(@model, @expected) {
@@ -47,7 +47,7 @@ invokes |console|::Console terminates?
         }
     }
     machine case_3() terminates? {
-        let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 5 as + |numeric_policy|::Wrapping], columns: [3 as + |numeric_policy|::Wrapping, 3, 2],
+        let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 5 as + |numeric_policy|::Wrapping], columns: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping, 2],
             observed: |tables|::Table { cells: [2, 0, 1, 1, 3, 1] }, zeros: [0, 0, 0, 0, 0, 0] };
         let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 9, partition: 31360, observed_weight: 3360, score: 6528, denominator: 2160, probability_tail: 11200, association_tail: 11200, ties: 2 };
         transition snapshot(@model, @expected) {
@@ -56,7 +56,7 @@ invokes |console|::Console terminates?
         }
     }
     machine case_4() terminates? {
-        let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2, 2],
+        let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 2],
             observed: |tables|::Table { cells: [0, 1, 2, 2, 1, 0] }, zeros: [1, 0, 0, 0, 0, 0] };
         let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 2, partition: 360, observed_weight: 180, score: 1728, denominator: 432, probability_tail: 360, association_tail: 360, ties: 2 };
         transition snapshot(@model, @expected) {
@@ -65,7 +65,7 @@ invokes |console|::Console terminates?
         }
     }
     machine case_5() terminates? {
-        let model: |tables|::Model = |tables|::Model { rows: [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping], columns: [1 as + |numeric_policy|::Wrapping, 1, 1],
+        let model: |tables|::Model = |tables|::Model { rows: [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping], columns: [1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 1],
             observed: |tables|::Table { cells: [1, 0, 0, 0, 1, 1] }, zeros: [0, 1, 1, 1, 0, 0] };
         let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 1, partition: 6, observed_weight: 6, score: 18, denominator: 6, probability_tail: 6, association_tail: 6, ties: 1 };
         transition snapshot(@model, @expected) {
@@ -74,7 +74,7 @@ invokes |console|::Console terminates?
         }
     }
     machine case_6() terminates? {
-        let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2, 2],
+        let model: |tables|::Model = |tables|::Model { rows: [3 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping], columns: [2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 2],
             observed: |tables|::Table { cells: [2, 1, 0, 0, 1, 2] }, zeros: [0, 0, 0, 0, 0, 0] };
         let expected: |tables|::Inference = |tables|::Inference { status: 0, count: 7, partition: 1800, observed_weight: 180, score: 1728, denominator: 432, probability_tail: 1080, association_tail: 1080, ties: 6 };
         transition snapshot(@model, @expected) {

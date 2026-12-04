@@ -77,7 +77,7 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
     }
     machine edge(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, index: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {
         distribution.edges[index as - |numeric_policy|::Wrapping] = value;
-        distribution.counts[index as - |numeric_policy|::Wrapping] = 0;
+        distribution.counts[index as - |numeric_policy|::Wrapping] = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? read(reader, distribution, 5 + index) }
     }
     machine coordinate_guard(reader: @mutable |input|::InputReader, distribution: @mutable |model|::Distribution, position: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {

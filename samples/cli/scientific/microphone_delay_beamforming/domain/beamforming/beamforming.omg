@@ -85,7 +85,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 terminat
     }
     machine direction(records: @mutable |records|::Beamforming, direction: u64) -> u64
     requires direction < 4 terminates? {
-        records.energy[direction] = 0;
+        records.energy[direction] = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> accumulate(records, direction, 0, 0, 0 as + |numeric_policy|::Wrapping) }
     }
     machine accumulate(records: @mutable |records|::Beamforming, direction: u64, position: u64,

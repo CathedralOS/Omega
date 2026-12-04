@@ -28,7 +28,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         |console|::Console::write_line("ERROR input or options"); |process_exit|::ProcessExit::exit_process(10);
     }
     machine options(application: @mutable Application, length: f64, threshold: f64, levels: f64) blocks? terminates? {
-        let depth: i32 in |numeric_policy|::Wrapping = match length == 8.0 { true -> 3 as + |numeric_policy|::Wrapping, _ -> match length == 16.0 { true -> 4, _ -> match length == 32.0 { true -> 5, _ -> 6 } } };
+        let depth: i32 in |numeric_policy|::Wrapping = match length == 8.0 { true -> 3 as + |numeric_policy|::Wrapping, _ -> match length == 16.0 { true -> 4 as + |numeric_policy|::Wrapping, _ -> match length == 32.0 { true -> 5, _ -> 6 } } };
         transition levels <= |float_operations|::F64::from_i32(depth as - |numeric_policy|::Wrapping) { true -> blocks? configure(application, length, threshold, levels, depth), _ -> invalid(application) }
     }
     machine configure(application: @mutable Application, length: f64, threshold: f64, levels: f64, depth: i32 in |numeric_policy|::Wrapping) blocks? terminates? {

@@ -117,7 +117,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
         }
     }
     machine settings(application: @mutable |model|::Spectrometer) -> bool terminates? {
-        application.spectrum.baseline_start = |float_operations|::F64::from_i32(application.raw[16] as i32);
+        application.spectrum.baseline_start = |float_operations|::F64::from_i32(application.raw[16] as - |numeric_policy|::Wrapping as i32);
         application.spectrum.baseline_end = |float_operations|::F64::from_i32(application.raw[17] as i32);
         application.spectrum.threshold = |float_operations|::F64::from_i32(application.raw[18] as i32);
         application.spectrum.origin = |float_operations|::F64::from_i32(application.raw[19] as i32);

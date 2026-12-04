@@ -71,14 +71,14 @@ public machine cavity_simulate(cavity: @mutable Cavity) terminates? {
         }
     }
     machine initial_cell(cavity: @mutable Cavity, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
-        cavity.arrival[index as - |numeric_policy|::Wrapping] = 0 - 1;
+        cavity.arrival[index as - |numeric_policy|::Wrapping] = (0 - 1) as + |numeric_policy|::Wrapping;
         transition (cavity.gates & bit) != 0 {
             true -> gate(cavity, index, bit),
             _ -> initialize(cavity, index + 1, bit << 1)
         }
     }
     machine gate(cavity: @mutable Cavity, index: i32 in |numeric_policy|::Wrapping, bit: i32 in |numeric_policy|::Wrapping) terminates? {
-        cavity.arrival[index as - |numeric_policy|::Wrapping] = 0;
+        cavity.arrival[index as - |numeric_policy|::Wrapping] = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> initialize(cavity, index + 1, bit << 1) }
     }
     machine round(cavity: @mutable Cavity) terminates? {
@@ -167,7 +167,7 @@ requires window.length >= 1 {
 }
 
 public machine arrival_row_holds() -> bool {
-    let mutable row: [i32 in |numeric_policy|::Wrapping; 4] = [1 as + |numeric_policy|::Wrapping, 2, 3, 4];
+    let mutable row: [i32 in |numeric_policy|::Wrapping; 4] = [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 3, 4];
     let gate: HeldTicks = gate_window(@mutable row);
     let gate_length: u64 = gate.values.length;
     write_first(gate.values, 1 as + |numeric_policy|::Wrapping);
