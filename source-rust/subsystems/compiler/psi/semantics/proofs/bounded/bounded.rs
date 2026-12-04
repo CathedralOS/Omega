@@ -77,7 +77,9 @@ pub use integer_rules::integer_shift::{
     IntegerShiftChainWitnessError, IntegerShiftDirection, IntegerShiftStepWitness,
     check_integer_shift_chain_witness,
 };
-pub use integer_rules::open_terms::integer_subject_offset;
+pub use integer_rules::open_terms::{
+    IntegerMathNormalForm, integer_math_normal_form, integer_subject_offset,
+};
 pub use kernel::{
     KernelError, MAX_GUARDED_WORD_GUARDS, MAX_GUARDED_WORD_INPUTS, PrimitiveJudgment,
     decide_primitive,
