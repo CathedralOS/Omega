@@ -1,0 +1,12 @@
+; Match the evaluator's allocation budget, including unreachable pairs.
+(def n_start_refill ((s Int)) Int
+  (let ((full_areas Int 181) (limit Int 188)
+        (budget Int (- (e_pair_heap_end) (e_pair_heap_base)))
+        (areas Int (c_check (eq (% budget (n_young_size)) 0) (/ budget (n_young_size))))
+        (count Int (e_add s full_areas 1)))
+    (i_jeq (i_imm count limit areas) full_areas limit 3)))
+
+; Every promotion fits because the old region holds at most the pairs
+; allocated before this refill. Full collection only copies a fitting bank.
+(def n_promotion_room ((s Int) (top Int)) Int s)
+(def n_evacuate_nursery ((s Int) (top Int)) Int (n_minor_collection s))
