@@ -419,7 +419,31 @@ impl Program<'_> {
                     }
                     self.record_at(id, reference)
                 }
-                None => self.record(id, literal.type_symbol),
+                // No application is retained for this occurrence. The
+                // record its destination expects stands when that record
+                // is an application of the declaration the literal names:
+                // construction still proves that application's `requires`.
+                None => match expected {
+                    Some(ValueType::Record(record, _, _))
+                        if self
+                            .record_sources
+                            .get(record)
+                            .and_then(|source| source.application.as_ref())
+                            .is_some_and(|application| {
+                                self.typed
+                                    .data_constructor_definition(
+                                        application.reference,
+                                        literal.type_symbol,
+                                    )
+                                    .is_some()
+                            }) =>
+                    {
+                        // Its regions are chosen below, as for a literal
+                        // read from its declaration.
+                        Ok(ValueType::record(record))
+                    }
+                    _ => self.record(id, literal.type_symbol),
+                },
             }
         })();
         self.elision = elision;

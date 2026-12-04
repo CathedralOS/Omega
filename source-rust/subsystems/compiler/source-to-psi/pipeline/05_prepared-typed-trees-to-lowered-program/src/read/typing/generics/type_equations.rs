@@ -161,7 +161,45 @@ impl Program<'_> {
                 let closed = |source: &SourceTypeApplication| {
                     crate::source_state::domain::index_argument_is_closed(typed, source.reference)
                 };
-                return Ok((closed(&left) && closed(&right)).then_some(Proposition::Falsehood));
+                if closed(&left) && closed(&right) {
+                    return Ok(Some(Proposition::Falsehood));
+                }
+                // The remainder form of a static partition excludes each
+                // closed type its guards name (`family_alternatives`), so
+                // there its rigid binder differs from every one of them.
+                if let Some((position, excluded)) = self
+                    .alternative
+                    .as_ref()
+                    .and_then(|world| world.remainder.as_ref())
+                {
+                    let rigid = |source: &SourceTypeApplication| {
+                        matches!(
+                            self.resolve_written(
+                                crate::read::carriers::Scope::Own,
+                                crate::read::carriers::Written::Reference(source.reference),
+                            ),
+                            crate::read::carriers::Bound::Value(value)
+                                if self
+                                    .logical_parameter(value)
+                                    .is_some_and(|parameter| parameter.0 as usize == *position)
+                        )
+                    };
+                    for (binder, other) in [(&left, &right), (&right, &left)] {
+                        if rigid(binder)
+                            && closed(other)
+                            && excluded.iter().any(|known| {
+                                self.closed_type_equation(
+                                    crate::read::carriers::Scope::Own,
+                                    other.reference,
+                                    *known,
+                                ) == Some(true)
+                            })
+                        {
+                            return Ok(Some(Proposition::Falsehood));
+                        }
+                    }
+                }
+                return Ok(None);
             };
             let (Some(left_data), Some(right_data)) = (
                 self.typed.data_application_definition(left.reference),

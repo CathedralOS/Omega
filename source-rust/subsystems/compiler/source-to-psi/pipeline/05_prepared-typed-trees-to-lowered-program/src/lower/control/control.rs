@@ -1085,10 +1085,20 @@ impl Lowering<'_> {
         source: SourceOrigin,
         mut finish: impl FnMut(&mut Self, &Expression, &[PlaceId]) -> Checked<()>,
     ) -> Evaluation<()> {
+        // A match the reader left without arms is over a sum whose every
+        // case its type proves empty (`read_match_rows`): the tag dispatch
+        // below eliminates each case, and refuses one that is not empty.
+        let every_case_dropped = arms.is_empty()
+            && default.is_none()
+            && matches!(
+                subjects,
+                [subject] if matches!(subject.value.result, Some(ValueType::Record(..)))
+            );
         if let [subject] = subjects
-            && arms
-                .iter()
-                .any(|(selector, _)| matches!(selector, Selector::Case(_)))
+            && (every_case_dropped
+                || arms
+                    .iter()
+                    .any(|(selector, _)| matches!(selector, Selector::Case(_))))
         {
             let cases = arms
                 .iter()

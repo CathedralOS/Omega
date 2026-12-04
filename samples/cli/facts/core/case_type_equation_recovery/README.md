@@ -79,11 +79,12 @@ pinned in this folder under the same sentence:
 Each `invalid/main.omg` differs from its positive by one line: the `Boolean`
 alternative of the default domain loses `T == bool`. That removes one
 requirement from the recorded list, so matching `Boolean` no longer recovers the
-equation and the `bool` payload is no longer a `T`. The diagnostic names the
-missing requirement:
+equation and the `bool` payload is no longer a `T`. `Value<i32>` then admits
+`Boolean`, so the compiler refuses the `i32` specialization, whose `Boolean`
+arm delivers a `bool`:
 
 ```text
-error: machine `extract` state `entry` return value expects `T`, but the value is delivered as `bool`
+error: this value has scalar carrier `bool` but the match's common result type requires `i32`
 ```
 
 ## Requirement layers

@@ -107,31 +107,9 @@ impl Program<'_> {
                 }
                 _ => None,
             };
-        // One alternative per disjunct `T == X`, either way round, with `X`
-        // a closed scalar or record type. Keep its source reference here;
-        // a record identity belongs to the reader that materializes it.
         let alternative = |parameter: &crate::source_state::data::TypeParameter,
-                           disjunct: ExpressionHandle|
-         -> Option<TypeReferenceHandle> {
-            let ExpressionNode::Binary(binary) = table.expression(disjunct) else {
-                return None;
-            };
-            if binary.operator != BinaryOperator::Equal {
-                return None;
-            }
-            let (left, right) = (operand(binary.left)?, operand(binary.right)?);
-            let binder = |reference| matches!(types.type_reference(reference), crate::source_state::types::TypeReferenceNode::Named {symbol, ..} if *symbol == parameter.symbol);
-            let other = match (binder(left), binder(right)) {
-                (true, false) => right,
-                (false, true) => left,
-                _ => return None,
-            };
-            if self.scalar_type(id, other).is_ok() {
-                return Some(other);
-            }
-            let data = self.typed.closed_data_definition(other)?;
-            crate::read::source_records::source_application(self.typed, data, other, id).ok()?;
-            Some(other)
+                           disjunct: ExpressionHandle| {
+            self.listed_alternative(id, parameter.symbol, disjunct)
         };
         let mut found: Option<Vec<Vec<Option<TypeReferenceHandle>>>> = None;
         let contracts = crate::read::span(
@@ -318,6 +296,31 @@ impl Program<'_> {
                             _ => {}
                         }
                     }
+                    // A formal's default domain is a guard too: matching a
+                    // case of `Value<T>` recovers the equation its `requires`
+                    // pairs with that case, so the closed types those
+                    // equations name partition `T` as a `transition T == X`
+                    // guard does (generics.md, "Static type equality": "a
+                    // case match combines its established predicates with
+                    // the selected case to recover the equation").
+                    for (position, reference) in
+                        self.default_domain_guards(id, state, current_parameters)?
+                    {
+                        let Some(position) = mapping[position] else {
+                            continue;
+                        };
+                        if selected.is_some_and(|selected| selected != position) {
+                            return unserved("static partition over independent type binders");
+                        }
+                        selected = Some(position);
+                        let identity = self.typed.normalized_type_identity(reference);
+                        if !listed
+                            .iter()
+                            .any(|known| self.typed.normalized_type_identity(*known) == identity)
+                        {
+                            listed.push(reference);
+                        }
+                    }
                     let mut calls = PartitionCalls::default();
                     crate::source_state::references::visit_machine(self.typed, &mut calls, current);
                     for (target, application) in calls.calls {
@@ -445,6 +448,176 @@ impl Program<'_> {
                 Ok(alternatives)
             }
         }
+    }
+
+    /// One alternative per disjunct `T == X`, either way round, with `T`
+    /// the binder `binder` and `X` a closed scalar or record type. Keep its
+    /// source reference here; a record identity belongs to the reader that
+    /// materializes it.
+    fn listed_alternative(
+        &self,
+        id: MachineId,
+        binder: SymbolHandle,
+        disjunct: ExpressionHandle,
+    ) -> Option<TypeReferenceHandle> {
+        let table = &self.typed.expression_table;
+        let types = &self.typed.type_reference_table;
+        let operand =
+            |handle: ExpressionHandle| match handle.is_valid().then(|| table.expression(handle)) {
+                Some(ExpressionNode::TypeExpression(reference))
+                    if types.contains_type_reference(*reference) =>
+                {
+                    Some(*reference)
+                }
+                _ => None,
+            };
+        let ExpressionNode::Binary(binary) = table.expression(disjunct) else {
+            return None;
+        };
+        if binary.operator != BinaryOperator::Equal {
+            return None;
+        }
+        let (left, right) = (operand(binary.left)?, operand(binary.right)?);
+        let names_binder = |reference| matches!(types.type_reference(reference), crate::source_state::types::TypeReferenceNode::Named {symbol, ..} if *symbol == binder);
+        let other = match (names_binder(left), names_binder(right)) {
+            (true, false) => right,
+            (false, true) => left,
+            _ => return None,
+        };
+        if self.scalar_type(id, other).is_ok() {
+            return Some(other);
+        }
+        let data = self.typed.closed_data_definition(other)?;
+        crate::read::source_records::source_application(self.typed, data, other, id).ok()?;
+        Some(other)
+    }
+
+    /// The closed types that the default domains of `state`'s formals equate
+    /// with one of `parameters`: for `v: Value<T>` with
+    /// `data Value<U> requires (self in Integer && U == i32) || ...`, the
+    /// pair (position of `T`, `i32`). Only a formal whose type argument is
+    /// the bare binder contributes; a constructed argument names no binder
+    /// to partition.
+    fn default_domain_guards(
+        &self,
+        id: MachineId,
+        state: &crate::source_state::state::State,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+    ) -> Checked<Vec<(usize, TypeReferenceHandle)>> {
+        use crate::source_state::types::{TypeConstraintNode, TypeReferenceNode};
+        let types = &self.typed.type_reference_table;
+        let table = &self.typed.expression_table;
+        let mut guards = Vec::new();
+        let formals = crate::read::span(
+            |span| self.typed.state_parameters.span(span),
+            state.parameters,
+            id,
+            "entry parameter span",
+        )?;
+        let mut pending = formals
+            .iter()
+            .map(|formal| formal.type_reference)
+            .collect::<Vec<_>>();
+        while let Some(reference) = pending.pop() {
+            if !types.contains_type_reference(reference) {
+                continue;
+            }
+            // Each applied declaration: its binders, the arguments this
+            // formal applies them at, and the facts of its predicate.
+            let mut applied = Vec::new();
+            match types.type_reference(reference) {
+                TypeReferenceNode::Reference { referee, .. } => pending.push(*referee),
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    arguments,
+                    ..
+                } => {
+                    if let Some(data) = self.typed.unique_data_definition_by_symbol(*base_symbol) {
+                        applied.push((
+                            self.typed.data_type_parameters(data),
+                            types.type_reference_handles(*arguments).to_vec(),
+                            data.requires_facts,
+                        ));
+                    }
+                }
+                TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                } => {
+                    pending.push(*base_type);
+                    for constraint in types.constraints(*constraints) {
+                        let TypeConstraintNode::Domain(constraint) = constraint else {
+                            continue;
+                        };
+                        let Some(domain) = self.typed.domain_definition(constraint.symbol) else {
+                            continue;
+                        };
+                        applied.push((
+                            self.typed.domain_type_parameters(domain),
+                            constraint.arguments.clone(),
+                            domain.facts,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+            for (binders, arguments, facts) in applied {
+                for (binder, argument) in binders.iter().zip(arguments) {
+                    if binder.kind != crate::source_state::data::TypeParameterKind::Type
+                        || !types.contains_type_reference(argument)
+                    {
+                        continue;
+                    }
+                    let TypeReferenceNode::Named { symbol, .. } = types.type_reference(argument)
+                    else {
+                        continue;
+                    };
+                    let Some(position) = parameters
+                        .iter()
+                        .position(|parameter| parameter.symbol == *symbol)
+                    else {
+                        continue;
+                    };
+                    let mut expressions = Vec::new();
+                    for fact in crate::read::span(
+                        |span| self.typed.proof_facts.span(span),
+                        facts,
+                        id,
+                        "fact span",
+                    )? {
+                        if let ProofFact::Expression(expression) = fact {
+                            expressions.push(*expression);
+                        }
+                    }
+                    while let Some(expression) = expressions.pop() {
+                        match table.expression(expression) {
+                            ExpressionNode::Unary(unary)
+                                if unary.operator == UnaryOperator::LogicalNot =>
+                            {
+                                expressions.push(unary.operand)
+                            }
+                            ExpressionNode::Binary(binary)
+                                if matches!(
+                                    binary.operator,
+                                    BinaryOperator::And | BinaryOperator::Or
+                                ) =>
+                            {
+                                expressions.push(binary.left);
+                                expressions.push(binary.right);
+                            }
+                            _ => {
+                                if let Some(closed) =
+                                    self.listed_alternative(id, binder.symbol, expression)
+                                {
+                                    guards.push((position, closed));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(guards)
     }
 
     /// Partition a generic machine across the five disjoint integer carrier

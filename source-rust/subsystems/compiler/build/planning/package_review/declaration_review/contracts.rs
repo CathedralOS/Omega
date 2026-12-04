@@ -680,6 +680,35 @@ impl PolicySource<'_> {
                     case: self.nominal(case.symbol)?,
                 }
             }
+            // `T == i32` in a default-domain `requires` compares two types
+            // (generics.md, "Static type equality"); neither side is a value.
+            ExpressionNode::Binary(binary)
+                if matches!(
+                    binary.operator,
+                    BinaryOperator::Equal | BinaryOperator::NotEqual
+                ) && matches!(
+                    (
+                        self.typed().expression_table.expression(binary.left),
+                        self.typed().expression_table.expression(binary.right),
+                    ),
+                    (
+                        ExpressionNode::TypeExpression(_),
+                        ExpressionNode::TypeExpression(_)
+                    )
+                ) =>
+            {
+                let (ExpressionNode::TypeExpression(left), ExpressionNode::TypeExpression(right)) = (
+                    self.typed().expression_table.expression(binary.left),
+                    self.typed().expression_table.expression(binary.right),
+                ) else {
+                    return Err(unavailable("a type equation without its two types"));
+                };
+                Expression::TypeEquality {
+                    left: self.declared_type(scope.owner, *left)?,
+                    right: self.declared_type(scope.owner, *right)?,
+                    negated: binary.operator == BinaryOperator::NotEqual,
+                }
+            }
             ExpressionNode::Call(call) if call.layout_query.is_some() => {
                 use language_core::data_layout_queries::DataLayoutQueryKind;
                 use review_evidence::record::PackageReviewLayoutQueryKind;

@@ -92,6 +92,20 @@ impl Program<'_> {
         let mut result = ArmsDeliver::expected(expected);
         let mut wildcard = None;
         let mut full_cases = std::collections::BTreeMap::new();
+        // A case the subject's own type proves empty has no value to match.
+        // In a specialization this is how a case-dependent default domain
+        // drops the arm its instance does not admit (generics.md: a case
+        // match "recover[s] the equation"; for an instance where it is false
+        // the arm is unreachable), so its value is never typed against a
+        // result it cannot have. Lowering eliminates the missing case.
+        let direct_record = if direct {
+            match subjects.first() {
+                Some(subject) => self.opened(id, subject.value.result, Access::Read)?,
+                None => None,
+            }
+        } else {
+            None
+        };
         for row in rows {
             let patterns = table.match_patterns(row.patterns);
             if !patterns.is_empty() && patterns.len() != subjects.len() {
@@ -164,6 +178,19 @@ impl Program<'_> {
                 }
             }
             let selector = selected.or_else(|| condition.map(Selector::Guard));
+            if let (Some(Selector::Case(case)), Some(record)) = (&selector, &direct_record)
+                && case.condition.is_none()
+            {
+                // The reader's own table, extended to the records read so
+                // far; unfinished metadata proves no case empty.
+                let contracts = crate::body::inhabitation::SourceContracts(&self.records);
+                if self.inhabitation.extend(&contracts).is_ok()
+                    && self.inhabitation.case_status(record.record(), case.case)
+                        == terminal_semantics::inhabitation::Status::ProvedEmpty
+                {
+                    continue;
+                }
+            }
             let value = self.arm_value(id, slots, row.value, &mut result)?;
             self.label_match_row(id, &value, patterns, row.guard);
             let case = selector.as_ref().and_then(Selector::case);

@@ -3,7 +3,7 @@
 //! spelling and a callee's private body never participate in this question.
 
 use arena::IdTable;
-use semantic_vocabulary::{Proposition, StructuralTypeId};
+use semantic_vocabulary::{Proposition, StructuralCaseId, StructuralTypeId};
 use terminal_semantics::inhabitation::{Inhabitation, Status, TypeContracts};
 
 use crate::body::{RecordType, StorageShape, ValueType};
@@ -36,6 +36,10 @@ impl TypeContracts for SourceContracts<'_> {
             StorageShape::Sum(cases) => Some(cases.len()),
             _ => None,
         }
+    }
+
+    fn case_id(&self, index: usize, case: usize) -> Option<StructuralCaseId> {
+        self.record(index).cases().get(case).map(|case| case.id)
     }
 
     fn visit_owned_fields(

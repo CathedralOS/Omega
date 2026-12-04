@@ -5,7 +5,9 @@
 //! Unknown contracts and cycles alone prove nothing. The reverse dependency graph
 //! propagates each exclusion once, including through cycles with a real false seed.
 
-use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, StructuralTypeId, ValueId};
+use semantic_vocabulary::{
+    Proposition, ScalarTerm, ScalarType, StructuralCaseId, StructuralTypeId, ValueId,
+};
 use terminal_psi::{
     StructuralAccess, StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeDeclaration,
     StructuralTypeShape,
@@ -29,7 +31,77 @@ pub trait TypeContracts {
     /// Zero cases supplies no exclusion evidence; a missing/unfinished shape
     /// must never become a vacuous proof of emptiness.
     fn cases(&self, index: usize) -> Option<usize>;
+    /// The identity of one case, which a case-dependent requirement names in
+    /// its membership tests. `None` supplies no case exclusion.
+    fn case_id(&self, _index: usize, _case: usize) -> Option<StructuralCaseId> {
+        None
+    }
     fn visit_owned_fields(&self, index: usize, visit: impl FnMut(Option<usize>, StructuralTypeId));
+}
+
+/// Whether a sum's requirement is false whenever the value is in `selected`.
+/// Only memberships of the value itself in its own cases are decided; any
+/// other atom is unknown, so the case stays possible. A type's requirement
+/// names one root, the value it constrains, so a membership with an empty
+/// path is about that value.
+fn case_excluded(
+    requires: &[Proposition],
+    own: &[StructuralCaseId],
+    selected: StructuralCaseId,
+) -> bool {
+    requires
+        .iter()
+        .any(|predicate| case_truth(predicate, own, selected) == Some(false))
+}
+
+fn case_truth(
+    predicate: &Proposition,
+    own: &[StructuralCaseId],
+    selected: StructuralCaseId,
+) -> Option<bool> {
+    match predicate {
+        Proposition::Truth => Some(true),
+        Proposition::Falsehood => Some(false),
+        Proposition::StructuralCaseMembership { subject, case }
+            if subject.path().is_empty() && own.contains(case) =>
+        {
+            Some(*case == selected)
+        }
+        Proposition::Conjunction(parts) => {
+            let mut known = Some(true);
+            for part in parts {
+                match case_truth(part, own, selected) {
+                    Some(false) => return Some(false),
+                    None => known = None,
+                    Some(true) => {}
+                }
+            }
+            known
+        }
+        Proposition::Disjunction(parts) => {
+            let mut known = Some(false);
+            for part in parts {
+                match case_truth(part, own, selected) {
+                    Some(true) => return Some(true),
+                    None => known = None,
+                    Some(false) => {}
+                }
+            }
+            known
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => match (
+            case_truth(premise, own, selected),
+            case_truth(conclusion, own, selected),
+        ) {
+            (Some(false), _) | (_, Some(true)) => Some(true),
+            (Some(true), Some(false)) => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The actual stored value observed by an empty-domain terminal. A final
@@ -328,6 +400,21 @@ impl Inhabitation {
             });
             if predicates_are_false(contracts.requires(index)) {
                 self.exclude(index, &mut queue);
+            } else if let Some(count) = count
+                && !contracts.requires(index).is_empty()
+                && let Some(own) = (0..count)
+                    .map(|case| contracts.case_id(index, case))
+                    .collect::<Option<Vec<_>>>()
+            {
+                // A case-dependent requirement can rule out one case, as a
+                // type equation fixed by specialization does
+                // (generics.md, "a case match combines its established
+                // predicates with the selected case to recover the equation").
+                for (case, &selected) in own.iter().enumerate() {
+                    if case_excluded(contracts.requires(index), &own, selected) {
+                        self.notify(Dependent::Case(first_case + case), &mut queue);
+                    }
+                }
             }
         }
         for (owner, case, child) in fields {
@@ -594,6 +681,14 @@ impl TypeContracts for TerminalContracts<'_> {
             _ => None,
         }
     }
+    fn case_id(&self, index: usize, case: usize) -> Option<StructuralCaseId> {
+        match &self.declarations[index].shape {
+            StructuralTypeShape::Sum { cases }
+            | StructuralTypeShape::Mixed { cases, .. }
+            | StructuralTypeShape::TargetSum { cases, .. } => cases.get(case).map(|case| case.id),
+            _ => None,
+        }
+    }
     fn visit_owned_fields(
         &self,
         index: usize,
@@ -787,6 +882,67 @@ mod tests {
         assert_eq!(query.case_status(id(2), 2), Status::Unknown);
         assert_eq!(query.case_status(id(1), 0), Status::Unknown);
         assert_eq!(query.case_status(id(99), 0), Status::Unknown);
+    }
+
+    #[test]
+    fn a_requirement_excludes_only_the_cases_it_contradicts() {
+        let subject = semantic_vocabulary::StructuralCaseSubject::new(
+            semantic_vocabulary::PlaceId::new(1).unwrap(),
+            Vec::new(),
+        );
+        let is = |case: u64| Proposition::StructuralCaseMembership {
+            subject: subject.clone(),
+            case: StructuralCaseId::new(case).unwrap(),
+        };
+        // `Value<i32>`: `(self in Integer && true) || (self in Boolean && false)`
+        // leaves `self in Integer`, so Boolean has no inhabitant.
+        let mut closed = declaration(1, sum(&[&[], &[]]));
+        closed.requires.push(is(1));
+        let query = prepare(&[closed]);
+        assert_eq!(query.case_status(id(1), 0), Status::Unknown);
+        assert_eq!(query.case_status(id(1), 1), Status::ProvedEmpty);
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        // A disjunct that names no case keeps every case possible.
+        let unknown = || {
+            Proposition::Equal(
+                ScalarTerm::value(ValueId::new(7).unwrap(), ScalarType::Boolean),
+                ScalarTerm::Boolean(true),
+            )
+        };
+        let mut open = declaration(1, sum(&[&[], &[]]));
+        open.requires
+            .push(Proposition::Disjunction(vec![is(1), unknown()]));
+        let query = prepare(&[open]);
+        assert_eq!(query.case_status(id(1), 1), Status::Unknown);
+        // A conjunct of unknown truth cannot rescue a contradicted case,
+        // and an implication from the case to falsehood excludes it.
+        let mut guarded = declaration(1, sum(&[&[], &[], &[]]));
+        guarded.requires.push(Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![is(1), unknown()]),
+            is(2),
+        ]));
+        guarded.requires.push(Proposition::Implication {
+            premise: Box::new(is(2)),
+            conclusion: Box::new(Proposition::Falsehood),
+        });
+        let query = prepare(&[guarded]);
+        assert_eq!(query.case_status(id(1), 0), Status::Unknown);
+        assert_eq!(query.case_status(id(1), 1), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 2), Status::ProvedEmpty);
+        // A membership below the value says nothing about the value's case.
+        let nested = Proposition::StructuralCaseMembership {
+            subject: semantic_vocabulary::StructuralCaseSubject::new(
+                semantic_vocabulary::PlaceId::new(1).unwrap(),
+                vec![semantic_vocabulary::CanonicalStructuralPathSegment::Case(
+                    StructuralCaseId::new(1).unwrap(),
+                )],
+            ),
+            case: StructuralCaseId::new(1).unwrap(),
+        };
+        let mut below = declaration(1, sum(&[&[], &[]]));
+        below.requires.push(nested);
+        let query = prepare(&[below]);
+        assert_eq!(query.case_status(id(1), 1), Status::Unknown);
     }
 
     #[test]
