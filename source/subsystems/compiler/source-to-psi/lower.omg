@@ -10258,7 +10258,8 @@ requires i < 4090 terminates? {
             _ -> err_expr_d(ir, 169, pos)
         }
     }
-    machine pm_int_walk(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, subj_v: u64, subj_ty: u16, res_p: u64, res_ty: u16, arm_jmps: @mutable [u64; 16], jcnt: u64, exp: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine pm_int_walk(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, subj_v: u64, subj_ty: u16, res_p: u64, res_ty: u16, arm_jmps: @mutable [u64; 16], jcnt: u64, exp: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires true terminates? {
         let is_wild: bool = cur < 4092 && is_wildcard_tok(src, ts, cur, base) && tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
         let eff_exp: u16 = match res_ty != |fir|::TY_NONE { true -> res_ty, _ -> exp };
         transition {
@@ -11256,15 +11257,18 @@ machine pratt_after_atom(
     requires top_i < 64 terminates? {
         let top: ExprFrame = stk.frames[top_i];
         let is_sc_top: bool = top.kind == FRM_SC || top.kind == FRM_SC_CHAIN;
-        let same_sc: bool = is_sc_top && top.bp == bp && st.type_id == |fir|::TY_BOOL && st.tok < 4095 && stk.sp < 64
+        let same_sc: bool = is_sc_top && top.bp == bp && st.type_id == |fir|::TY_BOOL && stk.sp < 64
             && ((top.op == 1 && k == |lex|::TOK_AMP2) || (top.op == 0 && k == |lex|::TOK_PIPE2));
         transition {
             // Non-associative comparisons: reject `a < b < c` (wiki/spec/language/expressions.md).
             top.kind == FRM_CMP && bp == 3 -> fail_st(ir, tok_abs_start(ts, st.tok, base)),
             // Chain same-polarity short-circuit &&/|| onto the shared res_p & join_blk (1 block per op).
-            same_sc -> shift_sc_chain(st, top.op == 1, bp, top.val_id, tok_abs_start(ts, st.tok, base), stk, ir),
+            same_sc && st.tok < 4095 -> shift_sc_chain(st, top.op == 1, bp, top.val_id, tok_abs_start(ts, st.tok, base), stk, ir),
             // Reduce top frame if its bp >= incoming bp (left-assoc & unary `!`).
-            top.kind != FRM_PAREN && top.bp >= bp -> pop_and_reduce(prog, top, top_i, st, stk, ir),
+            top.kind != FRM_PAREN && top.bp >= bp -> {
+                stk.sp = top_i;
+                pratt_reduce_frame(prog, top, st, ir)
+            },
             // Close grouping `)` when top is FRM_PAREN and no infix op follows inside.
             top.kind == FRM_PAREN && bp == 0 && k == |lex|::TOK_RPAREN && st.tok < 4095
                 -> close_paren(src, prog, ts, top_i, st, outer_exp, base, stk, ir),
@@ -11274,11 +11278,6 @@ machine pratt_after_atom(
             bp > 0 && st.tok < 4095 -> shift_op(prog, ts, st, k, bp, base, stk, ir),
             _ -> fail_st(ir, top.pos)
         }
-    }
-
-    machine pop_and_reduce(prog: @mutable |arena|::ProgramArena, top: ExprFrame, top_i: u64, st: PrattState, stk: @mutable ExprStack, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        stk.sp = top_i;
-        pratt_reduce_frame(prog, top, st, ir)
     }
 
     machine close_paren(
