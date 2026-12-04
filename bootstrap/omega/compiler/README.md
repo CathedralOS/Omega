@@ -108,6 +108,11 @@ It can invalidate a comparison over mutable storage. A false disjunction
 likewise establishes that both operands were false.
 [Compound guard cases](../../../tests/fixtures/bootstrap/compiler_cases/compound_guard_facts)
 
+A guard on an exact unsigned sum can justify a narrower result when the
+same operands are added in the selected arm. For example, a source span
+can add its offsets in `u64`, check the sum against 4294967295, and return
+the checked endpoint as `u32`. [Guarded sum casts](../../../tests/fixtures/bootstrap/compiler_cases/guarded_sum_casts)
+
 ### Private helper arrivals
 
 A private nested helper with no authored `requires` can infer one unsigned
@@ -182,10 +187,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,817,176 bytes with SHA-256
-`1924860d9327f1e605171be81718d3cbc431cdbb9fda1687ad96624502d4b632`.
+The manifest materializes 1,817,830 bytes with SHA-256
+`8c25768d29ad6921d759579aeca7c19397892336444a528517b0d9ed161c3ee4`.
 The manifest itself is 11,099 bytes, SHA-256
-`3151ec8c557b589c9918451bb2c326785718cb0deab724e88f3a7427929b123d`;
+`d77fbfacfafa0a7f01646be12b8d4246284750653f73b9e80b7d96f2cc1316b4`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
