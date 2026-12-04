@@ -208,7 +208,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 6 samples: "internal compiler error: checker could not verify this program (component cleanup exceeds its supplied action bound". Families: `match_effectful_subject_custody` 6.
   - 6 samples: "not supported yet: a borrowed window has no exact live backing correspondence". Families: `match_effectful_subject_custody` 6.
   - 6 samples: "not supported yet: call reference descriptor has no authenticated formation or incoming loan". Families: `case_match_payload_loan` 6.
-  - 6 samples: "not supported yet: cleanup reference write has no actual owner-prestate backing". Families: `match_effectful_subject_custody` 6.
   - 5 samples: "not supported yet: reference view requires target facts for a deferred record layout". Families: `fixed_layout_storage` 5.
   - 5 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain…". Families: `opaque_closed_carrier_exchange` 2, `probes/borrowed_ascii_array_param` 1, `probes/derived_content_partition` 1, `probes/derived_content_partition/repeated` 1.
   - 3 samples: "cannot prove requires clause N of a data type". Families: `data_where_standing` 3.
@@ -289,6 +288,5 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 6 samples: "cannot prove ensures contract for exit ...". Families: `target_layout_derived_constant` 2, `operand_schedule` 1, `profile_slot_index` 1, `quantizer_reconstruction_bound` 1, `sibling_dep_queries` 1.
   - 6 samples: "not supported yet: a borrowed window has no exact live backing correspondence". Families: `match_effectful_subject_custody` 6.
   - 6 samples: "not supported yet: call reference descriptor has no authenticated formation or incoming loan". Families: `case_match_payload_loan` 6.
-  - 6 samples: "not supported yet: cleanup reference write has no actual owner-prestate backing". Families: `match_effectful_subject_custody` 6.
   - 6 samples: "not supported yet: the checker could not judge this program (component cleanup exceeds its supplied action bound". Families: `match_effectful_subject_custody` 6.
   - 225 samples across 139 further diagnostics, fewer than six samples each, mostly single programs under `samples/cli/probes/` and `samples/cli/scientific/`. List them with the summarize command in **SAMPLE-SECTOR-MAP**.
